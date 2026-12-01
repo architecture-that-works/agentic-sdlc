@@ -281,11 +281,14 @@ $PipelineStates = [ordered]@{
         OnComment   = 'ack'
         StartsRun   = ''
     }
+    # The owner may merge or close a feature-branch PR whatever label its issue carries
+    # (Complete-HeldPR, #429): agent:shipped is reached from every label and from none,
+    # and agent:failed (closed without merging) likewise.
     'agent:shipped' = @{
         LaneName    = 'Shipped'
         Holder      = 'none'
         Recovery    = 'none'
-        AllowedFrom = @('agent:implementing', 'agent:reviewing', 'human:approval', 'agent:failed')
+        AllowedFrom = @($null, 'agent:backlog', 'agent:refining', 'agent:implementing', 'agent:reviewing', 'human:decision', 'human:approval', 'agent:paused', 'agent:failed')
         OnComment   = ''
         StartsRun   = ''
     }
@@ -293,7 +296,7 @@ $PipelineStates = [ordered]@{
         LaneName    = 'Backlog'
         Holder      = 'human'
         Recovery    = 'none'
-        AllowedFrom = @($null, 'human:decision', 'agent:backlog', 'agent:implementing', 'agent:reviewing', 'human:approval', 'agent:refining')
+        AllowedFrom = @($null, 'human:decision', 'agent:backlog', 'agent:implementing', 'agent:reviewing', 'human:approval', 'agent:refining', 'agent:paused')
         OnComment   = 'retry'
         StartsRun   = 'restart'
     }
