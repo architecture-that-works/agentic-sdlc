@@ -13,9 +13,12 @@
     hydrated from the KANBAN_* env transport (ADR-013). Loaded first by
     Orchestrator.psm1.
 
-    Reads no file: a Command a person runs loads the repository's .env into the
-    process environment before it imports the module (.github/tasks/Settings.ps1),
-    a workflow passes repository variables, and a test states the settings it needs.
+    Reads one file: the project-owned list of approved documentation sites
+    (.github/allowed-web-domains.txt, Read-AllowedWebDomains) behind the
+    AllowedWebDomains setting. It reads no .env: a Command a person runs loads the
+    repository's .env into the process environment before it imports the module
+    (.github/tasks/Settings.ps1), a workflow passes repository variables, and a test
+    states the settings it needs.
 #>
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
@@ -23,6 +26,20 @@
 $_Root    = "$PSScriptRoot\..\..\.."
 
 $KanbanLogFile = "$_Root\logs\kanban.log"
+
+# ── Approved documentation sites ──────────────────────────────────────────────
+# The hosts in the project-owned list file -Path (.github/allowed-web-domains.txt), in
+# file order: one bare host per line, surrounding whitespace trimmed, blank lines and
+# `#` comment lines ignored. A file with no host approves no site (@()); a missing
+# file is a setup error and stops the import, naming the path.
+function Read-AllowedWebDomains {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Read-AllowedWebDomains: the list of approved documentation sites is missing at '$Path' — restore it (one host per line; an empty file approves no site)."
+    }
+    return @(Get-Content -LiteralPath $Path | ForEach-Object { "$_".Trim() } |
+        Where-Object { $_ -and -not $_.StartsWith('#') })
+}
 
 # ── Settings table ────────────────────────────────────────────────────────────
 # Every orchestrator setting, with its one value. Code reads $OrchestratorConfig.<Key>
@@ -91,11 +108,21 @@ $OrchestratorConfig = @{
     MaxTurns_Review        = 30   # read-only: inspect code + signal history, no writes; formula base
     MaxTurns_Review_Cap    = 90   # ceiling for the per-PR scaled formula (base + changed files)
 
+    # The documentation sites an agentic call's web tool may read: bare host names,
+    # matched exactly, in order. The one list. The hosts live in the project-owned file
+    # .github/allowed-web-domains.txt (Copier writes it once; the project edits it), so
+    # this template-owned table holds no host. Only the engine adapter reads the key and
+    # turns it into its CLI's tool and permission syntax (engines/). SECURITY.md § Web access.
+    AllowedWebDomains = @(Read-AllowedWebDomains -Path (Join-Path $PSScriptRoot '../../allowed-web-domains.txt'))
+
     # Governance files: a PR touching any of these is held for the owner's merge
     # (human:approval), never auto-merged — the agent's own review cannot be the last
     # word on the rules it is bound by. Matched with -like against the PR's paths.
+    # The approved documentation sites are among them: the list sets what the agents
+    # may reach.
     GovernancePaths = @(
         'AGENTS.md', 'CONTEXT.md', 'SECURITY.md', '.out-of-scope.md', '.github/CODEOWNERS',
+        '.github/allowed-web-domains.txt',
         '.github/workflows/*', '.github/orchestrator/*', '.github/checks/*', '.github/tasks/*',
         'docs/adr/*', '.agents/skills/*'
     )

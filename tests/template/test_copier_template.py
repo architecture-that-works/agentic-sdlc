@@ -323,6 +323,12 @@ def test_licence_names_the_project_and_codeowners_stays_home(tmp_path: Path) -> 
         "The template's own .github/CODEOWNERS must not be copied into a project"
     )
 
+    sites = tmp_path / ".github" / "allowed-web-domains.txt"
+    assert sites.exists(), (
+        "A project gets its own list of approved documentation sites (#432)"
+    )
+    assert "docs.github.com" in sites.read_text().splitlines()
+
 
 def test_skills_travel_via_copier(tmp_path: Path) -> None:
     copier.run_copy(

@@ -9,8 +9,9 @@
     Every journey replaces this function with the fake engine, so here it runs for real
     against the stand-in CLI (tests/fakes/Cli.ps1), entered at the seam itself
     (Invoke-EngineAtSeam). Each row scripts what the CLI prints and asserts the command
-    line it was started with, how many times, the back-off between starts, and the
-    returned object. The model a task runs on is the model table's (ModelTier.Tests.ps1).
+    line it was started with (an agentic call with the web tool, bounded to the approved
+    documentation sites of the AllowedWebDomains setting), how many times, the back-off
+    between starts, and the returned object. The model a task runs on is the model table's (ModelTier.Tests.ps1).
 #>
 
 BeforeAll {
@@ -25,7 +26,7 @@ Describe 'Decision: the engine call' {
     }
 
     Context 'how the CLI is started' {
-        It 'an agentic call names the model, the tools twice, the turn budget and the schema' {
+        It 'an agentic call names the model, the tools twice with the web tool, the turn budget and the schema' {
             $null = New-FakeCli -Attempts @(@{ Lines = @(New-CliResult @{ subtype = 'success'; result = 'done'; structured_output = @{} }) })
             Install-FakeCli
 
@@ -35,8 +36,16 @@ Describe 'Decision: the engine call' {
             $call = (Get-FakeCliCalls)[0]
             $call.Argv[0] | Should -Be '-p'
             Get-FakeCliFlag $call '--model' | Should -Not -BeNullOrEmpty
-            Get-FakeCliFlag $call '--tools' | Should -Be 'Read,Glob,Grep'
-            Get-FakeCliFlag $call '--allowedTools' | Should -Be 'Read,Glob,Grep'
+            # The approved sites are the setting's (read from its list file), never copied here.
+            $sites = @(Get-OrchestratorSetting -Name AllowedWebDomains)
+            $sites | Should -Not -BeNullOrEmpty
+            $rules = @($sites | ForEach-Object { "WebFetch(domain:$_)" })
+            Get-FakeCliFlag $call '--tools' | Should -Be 'Read,Glob,Grep,WebFetch'
+            Get-FakeCliFlag $call '--allowedTools' | Should -Be ((@('Read', 'Glob', 'Grep') + $rules) -join ',')
+            $allowed = @((Get-FakeCliFlag $call '--allowedTools') -split ',')
+            $allowed | Should -Not -Contain 'WebFetch' -Because 'the web tool is approved per site only'
+            @($allowed | Where-Object { $_ -like 'WebFetch(*' }) | Should -HaveCount $sites.Count
+            $call.Argv -join ' ' | Should -Not -Match 'WebSearch'
             Get-FakeCliFlag $call '--max-turns' | Should -Be '35'
             Get-FakeCliFlag $call '--json-schema' | Should -Be '{"type":"object"}'
             Get-FakeCliFlag $call '--output-format' | Should -Be 'stream-json'
@@ -53,7 +62,7 @@ Describe 'Decision: the engine call' {
             $run = Invoke-EngineAtSeam @{ Task = 'CommitMessage'; Prompt = 'diff'; Label = 'Commit message' }
 
             $call = (Get-FakeCliCalls)[0]
-            Get-FakeCliFlag $call '--tools' | Should -Be ''
+            Get-FakeCliFlag $call '--tools' | Should -Be '' -Because 'a one-shot call gets no web tool either'
             $call.Argv | Should -Not -Contain '--allowedTools'
             $call.Argv | Should -Not -Contain '--max-turns'
             $call.Argv | Should -Not -Contain '--json-schema'
@@ -200,9 +209,10 @@ Describe 'Decision: the engine call' {
     }
 
     Context 'what the run did' {
-        It 'reports the refused file edits, repo-relative, and no refused command' {
+        It 'reports the refused file edits, repo-relative, and no refused command or fetch' {
             $denials = @(
                 @{ tool_name = 'Bash'; tool_input = @{ command = 'rm -rf .claude' } }
+                @{ tool_name = 'WebFetch'; tool_input = @{ url = 'https://example.com/'; prompt = 'read it' } }
                 @{ tool_name = 'Edit'; tool_input = @{ file_path = (Join-Path (Get-Location).ProviderPath '.devcontainer/x.json') } }
                 @{ tool_name = 'Write'; tool_input = @{ file_path = '.mcp.json' } }
                 @{ tool_name = 'NotebookEdit'; tool_input = @{ notebook_path = './nb.ipynb' } }
@@ -214,6 +224,7 @@ Describe 'Decision: the engine call' {
             $run = Invoke-EngineAtSeam @{ Task = 'ImplementSmall'; Prompt = 'p'; Label = 'Implement'; Tools = @('Edit'); MaxTurns = 5 }
 
             @($run.RefusedEdits) | Should -Be @('.devcontainer/x.json', '.mcp.json', 'nb.ipynb')
+            $run.Outcome | Should -Be 'finished' -Because 'a refused fetch does not end the run'
         }
 
         It 'reports no refused edit when the run has no result' {

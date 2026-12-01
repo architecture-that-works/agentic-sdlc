@@ -100,12 +100,17 @@ Describe 'Decision: the engine the Engine setting names' {
     It 'an Engine with no adapter in engines/ stops the module at import, naming the setting' {
         $copy = Join-Path ([System.IO.Path]::GetTempPath()) "engine-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         try {
-            Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator') -Destination $copy -Recurse
-            $config = Join-Path $copy 'lib/Config.ps1'
+            # The module beside the list of approved documentation sites it reads, as in a repository.
+            $github = Join-Path $copy '.github'
+            $null = New-Item -ItemType Directory -Path $github
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator') -Destination $github -Recurse
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../.github/allowed-web-domains.txt') -Destination $github
+            $module = Join-Path $github 'orchestrator'
+            $config = Join-Path $module 'lib/Config.ps1'
             $text = Get-Content -LiteralPath $config -Raw
             $text | Should -Match "Engine = 'claude'"
             Set-Content -LiteralPath $config -Value ($text -replace "Engine = 'claude'", "Engine = 'other'") -Encoding utf8NoBOM -NoNewline
-            $manifest = Join-Path $copy 'Orchestrator.psd1'
+            $manifest = Join-Path $module 'Orchestrator.psd1'
             $env:ENGINE_TABLE_MODULE = $manifest
             $out = & pwsh -NoProfile -Command '$env:GITHUB_REPOSITORY = "octo/sandbox"; $env:GITHUB_DEFAULT_BRANCH = "main"; Import-Module $env:ENGINE_TABLE_MODULE -DisableNameChecking' 2>&1 | Out-String
             $LASTEXITCODE | Should -Not -Be 0
