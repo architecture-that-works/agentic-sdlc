@@ -107,7 +107,7 @@ Describe 'Held journey' {
         Context 'paused by an owner comment while the allowance is spent' {
             BeforeEach {
                 Add-FakeComment -Issue 50 -Body 'Please also say that a journey asserts only what the owner sees.'
-                Add-EngineResult -Task EngineCheck -Outcome failed -Output (Get-EngineUsageLimitText)
+                Add-EngineResult -Task EngineCheck -Outcome usage_limit
                 $null = Invoke-Orchestration -IssueNumber 50 -From comment
                 Get-FakePipelineLabel 50 | Should -Be 'agent:paused' -Because (Get-JourneyStory 50)
                 $pr.State   | Should -Be 'OPEN'
