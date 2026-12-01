@@ -256,65 +256,44 @@ function Format-ErrorBlock {
 # ── Engine readiness and the usage limit ─────────────────────────────────────
 # When the engine refuses because the subscription's usage allowance is spent, the
 # work is paused (agent:paused) and resumed by afk.yml's hourly resume job — never
-# counted as a failed attempt. Only a fresh probe decides that the limit is the
-# cause: error text from a stage is not trusted, since test output or code under
-# test can mention rate limits too.
+# counted as a failed attempt. The engine adapter alone reads the engine's wording
+# and reports it as Outcome 'usage_limit' with the time it says work may resume
+# (ResumeAt); a stage raises that outcome (Stop-StageOnUsageLimit, lib/Config.ps1).
+# How long to wait is the orchestrator's: Get-PauseUntil.
 
-# The engine's wording of a spent allowance is $KanbanUsageLimitPattern, defined once
-# in the engine adapter (engines/), which also uses it not to retry such a call.
-
-# The UTC time to resume after a usage-limit message, or $null when $Text is not
-# one. Reads the reset time the engine reports (an epoch after '|', or "resets
-# 3pm" / "resets at 15:30", taken as UTC — the runner's clock), falls back to one
-# hour, and never waits more than $OrchestratorConfig.MaxPauseHours.
-function Get-UsageLimitResume {
-    param([string]$Text, [datetime]$Now = (Get-Date).ToUniversalTime())
-    if ("$Text" -notmatch $KanbanUsageLimitPattern) { return $null }
-    $until = $null
-    if ($Text -match '\|(\d{10})\b') {
-        $until = [DateTimeOffset]::FromUnixTimeSeconds([long]$Matches[1]).UtcDateTime
-    } elseif ($Text -match '(?i)resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?') {
-        $h  = [int]$Matches[1]
-        $m  = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
-        $ap = $Matches[3]
-        if ($ap -ieq 'pm' -and $h -lt 12) { $h += 12 }
-        if ($ap -ieq 'am' -and $h -eq 12) { $h = 0 }
-        if ($h -le 23 -and $m -le 59) {
-            $until = [datetime]::SpecifyKind($Now.Date, 'Utc').AddHours($h).AddMinutes($m)
-            if ($until -le $Now) { $until = $until.AddDays(1) }
-        }
-    }
-    if (-not $until) { $until = $Now.AddHours(1) }
-    $cap = $Now.AddHours($OrchestratorConfig.MaxPauseHours)
+# The UTC time a paused issue resumes, from the engine's -ResumeAt ($null when the
+# engine named none): one hour from now when there is none, and never later than
+# $OrchestratorConfig.MaxPauseHours from now.
+function Get-PauseUntil {
+    param($ResumeAt = $null, [datetime]$Now = (Get-Date).ToUniversalTime())
+    $until = if ($ResumeAt) { ([datetime]$ResumeAt).ToUniversalTime() } else { $Now.AddHours(1) }
+    $cap   = $Now.AddHours($OrchestratorConfig.MaxPauseHours)
     if ($until -gt $cap) { $until = $cap }
     return $until
 }
 
-# One tiny call to the configured engine (the EngineCheck task): the text it gave
-# back and whether it failed. A CLI that cannot run reads as a failure, never a throw.
-function Invoke-EnginePing {
+# One tiny call to the configured engine (the EngineCheck task): { Outcome; ResumeAt;
+# Output } — the engine's Outcome, the resume time on 'usage_limit', and the text it
+# gave back. A CLI that cannot run reads as 'failed', never a throw.
+function Invoke-EngineCheck {
     try {
         $run = Invoke-EngineTask -Task 'EngineCheck' -Prompt 'ping' -Label 'Engine check'
         $out = (@($run.Output, $run.Reply, $run.Cause) | Where-Object { "$_".Trim() }) -join "`n"
-        return [pscustomobject]@{ Output = $out; Failed = ($run.Outcome -ne 'finished') }
+        return [pscustomobject]@{ Outcome = "$($run.Outcome)"; ResumeAt = $run.ResumeAt; Output = $out }
     } catch {
-        return [pscustomobject]@{ Output = "$_"; Failed = $true }
+        return [pscustomobject]@{ Outcome = 'failed'; ResumeAt = $null; Output = "$_" }
     }
 }
 
-# $null when the engine answers or fails for another reason — a CLI that cannot
-# run is not a usage limit; the UTC resume time when it reports a limit.
-function Test-EngineUsageLimit {
-    return Get-UsageLimitResume -Text (Invoke-EnginePing).Output
-}
-
-# Fails fast before any stage runs. Throws 'USAGE-LIMIT|<iso resume time>' when the
-# allowance is spent, so the conductor pauses instead of failing.
+# Fails fast before any stage runs, with one engine call. A spent allowance ends the
+# check on the stage outcome usage_limit (Stop-Stage), so the conductor pauses the
+# issue; any other ending but 'finished' stops the run.
 function Assert-EngineReady {
     $engine = (Get-OrchestratorContext).Engine
     Write-Log "  Verifying $engine authentication..." -Color DarkGray
-    $ping   = Invoke-EnginePing
-    $resume = Get-UsageLimitResume -Text $ping.Output
-    if ($resume) { throw "USAGE-LIMIT|$($resume.ToString('o'))" }
-    if ($ping.Failed) { throw "$engine authentication or execution failed:`n$($ping.Output)" }
+    $check = Invoke-EngineCheck
+    if ($check.Outcome -eq 'usage_limit') {
+        Stop-Stage -Outcome usage_limit -ResumeAt $check.ResumeAt -Message "The $engine usage limit is reached:`n$($check.Output)"
+    }
+    if ($check.Outcome -ne 'finished') { throw "$engine authentication or execution failed:`n$($check.Output)" }
 }

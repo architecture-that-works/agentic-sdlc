@@ -176,6 +176,42 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'retries an implement run that used its whole turn budget, and the next attempt goes on from the branch' {
+        Add-FakeIssue -Number 28 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 28) -Labels @('agent:backlog')
+        Add-EngineResult -Task ImplementSmall -Outcome max_turns -Edits (Get-DocsEdit)
+        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Message 'docs(#28): describe the journeys'
+        Add-ReviewVerdict
+
+        Invoke-Orchestration -IssueNumber 28 -From implement
+
+        Get-FakePipelineLabel 28 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 28)
+        $max = Get-OrchestratorSetting -Name MaxRetries
+        $headings = Get-FakeCommentHeadings 28
+        @($headings | Where-Object { $_ -like "🤖🔁 Attempt 1/$max failed at **implement** — Implement used its whole turn budget (*) before it finished." }).Count | Should -Be 1
+        $headings | Should -Not -Contain '🤖❌ Failed — needs you'
+        @(Get-FakeEngineCalls -Task ImplementSmall).Count | Should -Be 2
+        @((Get-CarrierState 28).attempts).Count | Should -Be 2
+        Assert-JourneyClean
+    }
+
+    It 'ends the round at once when the review used its whole turn budget' {
+        Add-FakeIssue -Number 29 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 29) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#29): describe the journeys'
+        Add-EngineResult -Task Review -Outcome max_turns
+
+        Invoke-Orchestration -IssueNumber 29 -From implement
+
+        Get-FakePipelineLabel 29 | Should -Be 'agent:failed' -Because (Get-JourneyStory 29)
+        @(Get-FakeEngineCalls -Task Review).Count | Should -Be 1 -Because 'the same review on the same budget would end the same way'
+        @(Get-FakeEngineCalls -Task ImplementSmall).Count | Should -Be 1
+        $headings = Get-FakeCommentHeadings 29
+        $headings[-1] | Should -Be '🤖❌ Failed — needs you'
+        (Get-FakeComments 29)[-1].Body | Should -Match 'MaxTurns_Review_Cap'
+        @($headings | Where-Object { $_ -like '🤖🔁*' }) | Should -BeNullOrEmpty
+        (Get-CarrierState 29).failed_at | Should -Be 'review'
+        Assert-JourneyClean
+    }
+
     It 'gives the next attempt the failing verification run, and that attempt goes on' {
         Stop-Journey $script:repo
         $script:repo = Start-Journey -Name 'Build: verification fails, then passes' -Files (Get-JourneyFiles) -TestExit 1, 0

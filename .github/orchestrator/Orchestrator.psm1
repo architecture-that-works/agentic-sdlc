@@ -64,8 +64,12 @@ if ($EngineAdapter.Count -ne 1) {
 #                    otherwise asks in the issue and labels it human:decision
 #   -From implement  implement -> review -> ship
 #
-# A failure is retried up to $OrchestratorConfig.MaxRetries attempts per round, each recorded in the
-# issue's Attempts section; only an exhausted round lands the issue on agent:failed.
+# A stage tells the conductor how it ended in one field — a name from $StageOutcomes
+# (lib/Config.ps1), on what it returns or on the error it raises (Stop-Stage) — and
+# what follows each name is written there too: the door and both loops read it from
+# there, never from the words of an error. A failure is retried up to
+# $OrchestratorConfig.MaxRetries attempts per round, each recorded in the issue's
+# Attempts section; only an exhausted round lands the issue on agent:failed.
 #
 # There is no Export-ModuleMember call: the public surface is declared in
 # Orchestrator.psd1 FunctionsToExport, which is data rather than logic and lets
@@ -75,7 +79,11 @@ if ($EngineAdapter.Count -ne 1) {
 # no label, no attempt, no carrier write, no engine call, no error. An implement run
 # on a shipped issue also posts the shipped stop line. Returns $false.
 function Stop-RunAtDoor {
-    param([int]$IssueNumber, [string]$Run, [string]$Label)
+    param([int]$IssueNumber, [string]$Run, [string]$Label, [switch]$Closed)
+    if ($Closed) {
+        Write-Log "  ⏹ Issue #$IssueNumber is closed — a $Run run does not start on it." -Color Yellow
+        return $false
+    }
     $which = if ($Label) { $Label } else { 'no pipeline label' }
     Write-Log "  ⏹ Issue #$IssueNumber carries $which — a $Run run does not start from it (StartsRun, lib/Config.ps1)." -Color Yellow
     if ($Run -eq 'implement' -and (Test-IssueShipped -IssueNumber $IssueNumber)) { Add-ShippedStopComment -IssueNumber $IssueNumber }
@@ -111,17 +119,17 @@ function Invoke-Orchestration {
             $null = Restart-FailedIssue -IssueNumber $IssueNumber
             return $false
         }
-        if (-not $start.Allowed) { return (Stop-RunAtDoor -IssueNumber $IssueNumber -Run $From -Label $start.Label) }
+        if (-not $start.Allowed) { return (Stop-RunAtDoor -IssueNumber $IssueNumber -Run $From -Label $start.Label -Closed:$start.Closed) }
     }
 
-    # Fail-fast engine validation. A spent usage allowance pauses the issue instead of
-    # failing it; the next run that starts resumes it.
+    # Fail-fast engine validation, one engine call. A spent usage allowance pauses the
+    # issue instead of failing it (its outcome's Follows); the next run resumes it.
     try {
         Assert-EngineReady
     } catch {
-        if ("$($_.Exception.Message)" -like 'USAGE-LIMIT|*') {
-            $until = ([datetime](("$($_.Exception.Message)" -split '\|', 2)[1])).ToUniversalTime()
-            Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until $until
+        $ended = Get-StageOutcome -ErrorRecord $_
+        if ($ended.Follows -eq 'pause') {
+            Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $ended.ResumeAt)
             return $false
         }
         throw
@@ -159,7 +167,7 @@ function Invoke-Orchestration {
             switch ($onComment) {
                 'refine' {
                     $start = Test-RunMayStart -IssueNumber $IssueNumber -Run refine
-                    if (-not $start.Allowed) { return (Stop-RunAtDoor -IssueNumber $IssueNumber -Run refine -Label $start.Label) }
+                    if (-not $start.Allowed) { return (Stop-RunAtDoor -IssueNumber $IssueNumber -Run refine -Label $start.Label -Closed:$start.Closed) }
                     $From = 'refine'
                     # fall through to the refine block below
                 }
@@ -224,9 +232,12 @@ function Invoke-Orchestration {
                        @($state.open_questions | Where-Object { $_ }).Count -gt 0
             if ($waiting) {
                 $check = Invoke-AnswerCheck -IssueNumber $IssueNumber
+                $ended = Get-StageOutcome -Outcome $check.Outcome
+                if ($ended.Follows -eq 'pause') {
+                    Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $check.ResumeAt)
+                    return $false
+                }
                 if ($check.Error) {
-                    $until = Test-EngineUsageLimit
-                    if ($until) { Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until $until; return $false }
                     Add-Comment -Number $IssueNumber -Body "🤖⚠️ Could not check your reply — comment again to retry.`n``````text`n$($check.Error)`n``````"
                     return $false
                 }
@@ -260,11 +271,22 @@ function Invoke-Orchestration {
                     Invoke-Plan      -Number      $IssueNumber
                     break
                 } catch {
-                    $reason = $_.Exception.Message
-                    $until  = Test-EngineUsageLimit
-                    if ($until) { Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until $until; return $false }
+                    # How the stage ended, and what follows, from $StageOutcomes.
+                    $ended  = Get-StageOutcome -ErrorRecord $_
+                    $reason = $ended.Reason
+                    if ($ended.Follows -eq 'pause') {
+                        Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $ended.ResumeAt)
+                        return $false
+                    }
+                    if ($ended.Follows -ne 'retry') {
+                        # No refine, architect or plan step ends any other way; one that
+                        # does is the conductor's error, below.
+                        throw
+                    }
                     $attempt++
-                    Add-FailedAttempt -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason -Attempt $attempt -Max $MaxRetries
+                    if (-not $ended.AttemptRecorded) {
+                        Add-FailedAttempt -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason -Attempt $attempt -Max $MaxRetries
+                    }
                     if ($attempt -ge $MaxRetries) {
                         Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $reason
                         Add-Comment -Number $IssueNumber -Body "🤖❌ Refine failed after $attempt attempts at $currentStage — needs you. Every attempt is listed in the issue's **Attempts** section; comment on this issue to retry.`n``````text`n$reason`n``````"
@@ -314,9 +336,11 @@ function Invoke-Orchestration {
         while ($true) {
             $currentStage = 'implement'
             try {
-                $implementResult = Invoke-Implement -IssueNumber $IssueNumber -Force:($Force -or $retrying)
+                $implemented = @(Invoke-Implement -IssueNumber $IssueNumber -Force:($Force -or $retrying)) |
+                    Where-Object { $_ -and $_.PSObject.Properties['Outcome'] } | Select-Object -Last 1
+                $ended = Get-StageOutcome -Outcome $implemented.Outcome
 
-                if ($null -eq $implementResult) {
+                if ($ended.Follows -eq 'close') {
                     # No diff against the default branch: the work already landed. Shipped.
                     Reset-AttemptCount -IssueNumber $IssueNumber
                     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:shipped'
@@ -331,10 +355,10 @@ function Invoke-Orchestration {
                 if ($prList.Count -eq 0) { throw "No PR found for branch $branch after implement stage." }
                 $prNum = $prList[0].number
 
+                # A rejected review ends the stage on 'failed' (Stop-Stage): the catch
+                # below counts the attempt and retries.
                 $currentStage = 'review'
-                if (-not (Invoke-Review -IssueNumber $IssueNumber -PRNumber $prNum)) {
-                    throw 'Review rejected the implementation — the latest 🤖❌ Review Rejected comment lists what to fix.'
-                }
+                $null = Invoke-Review -IssueNumber $IssueNumber -PRNumber $prNum
 
                 $currentStage = 'ship'
                 $merged = Invoke-Ship -IssueNumber $IssueNumber -PRNumber $prNum
@@ -349,48 +373,44 @@ function Invoke-Orchestration {
                 }
                 return
             } catch {
-                $reason = $_.Exception.Message
-                # A spent usage allowance is not the agent's failure: pause, count nothing.
-                $until = Test-EngineUsageLimit
-                if ($until) { Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until $until; return }
+                # How the stage ended, and what follows, from $StageOutcomes alone.
+                $ended  = Get-StageOutcome -ErrorRecord $_
+                $reason = $ended.Reason
+                # A spent usage allowance is not the agent's failure: pause, count
+                # nothing, ask the engine nothing more.
+                if ($ended.Follows -eq 'pause') {
+                    Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $ended.ResumeAt)
+                    return
+                }
                 # The issue shipped — its PR was merged by hand mid-round (#377). Not a
                 # failure: say so once and stop. No label (agent:shipped is terminal and
                 # no state allows a move from it), no attempt, no retry, nothing pushed.
-                # Also checked on any other failure, so a retry never starts for it.
-                if ($reason -like 'ISSUE-SHIPPED|*' -or (Test-IssueShipped -IssueNumber $IssueNumber)) {
+                # The label is also read after any other failure, so a retry never
+                # starts for it.
+                if ($ended.Follows -eq 'stop' -or (Test-IssueShipped -IssueNumber $IssueNumber)) {
                     Add-ShippedStopComment -IssueNumber $IssueNumber
                     Write-Log "⏹ Issue #$IssueNumber already shipped — round stopped." -Color Yellow
                     return
                 }
-                # Exhausted turn budget: not a transient API error; fail immediately without retry.
-                if ($reason -match 'ran out of turns') {
+                # The round ends at once: a review that used its turn budget would end the
+                # same way on the same budget; an edit the engine refuses (#346) or conflict
+                # markers left in a merged file (#367) are not changed by a retry either —
+                # the owner's comment starts a new round that carries their guidance. A
+                # stage that already told the owner posted its own comment (no Advice).
+                if ($ended.Follows -eq 'fail') {
                     Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $reason
-                    $errBlock = Format-ErrorBlock -Raw $reason
-                    Add-Comment -Number $IssueNumber -Body ("🤖❌ Failed — needs you`n`n" +
-                        "$errBlock`n`n" +
-                        "To unblock: raise ``MaxTurns_Review_Cap`` in ``.github/orchestrator/lib/Config.ps1``, or split the PR into fewer changed files.")
+                    if ($ended.Advice) {
+                        $errBlock = Format-ErrorBlock -Raw $reason
+                        Add-Comment -Number $IssueNumber -Body "🤖❌ Failed — needs you`n`n$errBlock`n`n$($ended.Advice)"
+                    }
                     Write-Log "⛔ Issue #$IssueNumber — $reason" -Color Red
                     return
                 }
-                # The engine refused an edit to a path it protects (#346): a property of
-                # the path, so no retry can help. Invoke-Implement already recorded the
-                # attempt, pushed the rest of the work and posted the refusal comment.
-                # Conflict markers the agent left in a merged file (#367) end the round the
-                # same way: retrying the same merge unchanged cannot help, and the owner's
-                # comment starts a new round that carries their guidance.
-                if ($reason -match '^ATTEMPT-RECORDED\|(ENGINE-REFUSED|CONFLICT-MARKERS)\|') {
-                    $reason = $reason -replace '^ATTEMPT-RECORDED\|(ENGINE-REFUSED|CONFLICT-MARKERS)\|', ''
-                    Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt 'implement' -Reason $reason
-                    Write-Log "⛔ Issue #$IssueNumber — $reason" -Color Red
-                    return
-                }
+                if ($ended.Follows -ne 'retry') { throw }
                 $attempt++
-                # Skip Add-FailedAttempt when Invoke-Implement already recorded the
-                # entry (sentinel prefix) — the five-field record was written there;
-                # a second call would append a duplicate for the same run number.
-                if ($reason -match '^ATTEMPT-RECORDED\|') {
-                    $reason = $reason -replace '^ATTEMPT-RECORDED\|', ''
-                } else {
+                # A stage that recorded the attempt itself (the five-field record) is not
+                # recorded again: a second entry would duplicate the same run number.
+                if (-not $ended.AttemptRecorded) {
                     Add-FailedAttempt -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason -Attempt $attempt -Max $MaxRetries
                 }
                 if ($attempt -ge $MaxRetries) {

@@ -2,7 +2,7 @@
 <#
     Recovery journeys — how the workflow gets a stalled issue moving again: an issue
     whose label claims work nobody is doing, a spent usage allowance (at the start of a
-    run, or while refine, review or the answer check runs) and the resume that follows,
+    run, or while refine, implement, review or the answer check runs) and the resume that follows,
     and an owner's comment on a failed issue or on one the agent holds.
 
     Each journey enters through a public entry point the workflow itself calls: the
@@ -23,17 +23,16 @@ BeforeAll {
         return & (Get-Module Orchestrator) { @($PipelineStates.Keys | Where-Object { $PipelineStates[$_].Holder -eq 'human' }) }
     }
 
-    # While a stage's model call runs, the allowance runs out: the engine's next readiness
-    # check reports it. Pass as -During of that call.
-    $script:SpendAllowance = { Add-EngineResult -Task EngineCheck -Outcome failed -Output (Get-EngineUsageLimitText) }
-
-    # Asserts issue -Number is paused by a spent allowance, with no attempt counted.
+    # Asserts issue -Number is paused by a spent allowance, with no attempt counted, and
+    # that the call that met the limit (-LastCall, a Task) was the last engine call: the
+    # conductor asks the engine nothing about why the stage stopped.
     function Assert-Paused {
-        param([int]$Number)
+        param([int]$Number, [string]$LastCall)
         Get-FakePipelineLabel $Number | Should -Be 'agent:paused' -Because (Get-JourneyStory $Number)
         @(Get-FakeCommentHeadings $Number)[-1] | Should -BeLike '🤖⏳ Paused — the Claude usage limit is reached. Work resumes after *'
         (Get-CarrierState $Number).paused_until | Should -Not -BeNullOrEmpty
         @(Get-FakeCommentHeadings $Number | Where-Object { $_ -like '🤖🔁*' -or $_ -like '🤖❌*' }) | Should -BeNullOrEmpty -Because 'a pause is not a failure'
+        if ($LastCall) { @(Get-FakeEngineCalls)[-1].Task | Should -Be $LastCall }
     }
 
     # A refined issue that waits on the owner's answers to two questions.
@@ -176,9 +175,9 @@ Describe 'Recovery journey' {
         Add-FakeIssue -Number 42 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         Add-FakeIssue -Number 43 -Title 'Greet the visitor by title' -Body (New-IssueBody)
 
-        Add-EngineResult -Task EngineCheck -Outcome failed -Output (Get-EngineUsageLimitText -ResetsAt $soon)
+        Add-EngineResult -Task EngineCheck -Outcome usage_limit -ResumeAt $soon
         $null = Invoke-Orchestration -IssueNumber 42 -From refine
-        Add-EngineResult -Task EngineCheck -Outcome failed -Output (Get-EngineUsageLimitText -ResetsAt $late)
+        Add-EngineResult -Task EngineCheck -Outcome usage_limit -ResumeAt $late
         $null = Invoke-Orchestration -IssueNumber 43 -From refine
         $after = (Get-Date).ToUniversalTime()
 
@@ -251,9 +250,9 @@ Describe 'Recovery journey' {
         Add-FakeComment -Issue 71 -Body 'Try again.'
 
         foreach ($n in 70, 71) {
-            & $script:SpendAllowance
+            Add-EngineResult -Task EngineCheck -Outcome usage_limit
             $null = Invoke-Orchestration -IssueNumber $n -From comment
-            Assert-Paused $n
+            Assert-Paused $n -LastCall EngineCheck
         }
         # The owner's hold is kept for ship.
         (Get-CarrierState 70).approval_required | Should -BeTrue
@@ -264,23 +263,44 @@ Describe 'Recovery journey' {
 
     It 'pauses a refine whose questioning stopped while the allowance was spent' {
         Add-FakeIssue -Number 72 -Title 'Greet the visitor by name' -Body (New-IssueBody)
-        Add-EngineResult -Task Refine -Outcome failed -During $script:SpendAllowance
+        Add-EngineResult -Task Refine -Outcome usage_limit
 
         $null = Invoke-Orchestration -IssueNumber 72 -From refine
 
-        Assert-Paused 72
+        Assert-Paused 72 -LastCall Refine
         (Get-FakeIssue 72).Body | Should -Not -Match '## Attempts'
+        Assert-JourneyClean
+    }
+
+    It 'pauses an implement run that meets a spent allowance, with the pause as its only signal' {
+        Add-FakeIssue -Number 77 -Title 'Describe the decisions' -Body (New-PlannedIssueBody -Number 77) -Labels @('agent:backlog')
+        $resumeAt = (Get-Date).ToUniversalTime().AddHours(2)
+        Add-EngineResult -Task ImplementSmall -Outcome usage_limit -ResumeAt $resumeAt
+        $before = @(Get-FakeComments 77).Count
+
+        $null = Invoke-Orchestration -IssueNumber 77 -From implement
+
+        Assert-Paused 77 -LastCall ImplementSmall
+        # 🤖⏳ Paused is the only signal comment the run added: no 🤖❌ Implement Failed before it.
+        $signals = @(Get-FakeComments 77 | Select-Object -Skip $before | Where-Object { $_.Body.StartsWith('🤖') })
+        $signals.Count | Should -Be 1 -Because (Get-JourneyStory 77)
+        $signals[0].Body | Should -BeLike '🤖⏳ Paused*'
+        # Until the time the engine named; no attempt counted.
+        ([datetime](Get-CarrierState 77).paused_until).ToUniversalTime().ToString('s') | Should -Be $resumeAt.ToString('s')
+        (Get-CarrierState 77).PSObject.Properties['attempts'] | Should -BeNullOrEmpty
+        (Get-FakeIssue 77).Body | Should -Not -Match '## Attempts'
+        @(Get-FakeEngineCalls).Task | Should -Be @('EngineCheck', 'ImplementSmall')
         Assert-JourneyClean
     }
 
     It 'pauses an implement round whose review stopped while the allowance was spent' {
         Add-FakeIssue -Number 73 -Title 'Describe the decisions' -Body (New-PlannedIssueBody -Number 73) -Labels @('agent:backlog')
         Add-ImplementRun -Edits @{ 'docs/decisions.md' = "# Decisions`n" } -Message 'docs(#73): describe the decisions'
-        Add-EngineResult -Task Review -Outcome failed -During $script:SpendAllowance
+        Add-EngineResult -Task Review -Outcome usage_limit
 
         Invoke-Orchestration -IssueNumber 73 -From implement
 
-        Assert-Paused 73
+        Assert-Paused 73 -LastCall Review
         # The work is kept on its pull request for the resumed round.
         @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -like 'feature/73-*' -and $_.State -eq 'OPEN' }).Count | Should -Be 1
         Assert-JourneyClean
@@ -289,11 +309,11 @@ Describe 'Recovery journey' {
     It 'pauses an issue waiting on decisions when checking the owner''s reply stopped on a spent allowance' {
         Add-FakeIssue -Number 74 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 74) -Labels @('human:decision')
         Add-FakeComment -Issue 74 -Body 'ok'
-        Add-EngineResult -Task Refine -Outcome failed -During $script:SpendAllowance
+        Add-EngineResult -Task Refine -Outcome usage_limit
 
         $null = Invoke-Orchestration -IssueNumber 74 -From comment
 
-        Assert-Paused 74
+        Assert-Paused 74 -LastCall Refine
         # The questions stay open: the resumed refine reads the reply again.
         @((Get-CarrierState 74).open_questions).Count | Should -Be 2
         Assert-JourneyClean

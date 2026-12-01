@@ -108,7 +108,12 @@ function Restart-FailedIssue {
         $notes += $(if ($c.Length -gt 1500) { $c.Substring(0, 1497) + '...' } else { $c })
     }
     $notesText  = if ($notes.Count -gt 0) { $notes -join "`n---`n" } else { '(no error notes recorded)' }
-    $notesBlock = "``````text`n$notesText`n``````"
+    # The notes hold 🤖❌ comments with code blocks of their own: the fence is one
+    # backtick longer than the longest run of backticks inside, and at least three, so
+    # the notes stay one block (#430).
+    $longest    = (@([regex]::Matches($notesText, '`+') | ForEach-Object { $_.Length }) + 2 | Measure-Object -Maximum).Maximum
+    $fence      = '`' * ($longest + 1)
+    $notesBlock = "${fence}text`n$notesText`n$fence"
 
     $earlier = @($state.transitions | Where-Object { $_ -and $_.PSObject.Properties['reason'] -and $_.reason -eq $KanbanFailedReEntry })
     if ($earlier.Count -gt 0) {

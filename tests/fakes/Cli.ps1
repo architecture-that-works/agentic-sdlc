@@ -11,6 +11,8 @@
     plain text), the exit code it ends with, or a throw for a CLI that cannot start.
     The last attempt repeats. Start-Sleep is mocked in the module's scope, so a retry's
     back-off is recorded rather than waited (Get-FakeCliSleeps).
+    Get-CliUsageLimitText is what it prints when the usage allowance is spent, with a
+    reset time when asked.
 
     Invoke-EngineAtSeam calls Invoke-EngineTask in the module's scope: the adapter is
     the seam the fake engine stands in for, so a table of the adapter enters there.
@@ -75,6 +77,23 @@ function Invoke-EngineAtSeam {
 }
 
 # ── Event-stream lines, as the CLI prints them ───────────────────────────────
+
+# What the CLI prints when the usage allowance is spent, taken from the wording the
+# engine adapter recognises ($KanbanUsageLimitPattern, engines/) — never restated here.
+# -ResetsAt adds the reset time the way the CLI reports it (an epoch after '|').
+function Get-CliUsageLimitText {
+    param([datetime]$ResetsAt)
+    $pattern = & (Get-Module Orchestrator) { $KanbanUsageLimitPattern }
+    $wording = (($pattern -replace '^\(\?i\)', '') -split '\|')[0]
+    if ($wording -notmatch $pattern -or $wording -match '[\\\[\](){}?*+^$]') {
+        throw "Get-CliUsageLimitText: the adapter's first usage-limit wording '$wording' is not plain text."
+    }
+    $text = "Claude $wording"
+    if ($PSBoundParameters.ContainsKey('ResetsAt')) {
+        $text += "|$([DateTimeOffset]::new($ResetsAt.ToUniversalTime()).ToUnixTimeSeconds())"
+    }
+    return $text
+}
 
 function New-CliResult {
     param([hashtable]$Fields = @{})

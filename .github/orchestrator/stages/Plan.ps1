@@ -385,6 +385,7 @@ Rules:
 "@
 
     $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'PRD synthesis'
+    Stop-StageOnUsageLimit -Run $run -Label 'PRD synthesis'
     if ($run.Outcome -ne 'finished') { throw "The engine's PRD synthesis failed: $($run.Cause)`n$($run.Output)" }
     $raw = $run.Reply
     $json = $raw.Trim()

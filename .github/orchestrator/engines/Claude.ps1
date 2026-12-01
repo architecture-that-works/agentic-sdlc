@@ -6,7 +6,8 @@
     every stage calls it with a task name and a prompt, never with a model or a CLI
     flag. It builds the CLI's arguments, reads its event stream and returns one
     engine-neutral object (see below). The commit-message generator and the
-    usage-limit wording also live here, since both are about this engine.
+    usage-limit wording — the words and the reset time — also live here, since both
+    are about this engine.
 
     A further engine adds its own adapter in engines/ with the same functions; the
     module loads the adapter the Engine setting names (Orchestrator.psm1).
@@ -18,10 +19,34 @@
 # are how Claude words a spent subscription allowance; "hit your … limit" allows a
 # few words between ("hit your org's monthly spend limit", "hit your daily limit")
 # but stays inside one sentence, so an unrelated "hit your" and a later "limit" in a
-# long error log never pair up. The one definition: Invoke-EngineTask uses it not to
-# retry such a call, and the readiness check (Get-UsageLimitResume, lib/Util.ps1)
-# uses it to pause the issue.
+# long error log never pair up. The one definition, read by Invoke-EngineTask alone:
+# a run that meets it ends on Outcome 'usage_limit', is not retried, and reports the
+# reset time the engine names (Get-EngineResumeAt).
 $KanbanUsageLimitPattern = '(?i)usage limit|limit reached|rate_limit_error|hit your\b[^.·\n]{0,40}?\blimit|spend limit|session limit'
+
+# Pure: the UTC time this engine's usage-limit text -Text says work may resume, or
+# $null when it names none. Claude reports it as an epoch after '|', or as "resets
+# 3pm" / "resets at 15:30", taken as UTC (the runner's clock) — the next such time
+# after -Now. How long the orchestrator waits is its own (Get-PauseUntil, lib/Util.ps1).
+function Get-EngineResumeAt {
+    param([string]$Text, [datetime]$Now = (Get-Date).ToUniversalTime())
+    if ($Text -match '\|(\d{10})\b') {
+        return [DateTimeOffset]::FromUnixTimeSeconds([long]$Matches[1]).UtcDateTime
+    }
+    if ($Text -match '(?i)resets?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?') {
+        $h  = [int]$Matches[1]
+        $m  = if ($Matches[2]) { [int]$Matches[2] } else { 0 }
+        $ap = $Matches[3]
+        if ($ap -ieq 'pm' -and $h -lt 12) { $h += 12 }
+        if ($ap -ieq 'am' -and $h -eq 12) { $h = 0 }
+        if ($h -le 23 -and $m -le 59) {
+            $at = [datetime]::SpecifyKind($Now.Date, 'Utc').AddHours($h).AddMinutes($m)
+            if ($at -le $Now) { $at = $at.AddDays(1) }
+            return $at
+        }
+    }
+    return $null
+}
 
 # Formats a single tool call for terminal display.
 function Format-ToolLine {
@@ -157,20 +182,29 @@ function Invoke-EngineRun {
 #              Answer.
 #   -OnToolCall  called once per tool call as it streams, with { Name; Input }.
 #
-# Returns { Reply; ToolsCalled; Outcome; RefusedEdits; Answer; Output; Cause }:
+# Returns { Reply; ToolsCalled; Outcome; RefusedEdits; Answer; Output; Cause; ResumeAt }:
 #   Reply         the result event's final text
 #   ToolsCalled   tool names in call order, without the engine's StructuredOutput
-#   Outcome       'finished' | 'max_turns' | 'failed'
+#   Outcome       how the run ended — every ending a caller treats differently:
+#                   finished     the run succeeded (with its checked answer, if asked)
+#                   max_turns    the run used its whole turn budget
+#                   usage_limit  the engine's usage allowance is spent
+#                   no_answer    a call for a checked answer ended without one
+#                   failed       anything else
 #   RefusedEdits  repo-relative paths of the Write/Edit/NotebookEdit calls refused
 #   Answer        the checked answer when -Schema was passed, else $null
 #   Output        the non-event text the CLI printed, noise stripped
-#   Cause         why a failed run failed, else $null
+#   Cause         why a run did not finish, for people, else $null — no caller
+#                 decides anything from it
+#   ResumeAt      on usage_limit, the UTC time the engine says work may resume
+#                 ($null when it names none); else $null
 #
-# It never throws for a failed run; each caller decides what a failed run or a
-# used-up turn budget means for its stage. A run that ends on its turn budget, a run
-# without a checked answer, a CLI that cannot start and a spent usage allowance are
-# not retried. Any other non-zero exit is retried up to the EngineTaskMaxAttempts
-# setting (lib/Config.ps1) attempts, 20s × attempt apart.
+# It never throws for a failed run; each caller decides what each Outcome means for
+# its stage. A run that ends on its turn budget, a run without a checked answer, a
+# CLI that cannot start and a spent usage allowance are not retried. Any other
+# non-zero exit is retried up to the EngineTaskMaxAttempts setting (lib/Config.ps1)
+# attempts, 20s × attempt apart. The usage-limit wording is read only from a run that
+# neither succeeded, nor ended on its turn budget or without its checked answer.
 function Invoke-EngineTask {
     param(
         [Parameter(Mandatory)][string]$Task,
@@ -206,6 +240,7 @@ function Invoke-EngineTask {
     $run      = $null
     $outcome  = 'failed'
     $cause    = $null
+    $resumeAt = $null
 
     $maxAttempts = $OrchestratorConfig.EngineTaskMaxAttempts
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
@@ -220,17 +255,20 @@ function Invoke-EngineTask {
             $outcome = 'max_turns'; $cause = "$Label ran out of turns ($MaxTurns)"; break
         }
         if ($Schema -and $result -and $result.subtype -eq 'error_max_structured_output_retries') {
-            $outcome = 'failed'; $cause = "$Label produced no checked answer: error_max_structured_output_retries"; break
+            $outcome = 'no_answer'; $cause = "$Label produced no checked answer: error_max_structured_output_retries"; break
         }
         $succeeded = $result -and $result.subtype -eq 'success' -and -not $result.is_error
         if ($succeeded) {
             if ($Schema -and $null -eq $result.structured_output) {
-                $outcome = 'failed'; $cause = "$Label produced no checked answer: the result holds no structured_output"; break
+                $outcome = 'no_answer'; $cause = "$Label produced no checked answer: the result holds no structured_output"; break
             }
             $outcome = 'finished'; $cause = $null; break
         }
         if ($text -match $KanbanUsageLimitPattern) {
-            $outcome = 'failed'; $cause = "$Label hit the engine's usage limit: $($text.Trim())"; break
+            $outcome  = 'usage_limit'
+            $cause    = "$Label hit the engine's usage limit: $($text.Trim())"
+            $resumeAt = Get-EngineResumeAt -Text $text
+            break
         }
         if ($run.Exit -eq 0) {
             $why = if ($result) { "the run ended with '$($result.subtype)'" } else { 'the engine gave no result' }
@@ -262,6 +300,7 @@ function Invoke-EngineTask {
         Answer       = if ($Schema -and $outcome -eq 'finished') { $result.structured_output } else { $null }
         Output       = $run.Output
         Cause        = $cause
+        ResumeAt     = $resumeAt
     }
 }
 

@@ -1,9 +1,10 @@
 #Requires -Version 7.0
 <#
     Decision table — the engine call: how Invoke-EngineTask (engines/Claude.ps1) starts
-    the Claude CLI, how it reads the way a run ended (finished, out of turns, failed —
-    retried or not), and what it reports the run did (the reply, the checked answer, the
-    tools called, the edits the engine refused).
+    the Claude CLI, how it reads the way a run ended (finished, out of turns, a spent
+    usage allowance with the time the engine says work may resume, no checked answer,
+    failed — retried or not), and what it reports the run did (the reply, the checked
+    answer, the tools called, the edits the engine refused).
 
     Every journey replaces this function with the fake engine, so here it runs for real
     against the stand-in CLI (tests/fakes/Cli.ps1), entered at the seam itself
@@ -84,7 +85,7 @@ Describe 'Decision: the engine call' {
                Attempts = @(@{ Lines = @('API Error: 529 overloaded'); Exit = 1 }, @{ Result = @{ subtype = 'success'; result = 'done' } }) }
             @{ Case = 'a CLI that keeps failing'; Outcome = 'failed'; Starts = 3; Sleeps = @(20, 40); Cause = '*exited 1 after 3 attempt(s)*'
                Attempts = @(@{ Lines = @('boom'); Exit = 1 }) }
-            @{ Case = 'a spent usage allowance'; Outcome = 'failed'; Starts = 1; Sleeps = @(); Cause = '*usage limit*'
+            @{ Case = 'a spent usage allowance'; Outcome = 'usage_limit'; Starts = 1; Sleeps = @(); Cause = '*usage limit*'
                Attempts = @(@{ Result = @{ subtype = 'success'; is_error = $true; result = 'Claude AI usage limit reached|1900000000' }; Exit = 1 }) }
             @{ Case = 'a CLI that cannot start'; Outcome = 'failed'; Starts = 1; Sleeps = @(); Cause = '*the engine CLI could not run*'
                Attempts = @(@{ Throw = "The term 'claude' is not recognized" }) }
@@ -100,6 +101,75 @@ Describe 'Decision: the engine call' {
             @(Get-FakeCliCalls).Count | Should -Be $Starts
             @(Get-FakeCliSleeps) | Should -Be $Sleeps
             if ($Cause) { $run.Cause | Should -BeLike $Cause } else { $run.Cause | Should -BeNullOrEmpty }
+            if ($Outcome -ne 'usage_limit') { $run.ResumeAt | Should -BeNullOrEmpty }
+        }
+
+        It '"<Kind>" is a spent allowance: usage_limit, resuming at <Resume>' -ForEach @(
+            @{ Kind = '<usage limit text>|<epoch in 2h>';                Resume = 'the epoch' }
+            @{ Kind = 'limit reached · resets <hour>';                   Resume = 'that hour' }
+            @{ Kind = 'Usage limit reached. Resets at <hh:mm>';          Resume = 'that minute' }
+            @{ Kind = 'your session limit resets <hour>';                Resume = 'that hour' }
+            @{ Kind = "You've hit your team's limit · resets <hour>";    Resume = 'that hour' }
+            @{ Kind = '<usage limit text>';                              Resume = 'no time' }
+            @{ Kind = "You've hit your monthly spend limit";             Resume = 'no time' }
+            @{ Kind = "You've hit your daily limit";                     Resume = 'no time' }
+            @{ Kind = 'rate_limit_error';                                Resume = 'no time' }
+        ) {
+            $now  = (Get-Date).ToUniversalTime()
+            $hour = $now.AddHours(3)
+            $at   = $now.AddMinutes(90)
+            $h12  = $hour.Hour % 12; if ($h12 -eq 0) { $h12 = 12 }
+            $text = $Kind.Replace('<usage limit text>|<epoch in 2h>', (Get-CliUsageLimitText -ResetsAt $now.AddHours(2))).
+                          Replace('<usage limit text>', (Get-CliUsageLimitText)).
+                          Replace('<hour>', "$h12$(if ($hour.Hour -lt 12) { 'am' } else { 'pm' })").
+                          Replace('<hh:mm>', $at.ToString('HH:mm'))
+            $null = New-FakeCli -Attempts @(@{ Lines = @($text); Result = @{ subtype = 'success'; is_error = $true; result = $text }; Exit = 1 })
+            Install-FakeCli
+
+            $run = Invoke-EngineAtSeam @{ Task = 'ImplementSmall'; Prompt = 'p'; Label = 'Implement'; Tools = @('Edit'); MaxTurns = 5 }
+
+            $run.Outcome | Should -Be 'usage_limit' -Because "the engine said '$text'"
+            @(Get-FakeCliCalls).Count | Should -Be 1 -Because 'a spent allowance is not retried'
+            $expected = switch ($Resume) {
+                'the epoch'   { $now.AddHours(2) }
+                'that hour'   { $hour.Date.AddHours($hour.Hour) }
+                'that minute' { $at.Date.AddHours($at.Hour).AddMinutes($at.Minute) }
+                'no time'     { $null }
+            }
+            if ($null -eq $expected) {
+                $run.ResumeAt | Should -BeNullOrEmpty -Because 'the engine named no time; how long to wait is the orchestrator''s'
+            } else {
+                [math]::Abs(($run.ResumeAt - $expected).TotalMinutes) | Should -BeLessOrEqual 1 -Because "the engine said '$text'"
+                $run.ResumeAt.Kind | Should -Be 'Utc'
+            }
+        }
+
+        It '"<Text>" is not a spent allowance: failed' -ForEach @(
+            @{ Text = 'Error: Invalid API key · Please run /login' }
+            @{ Text = 'Could not hit your endpoint. Retrying later. Note: the request size limit is 10MB' }
+        ) {
+            $null = New-FakeCli -Attempts @(@{ Lines = @($Text); Exit = 0 })
+            Install-FakeCli
+
+            $run = Invoke-EngineAtSeam @{ Task = 'EngineCheck'; Prompt = 'ping'; Label = 'Engine check' }
+
+            $run.Outcome | Should -Be 'failed'
+            $run.ResumeAt | Should -BeNullOrEmpty
+        }
+
+        It 'reads no usage-limit wording from a run that <Case>' -ForEach @(
+            @{ Case = 'succeeded';                 Outcome = 'finished'
+               Event = @{ subtype = 'success'; result = 'The usage limit page now says: limit reached' }; Exit = 0 }
+            @{ Case = 'ended on its turn budget'; Outcome = 'max_turns'
+               Event = @{ subtype = 'error_max_turns'; is_error = $true; result = 'Claude AI usage limit reached' }; Exit = 1 }
+        ) {
+            $null = New-FakeCli -Attempts @(@{ Result = $Event; Exit = $Exit })
+            Install-FakeCli
+
+            $run = Invoke-EngineAtSeam @{ Task = 'Review'; Prompt = 'p'; Label = 'Review'; Tools = @('Read'); MaxTurns = 30 }
+
+            $run.Outcome | Should -Be $Outcome
+            $run.ResumeAt | Should -BeNullOrEmpty
         }
 
         It 'a call that keeps failing keeps what the CLI printed' {
@@ -111,7 +181,7 @@ Describe 'Decision: the engine call' {
             $run.Output | Should -Match 'boom'
         }
 
-        It 'a call for a checked answer fails once when <Case>' -ForEach @(
+        It 'a call for a checked answer ends on no_answer, once, when <Case>' -ForEach @(
             @{ Case = 'the result holds no answer'; Exit = 0; Cause = '*no structured_output*'
                Event = @{ subtype = 'success'; result = 'APPROVED' } }
             @{ Case = 'the engine gave up on the answer'; Exit = 1; Cause = '*error_max_structured_output_retries*'
@@ -122,7 +192,7 @@ Describe 'Decision: the engine call' {
 
             $run = Invoke-EngineAtSeam @{ Task = 'Review'; Prompt = 'p'; Label = 'Review'; Tools = @('Read'); MaxTurns = 30; Schema = '{}' }
 
-            $run.Outcome | Should -Be 'failed'
+            $run.Outcome | Should -Be 'no_answer'
             $run.Cause | Should -BeLike $Cause
             @(Get-FakeCliCalls).Count | Should -Be 1
             $run.Answer | Should -BeNullOrEmpty

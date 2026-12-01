@@ -9,9 +9,11 @@
 
     A test scripts each Task (EngineCheck, Refine, Plan, ImplementLarge,
     ImplementSmall, Review, CommitMessage) as a queue of results with Add-EngineResult:
-    an Outcome, a Reply, the Output, a checked Answer (for a call with -Schema — the
-    implement tasks' closing note and the review's verdict; a call with -Schema that
-    finishes without one fails, as the engine adapter's does), the
+    an Outcome (as the engine adapter names it: finished, max_turns, usage_limit with
+    the ResumeAt the engine named, no_answer or failed), a Reply, the Output, a checked
+    Answer (for a call with -Schema — the implement tasks' closing note and the review's
+    verdict; a call with -Schema that finishes without one ends on no_answer, as the
+    engine adapter's does), the
     RefusedEdits, and for an implement task the Edits it makes to the working tree
     and the ToolCalls it reports while it runs. -During is what happens elsewhere
     while that call runs — the owner merging the pull request by hand, say — run once
@@ -39,24 +41,6 @@ function Install-FakeEngine {
     }
 }
 
-# What the engine prints when the usage allowance is spent, taken from the wording the
-# engine adapter recognises ($KanbanUsageLimitPattern, engines/) — never restated here.
-# -ResetsAt adds the reset time the way the CLI reports it (an epoch after '|').
-# Script it as an EngineCheck -Output: the readiness check then reads a spent allowance.
-function Get-EngineUsageLimitText {
-    param([datetime]$ResetsAt)
-    $pattern = & (Get-Module Orchestrator) { $KanbanUsageLimitPattern }
-    $wording = (($pattern -replace '^\(\?i\)', '') -split '\|')[0]
-    if ($wording -notmatch $pattern -or $wording -match '[\\\[\](){}?*+^$]') {
-        throw "Get-EngineUsageLimitText: the adapter's first usage-limit wording '$wording' is not plain text."
-    }
-    $text = "Claude $wording"
-    if ($PSBoundParameters.ContainsKey('ResetsAt')) {
-        $text += "|$([DateTimeOffset]::new($ResetsAt.ToUniversalTime()).ToUnixTimeSeconds())"
-    }
-    return $text
-}
-
 # One scripted result for -Task, queued behind those already scripted for it.
 #   -Edits      @{ '<repo-relative path>' = '<content>' } written to the working tree
 #               ($null content deletes the file)
@@ -65,25 +49,30 @@ function Get-EngineUsageLimitText {
 #   -During     { ... } run while the call is going, after the Edits: what someone
 #               else does meanwhile, through the fakes' own helpers and the module's
 #               exported entry points
+#   -ResumeAt   with -Outcome usage_limit: the UTC time the engine says work may
+#               resume (none: the engine named no time)
 function Add-EngineResult {
     param(
         [Parameter(Mandatory)][ValidateSet('EngineCheck', 'Refine', 'Plan', 'ImplementLarge', 'ImplementSmall', 'Review', 'CommitMessage')]
         [string]$Task,
-        [ValidateSet('finished', 'max_turns', 'failed')][string]$Outcome = 'finished',
+        [ValidateSet('finished', 'max_turns', 'usage_limit', 'no_answer', 'failed')][string]$Outcome = 'finished',
         [string]$Reply = '',
         [string]$Output = '',
         $Answer = $null,
         [string[]]$RefusedEdits = @(),
         [hashtable]$Edits = @{},
         [object[]]$ToolCalls = @(),
-        [scriptblock]$During = $null
+        [scriptblock]$During = $null,
+        $ResumeAt = $null
     )
+    if ($null -ne $ResumeAt -and $Outcome -ne 'usage_limit') { throw "Add-EngineResult: -ResumeAt comes with -Outcome usage_limit ($Task)." }
     if (-not $global:FakeEngine.Queues.ContainsKey($Task)) {
         $global:FakeEngine.Queues[$Task] = [System.Collections.Generic.Queue[object]]::new()
     }
     $global:FakeEngine.Queues[$Task].Enqueue([pscustomobject]@{
         Outcome = $Outcome; Reply = $Reply; Output = $Output; Answer = $Answer
         RefusedEdits = $RefusedEdits; Edits = $Edits; ToolCalls = $ToolCalls; During = $During
+        ResumeAt = if ($null -ne $ResumeAt) { ([datetime]$ResumeAt).ToUniversalTime() } else { $null }
     })
 }
 
@@ -114,7 +103,7 @@ function Invoke-FakeEngineTask {
     if ($queue -and $queue.Count -gt 0) {
         $result = $queue.Dequeue()
     } elseif ($Task -eq 'EngineCheck') {
-        $result = [pscustomobject]@{ Outcome = 'finished'; Reply = 'pong'; Output = ''; Answer = $null; RefusedEdits = @(); Edits = @{}; ToolCalls = @(); During = $null }
+        $result = [pscustomobject]@{ Outcome = 'finished'; Reply = 'pong'; Output = ''; Answer = $null; RefusedEdits = @(); Edits = @{}; ToolCalls = @(); During = $null; ResumeAt = $null }
     } else {
         $message = "The fake engine has nothing scripted for Task '$Task' ($Label)."
         $engine.Unknown.Add($message)
@@ -134,12 +123,18 @@ function Invoke-FakeEngineTask {
         if ($OnToolCall) { $null = & $OnToolCall ([pscustomobject]@{ Name = "$($call.Name)"; Input = [pscustomobject]$call.Input }) }
     }
 
-    # A call with -Schema that finishes without a scripted Answer fails, as the engine
-    # adapter fails a run whose result holds no checked answer.
+    # A call with -Schema that finishes without a scripted Answer ends on no_answer, as
+    # the engine adapter ends a run whose result holds no checked answer.
     $outcome = $result.Outcome
-    $cause   = if ($outcome -eq 'max_turns') { "$Label ran out of turns" } elseif ($outcome -ne 'finished') { "$Label failed (scripted)" } else { $null }
+    $cause   = switch ($outcome) {
+        'finished'    { $null }
+        'max_turns'   { "$Label ran out of turns" }
+        'usage_limit' { "$Label hit the engine's usage limit (scripted)" }
+        'no_answer'   { "$Label produced no checked answer (scripted)" }
+        default       { "$Label failed (scripted)" }
+    }
     if ($Schema -and $outcome -eq 'finished' -and $null -eq $result.Answer) {
-        $outcome = 'failed'
+        $outcome = 'no_answer'
         $cause   = "$Label produced no checked answer: the result holds no structured_output"
     }
     $finished = $outcome -eq 'finished'
@@ -151,5 +146,6 @@ function Invoke-FakeEngineTask {
         Answer       = if ($Schema -and $finished) { $result.Answer } else { $null }
         Output       = $result.Output
         Cause        = $cause
+        ResumeAt     = if ($outcome -eq 'usage_limit') { $result.ResumeAt } else { $null }
     }
 }
