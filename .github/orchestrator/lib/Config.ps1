@@ -325,6 +325,8 @@ $UnlabelledStartsRun = 'refine'
 #   Label    the pipeline label read ($null for none)
 #   ReEntry  a refine run that finds this label re-enters the issue instead
 #            (StartsRun 'restart') — Restart-FailedIssue
+#   Closed   a refine run found the issue closed: it starts nothing and re-enters
+#            nothing, whatever the label (#430)
 function Test-RunMayStart {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][ValidateSet('refine', 'implement')][string]$Run)
     # An issue carries one pipeline label (ADR-015); the first in table order decides
@@ -332,10 +334,118 @@ function Test-RunMayStart {
     $labels = @(Get-IssueLabel -IssueNumber $IssueNumber)
     $label  = @($PipelineStates.Keys | Where-Object { $labels -contains $_ }) | Select-Object -First 1
     $starts = if ($label) { $PipelineStates[$label].StartsRun } else { $UnlabelledStartsRun }
+    # A closed issue is never refined, and never re-entered from agent:failed: the
+    # re-entry would set agent:backlog on it and start the implement job (#430). The
+    # state is read over REST, like the labels.
+    $closed = $false
+    if ($Run -eq 'refine') {
+        $closed = "$(gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq '.state' 2>$null)".Trim() -eq 'closed'
+        $global:LASTEXITCODE = 0
+    }
     return [pscustomobject]@{
-        Allowed = $starts -eq $Run
+        Allowed = $starts -eq $Run -and -not $closed
         Label   = $label
-        ReEntry = $Run -eq 'refine' -and $starts -eq 'restart'
+        ReEntry = $Run -eq 'refine' -and $starts -eq 'restart' -and -not $closed
+        Closed  = $closed
+    }
+}
+
+# ── How a stage ended — the stage outcomes (#430) ─────────────────────────────
+# The one list of the ways a stage can end, and what the conductor does after each.
+# A stage reports one of these names and never decides what follows (ADR-015); the
+# conductor's door, its refine → architect → plan loop and its implement → review →
+# ship loop read what follows from here, and from nothing else — never from the
+# wording of an error.
+#
+#   Follows  what the conductor does next:
+#              next   the next stage; after ship the round is over (merged or held)
+#              close  ship and close the issue without a pull request; attempts reset
+#              stop   one 🤖⏹ Stopped line — no label, no attempt
+#              pause  agent:paused until the engine's resume time — no attempt and no
+#                     🤖❌ comment (Suspend-ForUsageLimit)
+#              fail   the round ends on agent:failed at once, no retry
+#              retry  an attempt is counted; a retry within MaxRetries
+#   Advice   for 'fail': what the conductor's 🤖❌ comment tells the owner to do. None
+#            when the stage already told the owner (its own 🤖❌ comment), so the
+#            conductor posts nothing more.
+#
+# A normal return carries the name on the returned object (.Outcome); an abnormal
+# end raises it with Stop-Stage, on the error's Data — Outcome, AttemptRecorded (the
+# stage already wrote the attempt to the carrier) and ResumeAt (usage_limit). An
+# error without Data.Outcome is 'failed', not recorded.
+$StageOutcomes = [ordered]@{
+    done        = @{ Follows = 'next' }
+    no_change   = @{ Follows = 'close' }
+    shipped     = @{ Follows = 'stop' }
+    usage_limit = @{ Follows = 'pause' }
+    turns_spent = @{ Follows = 'fail'
+                     Advice  = 'To unblock: raise ``MaxTurns_Review_Cap`` in ``.github/orchestrator/lib/Config.ps1``, or split the PR into fewer changed files.' }
+    blocked     = @{ Follows = 'fail' }
+    failed      = @{ Follows = 'retry' }
+}
+
+# Ends a stage abnormally with -Outcome, a name from $StageOutcomes. -Message is for
+# people (logs, comments, the attempt's reason); no code reads it to decide.
+function Stop-Stage {
+    param(
+        [Parameter(Mandatory)][string]$Outcome,
+        [Parameter(Mandatory)][string]$Message,
+        [switch]$AttemptRecorded,
+        $ResumeAt = $null
+    )
+    if (-not $StageOutcomes.Contains($Outcome)) {
+        throw "Stop-Stage: '$Outcome' is not a stage outcome — the list is `$StageOutcomes in lib/Config.ps1."
+    }
+    $ex = [System.Exception]::new($Message)
+    $ex.Data['Outcome']         = $Outcome
+    $ex.Data['AttemptRecorded'] = [bool]$AttemptRecorded
+    $ex.Data['ResumeAt']        = $ResumeAt
+    throw $ex
+}
+
+# Ends the stage on usage_limit when the engine call -Run met a spent allowance: the
+# engine's own Outcome, with the time it said work may resume. Every model call a
+# stage makes passes its run through here first.
+function Stop-StageOnUsageLimit {
+    param([Parameter(Mandatory)]$Run, [Parameter(Mandatory)][string]$Label)
+    if ("$($Run.Outcome)" -ne 'usage_limit') { return }
+    Stop-Stage -Outcome usage_limit -ResumeAt $Run.ResumeAt -Message "$Label met the engine's usage limit: $($Run.Cause)"
+}
+
+# How a stage ended, read from the error it raised (-ErrorRecord) or from the
+# outcome name it returned (-Outcome): { Outcome; Follows; Advice; AttemptRecorded;
+# ResumeAt; Reason }. Reason is the error's message, for people.
+function Get-StageOutcome {
+    param($ErrorRecord = $null, [string]$Outcome = '')
+    $recorded = $false
+    $resumeAt = $null
+    $reason   = ''
+    if ($ErrorRecord) {
+        $ex     = if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $ErrorRecord.Exception } else { $ErrorRecord }
+        $reason = "$($ex.Message)"
+        $Outcome = 'failed'
+        # The field may sit on an exception PowerShell wrapped around the stage's own.
+        for ($e = $ex; $e; $e = $e.InnerException) {
+            if ($e.Data -and $e.Data.Contains('Outcome')) {
+                $Outcome  = "$($e.Data['Outcome'])"
+                $recorded = [bool]$e.Data['AttemptRecorded']
+                $resumeAt = $e.Data['ResumeAt']
+                $reason   = "$($e.Message)"
+                break
+            }
+        }
+    }
+    if (-not $StageOutcomes.Contains($Outcome)) {
+        throw "Get-StageOutcome: '$Outcome' is not a stage outcome — the list is `$StageOutcomes in lib/Config.ps1."
+    }
+    $entry = $StageOutcomes[$Outcome]
+    return [pscustomobject]@{
+        Outcome         = $Outcome
+        Follows         = $entry.Follows
+        Advice          = $entry['Advice']
+        AttemptRecorded = $recorded
+        ResumeAt        = $resumeAt
+        Reason          = $reason
     }
 }
 

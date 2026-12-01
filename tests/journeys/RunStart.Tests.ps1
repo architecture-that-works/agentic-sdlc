@@ -107,7 +107,30 @@ Describe 'Run-start journey' {
         $headings = @(Get-FakeCommentHeadings 83)
         $headings[-2] | Should -BeLike '🤖🔁 Refine triggered from agent:failed*'
         $headings[-1] | Should -Be '· restarting refine (refine from agent:failed)'
+        # The notes hold the 🤖❌ comment's own code block, so the notes' block is fenced
+        # with more backticks than any run inside it, and stays one block to its end.
+        $reentryBody = @(Get-FakeComments 83)[-2].Body
+        $reentryBody -match '(?s)(?<fence>`{3,})text\n(?<notes>.*)\n\k<fence>$' | Should -BeTrue -Because $reentryBody
+        $fence = $Matches['fence']
+        $inner = @([regex]::Matches($Matches['notes'], '`+') | ForEach-Object { $_.Length } | Measure-Object -Maximum).Maximum
+        $inner | Should -BeGreaterOrEqual 3 -Because 'the notes hold a code block of their own'
+        $fence.Length | Should -BeGreaterThan $inner
+        $Matches['notes'] | Should -Match 'Refine failed after 3 attempts at plan'
         Get-FakeEngineCalls | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'changes nothing for a refine run on a closed issue at agent:failed' {
+        $failed = @{ failed_at = 'implement'; failed_reason = 'Tests failed.' }
+        Add-FakeIssue -Number 85 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 85 -State $failed) -Labels @('agent:failed') -State 'CLOSED'
+        $before = Get-IssueSnapshot 85
+
+        # A stage=refine dispatch by hand on the closed, failed issue.
+        $started = Invoke-Orchestration -IssueNumber 85 -From refine
+
+        $started | Should -BeFalse
+        Assert-Unchanged -Number 85 -Before $before
+        (Get-FakeIssue 85).State | Should -Be 'CLOSED'
         Assert-JourneyClean
     }
 

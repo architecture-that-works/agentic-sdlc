@@ -616,8 +616,9 @@ function Suspend-ForUsageLimit {
 }
 
 # Resumes every agent:paused issue whose resume time has passed — after one probe
-# confirms the engine answers again; if it still refuses, the resume times move to
-# the new reset time without a comment. A due issue — also one with no resume time
+# (Invoke-EngineCheck) confirms the engine answers again; if its Outcome is still
+# usage_limit, the resume times move to the new reset time (Get-PauseUntil) without a
+# comment. A due issue — also one with no resume time
 # stored — starts again through Restart-Issue, the one re-entry function: a ready
 # issue goes to agent:backlog, any other loses its pipeline labels and gets a refine
 # run, which reads an owner's answer that came during the pause (#380). The resume
@@ -641,7 +642,8 @@ function Resume-PausedIssues {
     $due = @($due | Where-Object { $_ })
     if ($due.Count -eq 0) { Write-Log "$($numbers.Count) paused issue(s); none due yet." -Color DarkGray; return }
 
-    $still = Test-EngineUsageLimit
+    $probe = Invoke-EngineCheck
+    $still = if ($probe.Outcome -eq 'usage_limit') { Get-PauseUntil -ResumeAt $probe.ResumeAt } else { $null }
     if ($still) {
         foreach ($d in $due) {
             if ($d.State) {
@@ -808,10 +810,11 @@ function Test-IssueShipped {
 # The shipped guard (#377): checked at the start of every attempt and right before
 # every push, PR lookup and PR creation. The shipped label can arrive at any moment
 # of the agent's run (the owner merged by hand), so one check per round is not
-# enough. The conductor catches the sentinel, says so once and changes no label.
+# enough. It ends the stage on the outcome 'shipped' (Stop-Stage); the conductor says
+# so once and changes no label.
 function Assert-NotShipped {
     param([int]$IssueNumber)
-    if (Test-IssueShipped -IssueNumber $IssueNumber) { throw "ISSUE-SHIPPED|issue #$IssueNumber already shipped" }
+    if (Test-IssueShipped -IssueNumber $IssueNumber) { Stop-Stage -Outcome shipped -Message "issue #$IssueNumber already shipped" }
 }
 
 # The one line an implement run posts when its issue already shipped: a round stopped

@@ -251,13 +251,13 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
 
     $run = Invoke-EngineTask -Task $devTask -Prompt $prompt -Label 'Implement' `
         -Tools 'Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep' -MaxTurns $devTurns -OnToolCall $onToolCall -Schema $schema
+    Stop-StageOnUsageLimit -Run $run -Label 'Implement'
     if ($run.Outcome -eq 'max_turns') {
-        throw "Implement used its whole turn budget ($devTurns) before it finished."
+        # Unlike review, a retry goes on from the branch this run left: 'failed', retried.
+        Stop-Stage -Outcome failed -Message "Implement used its whole turn budget ($devTurns) before it finished."
     }
-    if ($run.Outcome -ne 'finished') {
-        $why = if ("$($run.Cause)" -match 'no checked answer') { $run.Cause } else { "The engine failed to implement: $($run.Cause)" }
-        throw $why
-    }
+    if ($run.Outcome -eq 'no_answer') { throw "$($run.Cause)" }
+    if ($run.Outcome -ne 'finished') { throw "The engine failed to implement: $($run.Cause)" }
     $note       = Get-ClosingNote -Answer $run.Answer
     $testedOnce = $implementProgress.Tested
     $toolCalls  = $implementProgress.Calls.ToArray()
@@ -626,14 +626,13 @@ function Invoke-Implement {
             "Merging ``$KanbanDefaultBranch`` into ``$branch`` conflicts in:`n`n$list")
     } elseif (-not $Force -and $openPR.Count -gt 0) {
         Write-Log "  PR #$($openPR[0].number) already exists — skipping implement." -Color DarkGray
-        return $openPR[0].url
+        return [pscustomobject]@{ Outcome = 'done'; PrUrl = $openPR[0].url }
     }
 
     Write-Log "▶ Implement — issue #$IssueNumber on $branch" -Color Cyan
 
     $headBefore  = git rev-parse HEAD 2>$null
     $devResult   = $null
-    $testsFailed = $false   # set when this stage already posted and recorded the failure
     try {
         $devResult = Invoke-Develop -Number $IssueNumber -Branch $branch -BaseCommit $headBefore -Conflicts $conflicts
 
@@ -659,8 +658,7 @@ function Invoke-Implement {
 
             Add-Comment -Number $IssueNumber -Body (Format-MarkersLeftComment -MarkerFiles $markerFiles -Branch $branch)
 
-            $testsFailed = $true
-            throw "ATTEMPT-RECORDED|CONFLICT-MARKERS|$reason"
+            Stop-Stage -Outcome blocked -AttemptRecorded -Message $reason
         }
 
         $refused = @($devResult.RefusedFiles | Where-Object { $_ })
@@ -676,7 +674,7 @@ function Invoke-Implement {
                 $commitCmds   = @($commitResult.Commands)
                 if (-not $commitResult.Pushed) { $pushNote = "The attempt changed nothing else, so nothing was pushed." }
             } catch {
-                if ("$($_.Exception.Message)" -like 'ISSUE-SHIPPED|*') { throw }
+                if ((Get-StageOutcome -ErrorRecord $_).Outcome -eq 'shipped') { throw }
                 Write-Log "  ⚠️ Could not push the attempt's other work: $_" -Color Yellow
                 $pushNote = "⚠️ The attempt's other work could not be pushed to the branch:`n``````text`n$("$_".Trim())`n``````"
             }
@@ -692,12 +690,11 @@ function Invoke-Implement {
 
             Add-Comment -Number $IssueNumber -Body (Format-RefusalComment -RefusedFiles $refused -Branch $branch -PushNote $pushNote)
 
-            $testsFailed = $true
-            throw "ATTEMPT-RECORDED|ENGINE-REFUSED|$reason"
+            Stop-Stage -Outcome blocked -AttemptRecorded -Message $reason
         }
 
         if (-not $devResult.TestsPassed) {
-            # Post a partial Implementation comment, then throw for retry.
+            # Post a partial Implementation comment, then end on 'failed' for a retry.
             $record = New-ImplementationRecord -DevResult $devResult -Commands @($devResult.PhaseOneCommands)
             Add-Comment -Number $IssueNumber -Body $record.Body
             Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason 'Tests failed' `
@@ -705,8 +702,7 @@ function Invoke-Implement {
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
                 -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
 
-            $testsFailed = $true
-            throw "ATTEMPT-RECORDED|Test suite failed after implementation for issue #$IssueNumber"
+            Stop-Stage -Outcome failed -AttemptRecorded -Message "Test suite failed after implementation for issue #$IssueNumber"
         }
 
         $commitResult = Invoke-CommitAndPR -Number $IssueNumber -Title $meta.title -Branch $branch `
@@ -723,22 +719,24 @@ function Invoke-Implement {
             -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
 
         if ($null -eq $prUrl) {
-            # Invoke-CommitAndPR returned the no-diff sentinel — branch has no commits
-            # ahead of the default branch. Skip the PR/review/merge stages; the caller
-            # (Invoke-Orchestration) will mark this as merged and close the issue.
+            # The branch has no commits ahead of the default branch. Skip the
+            # PR/review/merge stages; the conductor closes the issue (no_change).
             Write-Log "✅ Implement complete — issue already satisfied; no PR needed." -Color Green
-            return $null
+            return [pscustomobject]@{ Outcome = 'no_change'; PrUrl = $null }
         }
 
         Write-Log "✅ Implement complete — PR at $prUrl" -Color Green
-        return $prUrl
+        return [pscustomobject]@{ Outcome = 'done'; PrUrl = $prUrl }
     } catch {
         # Never leave a merge half done for the next attempt: it would start on a tree
         # with conflict markers and no instructions about them. The next attempt merges
         # again and sees the conflict fresh.
         if (Test-MergeInProgress) { git merge --abort 2>&1 | Out-Null }
-        # The shipped stop is the conductor's to announce (#377), once.
-        if (-not $testsFailed -and "$($_.Exception.Message)" -notlike 'ISSUE-SHIPPED|*') {
+        # The 🤖❌ comment is for a failure nobody announced yet. A recorded attempt
+        # posted its own record; the shipped stop is the conductor's to announce (#377),
+        # once; and a spent allowance shows only as the conductor's 🤖⏳ Paused.
+        $ended = Get-StageOutcome -ErrorRecord $_
+        if (-not $ended.AttemptRecorded -and $ended.Follows -notin 'stop', 'pause') {
             $errBlock = Format-ErrorBlock -Raw "$_"
             Add-Comment -Number $IssueNumber -Body "🤖❌ Implement Failed`n`n$errBlock"
         }
