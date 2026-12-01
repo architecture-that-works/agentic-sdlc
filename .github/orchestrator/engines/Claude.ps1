@@ -12,7 +12,7 @@
     A further engine adds its own adapter in engines/ with the same functions; the
     module loads the adapter the Engine setting names (Orchestrator.psm1).
     Depends only on Write-Log, Get-TaskModel and the settings table
-    ($OrchestratorConfig.EngineTaskMaxAttempts, lib/Config.ps1).
+    ($OrchestratorConfig.EngineTaskMaxAttempts and .AllowedWebDomains, lib/Config.ps1).
 #>
 
 # How this engine words a spent usage allowance (#229). Spend and session limits
@@ -175,7 +175,8 @@ function Invoke-EngineRun {
 #   -Prompt    the prompt, piped to the CLI.
 #   -Label     the name the run is logged under.
 #   -Tools     agentic work: the tool set, used both as the tools that exist and as
-#              the tools that are pre-approved. Comes with -MaxTurns; a one-shot call
+#              the tools that are pre-approved; the adapter adds the web tool, bounded
+#              to the AllowedWebDomains setting. Comes with -MaxTurns; a one-shot call
 #              passes neither and runs with no tools at all.
 #   -MaxTurns  agentic work: the turn budget.
 #   -Schema    a checked answer: JSON Schema draft-07 text; the answer comes back in
@@ -225,11 +226,24 @@ function Invoke-EngineTask {
     }
 
     $model    = Get-TaskModel -Task $Task
-    $toolList = (@($Tools | Where-Object { $_ }) -join ',')
+    $callerTools = @($Tools | Where-Object { $_ })
+    $toolList    = ($callerTools -join ',')
+    $allowList   = $toolList
+
+    # An agentic call can read the approved documentation sites (#432): WebFetch joins
+    # the tools that exist, and each host of the AllowedWebDomains setting is
+    # pre-approved as one WebFetch(domain:<host>) rule. No bare WebFetch is approved, so
+    # a fetch of any other site is refused (a permission denial, not a refused edit),
+    # and the run goes on. WebSearch is never given. A one-shot call keeps no tools.
+    if ($agentic) {
+        $toolList  = (@($callerTools) + 'WebFetch') -join ','
+        $siteRules = @($OrchestratorConfig.AllowedWebDomains | Where-Object { $_ } | ForEach-Object { "WebFetch(domain:$_)" })
+        $allowList = (@($callerTools) + $siteRules) -join ','
+    }
 
     # Every flag the CLI is started with is written here, and only here.
     $cliArgs = @('-p', '--model', $model, '--tools', $toolList)
-    if ($agentic) { $cliArgs += @('--allowedTools', $toolList, '--max-turns', "$MaxTurns") }
+    if ($agentic) { $cliArgs += @('--allowedTools', $allowList, '--max-turns', "$MaxTurns") }
     if ($Schema)  { $cliArgs += @('--json-schema', $Schema) }
     $cliArgs += @('--output-format', 'stream-json', '--verbose')
 

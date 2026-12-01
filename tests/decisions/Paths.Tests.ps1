@@ -34,6 +34,7 @@ Describe 'Decision: a changed path' {
         @{ Path = 'Dockerfile';                              Outcome = 'held as a proposal' }
         @{ Path = '.github/workflows/ci.yml';                Outcome = 'held as both' }
         @{ Path = '.github/orchestrator/lib/Config.ps1';     Outcome = 'held as both' }
+        @{ Path = '.github/allowed-web-domains.txt';         Outcome = 'held as both' }
         @{ Path = '.env';                                    Outcome = 'never staged' }
         @{ Path = 'config/deploy.key';                       Outcome = 'never staged' }
         @{ Path = 'certs/site.pem';                          Outcome = 'never staged' }

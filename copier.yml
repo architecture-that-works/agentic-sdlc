@@ -32,3 +32,9 @@ _exclude:
     - "tests/repository"
     - "tests/template"
     - ".github/CODEOWNERS"
+
+# Project-owned once written: Copier writes these when it generates a project and never
+# overwrites them on `copier update`. .github/allowed-web-domains.txt is the list of
+# documentation sites the agents may read, which a project extends or adjusts (#432).
+_skip_if_exists:
+    - ".github/allowed-web-domains.txt"

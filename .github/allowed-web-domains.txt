@@ -1,0 +1,30 @@
+# The documentation sites the agents' web tool may read — the one list.
+# One bare host per line; a host matches exactly as written (no wildcards, no
+# subdomains). Blank lines and lines starting with # are ignored. An empty list
+# approves no site; a missing file stops the orchestrator.
+# A new site is one line here. This file is a governance path: a change to it is
+# held at human:approval and approved by the owner's merge (SECURITY.md § Web access).
+# Copier writes it once when it generates a project; from then on the project owns it.
+
+# Engine
+docs.claude.com
+platform.claude.com
+code.claude.com
+
+# GitHub
+docs.github.com
+cli.github.com
+
+# Python toolchain
+docs.astral.sh
+docs.python.org
+docs.pytest.org
+docs.pydantic.dev
+
+# Template stack
+copier.readthedocs.io
+learn.microsoft.com
+pester.dev
+
+# Cloud
+cloud.google.com
