@@ -115,6 +115,7 @@ Return ONLY valid JSON — no markdown fences, no explanation:
 "@
 
         $run = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Refine body'
+        Stop-StageOnUsageLimit -Run $run -Label 'Refine body'
         if ($run.Outcome -ne 'finished') { throw "The engine's refinement failed: $($run.Cause)`n$($run.Output)" }
         $raw = $run.Reply
 
@@ -204,22 +205,25 @@ function Request-Decisions {
 # the owner), or still open with a follow-up saying exactly what is missing. It
 # never invents an answer. No new comment → no model call.
 #
-# Returns [pscustomobject]@{ Evaluated; Answered; Open; Error }.
+# Returns [pscustomobject]@{ Evaluated; Answered; Open; Error; Outcome; ResumeAt }.
+# Outcome is a stage outcome ($StageOutcomes, lib/Config.ps1): 'done' when the check
+# ran or had nothing to check, 'usage_limit' (with the engine's ResumeAt) when its
+# model call met a spent allowance, 'failed' when it could not check (Error says why).
 function Invoke-AnswerCheck {
     param([int]$IssueNumber)
 
     $state = Get-IssueState -IssueNumber $IssueNumber
     $open  = if ($state -and $state.open_questions) { @($state.open_questions | Where-Object { $_ }) } else { @() }
     if ($open.Count -eq 0) {
-        return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = 0; Error = $null }
+        return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = 0; Error = $null; Outcome = 'done'; ResumeAt = $null }
     }
     $since = if ($state.PSObject.Properties['questions_asked_at']) { $state.questions_asked_at } else { $null }
     # A failed read is an error, never "no reply" — otherwise the owner's answer is
     # dropped silently and the issue waits forever.
     try   { $comments = @(Get-OwnerComments -IssueNumber $IssueNumber -Since $since -Strict) }
-    catch { return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = $_.Exception.Message } }
+    catch { return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = $_.Exception.Message; Outcome = 'failed'; ResumeAt = $null } }
     if ($comments.Count -eq 0) {
-        return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = $null }
+        return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = $null; Outcome = 'done'; ResumeAt = $null }
     }
 
     $issue = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
@@ -267,13 +271,16 @@ Return ONLY JSON, no fences:
 "@
 
     $run    = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Answer check'
+    if ($run.Outcome -eq 'usage_limit') {
+        return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = "$($run.Cause)"; Outcome = 'usage_limit'; ResumeAt = $run.ResumeAt }
+    }
     $raw    = if ($run.Outcome -eq 'finished') { $run.Reply } else { "$($run.Cause)`n$($run.Output)" }
     $parsed = $null
     if ($run.Outcome -eq 'finished') {
         try { $parsed = (ConvertFrom-ClaudeJsonResponse -Raw $raw) | ConvertFrom-Json -ErrorAction Stop } catch { $parsed = $null }
     }
     if (-not $parsed -or $null -eq $parsed.answers) {
-        return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = "answer check returned no usable result: $($raw.Trim())" }
+        return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = "answer check returned no usable result: $($raw.Trim())"; Outcome = 'failed'; ResumeAt = $null }
     }
 
     $author    = $comments[-1].login
@@ -312,7 +319,7 @@ Return ONLY JSON, no fences:
     $state | Add-Member -NotePropertyName decided_questions  -NotePropertyValue @($decided)   -Force
     $state | Add-Member -NotePropertyName questions_asked_at -NotePropertyValue $now          -Force
     Set-PlanningState -IssueNumber $IssueNumber -State $state
-    return [pscustomobject]@{ Evaluated = $true; Answered = $answered; Open = $stillOpen.Count; Error = $null }
+    return [pscustomobject]@{ Evaluated = $true; Answered = $answered; Open = $stillOpen.Count; Error = $null; Outcome = 'done'; ResumeAt = $null }
 }
 
 # ── Plan (Backlog gate, third step) ───────────────────────────────────────────
@@ -381,6 +388,7 @@ Return ONLY valid JSON — no fences, no prose — matching this shape:
 
     # No plan, no readiness: a failure fails this attempt and the conductor retries.
     $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'Plan'
+    Stop-StageOnUsageLimit -Run $run -Label 'Plan'
     $raw = $run.Reply
     if ($run.Outcome -ne 'finished' -or -not "$raw".Trim()) {
         $why = if ($run.Cause) { $run.Cause } else { 'an empty reply' }

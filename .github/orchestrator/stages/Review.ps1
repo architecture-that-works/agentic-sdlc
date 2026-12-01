@@ -10,10 +10,14 @@
     the engine to review the implementation, and posts the verdict as a
     comment on both the PR and the issue.
 
-    The answer is checked by the engine against .agents/skills/review/answer.schema.json:
-    verdict approved → label agent:reviewing; item stays in Review lane.
-    verdict rejected → post the report; label agent:implementing; back to Implementing.
-    No checked answer → throws; the conductor records a failed attempt.
+    The answer is checked by the engine against .agents/skills/review/answer.schema.json.
+    How the review ends is a stage outcome ($StageOutcomes, lib/Config.ps1):
+    verdict approved → returns Outcome 'done'; label agent:reviewing, Review lane.
+    verdict rejected → post the report; label agent:implementing; ends on 'failed' —
+                       the conductor records the attempt and retries.
+    turn budget spent → ends on 'turns_spent' — the round fails at once.
+    allowance spent   → ends on 'usage_limit' — the conductor pauses the issue.
+    No checked answer → ends on 'failed'; the conductor records a failed attempt.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -89,7 +93,7 @@ Test and check results come from the signal history (look for robot emoji Tests 
   the connected code (every caller of a changed function), not only the diff; every finding needs
   a concrete case; the verdict rule and the output shape are in the skill.
 - Verify every requirement and acceptance criterion is fully met. The signal history holds the
-  test run output (🤖✅ Tests Passing) and the implementation's ``Left undone:`` line — nothing
+  test run output (🤖✅ Tests Passing) and the implementation's ``Left undone:`` list — nothing
   left undone may be an acceptance criterion.
 - Check that the conventions in AGENTS.md and .agents/skills/ are followed.
 - Lint and format are CI's job — report no style findings.
@@ -105,13 +109,13 @@ Your answer has two fields, checked against the skill's answer.schema.json:
 
     $run = Invoke-EngineTask -Task 'Review' -Prompt $prompt -Label 'Review' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $scaledTurns -Schema $schema
+    Stop-StageOnUsageLimit -Run $run -Label 'Review'
     if ($run.Outcome -eq 'max_turns') {
-        throw "Review ran out of turns on $changedFileCount changed file(s) — retry needs a larger budget or a smaller PR."
+        # The same review on the same budget would end the same way: the round fails.
+        Stop-Stage -Outcome turns_spent -Message "Review ran out of turns on $changedFileCount changed file(s) — retry needs a larger budget or a smaller PR."
     }
-    if ($run.Outcome -ne 'finished') {
-        $why = if ("$($run.Cause)" -match 'no checked answer') { $run.Cause } else { "Review failed: $($run.Cause)" }
-        throw $why
-    }
+    if ($run.Outcome -eq 'no_answer') { throw "$($run.Cause)" }
+    if ($run.Outcome -ne 'finished') { throw "Review failed: $($run.Cause)" }
     $answer = $run.Answer
     if ($answer.verdict -notin 'approved', 'rejected') {
         throw "Review produced no checked answer: verdict '$($answer.verdict)' is not approved or rejected"
@@ -130,13 +134,14 @@ Your answer has two fields, checked against the skill's answer.schema.json:
                  else           { "🤖❌ Review Rejected — see issue #${IssueNumber} for details." }
     gh pr review $PRNumber --comment --body $prComment 2>&1 | Out-Null
 
-    if ($approved) {
-        Write-Log "✅ Review APPROVED — PR #$PRNumber — proceeding to merge." -Color Green
-    } else {
+    if (-not $approved) {
         Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
         Write-Log "❌ Review REJECTED — issue #$IssueNumber returned to Implementing." -Color Red
+        # A failed attempt like any other: the conductor records it and retries.
+        Stop-Stage -Outcome failed -Message 'Review rejected the implementation — the latest 🤖❌ Review Rejected comment lists what to fix.'
     }
 
-    return $approved
+    Write-Log "✅ Review APPROVED — PR #$PRNumber — proceeding to merge." -Color Green
+    return [pscustomobject]@{ Outcome = 'done' }
 }
 

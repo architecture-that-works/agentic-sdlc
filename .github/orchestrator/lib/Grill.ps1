@@ -256,6 +256,8 @@ function Invoke-Grill {
     $run = Invoke-EngineTask -Task 'Refine' -Prompt $fullPrompt -Label 'Self-grill' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $MaxTurns
 
+    # A spent allowance is the conductor's to pause on, never a failed questioning.
+    Stop-StageOnUsageLimit -Run $run -Label 'Self-grill'
     if ($run.Outcome -eq 'max_turns') {
         throw "Self-grill subagent stopped with 'error_max_turns' after its turn budget ($MaxTurns turn(s)):`n$(Get-GrillOutputTail -Raw $run.Reply)"
     }

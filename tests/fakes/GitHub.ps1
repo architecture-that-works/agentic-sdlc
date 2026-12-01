@@ -52,6 +52,7 @@ $global:FakeGhSwitches = @('--paginate', '--draft', '--undo', '--name-only', '--
 # filter is a different call: the fake refuses it rather than guess its output.
 $global:FakeGhJq = @{
     Association = '.author_association'
+    State       = '.state'
     Labels      = 'map(.name) | .[]'
     Owner       = '.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | select((.body | startswith("🤖") or startswith("·")) | not) | {login: .user.login, created_at: .created_at, body: .body} | @json'
     Bodies      = 'map(.body) | .[]'
@@ -692,6 +693,12 @@ function Invoke-FakeGhRoute {
                 $issue = $fake.Issues[$Matches[1]]
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return $issue.AuthorAssociation
+            }
+            # The issue's state as REST words it: open or closed.
+            if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.State) {
+                $issue = $fake.Issues[$Matches[1]]
+                if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return "$($issue.State)".ToLowerInvariant()
             }
             if ($rest -match '^issues/(\d+)/labels$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Labels) {
                 return @((Get-FakeIssueRecord -Number ([int]$Matches[1])).Labels)
