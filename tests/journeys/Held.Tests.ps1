@@ -103,6 +103,53 @@ Describe 'Held journey' {
             Get-FakePipelineLabel 50 | Should -Be 'agent:shipped'
             Assert-JourneyClean
         }
+
+        Context 'paused by an owner comment while the allowance is spent' {
+            BeforeEach {
+                Add-FakeComment -Issue 50 -Body 'Please also say that a journey asserts only what the owner sees.'
+                Add-EngineResult -Task EngineCheck -Outcome failed -Output (Get-EngineUsageLimitText)
+                $null = Invoke-Orchestration -IssueNumber 50 -From comment
+                Get-FakePipelineLabel 50 | Should -Be 'agent:paused' -Because (Get-JourneyStory 50)
+                $pr.State   | Should -Be 'OPEN'
+                $pr.IsDraft | Should -BeFalse
+            }
+
+            It 'ships the paused issue when the owner merges its pull request' {
+                $merged = Complete-FakePullRequest -Number $pr.Number -Merged
+
+                Complete-HeldPR @merged
+
+                Get-FakePipelineLabel 50 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 50)
+                (Get-FakeCommentHeadings 50)[-1] | Should -Be '🤖✅ Merged'
+                (Get-FakeComments 50)[-1].Body | Should -Match "PR #$($pr.Number) merged"
+                Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText -Rows $Row).TrimEnd("`n")
+                Assert-JourneyClean
+            }
+
+            It 'fails the paused issue when the owner closes its pull request, and does not resume it when the pause is due' {
+                $closed = Complete-FakePullRequest -Number $pr.Number
+
+                Complete-HeldPR @closed
+
+                Get-FakePipelineLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
+                (Get-FakeCommentHeadings 50)[-1] | Should -Be "🤖⏸ PR #$($pr.Number) closed without merging"
+
+                # The pause falls due; the run that resumes due pauses leaves the issue alone.
+                $issue = Get-FakeIssue 50
+                $issue.Body = $issue.Body -replace '"paused_until":\s*"[^"]+"', "`"paused_until`": `"$((Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o'))`""
+                ([datetime](Get-CarrierState 50).paused_until).ToUniversalTime() | Should -BeLessThan (Get-Date).ToUniversalTime()
+                $comments = @(Get-FakeComments 50).Count
+                $calls    = @(Get-FakeEngineCalls).Count
+
+                Resume-PausedIssues
+
+                Get-FakePipelineLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
+                @(Get-FakeComments 50).Count | Should -Be $comments
+                @(Get-FakeEngineCalls).Count | Should -Be $calls
+                Get-FakeDispatches | Should -BeNullOrEmpty
+                Assert-JourneyClean
+            }
+        }
     }
 
     It 'ships an issue the pipeline failed when the owner fixes its pull request by hand and merges it' {
