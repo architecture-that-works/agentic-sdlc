@@ -55,6 +55,8 @@ call) succeeds before revoking the old value.
 
 - **Create/rotate:** console.anthropic.com → API Keys; label it with the project and date.
 - Use one key per service so a compromise can be contained and rotated in isolation.
+- The `anthropic` package is not installed by default. A project that calls the API adds it with
+  `uv add anthropic`.
 
 ---
 
