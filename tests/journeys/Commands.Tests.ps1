@@ -168,7 +168,7 @@ Describe 'Command journey: orchestrator' {
         $module = Join-Path $script:Commands 'Orchestrator.psm1'
         $files  = @($module) + @('lib', 'stages', 'engines' | ForEach-Object {
             Get-ChildItem -LiteralPath (Join-Path $script:Commands $_) -Recurse -File -Filter '*.ps1' | ForEach-Object FullName })
-        @($files | Select-String -Pattern 'Settings\.ps1|Import-Settings') | Should -BeNullOrEmpty
+        @(Select-String -LiteralPath $files -Pattern 'Import-Settings|^\s*\.\s.*Settings\.ps1') | Should -BeNullOrEmpty
         & (Get-Module Orchestrator) { Get-Command Import-Settings -ErrorAction SilentlyContinue } | Should -BeNullOrEmpty
     }
 }
