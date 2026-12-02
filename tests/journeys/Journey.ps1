@@ -242,12 +242,14 @@ function New-GrillReply {
     } | ConvertTo-Json -Depth 6 -Compress)
 }
 
-function New-PlanReply {
-    param([string[]]$Paths = @('src/main.py', 'tests/app/test_main.py'))
-    return ([ordered]@{
-        plan_markdown   = "1. Read the name from the query.`n2. Put it in the greeting.`n3. Test both."
-        paths_to_modify = @($Paths)
-    } | ConvertTo-Json -Compress)
+# The plan's checked answer (.agents/skills/plan/answer.schema.json), as the engine
+# hands it back: scripted with Add-EngineResult -Task Plan -Answer.
+function New-PlanAnswer {
+    param(
+        [string]$Plan = "1. Read the name from the query.`n2. Put it in the greeting.`n3. Test both.",
+        [string[]]$Paths = @('src/main.py', 'tests/app/test_main.py')
+    )
+    return [pscustomobject]@{ plan_markdown = $Plan; paths_to_modify = @($Paths) }
 }
 
 # The files a build journey's repository starts from: a README and a glossary.
