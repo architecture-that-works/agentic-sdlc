@@ -21,7 +21,7 @@
 
 $ErrorActionPreference = 'Stop'
 # Module-internal library — loaded by Orchestrator.psm1 (which loads Config.ps1 first).
-# Not dot-sourced individually; dot-sourcing would run a top-level param() in the caller's scope.
+# Not dot-sourced individually; declares no top-level param(): dot-sourcing runs it in the caller's scope.
 
 # ── CI on the pushed commit (#373) ────────────────────────────────────────────
 # Ship calls a PR green only when every required check (RequiredChecks in
