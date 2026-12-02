@@ -247,7 +247,7 @@ def test_generated_project_passes_tests(tmp_path: Path) -> None:
 
     # check-module-map.ps1 and check-token-scope.ps1 interrogate git — initialise
     # and commit so they see the generated project as a repo. Every check-*.ps1 runs,
-    # the same rule as the checks job in checks.yml.
+    # the same rule as the checks job in ci.yml.
     for argv in (
         ["git", "init", "-q", "-b", "main"],
         ["git", "config", "user.email", "ci@example.com"],

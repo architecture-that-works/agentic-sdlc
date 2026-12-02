@@ -1,6 +1,7 @@
-name: AFK
+name: Orchestrator
 
-# AFK pipeline: Refine → Architect → Plan → Implement → Review → Ship.
+# The orchestrator (.github/orchestrator/), run unattended in AFK mode:
+# Refine → Architect → Plan → Implement → Review → Ship.
 # Requires secrets: GH_TOKEN (classic PAT, project scope), CLAUDE_CODE_OAUTH_TOKEN.
 #
 # The issue is the interface. Every trigger is an issue event — or any feature-branch
@@ -42,6 +43,20 @@ name: AFK
 #   implement runs one at a time (concurrency group). A pending run can be replaced by
 #   a newer one, so each run's drain step re-dispatches while agent:backlog issues
 #   remain — nothing labelled is ever skipped, oldest first.
+
+# Each run is named for the job its trigger starts and the issue it works on:
+# `refine #12 <title>`, `implement #12 <title>` (any label added), `comment #12 <title>`,
+# `pr-closed #34` (the pull request), `reconcile` (the schedule), and `<stage> #<n>` for a
+# run started by hand.
+run-name: >-
+  ${{
+  github.event_name == 'issues' && github.event.action == 'opened' && format('refine #{0} {1}', github.event.issue.number, github.event.issue.title)
+  || github.event_name == 'issues' && format('implement #{0} {1}', github.event.issue.number, github.event.issue.title)
+  || github.event_name == 'issue_comment' && format('comment #{0} {1}', github.event.issue.number, github.event.issue.title)
+  || github.event_name == 'pull_request' && format('pr-closed #{0}', github.event.pull_request.number)
+  || github.event_name == 'workflow_dispatch' && format('{0} #{1}', inputs.stage, inputs.issue_number)
+  || 'reconcile'
+  }}
 
 on:
   issues:
@@ -297,7 +312,7 @@ jobs:
           $remaining = if ($remaining) { [int]$remaining.Trim() } else { 0 }
           if ($remaining -gt 0) {
             Write-Output "$remaining remaining agent:backlog issue(s) — dispatching next drain run."
-            gh workflow run afk.yml `
+            gh workflow run orchestrator.yml `
               --repo $env:GITHUB_REPOSITORY `
               --ref "$env:GITHUB_REF_NAME" `
               --field stage=implement `

@@ -13,7 +13,7 @@
 
     Each issue has a last-activity time (updated_at) that every change to it moves to
     now: a label, a comment, a body edit. The repository-wide open-issues listing the
-    hourly warden reads serves it. The AFK workflow-runs listing the warden's liveness
+    hourly warden reads serves it. The orchestrator workflow-runs listing the warden's liveness
     check reads answers no live run unless the journey sets LiveRuns (a count).
 
     It also holds one project board (its fields, options and items: Get-FakeBoardItem;
@@ -61,7 +61,7 @@ $global:FakeGhJq = @{
     Files       = '.[] | "\(.filename)\t+\(.additions) -\(.deletions)"'
     Login       = '.login'
     Survey      = '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name]} | @json'
-    # The live AFK runs other than the asking run: a journey runs in no workflow run (id 0).
+    # The live orchestrator runs other than the asking run: a journey runs in no workflow run (id 0).
     LiveRuns    = '[.workflow_runs[] | select((.status == "in_progress" or .status == "queued") and .id != 0)] | length'
 }
 
@@ -93,7 +93,7 @@ function New-FakeGitHub {
         CheckRuns      = @{}          # sha → runs; a sha without runs gets the default runs
         CheckConclusion = 'success'   # every required check on every pushed commit, unless set
         CheckDefaults  = @{ Conclusions = @{}; Missing = @(); Runs = @() }   # Set-FakeChecks
-        LiveRuns       = 0            # afk.yml runs in progress or queued (the warden's liveness check)
+        LiveRuns       = 0            # orchestrator.yml runs in progress or queued (the warden's liveness check)
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
@@ -730,8 +730,8 @@ function Invoke-FakeGhRoute {
                     [ordered]@{ n = $_.Number; u = $_.UpdatedAt; l = @($_.Labels) } | ConvertTo-Json -Compress
                 })
             }
-            # How many AFK runs are live, other than the asking run: none unless LiveRuns is set.
-            if ($rest -eq 'actions/workflows/afk.yml/runs' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.LiveRuns) {
+            # How many orchestrator runs are live, other than the asking run: none unless LiveRuns is set.
+            if ($rest -eq 'actions/workflows/orchestrator.yml/runs' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.LiveRuns) {
                 return "$($fake.LiveRuns)"
             }
             if ($rest -eq 'issues' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Issues) {

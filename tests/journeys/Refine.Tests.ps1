@@ -294,7 +294,7 @@ Describe 'Refine journey' {
     }
 
     It 'plans with read-only tools on the plan turn budget, writes the checked plan, and posts the proposal note for its paths outside the writable ones' {
-        $outside = '.github/workflows/afk.yml'
+        $outside = '.github/workflows/orchestrator.yml'
         @(Get-OrchestratorSetting -Name WritablePaths | Where-Object { $outside -like $_ }) | Should -BeNullOrEmpty -Because "the journey needs a path outside WritablePaths"
         Add-FakeIssue -Number 14 -Title 'Run the pipeline on a schedule' -Body (New-IssueBody)
         Add-EngineResult -Task Refine -Reply (New-GrillReply)

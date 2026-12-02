@@ -255,7 +255,7 @@ function Format-ErrorBlock {
 
 # ── Engine readiness and the usage limit ─────────────────────────────────────
 # When the engine refuses because the subscription's usage allowance is spent, the
-# work is paused (agent:paused) and resumed by afk.yml's hourly resume job — never
+# work is paused (agent:paused) and resumed by orchestrator.yml's hourly resume job — never
 # counted as a failed attempt. The engine adapter alone reads the engine's wording
 # and reports it as Outcome 'usage_limit' with the time it says work may resume
 # (ResumeAt); a stage raises that outcome (Stop-StageOnUsageLimit, lib/Config.ps1).

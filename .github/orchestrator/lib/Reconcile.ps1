@@ -78,7 +78,7 @@ function Restart-Issue {
                          Where-Object { $PipelineStates.Contains($_) })) {
         Set-IssueLabel -Number $IssueNumber -Remove $stale
     }
-    $out = gh workflow run afk.yml --repo $KanbanRepo `
+    $out = gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
         --field stage=refine --field issue_number=$IssueNumber 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
         Write-Log "  ⚠️ Could not dispatch refine for #${IssueNumber}: $($out.Trim())" -Color Yellow
@@ -149,7 +149,7 @@ function Restart-FailedIssue {
 function Start-ImplementRun {
     param([Parameter(Mandatory)][int]$IssueNumber, [string]$Reason = '')
 
-    $out = gh workflow run afk.yml --repo $KanbanRepo `
+    $out = gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
         --field stage=implement --field issue_number=$IssueNumber 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
         Write-Log "  ⚠️ Could not dispatch implement for #${IssueNumber}: $($out.Trim())" -Color Yellow
@@ -162,7 +162,7 @@ function Start-ImplementRun {
 
 # ── Liveness ──────────────────────────────────────────────────────────────────
 
-# Is any AFK run live right now? One global question, and it is enough.
+# Is any orchestrator run live right now? One global question, and it is enough.
 #
 # The implement job is a single serial concurrency group (implement-pipeline), so
 # at most one issue in the whole repository can be mid-implement or mid-review at
@@ -175,15 +175,15 @@ function Start-ImplementRun {
 # silent between progress comments, and re-entering it would queue a second
 # pipeline behind live work. This check makes the in-flight states safe outright.
 #
-# Self is excluded — the reconciliation pass is itself an afk.yml run and would
+# Self is excluded — the reconciliation pass is itself an orchestrator.yml run and would
 # otherwise always see the pipeline as busy. A failed check reads as busy: never
 # re-enter work that might be live.
 function Test-PipelineBusy {
     $self = if ($env:GITHUB_RUN_ID) { [long]$env:GITHUB_RUN_ID } else { 0 }
-    $raw  = gh api "repos/$KanbanRepo/actions/workflows/afk.yml/runs?per_page=50" `
+    $raw  = gh api "repos/$KanbanRepo/actions/workflows/$($OrchestratorConfig.OrchestratorWorkflow)/runs?per_page=50" `
         --jq "[.workflow_runs[] | select((.status == `"in_progress`" or .status == `"queued`") and .id != $self)] | length" 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not check for live AFK runs — assuming the pipeline is busy." -Color Yellow
+        Write-Log "  ⚠️ Could not check for live orchestrator runs — assuming the pipeline is busy." -Color Yellow
         return $true
     }
     $count = 0
@@ -270,7 +270,7 @@ function Set-ReconcileCount {
     Set-PlanningState -IssueNumber $IssueNumber -State $State
 }
 
-# The warden's pass over the whole repository. Called hourly by afk.yml's schedule
+# The warden's pass over the whole repository. Called hourly by orchestrator.yml's schedule
 # job, and runnable by hand (`orchestrator.ps1 reconcile`) to see the verdicts without waiting.
 #
 # -WhatIf reports what it would do and changes nothing — the intended way to check
@@ -299,7 +299,7 @@ function Invoke-Reconciliation {
     $busy = $false
     if (@($stuck | Where-Object { $_.Recovery -eq 'restart' -and $_.Label -ne '(none)' }).Count -gt 0) {
         $busy = Test-PipelineBusy
-        if ($busy) { Write-Log "  ⏳ An AFK run is live — leaving in-flight states to it this pass." -Color DarkGray }
+        if ($busy) { Write-Log "  ⏳ An orchestrator run is live — leaving in-flight states to it this pass." -Color DarkGray }
     }
 
     foreach ($row in $stuck) {

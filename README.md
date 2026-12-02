@@ -124,10 +124,10 @@ The cloud backfill — refine every open issue with no `agent:*` label, on GitHu
 away — is one command:
 
 ```bash
-gh workflow run afk.yml --field stage=refine --field issue_number=0
+gh workflow run orchestrator.yml --field stage=refine --field issue_number=0
 ```
 
-Actions → **AFK** → **Run workflow** runs one stage — `refine` (issue `0` = backfill),
+Actions → **Orchestrator** → **Run workflow** runs one stage — `refine` (issue `0` = backfill),
 `implement` or `ship` — as a manual override.
 
 ### Runner profile
@@ -165,8 +165,8 @@ tests/                pytest suite mirroring src/; README.md documents conventio
 .agents/skills/       one directory per skill; README.md documents the lifecycle
 .github/orchestrator/ the pipeline — the PowerShell module (stages/, engines/, lib/) and the
                       scripts a person runs: orchestrator.ps1, setup.ps1, sync.ps1, protect.ps1, test.ps1
-.github/checks/       validators run by checks.yml
-.github/workflows/    checks.yml (CI gates), afk.yml (the pipeline), build, deploy
+.github/checks/       validators run by ci.yml
+.github/workflows/    ci.yml (CI gates), orchestrator.yml (the pipeline), build, deploy
 docs/adr/             this project's own ADRs — ADR-000 is the blank form; add ADR-001 onwards
 ```
 

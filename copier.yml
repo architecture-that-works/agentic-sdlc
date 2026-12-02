@@ -16,8 +16,7 @@ _templates_suffix: ".jinja2"
 # GovernancePaths in .github/orchestrator/lib/Config.ps1 (#393). A project gets the
 # tests of its own code only: tests/app/, tests/README.md, tests/conftest.py and the one
 # test command, which runs pytest alone there. Every other test folder tests the template — its
-# orchestrator, workflows, checks and skills — and stays home (#408). The old test
-# command's forwarder stays home too, until the next issue removes it (#438).
+# orchestrator, workflows, checks and skills — and stays home (#408).
 _exclude:
     - ".git"
     - ".venv"
@@ -33,7 +32,6 @@ _exclude:
     - "tests/repository"
     - "tests/template"
     - ".github/CODEOWNERS"
-    - ".github/tasks"
 
 # Project-owned once written: Copier writes these when it generates a project and never
 # overwrites them on `copier update`. .github/allowed-web-domains.txt is the list of

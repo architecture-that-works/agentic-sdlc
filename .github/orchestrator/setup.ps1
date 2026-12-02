@@ -7,7 +7,7 @@
     Reads KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER from .env, queries the
     GitHub Project for the Status field and all its option IDs, then:
       1. Writes the discovered IDs back to .env for local use.
-      2. Sets matching GitHub Actions repository variables for afk.yml (the
+      2. Sets matching GitHub Actions repository variables for orchestrator.yml (the
          Orchestrator library's Move-ToLane reads them via env to move board lanes).
       3. Provisions the base labels.
       4. Writes .github/CODEOWNERS from GovernancePaths when the project has none.

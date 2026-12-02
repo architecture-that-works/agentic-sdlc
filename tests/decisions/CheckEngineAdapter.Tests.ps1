@@ -26,8 +26,8 @@ Describe 'Decision: check-engine-adapter' {
            Files = @{ '.github/orchestrator/lib/Util.ps1' = "#Requires -Version 7.0`n'ping' | claude -p`n" } }
         @{ Case = 'a skill document that names a CLI flag'; Exit = 1; Line = '.agents/skills/demo/SKILL.md:1: cli'
            Files = @{ '.agents/skills/demo/SKILL.md' = "Run with --json-schema to get an answer.`n" } }
-        @{ Case = 'a workflow that pins the engine'; Exit = 1; Line = '.github/workflows/afk.yml:1: pin'
-           Files = @{ '.github/workflows/afk.yml' = "- run: Invoke-Grill -Engine 'claude'`n" } }
+        @{ Case = 'a workflow that pins the engine'; Exit = 1; Line = '.github/workflows/orchestrator.yml:1: pin'
+           Files = @{ '.github/workflows/orchestrator.yml' = "- run: Invoke-Grill -Engine 'claude'`n" } }
     ) {
         $script:root = New-CheckRepo -Check $script:Check -Files $script:Base, $Files -NoGit
 

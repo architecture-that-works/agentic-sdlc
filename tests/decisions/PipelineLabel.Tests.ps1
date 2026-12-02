@@ -58,7 +58,7 @@ Describe 'Decision: re-entering an issue' {
         $stage | Should -Be 'refine'
         Get-FakePipelineLabel 42 | Should -BeNullOrEmpty
         @((Get-FakeIssue 42).Labels) | Should -Be @('enhancement')
-        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('afk.yml stage=refine issue_number=42')
+        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=refine issue_number=42')
         @(Get-FakeCommentHeadings 42)[-1] | Should -Be '· restarting refine (retry requested)'
         Assert-JourneyClean
     }
@@ -72,7 +72,7 @@ Describe 'Decision: re-entering an issue' {
 
         $stage | Should -Be 'implement'
         Get-FakePipelineLabel 43 | Should -Be 'agent:backlog'
-        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('afk.yml stage=implement issue_number=43')
+        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=implement issue_number=43')
         @(Get-FakeCommentHeadings 43)[-1] | Should -Be '· re-dispatching implement (retry requested)'
         Get-FakeTransitions | Should -BeNullOrEmpty
         Assert-JourneyClean
@@ -134,7 +134,7 @@ Describe 'Decision: the hourly warden' {
             }
             'given its implement run again' {
                 Get-FakePipelineLabel 45 | Should -Be 'agent:backlog'
-                $dispatched | Should -Be @('afk.yml stage=implement issue_number=45')
+                $dispatched | Should -Be @('orchestrator.yml stage=implement issue_number=45')
                 $headings[-1] | Should -BeLike '· re-dispatching implement (no activity for * min at agent:backlog)'
             }
             'resumed at implement' {
@@ -159,7 +159,7 @@ Describe 'Decision: the hourly warden' {
         Assert-JourneyClean
     }
 
-    It 'defers an in-flight state while an AFK run is live' {
+    It 'defers an in-flight state while an orchestrator run is live' {
         Add-FakeIssue -Number 47 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 47) -Labels @('agent:reviewing') -IdleMinutes $script:stale
         $global:FakeGitHub.LiveRuns = 1
 

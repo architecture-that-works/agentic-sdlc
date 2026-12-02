@@ -62,7 +62,7 @@ Describe 'Decision: an owner comment' {
 
         $stage | Should -Be 'refine'
         Get-FakePipelineLabel 32 | Should -BeNullOrEmpty
-        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('afk.yml stage=refine issue_number=32')
+        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=refine issue_number=32')
         Assert-JourneyClean
     }
 
@@ -76,7 +76,7 @@ Describe 'Decision: an owner comment' {
 
         Get-FakePipelineLabel 33 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 33)
         @(Get-FakeCommentHeadings 33)[-1] | Should -Be "· revision dispatched — implement pipeline will pick up the owner's change request"
-        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('afk.yml stage=implement issue_number=33')
+        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=implement issue_number=33')
         Assert-JourneyClean
     }
 }

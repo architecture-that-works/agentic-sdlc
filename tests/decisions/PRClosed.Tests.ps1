@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
     Decision table — where an issue goes when the pull request on its feature branch
-    closes (Complete-HeldPR, the pr-closed job of afk.yml). A merge or a close is the
+    closes (Complete-HeldPR, the pr-closed job of orchestrator.yml). A merge or a close is the
     owner's act and can come at any label, so there is one row per pipeline label and one
     for no label, each merged and closed. Each row enters through the exported function
     the workflow calls, with the arguments it passes, and asserts what the owner sees: the
