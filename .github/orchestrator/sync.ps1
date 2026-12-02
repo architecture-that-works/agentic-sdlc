@@ -147,7 +147,7 @@ foreach ($match in $Found) {
     $Body = $Body.TrimStart()
 
     # Labels are the pipeline's output: refine sets agent:* and human:decision when the
-    # issue is opened (afk.yml), so sync never applies them. Only human:approval — the
+    # issue is opened (orchestrator.yml), so sync never applies them. Only human:approval — the
     # owner forcing a merge hold — passes through.
     $pipelineLabels = @($ExtraLabels | Where-Object { $_ -like 'agent:*' -or $_ -eq 'human:decision' })
     if ($pipelineLabels.Count -gt 0) {

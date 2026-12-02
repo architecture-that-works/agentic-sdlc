@@ -32,7 +32,7 @@
         'Move-ToLane'
         'Resolve-PR'
 
-        # Hourly resume of issues paused on the engine's usage limit (afk.yml)
+        # Hourly resume of issues paused on the engine's usage limit (orchestrator.yml)
         'Resume-PausedIssues'
 
         # Recovery (lib/Reconcile.ps1). Invoke-Reconciliation is the hourly warden
@@ -50,13 +50,13 @@
         'Invoke-Reconciliation'
         'Restart-Issue'
 
-        # The owner merged or closed a PR held for approval (afk.yml)
+        # The owner merged or closed a PR held for approval (orchestrator.yml)
         'Complete-HeldPR'
 
-        # After every merge, start a round for each held PR that now conflicts (afk.yml, #374)
+        # After every merge, start a round for each held PR that now conflicts (orchestrator.yml, #374)
         'Start-ConflictRounds'
 
-        # The single "is this issue already shipped" rule — afk.yml's pr-closed
+        # The single "is this issue already shipped" rule — orchestrator.yml's pr-closed
         # cheap pre-check and Complete-HeldPR's own guard both call this (#275)
         'Test-IssueShipped'
 

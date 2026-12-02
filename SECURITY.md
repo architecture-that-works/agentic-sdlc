@@ -158,7 +158,7 @@ steps works from the GitHub mobile app or web UI. The pipeline acts on its own o
 fixed bounds: it refines new issues, implements what carries `agent:backlog`, and retries a
 failure at most `MaxRetries` (3, in `lib/Config.ps1`) times per round before stopping on `agent:failed`. It
 acts only on issues opened by, and comments from, the owner and collaborators (`TrustedAuthors`
-in `lib/Config.ps1`, matched by `afk.yml`): it runs with the owner's tokens, so on a public
+in `lib/Config.ps1`, matched by `orchestrator.yml`): it runs with the owner's tokens, so on a public
 repository a stranger's issue is never processed (#312). When the Claude usage allowance is spent
 it stops work on `agent:paused`, and the next pipeline run (or the hourly job) resumes it once the
 allowance resets (at most 5 hours later).
@@ -175,8 +175,8 @@ in the pipeline decides it.
 
 | To stop… | Do this |
 |---|---|
-| Everything, immediately | Actions → AFK → **⋯ → Disable workflow** (`gh workflow disable afk.yml`). Nothing runs — not refine, not implement, not comment handling — until re-enabled. |
-| The current run | Actions → the running AFK run → **Cancel workflow** (`gh run cancel <run-id>`). The feature branch and any open PR are kept. **Temporary:** the issue keeps its agent-held label, so the hourly reconciliation re-enters it within the hour — cancel to interrupt, not to stop. |
+| Everything, immediately | Actions → Orchestrator → **⋯ → Disable workflow** (`gh workflow disable orchestrator.yml`). Nothing runs — not refine, not implement, not comment handling — until re-enabled. |
+| The current run | Actions → the running Orchestrator run → **Cancel workflow** (`gh run cancel <run-id>`). The feature branch and any open PR are kept. **Temporary:** the issue keeps its agent-held label, so the hourly reconciliation re-enters it within the hour — cancel to interrupt, not to stop. |
 | An issue from being processed | Close it; reopen it to release it. The pipeline only processes open issues. |
 | An issue from auto-merging | Nothing, for governance changes: a PR touching agent instructions, CI, the orchestrator, ADRs, security docs or skills (`GovernancePaths` in `lib/Config.ps1`) is always held, green, for a human to merge, and the issue is labelled `human:approval`. To hold any other issue, add `human:approval` yourself before ship — it is kept even when a later state replaces the label (`approval_required` in the issue). |
 
@@ -199,14 +199,14 @@ owes and picks it up again. To stop an issue for good, close it, or disable the 
 - **Guide a retry.** On an `agent:failed` issue, fix what you can hands-on, then comment with
   what the agent should do differently — or just `retry`. The comment starts a new round of
   attempts from the failed stage, and the agent reads it.
-- **Run a specific stage.** Actions → AFK → **Run workflow** with `stage` and `issue_number`:
+- **Run a specific stage.** Actions → Orchestrator → **Run workflow** with `stage` and `issue_number`:
   - `refine` — refine one issue; `0` refines every issue with no `agent:*` label.
   - `implement` — process that issue if it carries `agent:backlog`, otherwise the oldest
     `agent:backlog` issue.
   - `ship` — merge the issue's PR now; your dispatch is the approval. A governance change is
     still held for you to merge by hand.
   Locally, `pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 implement -Issue <n>` runs implement → review → ship in your terminal. When GitHub
-  Actions cannot run, set `KANBAN_LOCAL_CI=1` first: ship then runs `checks.yml`'s jobs locally
+  Actions cannot run, set `KANBAN_LOCAL_CI=1` first: ship then runs `ci.yml`'s jobs locally
   and holds every PR at `human:approval` — nothing merges on local CI alone (#314).
 - **Reject the agent's work.** Close the PR without merging and comment on the issue with what
   should change. The agent reads the issue body and your comments — not PR review comments.

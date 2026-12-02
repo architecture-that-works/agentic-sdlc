@@ -1,8 +1,8 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-token-scope.ps1: no secret sits in afk.yml's workflow-level
+    Decision table — check-token-scope.ps1: no secret sits in orchestrator.yml's workflow-level
     env, and no installer step runs after a checkout that stored credentials in the same
-    job, or with a secret in its own env. Each row writes one afk.yml, runs the check,
+    job, or with a secret in its own env. Each row writes one orchestrator.yml, runs the check,
     and asserts the exit code and the violation it names.
 #>
 
@@ -43,7 +43,7 @@ Describe 'Decision: check-token-scope' {
             }
         }) -join ''
         $workflow = if ($Env) { New-Workflow -Env $Env -Steps $steps } else { New-Workflow -Steps $steps }
-        $script:root = New-CheckRepo -Check $script:Check -Files @{ '.github/workflows/afk.yml' = $workflow }
+        $script:root = New-CheckRepo -Check $script:Check -Files @{ '.github/workflows/orchestrator.yml' = $workflow }
 
         $run = Invoke-CheckScript -Root $script:root -Check $script:Check
 
@@ -51,12 +51,12 @@ Describe 'Decision: check-token-scope' {
         if ($Line) { $run.Output | Should -Match ([regex]::Escape($Line)) }
     }
 
-    It 'stops, naming the file, when afk.yml is missing' {
+    It 'stops, naming the file, when orchestrator.yml is missing' {
         $script:root = New-CheckRepo -Check $script:Check
 
         $run = Invoke-CheckScript -Root $script:root -Check $script:Check
 
         $run.Exit | Should -Be 1
-        $run.Output | Should -Match 'afk\.yml not found'
+        $run.Output | Should -Match 'orchestrator\.yml not found'
     }
 }

@@ -6,7 +6,7 @@
     $Kanban* variables and module-internal functions stay in module scope, so the
     dot-source scope leak that once ran the pipeline against issue #0 is impossible
     by construction. The runnables beside it (orchestrator.ps1, setup.ps1, sync.ps1,
-    protect.ps1) and afk.yml import it and call
+    protect.ps1) and orchestrator.yml import it and call
     Get-OrchestratorContext and Invoke-Orchestration.
 
     Load order (dependencies first):
@@ -61,7 +61,7 @@ if ($EngineAdapter.Count -ne 1) {
 # the only component that decides what runs next.
 #
 #   -From refine     refine -> architect -> plan. Grants agent:backlog when nothing
-#                    waits on the owner (the label then starts implement in afk.yml);
+#                    waits on the owner (the label then starts implement in orchestrator.yml);
 #                    otherwise asks in the issue and labels it human:decision
 #   -From implement  implement -> review -> ship
 #
@@ -154,7 +154,7 @@ function Invoke-Orchestration {
 
         # ── comment router — central dispatch for every owner comment ─────────
         # Reads the live pipeline label and routes via OnComment in $PipelineStates.
-        # Runs before refine/implement so the comment job in afk.yml has one entry point.
+        # Runs before refine/implement so the comment job in orchestrator.yml has one entry point.
         if ($From -eq 'comment') {
             $liveLabels   = @(Get-IssueLabel -IssueNumber $IssueNumber)
             $currentLabel = @($liveLabels | Where-Object { $PipelineStates.Contains($_) }) | Select-Object -First 1

@@ -62,7 +62,7 @@ unnoticed. The measured values are in the command's output; each limit is set in
 |---|---|---|
 | Coverage floor | the line coverage of the orchestrator module (`Orchestrator.psm1`, `lib/`, `stages/`, `engines/`) is below the floor, even when every test passed | `$CoverageFloor` in `.github/orchestrator/test.ps1` |
 | Complete state machine | a designed transition — an `AllowedFrom` entry of `$PipelineStates` — was exercised by no table or journey | `$PipelineStates` in `.github/orchestrator/lib/Config.ps1`, checked by `tests/journeys/StateMachine.Tests.ps1` |
-| Time budget | the run takes longer than the step allows | `timeout-minutes` of the step of the `test` job in `.github/workflows/checks.yml` that runs the command |
+| Time budget | the run takes longer than the step allows | `timeout-minutes` of the step of the `test` job in `.github/workflows/ci.yml` that runs the command |
 
 None of them applies in a generated project, where Pester does not run.
 
@@ -210,8 +210,8 @@ repository's `.env`, `ISSUES.md` and code-owners file, never this one's.
 A journey enters only through a public entry point the workflow calls — the conductor,
 `Invoke-Orchestration -IssueNumber <n> -From refine|implement|comment`, or the function a
 workflow step calls itself: `Complete-HeldPR -PRNumber <n> -Branch <branch> -Merged <bool>`
-(afk.yml `pr-closed`), `Start-ConflictRounds -MergedPR <n>` (afk.yml `conflict-rounds`), and the
-hourly job's `Invoke-Reconciliation` and `Resume-PausedIssues` (afk.yml `reconcile`). Time passes
+(orchestrator.yml `pr-closed`), `Start-ConflictRounds -MergedPR <n>` (orchestrator.yml `conflict-rounds`), and the
+hourly job's `Invoke-Reconciliation` and `Resume-PausedIssues` (orchestrator.yml `reconcile`). Time passes
 through the fakes, not a clock: Set-FakeIssueIdle puts an issue's last activity in the past,
 and a pause is seeded with its resume time (`New-PlannedIssueBody -State @{ paused_until = … }`). It
 asserts only what the owner sees: the issue's label, the kind of comments posted (a 🤖 signal
@@ -250,7 +250,7 @@ file stands in for the engine's CLI, below the fake engine, for the engine adapt
 
 | Fake | Stands in for | What a test does with it |
 |------|---------------|--------------------------|
-| `tests/fakes/GitHub.ps1` | the `gh` command | Seeds issues and comments, reads labels, comments and pull requests back. It holds issues, labels, comments, pull requests, check runs and job logs in memory, records what changed, and records every label change as a transition. Set-FakeChecks sets what every pushed commit's required checks conclude (failed, still running, missing) and each failed job's log; Complete-FakePullRequest is the owner merging or closing a PR by hand and returns the arguments `Complete-HeldPR` gets; Get-FakePrTimeline reads what happened to a PR (opened as draft, marked ready, back to draft, merged). Each issue has a last-activity time every change moves forward, served in the open-issues listing the warden reads; Set-FakeIssueIdle ages it. `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields; `issue create` opens an issue (an epic's children); Get-FakeDispatches reads the workflow dispatches as { Stage; Issue }; the AFK runs listing answers no live run unless `LiveRuns` (a count) is set. A `gh` call it does not know fails the test and names the call. |
+| `tests/fakes/GitHub.ps1` | the `gh` command | Seeds issues and comments, reads labels, comments and pull requests back. It holds issues, labels, comments, pull requests, check runs and job logs in memory, records what changed, and records every label change as a transition. Set-FakeChecks sets what every pushed commit's required checks conclude (failed, still running, missing) and each failed job's log; Complete-FakePullRequest is the owner merging or closing a PR by hand and returns the arguments `Complete-HeldPR` gets; Get-FakePrTimeline reads what happened to a PR (opened as draft, marked ready, back to draft, merged). Each issue has a last-activity time every change moves forward, served in the open-issues listing the warden reads; Set-FakeIssueIdle ages it. `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields; `issue create` opens an issue (an epic's children); Get-FakeDispatches reads the workflow dispatches as { Stage; Issue }; the orchestrator runs listing answers no live run unless `LiveRuns` (a count) is set. A `gh` call it does not know fails the test and names the call. |
 | `tests/fakes/Engine.ps1` | `Invoke-EngineTask`, the one function that starts a model | Scripts what each Task returns, in order: an outcome, a reply, a checked answer (the implement tasks' closing note, the review's verdict — a call with a schema that finishes without one ends on `no_answer`, as the adapter's does; a spent allowance is the outcome `usage_limit` of the call that met it, with the engine's `-ResumeAt`), refused edits, and for an implement task the files it edits; `-During` is what someone else does while that call runs (the owner merging the PR, a change reaching the default branch). Each call is recorded with its Task, Label, Prompt, Tools and turn budget (MaxTurns). A Task with nothing scripted fails the test and names it. |
 | `tests/fakes/Repo.ps1` | the repository | Gives the journey a temporary git repository with a bare remote; git runs for real, so the test asks the remote what was pushed. The stand-in full test command reports one exit code per run (`Start-Journey -TestExit 1, 0`); Push-RemoteCommit pushes someone else's commit; Sync-FakeRepo fetches every branch, as a workflow's full checkout does. New-CheckRepo and Invoke-CheckScript give a check's table a repository of its own. |
 | `tests/fakes/Cli.ps1` | the Claude CLI | Only for the engine adapter's own tables: stands in for `claude`, records each start's arguments and piped prompt, and replays the lines and exit code each attempt prints; a retry's back-off is recorded, not waited. Get-CliUsageLimitText is the CLI's spent-allowance message, taken from the adapter's wording, with a reset time when asked. |
@@ -422,7 +422,7 @@ wrong, not from an invented one.
    case through the module (`engine_task` with the stage's task, or `run_in_orchestrator`
    for a function of the module), and assert the check.
 4. **Gate it in CI** — give the target a `PATHS_<TARGET>` regex in the `eval-scope` job of
-   `.github/workflows/checks.yml` naming exactly the files the eval reads: the stage's
+   `.github/workflows/ci.yml` naming exactly the files the eval reads: the stage's
    entry file or prompt source, its eval test and its stored cases, plus a run step in the
    `eval` job. `PATHS_SHARED` (`eval_goldens.py`, `orchestrator_call.py`,
    `.github/orchestrator/lib/Config.ps1` and `.github/orchestrator/engines/Claude.ps1`)

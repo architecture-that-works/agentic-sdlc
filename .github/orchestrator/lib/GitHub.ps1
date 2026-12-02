@@ -599,7 +599,7 @@ function Set-AttemptsSection {
 # A spent usage allowance parks the issue on agent:paused with the resume time in
 # the carrier; no attempt is counted and no stage is stored — where the issue goes
 # on is decided at the resume, from its readiness (#380). Every pipeline run calls
-# Resume-PausedIssues before its own stage (#306); afk.yml's hourly reconcile is the
+# Resume-PausedIssues before its own stage (#306); orchestrator.yml's hourly reconcile is the
 # fallback for a quiet repo.
 function Suspend-ForUsageLimit {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][datetime]$Until)
@@ -799,8 +799,8 @@ function Get-IssueLabel {
 # processed" (#275). agent:shipped is the only terminal label for this question —
 # agent:failed is NOT: a human fixing a failed issue by hand and merging is exactly
 # the case that must still transition to agent:shipped (#266). Exported so both the
-# cheap pre-check in afk.yml's pr-closed job and Complete-HeldPR's own guard call the
-# same rule instead of each re-typing it — afk.yml's bash check re-typing this exact
+# cheap pre-check in orchestrator.yml's pr-closed job and Complete-HeldPR's own guard call the
+# same rule instead of each re-typing it — orchestrator.yml's bash check re-typing this exact
 # rule, and drifting from it, is what left #268 stuck at agent:failed after #267.
 function Test-IssueShipped {
     param([int]$IssueNumber)
@@ -860,7 +860,7 @@ function Add-Comment {
     param([int]$Number, [string]$Body)
     # Every pipeline comment starts with 🤖 (signal) or · (noise). The pipeline posts
     # with the owner's PAT, so this prefix is the only thing that tells its comments
-    # apart from the owner's — afk.yml ignores prefixed comments, and a missing prefix
+    # apart from the owner's — orchestrator.yml ignores prefixed comments, and a missing prefix
     # would make the pipeline react to its own output.
     $lead = $Body.TrimStart()
     if (-not ($lead.StartsWith('🤖') -or $lead.StartsWith('·'))) { $Body = "· $Body" }
@@ -880,14 +880,14 @@ function Add-Comment {
     }
 }
 
-# Dispatches the implement job for one issue (afk.yml stage=implement), so every
+# Dispatches the implement job for one issue (orchestrator.yml stage=implement), so every
 # implement run waits in the one implement-pipeline queue. The caller has already
 # moved the issue to agent:implementing, a label an implement run starts from.
 # Shared by the owner-comment revision route and the conflict rounds a merge starts
 # (Start-ConflictRounds, #374). True when the dispatch was accepted.
 function Start-ImplementRound {
     param([Parameter(Mandatory)][int]$IssueNumber)
-    $out = gh workflow run afk.yml `
+    $out = gh workflow run $OrchestratorConfig.OrchestratorWorkflow `
         --repo $KanbanRepo `
         --ref $KanbanDefaultBranch `
         --field stage=implement `

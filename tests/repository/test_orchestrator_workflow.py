@@ -1,4 +1,4 @@
-"""Guards for .github/workflows/afk.yml — the unattended pipeline.
+"""Guards for .github/workflows/orchestrator.yml — the orchestrator, run unattended.
 
 Static checks (no gh/pwsh needed) so they run on every CI runner.
 """
@@ -6,13 +6,13 @@ Static checks (no gh/pwsh needed) so they run on every CI runner.
 import re
 from pathlib import Path
 
-WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "afk.yml"
+WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "orchestrator.yml"
 
 
 def _job(name: str) -> str:
     """Text of one top-level job, up to the next job header or its section divider.
 
-    Every job in afk.yml is introduced by a `  # ── Name ──` divider. Stopping at
+    Every job in orchestrator.yml is introduced by a `  # ── Name ──` divider. Stopping at
     one matters: without it a job absorbed the *next* job's leading comment, so
     describing one job's rules in prose made assertions about the job above it
     fail — which is what adding the reconcile job's comment block did to
@@ -26,6 +26,25 @@ def _job(name: str) -> str:
     )
     assert match, f"job {name!r} not found"
     return match.group(1)
+
+
+def _run_name() -> str:
+    """The top-level `run-name:` value, its folded lines included."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    match = re.search(r"^run-name:(.*?)(?=^\S)", text, re.MULTILINE | re.DOTALL)
+    assert match, "orchestrator.yml sets no run-name"
+    return match.group(1)
+
+
+def test_each_run_is_named_for_its_stage():
+    """The Actions list reads like the state machine: a run is named for the job its
+    trigger starts and the issue it works on, not only the issue's title (#442)."""
+    run_name = _run_name()
+    for stage in ("refine", "implement", "comment", "pr-closed", "reconcile"):
+        assert f"'{stage}" in run_name, stage
+    assert "github.event.issue.number" in run_name
+    assert "github.event.pull_request.number" in run_name
+    assert "inputs.stage" in run_name and "inputs.issue_number" in run_name
 
 
 def test_agent_backlog_label_starts_implementation():

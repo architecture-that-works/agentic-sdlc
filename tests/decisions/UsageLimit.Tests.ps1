@@ -142,7 +142,7 @@ Describe 'Decision: a paused issue' {
 
         Get-FakePipelineLabel 65 | Should -BeNullOrEmpty
         @(Get-FakeCommentHeadings 65) | Should -Be @('· restarting refine (usage limit lifted)')
-        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('afk.yml stage=refine issue_number=65')
+        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=refine issue_number=65')
         Assert-JourneyClean
     }
 

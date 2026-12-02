@@ -128,11 +128,16 @@ $OrchestratorConfig = @{
         'docs/adr/*', '.agents/skills/*'
     )
 
-    # Required checks: the checks.yml job names branch protection requires
+    # The orchestrator's workflow, by file name: every dispatch (gh workflow run) and the
+    # read of its live runs (Test-PipelineBusy) take it from here. The workflow names its
+    # own file where its drain step dispatches itself.
+    OrchestratorWorkflow = 'orchestrator.yml'
+
+    # Required checks: the ci.yml job names branch protection requires
     # (.github/orchestrator/protect.ps1) and ship waits for on the commit it pushed — every
     # one must pass (or be skipped while nothing else failed) on that exact commit
     # before ship merges or calls the PR green (#373). The one place these names are
-    # written; tests/repository/test_checks_workflow.py ties each to a job of checks.yml. Every
+    # written; tests/repository/test_ci_workflow.py ties each to a job of ci.yml. Every
     # .github/checks/check-*.ps1 runs inside the `checks` job, so a check has no
     # name of its own here.
     RequiredChecks = @('lint', 'typecheck', 'test', 'audit', 'checks', 'eval')
@@ -160,7 +165,7 @@ $OrchestratorConfig = @{
     # Trusted authors: the pipeline acts only on issues opened by these GitHub author
     # associations (#312). It runs with the owner's tokens, so a public repo's stranger
     # must never reach refine or implement — not through the workflow trigger, the
-    # backfill, nor an owner comment on their issue. afk.yml's jobs check the same list.
+    # backfill, nor an owner comment on their issue. orchestrator.yml's jobs check the same list.
     TrustedAuthors = @('OWNER', 'MEMBER', 'COLLABORATOR')
 
     # Orchestrator behaviour
@@ -195,7 +200,7 @@ $OrchestratorConfig = @{
 
 # ── The board's settings (env, read when used) ────────────────────────────────
 # The GitHub Project the issues move on: written by setup.ps1 to .env and to the
-# repository variables afk.yml passes. Read from the process environment each time
+# repository variables orchestrator.yml passes. Read from the process environment each time
 # they are used, never frozen when this file loads — so a setting made after the
 # import counts, and a test that states a board gets it without re-importing.
 # The lane option ids are read the same way (Get-LaneOptionId, lib/GitHub.ps1).
@@ -508,7 +513,7 @@ if (-not $KanbanRepo) {
 }
 
 # Resolve the default branch WITHOUT a GraphQL call, cheapest first:
-#   1. GITHUB_DEFAULT_BRANCH env (set by afk.yml from the GHA event)
+#   1. GITHUB_DEFAULT_BRANCH env (set by orchestrator.yml from the GHA event)
 #   2. local origin/HEAD symref (written by `git clone`)
 #   3. `git ls-remote --symref` (git protocol, NOT the GraphQL API)
 #   4. `gh repo view` (last resort, one GraphQL call)
@@ -536,7 +541,7 @@ if (-not $KanbanDefaultBranch) {
 
 # ── Run context — single source of truth for this run's key parameters ───────
 # Hydrated from environment variables: the ONLY transport stable across &-calls,
-# dot-sourcing, nested pwsh and subprocesses. Entry points (afk.yml,
+# dot-sourcing, nested pwsh and subprocesses. Entry points (orchestrator.yml,
 # orchestrator.ps1) set KANBAN_ISSUE; everything downstream reads
 # it via Get-OrchestratorContext rather than fragile script-scope variables, which a
 # dot-sourced param() block can silently clobber. Add a new per-run key

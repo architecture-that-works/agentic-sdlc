@@ -1,4 +1,4 @@
-name: Checks
+name: CI
 
 on:
   push:
@@ -64,7 +64,7 @@ jobs:
       - run: uv run pip-audit
 
   # One rule: every .github/checks/check-*.ps1 runs here, so a new check is a new
-  # file. No check is named in this workflow (tests/repository/test_checks_workflow.py).
+  # file. No check is named in this workflow (tests/repository/test_ci_workflow.py).
   checks:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'

@@ -11,7 +11,7 @@
         success — on PRs that touch no model-facing path)
       - A branch need not be up to date before merging (strict off), so a pull request held
         for the owner stays mergeable after another one merges. GitHub still blocks a merge
-        with a conflict or with a failed or missing required check, and checks.yml runs on
+        with a conflict or with a failed or missing required check, and ci.yml runs on
         every push to the default branch, so two changes that only fail together show up on
         the first merge
       - Require a pull request before merging (no approval count required), with no
@@ -85,7 +85,7 @@ function Write-RequestBody([string]$Json) {
 }
 
 $Branch   = "main"
-# Job names in checks.yml, from RequiredChecks in lib/Config.ps1 — the one list.
+# Job names in ci.yml, from RequiredChecks in lib/Config.ps1 — the one list.
 $Required = @((Get-OrchestratorContext).RequiredChecks)
 if ($Required.Count -eq 0) {
     Write-Error "RequiredChecks in .github/orchestrator/lib/Config.ps1 is empty."

@@ -1,4 +1,4 @@
-"""Guards for .github/workflows/checks.yml — the one rule for .github/checks/.
+"""Guards for .github/workflows/ci.yml — the one rule for .github/checks/.
 
 The `checks` job runs every `check-*.ps1` in the folder by pattern, so a new
 check is a new file and no check is named in the workflow. Static text checks
@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
-WORKFLOW = ROOT / ".github" / "workflows" / "checks.yml"
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 CHECKS = ROOT / ".github" / "checks"
 CONFIG = ROOT / ".github" / "orchestrator" / "lib" / "Config.ps1"
 
@@ -36,7 +36,7 @@ def _job(name: str) -> str:
         jobs,
         re.MULTILINE | re.DOTALL,
     )
-    assert match, f"no job named {name!r} in checks.yml"
+    assert match, f"no job named {name!r} in ci.yml"
     return match.group(1)
 
 
@@ -57,7 +57,7 @@ def test_no_check_is_named_in_the_workflow() -> None:
     """A hand-written list drifts from the folder; the pattern cannot."""
     code = _code()
     named = [c.name for c in CHECKS.glob("*.ps1") if c.name in code]
-    assert not named, f"checks.yml names {named}; run them by pattern instead"
+    assert not named, f"ci.yml names {named}; run them by pattern instead"
 
 
 def test_checks_job_has_full_history_on_pull_requests() -> None:

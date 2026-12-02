@@ -93,7 +93,7 @@ gh issue create \
 - `--label` or `-l` — labels are the pipeline's exclusive output
 - `--assignee` — the pipeline manages assignment
 - `--milestone` — not used by this pipeline
-- `--project` — the AFK workflow adds the issue to the board on open
+- `--project` — the orchestrator workflow adds the issue to the board on open
 
 The returned output is a URL (`https://github.com/<owner>/<repo>/issues/<n>`). Print it as confirmation.
 

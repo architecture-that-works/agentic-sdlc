@@ -6,14 +6,14 @@
 .DESCRIPTION
     Orchestrator library — loaded by Orchestrator.psm1. Invoke-Ship is reached only
     after the review stage approved (the conductor) or by the owner's manual
-    dispatch (afk.yml stage=ship), so it does not re-derive approval. It merges the
+    dispatch (orchestrator.yml stage=ship), so it does not re-derive approval. It merges the
     default branch into the branch (Update-Branch — a conflict ends the attempt and
     the next one settles it at implement), waits for every required check to pass
     on the commit it pushed (or, with KANBAN_LOCAL_CI, runs it locally and always holds
     the PR — #314), and then either holds a PR that touches a governance file
     (human:approval) or squash-merges it and deletes the branch
     (Complete-Ship). Complete-HeldPR reconciles the issue on every feature-branch PR
-    close (afk.yml, pull_request closed) — merged ships it, closed-unmerged fails it —
+    close (orchestrator.yml, pull_request closed) — merged ships it, closed-unmerged fails it —
     skipping only an issue already agent:shipped, so a direct `gh pr merge` that
     bypasses Invoke-Ship still lands the issue on agent:shipped / Shipped, even one
     the pipeline had already marked agent:failed before the owner fixed it by hand.
@@ -106,7 +106,7 @@ function Get-FailedJobLogs {
 # ── Local CI (#314) ───────────────────────────────────────────────────────────
 # When GitHub Actions cannot run (observed: a spent Actions allowance on a private
 # repo), KANBAN_LOCAL_CI makes ship run CI here instead of reading the commit's check runs.
-# Mirrors checks.yml's lint / typecheck / test / audit jobs — keep the two in step.
+# Mirrors ci.yml's lint / typecheck / test / audit jobs — keep the two in step.
 # The test job is the one full test command (.github/orchestrator/test.ps1), the same
 # command CI runs. The checks job is every .github/checks/check-*.ps1, the same rule
 # as CI. eval stays CI-only.
@@ -415,7 +415,7 @@ function Invoke-Ship {
     $sha = "$(git rev-parse HEAD 2>$null)".Trim()
     if ($sha -notmatch '^[0-9a-f]{40}$') { throw "Could not read the HEAD commit of $featureBranch." }
 
-    # Local CI (#314): run checks.yml's jobs here instead of reading GitHub's check runs.
+    # Local CI (#314): run ci.yml's jobs here instead of reading GitHub's check runs.
     # A pass always ends in the owner's hold below — nothing merges on local CI alone.
     $localCi = Test-LocalCI
     if ($localCi) {
@@ -430,7 +430,7 @@ function Invoke-Ship {
         }
         $table = ($rows | ForEach-Object { "| $($_.Name) | pass |" }) -join "`n"
         Add-Comment -Number $IssueNumber -Body ("🤖✅ Local CI passed`n`nGitHub Actions could not run, so ship ran " +
-            "``checks.yml``'s jobs on commit $sha of this branch locally (``KANBAN_LOCAL_CI``):`n`n| Job | Result |`n|---|---|`n$table")
+            "``ci.yml``'s jobs on commit $sha of this branch locally (``KANBAN_LOCAL_CI``):`n`n| Job | Result |`n|---|---|`n$table")
     } else {
         # Green only when every required name has passed on $sha (Get-CheckVerdict).
         # An empty or partial answer — the checks of a fresh push take seconds to
@@ -542,7 +542,7 @@ function Complete-Ship {
     Write-Log "✅ Merged PR #$PRNumber — issue #$IssueNumber complete." -Color Green
 }
 
-# Reconciles the issue after ANY PR on a feature/{n}-* branch closes (afk.yml, on the
+# Reconciles the issue after ANY PR on a feature/{n}-* branch closes (orchestrator.yml, on the
 # PR's closed event) — a held PR the owner merged, a PR merged directly outside the
 # pipeline (gh pr merge, bypassing Invoke-Ship), or one closed unmerged. This is the
 # single deterministic backstop: whatever merged the PR, the issue must still reach
@@ -582,7 +582,7 @@ function Complete-HeldPR {
 
 # ── Held pull requests after a merge (#374) ───────────────────────────────────
 # A merge can make a PR held for the owner (human:approval) conflict, and GitHub then
-# refuses its merge. Run after every merged feature-branch PR (afk.yml conflict-rounds
+# refuses its merge. Run after every merged feature-branch PR (orchestrator.yml conflict-rounds
 # job, whoever merged it): every other open same-repo feature/{n}-* PR whose issue is
 # at human:approval is probed (Test-BranchConflict), and each one that conflicts gets
 # a round — agent:implementing (the hold moves into the carrier as approval_required,

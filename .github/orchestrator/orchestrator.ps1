@@ -4,13 +4,13 @@
     Start the orchestrator by hand — the one script a person runs for it.
 
 .DESCRIPTION
-    GitHub starts the orchestrator through afk.yml, on issue events and every hour. This
+    GitHub starts the orchestrator through orchestrator.yml, on issue events and every hour. This
     script starts the same runs from a terminal, in four modes named for what they start:
 
       refine     refine → architect → plan. With -Issue N, that one issue. Without an
                  issue (or -Issue 0), every open issue with no agent:* label, one after
                  the other, and a summary of how many came out ready (agent:backlog) and
-                 how many wait on the owner (human:decision). afk.yml's backfill runs
+                 how many wait on the owner (human:decision). orchestrator.yml's backfill runs
                  this mode with no issue.
       implement  implement → review → ship, in this terminal. With -Issue N, that one
                  issue. Without, a picker of the open issues an implement run may start
@@ -21,7 +21,7 @@
                  where it got to (Restart-Issue), as an owner's comment on an
                  agent:failed issue does.
       reconcile  re-enters every agent-held state nothing has worked on for longer than
-                 the grace period (Invoke-Reconciliation), as afk.yml does every hour.
+                 the grace period (Invoke-Reconciliation), as orchestrator.yml does every hour.
                  -WhatIf reports the verdict for every issue and changes nothing.
 
     It reads <Root>/.env through Settings.ps1 before it imports the module, takes the
@@ -29,7 +29,7 @@
     sets every pipeline label.
 
     The cloud backfill — refine every open issue with no agent:* label, on GitHub —
-    is one command: gh workflow run afk.yml --field stage=refine --field issue_number=0
+    is one command: gh workflow run orchestrator.yml --field stage=refine --field issue_number=0
 
 .PARAMETER Mode
     refine | implement | retry | reconcile.

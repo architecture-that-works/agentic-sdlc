@@ -1,14 +1,14 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Guards the pipeline's tokens: no secret sits in the workflow-level env of afk.yml, and no
+    Guards the pipeline's tokens: no secret sits in the workflow-level env of orchestrator.yml, and no
     installer step runs after a checkout that stored credentials in the same job.
 
 .DESCRIPTION
     Two checks:
-    1. The top-level env: block of afk.yml must not contain GH_TOKEN or
+    1. The top-level env: block of orchestrator.yml must not contain GH_TOKEN or
        CLAUDE_CODE_OAUTH_TOKEN.
-    2. For each job in afk.yml, every step whose run block contains 'uv' or
+    2. For each job in orchestrator.yml, every step whose run block contains 'uv' or
        'npm install' must appear before every actions/checkout step that does
        NOT include 'persist-credentials: false' (a credentialed checkout).
 
@@ -20,10 +20,10 @@ $ErrorActionPreference = 'Stop'
 # Resolve relative to repo root regardless of CWD
 $repo = git rev-parse --show-toplevel 2>$null
 if (-not $repo) { $repo = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent }
-$workflowPath = Join-Path $repo '.github' 'workflows' 'afk.yml'
+$workflowPath = Join-Path $repo '.github' 'workflows' 'orchestrator.yml'
 
 if (-not (Test-Path $workflowPath)) {
-    Write-Error "afk.yml not found at $workflowPath — restore .github/workflows/afk.yml."
+    Write-Error "orchestrator.yml not found at $workflowPath — restore .github/workflows/orchestrator.yml."
     exit 1
 }
 

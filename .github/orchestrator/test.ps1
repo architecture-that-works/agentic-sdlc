@@ -5,7 +5,7 @@
     the orchestrator's decision tables and journeys — one exit code.
 
 .DESCRIPTION
-    The one command that runs every test. The `test` job of checks.yml, the implement
+    The one command that runs every test. The `test` job of ci.yml, the implement
     stage's independent verification and ship's local CI all call it.
 
       1. When tests/decisions/ or tests/journeys/ exists, Pester 5 must be available;
@@ -28,7 +28,7 @@
       - Complete state machine: the state-machine report fails, naming it, for each
         designed transition (an AllowedFrom entry of $PipelineStates in
         .github/orchestrator/lib/Config.ps1) no table or journey exercised.
-      - Time budget: the step of the `test` job in .github/workflows/checks.yml that
+      - Time budget: the step of the `test` job in .github/workflows/ci.yml that
         runs this command stops at its timeout-minutes.
     None of them applies where Pester does not run (a generated project).
 
