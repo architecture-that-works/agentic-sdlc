@@ -50,7 +50,7 @@ for a standard patch release walkthrough and a rollback scenario.
 Run in order. All BLOCK items must pass before merge is attempted.
 
 **[BLOCK] Module Map check**
-Verify every new `src/<domain>/` directory in this PR has a matching Module Map row in `CONTEXT.md` (ADR-009):
+Verify every new `src/<domain>/` directory in this PR has a matching Module Map row in `CONTEXT.md`:
 ```powershell
 pwsh .github/checks/check-module-map.ps1
 ```

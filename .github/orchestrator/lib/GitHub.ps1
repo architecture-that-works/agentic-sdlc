@@ -4,10 +4,10 @@
 
     Labels and agent:* state transitions, issue comments, feature branches, the
     Projects v2 board (items, lanes, fields), and the issue-body carriers: the
-    AGENT-STATE planning JSON (ADR-011), the AGENT-BRIEF section, and
+    AGENT-STATE planning JSON, the AGENT-BRIEF section, and
     HITL child issues, and the project's .github/CODEOWNERS (Write-CodeOwners,
     once from setup.ps1). Label reads/writes use REST (issues/{n}/labels); board ops
-    are GraphQL-only (no REST API) and cache the item list per process (ADR-012).
+    are GraphQL-only (no REST API) and cache the item list per process.
     Loaded after Config.ps1 + Util.ps1.
 #>
 
@@ -41,7 +41,7 @@ function Set-IssueLabel {
     }
 }
 
-# ── Issue-carried planning state (cross-runtime carrier — ADR-011) ───────────
+# ── Issue-carried planning state (the only cross-runtime state) ──────────────
 # State lives inside the issue body as a fenced JSON block between two HTML
 # comment markers. Human-readable Markdown coexists outside the block and is
 # never touched. Single source of truth across runtimes — no local files.
@@ -56,7 +56,7 @@ $KanbanBriefBeginMarker = '<!-- AGENT-BRIEF:BEGIN -->'
 $KanbanBriefEndMarker   = '<!-- AGENT-BRIEF:END -->'
 
 # ARCH-IMPACT and PLAN are the Backlog-gate alignment artefacts (Architect and
-# Plan steps). Per ADR-014 the architectural blast-radius and the implementation
+# Plan steps). The architectural blast-radius and the implementation
 # plan live IN the issue body — there is no .planning/ directory. Each is a
 # marker-bounded Markdown section so Set-IssueBodySection can upsert it without
 # touching the prose, the Agent Brief, or the AGENT-STATE block.
@@ -330,7 +330,7 @@ $KanbanBriefEndMarker
     }
 }
 
-# Upserts a marker-bounded Markdown section into the issue body (ADR-014). The
+# Upserts a marker-bounded Markdown section into the issue body. The
 # section is delimited by HTML-comment markers so it can be regex-replaced
 # without disturbing the prose, the Agent Brief, or the AGENT-STATE JSON block.
 # Used by the Backlog-gate Architect (ARCH-IMPACT) and Plan (PLAN) steps so their
@@ -624,7 +624,7 @@ function Suspend-ForUsageLimit {
 # run, which reads an owner's answer that came during the pause (#380). The resume
 # posts no comment of its own; Restart-Issue's comment is the record.
 function Resume-PausedIssues {
-    # REST, not `gh issue list` (GraphQL): every pipeline run now pays for this call (ADR-012).
+    # REST, not `gh issue list` (GraphQL): every pipeline run now pays for this call.
     $raw = gh api "repos/$KanbanRepo/issues?labels=agent:paused&state=open&per_page=100" `
         --jq '.[] | select(.pull_request == null) | .number' 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Failed to list agent:paused issues: $raw" }
@@ -737,7 +737,7 @@ function Set-AgentState {
     }
 
     # AllowedFrom enforcement — strict transition gate so invalid paths surface
-    # immediately rather than silently reaching the wrong state (ADR-015). A refused
+    # immediately rather than silently reaching the wrong state. A refused
     # transition means the issue left the designed path somewhere: the entry point
     # that brought it here is what to close; the table is never widened to accept it
     # (CONTEXT.md, "The state machine is rigid").
@@ -779,7 +779,7 @@ function Get-IssueLabel {
     .SYNOPSIS
         All label names on an issue, read via REST.
     .DESCRIPTION
-        The orchestrator is GraphQL-bound (ADR-012), and reading labels through
+        The orchestrator is GraphQL-bound, and reading labels through
         `gh issue view` costs GraphQL points. Every label read goes through this
         one REST call, so there is a single place to hold the line.
     #>

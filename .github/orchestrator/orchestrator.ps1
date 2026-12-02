@@ -26,7 +26,7 @@
 
     It reads <Root>/.env through Settings.ps1 before it imports the module, takes the
     repository from Get-OrchestratorContext, and sets no label itself: the conductor
-    sets every pipeline label (ADR-015).
+    sets every pipeline label.
 
     The cloud backfill — refine every open issue with no agent:* label, on GitHub —
     is one command: gh workflow run afk.yml --field stage=refine --field issue_number=0

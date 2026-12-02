@@ -22,7 +22,7 @@
 
 $ErrorActionPreference = 'Stop'
 # Module-internal library — loaded by Orchestrator.psm1 (which loads Config.ps1 first).
-# Not dot-sourced individually; see ADR-013.
+# Not dot-sourced individually; dot-sourcing would run a top-level param() in the caller's scope.
 
 function Resolve-PR {
     param([int]$IssueNumber, [int]$PRNumber)

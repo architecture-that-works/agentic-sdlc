@@ -9,7 +9,7 @@
     pre-backlog alignment that grants agent:backlog.
 
     Computes the architectural blast radius for the change and records it as the
-    `## Architecture Impact` section IN the issue body (ADR-014 -- the issue is the
+    `## Architecture Impact` section IN the issue body (the issue is the
     single cross-runtime carrier; there is no .planning/ directory). Then marks
     readiness.architected in the issue-carried state so Test-Readiness can clear.
 
@@ -22,7 +22,7 @@
 
 $ErrorActionPreference = 'Stop'
 # Module-internal library -- loaded by Orchestrator.psm1 (which loads Config.ps1 first).
-# Not dot-sourced individually; see ADR-013.
+# Not dot-sourced individually; dot-sourcing would run a top-level param() in the caller's scope.
 
 # ── AST-based codebase analysis ───────────────────────────────────────────────
 

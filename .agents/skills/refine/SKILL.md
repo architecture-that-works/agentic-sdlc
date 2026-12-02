@@ -134,8 +134,8 @@ above without a human in the loop and emits a structured `GrillResult`
 (`src/utils/m_planning.py::GrillResult`) bundling the Agent Brief, open and
 decided questions, and proposed glossary diffs.
 
-**Carrier (post-ADR-011).** The output is written into the GitHub issue body —
-the single cross-runtime carrier (ADR-014 retired `.planning/`).
+**Carrier.** The output is written into the GitHub issue body —
+the single cross-runtime carrier; there are no local planning files such as `.planning/`.
 
 - Agent Brief → Markdown section bounded by `<!-- AGENT-BRIEF:BEGIN/END -->`
   markers. Frontmatter records `populated_by: self-grill-subagent`.

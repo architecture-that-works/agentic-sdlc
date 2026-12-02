@@ -16,12 +16,12 @@
         Invoke-AnswerCheck   read the owner's reply back into decided_questions
         Invoke-Plan          the implementation plan (epics: Plan.ps1 decomposes)
 
-    Every artefact lives in the issue body (ADR-011, ADR-014).
+    Every artefact lives in the issue body, the only cross-runtime state; there are no local planning files.
 #>
 
 $ErrorActionPreference = 'Stop'
 # Module-internal library -- loaded by Orchestrator.psm1 (which loads Config.ps1 first).
-# Not dot-sourced individually; see ADR-013.
+# Not dot-sourced individually; dot-sourcing would run a top-level param() in the caller's scope.
 
 # -- Refine (Backlog toll-gate) ------------------------------------------------
 function Invoke-Refine {
@@ -40,7 +40,7 @@ function Invoke-Refine {
     # Short-circuit: a prior pass that completed refinement posts a "· refined —" comment
     # AND injects the AGENT-BRIEF marker via the self-grill subagent. Both must
     # be present — the marker proves the self-grill phase ran on the current
-    # carrier (per ADR-011), the comment proves estimate/priority were addressed.
+    # carrier, the comment proves estimate/priority were addressed.
     $hasRefinedMarker = @($issue.comments | Where-Object { $_.body -like '* refined*' }).Count -gt 0
     $hasBriefMarker   = $issue.body -like "*$KanbanBriefBeginMarker*"
     if (-not $needsBodyRefine -and $hasRefinedMarker -and $hasBriefMarker) {

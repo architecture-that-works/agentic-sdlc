@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-script-contract.ps1: the Library/Runnable contract (ADR-013).
+    Decision table — check-script-contract.ps1: the Library/Runnable contract.
     Each row writes a few scripts into a temporary repository, runs the check, and asserts
     the exit code and the violation line it prints, naming the file and the rule.
 #>

@@ -135,7 +135,7 @@ unresolved rounds):
    )"
    ```
 
-2. Stop fixing that finding. Set no label — labels are the pipeline's output (ADR-015).
+2. Stop fixing that finding. Set no label — labels are the pipeline's output.
 3. Continue with independent findings that do not depend on the escalated one.
 4. Do not merge.
 

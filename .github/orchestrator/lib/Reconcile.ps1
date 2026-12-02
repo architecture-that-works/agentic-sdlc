@@ -198,7 +198,7 @@ function Test-PipelineBusy {
 
 # Every open issue with the warden's verdict for each. One REST call for the whole
 # repository: `gh issue list` goes through GraphQL and the orchestrator is
-# GraphQL-bound (ADR-012). The REST /issues collection includes pull requests, so
+# GraphQL-bound. The REST /issues collection includes pull requests, so
 # anything carrying .pull_request is dropped.
 #
 # Verdicts:
@@ -218,7 +218,7 @@ function Get-StuckIssue {
     $rows = [System.Collections.Generic.List[pscustomobject]]::new()
     foreach ($line in @($raw -split '\r?\n' | Where-Object { $_.Trim().StartsWith('{') })) {
         $issue  = $line | ConvertFrom-Json
-        # An issue carries exactly one pipeline label (ADR-015); take the first in
+        # An issue carries exactly one pipeline label; take the first in
         # $PipelineStates order so a transient double-label is still decided, never skipped.
         $label  = @(@($issue.l) | Where-Object { $PipelineStates.Contains($_) })[0]
         $idle   = [int]($Now - ([datetime]$issue.u).ToUniversalTime()).TotalMinutes

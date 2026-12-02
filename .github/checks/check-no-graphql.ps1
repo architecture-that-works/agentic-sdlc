@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Guards the GraphQL budget (ADR-012): no script makes a GraphQL call where a REST call
+    Guards the GraphQL budget: no script makes a GraphQL call where a REST call
     or the run context serves.
 
 .DESCRIPTION

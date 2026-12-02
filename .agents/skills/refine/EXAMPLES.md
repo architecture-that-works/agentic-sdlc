@@ -60,10 +60,10 @@ src/streaming/ | Owns: SSE response lifecycle, Claude streaming adapter |
 ### Step 3 — ADR trigger
 
 The `http.server` stdlib does not support SSE natively. The "Standard Library First"
-constraint in `CONTEXT.md` is under pressure. Agent writes `docs/adr/ADR-010-sse-stdlib-workaround.md`:
+constraint in `CONTEXT.md` is under pressure. Agent writes `docs/adr/ADR-001-sse-stdlib-workaround.md`:
 
 ```markdown
-# ADR-010: SSE via http.server manual write
+# ADR-001: SSE via http.server manual write
 
 ## Status
 Accepted
@@ -114,7 +114,7 @@ New context: src/streaming/ — owns SSE lifecycle and Claude streaming adapter.
 
 ## Constraints
 - Standard Library First (`CONTEXT.md` constraint): use http.server + manual write; no FastAPI
-- ADR-010 (SSE workaround): manual Content-Type and event framing in src/streaming/
+- ADR-001 (SSE workaround): manual Content-Type and event framing in src/streaming/
 - No hardcoded secrets: Claude API key via Settings.claude_api_key
 
 ## Out of Scope

@@ -7,7 +7,7 @@
     Function library for the `refine` skill's AFK alignment phase. Defines
     Invoke-Grill and its helpers with NO top-level param() block, so dot-sourcing
     it (from Orchestrator.psm1) only registers functions and never pollutes or
-    clobbers the caller's scope (see ADR-013). It runs the Refine task through the
+    clobbers the caller's scope. It runs the Refine task through the
     engine adapter's Invoke-EngineTask, with the turn budget
     $OrchestratorConfig.MaxTurns_Refine from lib/Config.ps1, so it runs inside the
     module. The standalone CLI, .agents/skills/refine/scripts/grill.ps1, imports the
