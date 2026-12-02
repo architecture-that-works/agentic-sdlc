@@ -11,7 +11,7 @@
     the conductor resets the working tree to origin when it finishes.
 
     The working tree holds a stand-in for the full test command
-    (.github/tasks/test.ps1): the implement stage runs that command in the tree it
+    (.github/orchestrator/test.ps1): the implement stage runs that command in the tree it
     verifies, and a journey decides what it reports (-TestExit, one exit code per run,
     the last one repeating: @(1, 0) fails the first verification and passes the next)
     instead of running this repository's whole suite inside its own test.
@@ -60,7 +60,7 @@ Write-Output 'Pester  passed  0.1s  line coverage 0.0% of .github/orchestrator/'
 exit `$code
 "@
     $all = @{} + $Files
-    $all['.github/tasks/test.ps1'] = $stub
+    $all['.github/orchestrator/test.ps1'] = $stub
     foreach ($path in $all.Keys) {
         $full = Join-Path $work $path
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $full)

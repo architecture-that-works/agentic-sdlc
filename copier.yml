@@ -12,11 +12,12 @@ _templates_suffix: ".jinja2"
 # A root file with a .jinja2 twin is dual-use: the root file is the template's own and
 # Copier skips it, rendering the twin in its place (pyproject.toml, LICENSE — a project's
 # MIT licence names "<project_name> contributors"). .github/CODEOWNERS is the template's
-# own and never travels; a project's is written by `task setup` from GovernancePaths in
-# .github/orchestrator/lib/Config.ps1 (#393). A project gets the tests of its own code
-# only: tests/app/, tests/README.md, tests/conftest.py and the one test command, which
-# runs pytest alone there. Every other test folder tests the template — its
-# orchestrator, workflows, checks and skills — and stays home (#408).
+# own and never travels; a project's is written by .github/orchestrator/setup.ps1 from
+# GovernancePaths in .github/orchestrator/lib/Config.ps1 (#393). A project gets the
+# tests of its own code only: tests/app/, tests/README.md, tests/conftest.py and the one
+# test command, which runs pytest alone there. Every other test folder tests the template — its
+# orchestrator, workflows, checks and skills — and stays home (#408). The old test
+# command's forwarder stays home too, until the next issue removes it (#438).
 _exclude:
     - ".git"
     - ".venv"
@@ -32,6 +33,7 @@ _exclude:
     - "tests/repository"
     - "tests/template"
     - ".github/CODEOWNERS"
+    - ".github/tasks"
 
 # Project-owned once written: Copier writes these when it generates a project and never
 # overwrites them on `copier update`. .github/allowed-web-domains.txt is the list of

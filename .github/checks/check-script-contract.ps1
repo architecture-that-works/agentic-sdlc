@@ -16,8 +16,10 @@
     runnable   a Runnable — a lowercase .ps1 — is invoked, never dot-sourced.
     path       every "$PSScriptRoot..." path a script names resolves to a file or folder
                inside the repository.
-    state      a Command in .github/tasks/ that uses a $Kanban* variable sets it itself:
-               the module's run state is private to it.
+    state      a Command — a Runnable beside the module in .github/orchestrator/ — that
+               uses a $Kanban* variable sets it itself: the module's run state is
+               private to it. The module's own files (lib/, stages/, engines/) are
+               not Commands.
 
     Scans .github/ and .agents/skills/. Exits 0 when every rule holds; exits 1 with one
     line per violation, naming the file, the rule and what to change.
@@ -103,7 +105,7 @@ foreach ($f in $files) {
     }
 
     # ── state ──
-    if ((Get-RelativePath $f.DirectoryName) -eq '.github/tasks') {
+    if ((Get-RelativePath $f.DirectoryName) -eq '.github/orchestrator' -and -not $isLibrary) {
         foreach ($var in @([regex]::Matches($text, '\$(Kanban[A-Za-z_]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)) {
             if ($text -notmatch "\`$$var\s*=") {
                 Add-Failure $rel 'state' "uses `$$var without setting it — the module's run state is private; set it from Get-OrchestratorContext"

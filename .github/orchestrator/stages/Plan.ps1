@@ -27,7 +27,7 @@
          children[] array sized >= 3.
       3. PRD published into the parent issue body section (AGENT-PRD markers); a
          signal comment announces it for downstream agents and humans.
-      4. Child-issue emission -- tasks/sync.ps1 block format (LABELS:/ESTIMATE:/
+      4. Child-issue emission -- sync.ps1 block format (LABELS:/ESTIMATE:/
          PRIORITY: header + one section per issue-template heading).
          children[0] is the tracer bullet; children land via `gh issue create`.
       5. Heuristic:
@@ -147,13 +147,13 @@ function Get-PlanLabel {
     return 'human:decision'
 }
 
-# ── Child-issue block format (matches tasks/sync.ps1 ISSUE: ... END_ISSUE) ──
+# ── Child-issue block format (matches sync.ps1 ISSUE: ... END_ISSUE) ──
 # Returns the body string for one child issue — header fields first, then one
 # section per heading of the issue template (Get-IssueHeadings, lib/Util.ps1), in
 # template order and in the style the template writes it. No heading is spelled
 # here: the template is the one place they are written (#369). The block is
 # identical in shape to a hand-written ISSUES.md block so existing tooling
-# (tasks/sync.ps1, the refine phase parser) handles them unchanged.
+# (sync.ps1, the refine phase parser) handles them unchanged.
 #
 # -Sections maps heading name → value (a hashtable, or the planner's JSON object).
 # A list heading takes an array of strings, an inline heading a string. A heading

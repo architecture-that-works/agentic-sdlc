@@ -17,7 +17,7 @@
     (.github/allowed-web-domains.txt, Read-AllowedWebDomains) behind the
     AllowedWebDomains setting. It reads no .env: a Command a person runs loads the
     repository's .env into the process environment before it imports the module
-    (.github/tasks/Settings.ps1), a workflow passes repository variables, and a test
+    (.github/orchestrator/Settings.ps1), a workflow passes repository variables, and a test
     states the settings it needs.
 #>
 
@@ -124,12 +124,12 @@ $OrchestratorConfig = @{
     GovernancePaths = @(
         'AGENTS.md', 'CONTEXT.md', 'SECURITY.md', '.out-of-scope.md', '.github/CODEOWNERS',
         '.github/allowed-web-domains.txt',
-        '.github/workflows/*', '.github/orchestrator/*', '.github/checks/*', '.github/tasks/*',
+        '.github/workflows/*', '.github/orchestrator/*', '.github/checks/*',
         'docs/adr/*', '.agents/skills/*'
     )
 
     # Required checks: the checks.yml job names branch protection requires
-    # (.github/tasks/protect.ps1) and ship waits for on the commit it pushed — every
+    # (.github/orchestrator/protect.ps1) and ship waits for on the commit it pushed — every
     # one must pass (or be skipped while nothing else failed) on that exact commit
     # before ship merges or calls the PR green (#373). The one place these names are
     # written; tests/repository/test_checks_workflow.py ties each to a job of checks.yml. Every
@@ -194,7 +194,7 @@ $OrchestratorConfig = @{
 }
 
 # ── The board's settings (env, read when used) ────────────────────────────────
-# The GitHub Project the issues move on: written by `task setup` to .env and to the
+# The GitHub Project the issues move on: written by setup.ps1 to .env and to the
 # repository variables afk.yml passes. Read from the process environment each time
 # they are used, never frozen when this file loads — so a setting made after the
 # import counts, and a test that states a board gets it without re-importing.
@@ -381,6 +381,15 @@ function Test-RunMayStart {
     }
 }
 
+# The pipeline labels a run may start from: every label whose StartsRun is that run,
+# in table order. Read from $PipelineStates only, with no gh call — the hand-run
+# implement picker (.github/orchestrator/orchestrator.ps1) lists the open issues that
+# carry one, and the conductor still asks Test-RunMayStart at its door.
+function Get-RunStartLabels {
+    param([Parameter(Mandatory)][ValidateSet('refine', 'implement')][string]$Run)
+    return @($PipelineStates.Keys | Where-Object { $PipelineStates[$_].StartsRun -eq $Run })
+}
+
 # ── How a stage ended — the stage outcomes (#430) ─────────────────────────────
 # The one list of the ways a stage can end, and what the conductor does after each.
 # A stage reports one of these names and never decides what follows (ADR-015); the
@@ -528,7 +537,7 @@ if (-not $KanbanDefaultBranch) {
 # ── Run context — single source of truth for this run's key parameters ───────
 # Hydrated from environment variables: the ONLY transport stable across &-calls,
 # dot-sourcing, nested pwsh and subprocesses. Entry points (afk.yml,
-# hitl.ps1) set KANBAN_ISSUE; everything downstream reads
+# orchestrator.ps1) set KANBAN_ISSUE; everything downstream reads
 # it via Get-OrchestratorContext rather than fragile script-scope variables, which a
 # dot-sourced param() block can silently clobber (ADR-013). Add a new per-run key
 # in one place here → every script gets it. Built on every call, never cached:

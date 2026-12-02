@@ -20,13 +20,13 @@
     is written. Default: the repository this script is in.
 
 .EXAMPLE
-    task setup
+    pwsh -NoProfile -File .github/orchestrator/setup.ps1
 #>
 param([string]$Root = '')
 
 $ErrorActionPreference = 'Stop'
 
-# tasks/ is two levels below the repo root (.github/tasks/).
+# This script is two levels below the repo root (.github/orchestrator/).
 $_Root    = if ($Root) { $Root } else { (Resolve-Path "$PSScriptRoot\..\..").ProviderPath }
 $_EnvPath = Join-Path $_Root '.env'
 
@@ -38,17 +38,17 @@ Import-Settings -Root $_Root -Required
 
 # The run context gives the repository slug without GraphQL (ADR-012); GovernancePaths
 # give the code owners.
-if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\..\orchestrator\Orchestrator.psd1" }
+if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
 $ProjectNumber = if ($env:KANBAN_PROJECT_NUMBER) { [int]$env:KANBAN_PROJECT_NUMBER } else { 0 }
 $ProjectOwner  = if ($env:KANBAN_PROJECT_OWNER)  { $env:KANBAN_PROJECT_OWNER }       else { '' }
 
 if ($ProjectNumber -eq 0) {
-    Write-Error "KANBAN_PROJECT_NUMBER is not set in .env. Add it and re-run task setup."
+    Write-Error "KANBAN_PROJECT_NUMBER is not set in .env. Add it and re-run pwsh -NoProfile -File .github/orchestrator/setup.ps1."
     exit 1
 }
 if (-not $ProjectOwner) {
-    Write-Error "KANBAN_PROJECT_OWNER is not set in .env. Add it and re-run task setup."
+    Write-Error "KANBAN_PROJECT_OWNER is not set in .env. Add it and re-run pwsh -NoProfile -File .github/orchestrator/setup.ps1."
     exit 1
 }
 
@@ -332,7 +332,7 @@ Write-Host "👤 Writing .github/CODEOWNERS from GovernancePaths..." -Foreground
 $null = Write-CodeOwners -Root $_Root
 
 Write-Host ""
-Write-Host "✅ Setup complete. Run 'pwsh -NoProfile -File .github/tasks/hitl.ps1' to pick up backlog issues." -ForegroundColor Green
+Write-Host "✅ Setup complete. Run 'pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine' to refine the open issues." -ForegroundColor Green
 Write-Host ""
 Write-Host "ℹ️  Runner profile: KANBAN_RUNNER_PROFILE set to 'hosted' (GHA ubuntu-latest)." -ForegroundColor Cyan
 Write-Host "   To switch to a self-hosted runner: gh variable set KANBAN_RUNNER_PROFILE --body 'self-hosted'" -ForegroundColor DarkGray

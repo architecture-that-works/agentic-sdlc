@@ -38,7 +38,6 @@ function Get-RelativePath([string]$FullName) {
 
 $sources = @(
     @{ Dir = '.github/orchestrator'; Include = @('*.ps1', '*.psm1') }
-    @{ Dir = '.github/tasks';        Include = @('*.ps1') }
     @{ Dir = '.github/workflows';    Include = @('*.yml', '*.yaml') }
     @{ Dir = '.agents/skills';       Include = @('*.ps1') }
 )

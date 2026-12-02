@@ -53,8 +53,8 @@ Mandatory before opening any source file (`.py`, `.ps1`, `.yml`):
 ## Ownership
 
 Template-owned paths are not edited in a generated project — `.agents/skills/`,
-`.github/orchestrator/`, `.github/tasks/`, `.github/checks/`, the pipeline workflows,
-`AGENTS.md`, `Taskfile.yml`, `.devcontainer/`. File the improvement as an issue on the
+`.github/orchestrator/` (the module and the scripts beside it), `.github/checks/`, the
+pipeline workflows, `AGENTS.md`, `.devcontainer/`. File the improvement as an issue on the
 template repo and take it with `copier update`.
 
 ## Skills

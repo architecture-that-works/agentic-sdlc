@@ -1,0 +1,149 @@
+#Requires -Version 7.0
+<#
+.SYNOPSIS
+    Start the orchestrator by hand — the one script a person runs for it.
+
+.DESCRIPTION
+    GitHub starts the orchestrator through afk.yml, on issue events and every hour. This
+    script starts the same runs from a terminal, in four modes named for what they start:
+
+      refine     refine → architect → plan. With -Issue N, that one issue. Without an
+                 issue (or -Issue 0), every open issue with no agent:* label, one after
+                 the other, and a summary of how many came out ready (agent:backlog) and
+                 how many wait on the owner (human:decision). afk.yml's backfill runs
+                 this mode with no issue.
+      implement  implement → review → ship, in this terminal. With -Issue N, that one
+                 issue. Without, a picker of the open issues an implement run may start
+                 from — the labels whose StartsRun is 'implement' in $PipelineStates
+                 (lib/Config.ps1), read through Get-RunStartLabels. The conductor checks
+                 the start rule again at its door.
+      retry      -Issue N is required. Starts a new round of attempts on the issue from
+                 where it got to (Restart-Issue), as an owner's comment on an
+                 agent:failed issue does.
+      reconcile  re-enters every agent-held state nothing has worked on for longer than
+                 the grace period (Invoke-Reconciliation), as afk.yml does every hour.
+                 -WhatIf reports the verdict for every issue and changes nothing.
+
+    It reads <Root>/.env through Settings.ps1 before it imports the module, takes the
+    repository from Get-OrchestratorContext, and sets no label itself: the conductor
+    sets every pipeline label (ADR-015).
+
+    The cloud backfill — refine every open issue with no agent:* label, on GitHub —
+    is one command: gh workflow run afk.yml --field stage=refine --field issue_number=0
+
+.PARAMETER Mode
+    refine | implement | retry | reconcile.
+
+.PARAMETER Issue
+    The issue to run on. Optional for refine and implement, required for retry, not
+    used by reconcile.
+
+.PARAMETER WhatIf
+    reconcile only: report the verdicts and change nothing.
+
+.PARAMETER Root
+    The repository root whose .env is read. Default: the repository this script is in.
+
+.EXAMPLE
+    pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine -Issue 87   # refine one issue
+    pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine             # refine every issue with no agent:* label
+    pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 implement          # pick an issue and build it here
+    pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 implement -Issue 13
+    pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 retry -Issue 25
+    pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile -WhatIf
+#>
+param(
+    [Parameter(Mandatory, Position = 0)]
+    [ValidateSet('refine', 'implement', 'retry', 'reconcile')]
+    [string]$Mode,
+    [int]$Issue = 0,
+    [switch]$WhatIf,
+    [string]$Root = ''
+)
+
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\Settings.ps1"
+Import-Settings -Root $Root
+if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
+$KanbanRepo = (Get-OrchestratorContext).Repo
+
+# The open issues, with their labels — one read; a failed read stops, never counts as none.
+function Get-OpenIssues {
+    $raw = gh issue list --repo $KanbanRepo --state open --json number,title,labels --limit 200 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Failed to read open issues (gh exited $LASTEXITCODE):`n$raw" }
+    return @($raw | ConvertFrom-Json | Sort-Object number)
+}
+
+switch ($Mode) {
+    'refine' {
+        if ($Issue -gt 0) {
+            $null = Invoke-Orchestration -From refine -IssueNumber $Issue
+            exit 0
+        }
+        $unaligned = @(Get-OpenIssues | Where-Object { -not (@($_.labels.name) | Where-Object { $_ -like 'agent:*' }) })
+        if ($unaligned.Count -eq 0) {
+            Write-Log "No open issue without an agent:* label — nothing to refine." -Color Yellow
+            exit 0
+        }
+        Write-Host ""
+        Write-Host "  Refining $($unaligned.Count) issue(s) with no agent:* label — $KanbanRepo" -ForegroundColor Cyan
+        Write-Host "  $('─' * 60)" -ForegroundColor DarkGray
+        $granted = 0
+        $held    = 0
+        foreach ($item in $unaligned) {
+            $ok = Invoke-Orchestration -From refine -IssueNumber $item.number
+            if ($ok) { $granted++ } else { $held++ }
+        }
+        Write-Host ""
+        Write-Log "✅ Refine pass complete — $granted granted agent:backlog, $held held for decisions." -Color Green
+        if ($held -gt 0) {
+            Write-Log "   Answer the questions on the human:decision issue(s) with a comment." -Color DarkGray
+        }
+    }
+
+    'implement' {
+        if ($Issue -le 0) {
+            $startLabels = @(Get-RunStartLabels -Run implement)
+            $startable = @(Get-OpenIssues | Where-Object {
+                $names = @($_.labels.name)
+                @($startLabels | Where-Object { $names -contains $_ }).Count -gt 0
+            })
+            if ($startable.Count -eq 0) {
+                Write-Log "No open issue an implement run may start from ($($startLabels -join ', '))." -Color Yellow
+                exit 0
+            }
+            Write-Host ""
+            Write-Host "  Ready to implement — $KanbanRepo" -ForegroundColor Cyan
+            Write-Host "  $('─' * 60)" -ForegroundColor DarkGray
+            for ($i = 0; $i -lt $startable.Count; $i++) {
+                $item  = $startable[$i]
+                $label = @($startLabels | Where-Object { @($item.labels.name) -contains $_ })[0]
+                Write-Host ("  {0,2}. #{1,-4} [{2}] {3}" -f ($i + 1), $item.number, $label, $item.title)
+            }
+            Write-Host ""
+            $raw = Read-Host "  Pick a number (1-$($startable.Count))"
+            $idx = 0
+            if (-not [int]::TryParse("$raw", [ref]$idx) -or $idx -lt 1 -or $idx -gt $startable.Count) {
+                throw "Invalid selection '$raw' — pick a number from 1 to $($startable.Count)."
+            }
+            $Issue = $startable[$idx - 1].number
+        }
+        Write-Host ""
+        Write-Host "  Issue   : https://github.com/$KanbanRepo/issues/$Issue" -ForegroundColor Cyan
+        Write-Host "  Runs    : implement → review → ship, in this terminal" -ForegroundColor Green
+        Write-Host ""
+        $null = Invoke-Orchestration -From implement -IssueNumber $Issue
+    }
+
+    'retry' {
+        if ($Issue -le 0) { throw "-Issue is required. Usage: pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 retry -Issue N" }
+        Write-Log "▶ Retry — resuming issue #$Issue" -Color Cyan
+        $stage = Restart-Issue -IssueNumber $Issue -Reason 'retry requested'
+        if (-not $stage) { throw "Could not resume issue #$Issue — see the warning above." }
+        Write-Log "✅ Issue #$Issue re-entered at $stage." -Color Green
+    }
+
+    'reconcile' {
+        $null = Invoke-Reconciliation -WhatIf:$WhatIf
+    }
+}

@@ -124,6 +124,39 @@ def test_generated_project_passes_tests(tmp_path: Path) -> None:
     agents_md_content = (tmp_path / "AGENTS.md").read_text()
     assert "{{" not in agents_md_content, "AGENTS.md must not contain Jinja2 syntax"
 
+    # The orchestrator is one folder: the module, the Settings Library and the five
+    # scripts a person runs. No task runner, no old commands folder, no Python setup
+    # step (#438).
+    orchestrator = tmp_path / ".github" / "orchestrator"
+    for script in (
+        "orchestrator.ps1",
+        "setup.ps1",
+        "sync.ps1",
+        "protect.ps1",
+        "test.ps1",
+        "Settings.ps1",
+    ):
+        assert (orchestrator / script).is_file(), (
+            f"Generated project missing .github/orchestrator/{script}"
+        )
+    task_runner = sorted(p.name for p in tmp_path.glob("[Tt]askfile.*"))
+    assert not task_runner, (
+        f"Generated project must have no task-runner file: {task_runner}"
+    )
+    for gone in (Path(".github") / "tasks", Path("src") / "tools"):
+        assert not (tmp_path / gone).exists(), (
+            f"Generated project must not contain {gone}"
+        )
+
+    # CONTEXT.md carries no placeholder: its title is the file's name.
+    context_md = (tmp_path / "CONTEXT.md").read_text()
+    assert context_md.startswith("# CONTEXT.md\n"), (
+        f"CONTEXT.md must start with '# CONTEXT.md':\n{context_md[:200]}"
+    )
+    assert not re.search(r"__PROJECT_[A-Z]+__", context_md), (
+        "CONTEXT.md must carry no project placeholder"
+    )
+
     # Template-only directories must not travel.
     for stale in (".template", "template", "adr-staging"):
         assert not (tmp_path / stale).exists(), (
@@ -177,7 +210,7 @@ def test_generated_project_passes_tests(tmp_path: Path) -> None:
 
     # The one test command runs pytest alone there, and says Pester was not run.
     result = subprocess.run(
-        [pwsh, "-NoProfile", "-File", ".github/tasks/test.ps1"],
+        [pwsh, "-NoProfile", "-File", ".github/orchestrator/test.ps1"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -275,7 +308,7 @@ def test_pre_commit_config_inherited_via_copier(tmp_path: Path) -> None:
 
 def test_licence_names_the_project_and_codeowners_stays_home(tmp_path: Path) -> None:
     # #393: a project gets the template's MIT text in its own name, and none of the
-    # template's code owners — task setup writes a project's .github/CODEOWNERS.
+    # template's code owners — setup.ps1 writes a project's .github/CODEOWNERS.
     copier.run_copy(
         src_path=str(TEMPLATE_ROOT),
         dst_path=str(tmp_path),

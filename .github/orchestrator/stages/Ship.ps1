@@ -107,14 +107,14 @@ function Get-FailedJobLogs {
 # When GitHub Actions cannot run (observed: a spent Actions allowance on a private
 # repo), KANBAN_LOCAL_CI makes ship run CI here instead of reading the commit's check runs.
 # Mirrors checks.yml's lint / typecheck / test / audit jobs — keep the two in step.
-# The test job is the one full test command (.github/tasks/test.ps1), the same
+# The test job is the one full test command (.github/orchestrator/test.ps1), the same
 # command CI runs. The checks job is every .github/checks/check-*.ps1, the same rule
 # as CI. eval stays CI-only.
 $LocalCiJobs = [ordered]@{
     'lint'      = @('uv', 'run', 'ruff', 'check', '.')
     'format'    = @('uv', 'run', 'ruff', 'format', '--check', '.')
     'typecheck' = @('uv', 'run', 'pyright')
-    'test'      = @('pwsh', '-NoProfile', '-File', '.github/tasks/test.ps1')
+    'test'      = @('pwsh', '-NoProfile', '-File', '.github/orchestrator/test.ps1')
     'audit'     = @('uv', 'run', 'pip-audit')
 }
 
@@ -547,7 +547,7 @@ function Complete-Ship {
 # pipeline (gh pr merge, bypassing Invoke-Ship), or one closed unmerged. This is the
 # single deterministic backstop: whatever merged the PR, the issue must still reach
 # agent:shipped / Shipped. Merged: ships it. Closed unmerged: agent:failed at review,
-# so the owner's comment saying what should change starts the next attempt (retry.ps1).
+# so the owner's comment saying what should change starts the next attempt (Restart-FailedIssue).
 #
 # The only skip is an issue already agent:shipped. That is not a "was this held" check
 # — it is an idempotency guard against the race with Invoke-Ship's own in-process

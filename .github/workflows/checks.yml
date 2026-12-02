@@ -50,7 +50,7 @@ jobs:
       # Pester 5; the command prints the version it ran on).
       # Budget: about twice the run time the command's summary prints. The step-level
       # timeout guards the suite's own runtime, independent of install/cache cost.
-      - run: pwsh -NoProfile -File .github/tasks/test.ps1
+      - run: pwsh -NoProfile -File .github/orchestrator/test.ps1
         timeout-minutes: 5
 
   audit:
