@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
     Export-reach report — runs last in the Pester run, beside the state-machine report
-    (.github/tasks/test.ps1 orders them so), and reads which exported functions the
+    (.github/orchestrator/test.ps1 orders them so), and reads which exported functions the
     decision tables and journeys reached ($global:OrchestratorExportReach).
 
     tests/journeys/Journey.ps1 sets a recording-only breakpoint on every function in
@@ -26,7 +26,7 @@ BeforeAll {
 Describe 'Export reach' {
     It 'the journeys and tables reach <_>' -ForEach $script:Exports {
         if (-not $global:OrchestratorJourneyStarts) {
-            Set-ItResult -Skipped -Because 'no journey or table ran in this Pester run — run .github/tasks/test.ps1'
+            Set-ItResult -Skipped -Because 'no journey or table ran in this Pester run — run .github/orchestrator/test.ps1'
             return
         }
         $reached = $global:OrchestratorExportReach -and $global:OrchestratorExportReach.ContainsKey($_)

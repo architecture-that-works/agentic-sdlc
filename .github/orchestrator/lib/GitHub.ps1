@@ -611,7 +611,7 @@ function Suspend-ForUsageLimit {
     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:paused'
     Add-Comment -Number $IssueNumber -Body ("🤖⏳ Paused — the Claude usage limit is reached. Work resumes " +
         "after $($Until.ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC, on the next pipeline run or the hourly check " +
-        "(``pwsh -NoProfile -File .github/tasks/reconcile.ps1`` resumes it now). No attempt was counted; nothing for you to do.")
+        "(``pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile`` resumes it now). No attempt was counted; nothing for you to do.")
     Write-Log "⏳ Issue #$IssueNumber paused until $($Until.ToString('o'))." -Color Yellow
 }
 
@@ -1011,7 +1011,7 @@ function Get-ResolvedOwner {
     }
 
     if ($owner) { return $owner }
-    Write-Log "  ⚠️ KANBAN_PROJECT_OWNER not configured — run: task setup" -Color Yellow
+    Write-Log "  ⚠️ KANBAN_PROJECT_OWNER not configured — run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
     return $null
 }
 
@@ -1114,7 +1114,7 @@ function Get-ProjectItemId {
 
 # The board option id for one of the four lanes. Separate from $PipelineStates on
 # purpose: that table declares the state machine, which is fixed, while these ids
-# are repository variables written by `task setup` and read from the environment.
+# are repository variables written by setup.ps1 and read from the environment.
 # Resolving them here means a transition reads whatever is configured when it runs
 # — holding them in the table instead froze the values at module-load time, which
 # silently turned every lane move into a no-op for any caller that set them after
@@ -1133,7 +1133,7 @@ function Get-LaneOptionId {
 function Move-ToLane {
     param([int]$IssueNumber, [string]$OptionId, [string]$LaneName)
     if (-not $OptionId) {
-        Write-Log "  Lane option ID not configured for '$LaneName' — skipping. Run: task setup" -Color Yellow
+        Write-Log "  Lane option ID not configured for '$LaneName' — skipping. Run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
         return
     }
     $itemId    = Get-ProjectItemId -IssueNumber $IssueNumber
@@ -1236,7 +1236,7 @@ function Set-ProjectEstimate {
     param([int]$IssueNumber, [int]$Estimate)
     $fieldId = (Get-BoardSettings).EstimateFieldId
     if (-not $fieldId) {
-        Write-Log "  ⚠️ KANBAN_ESTIMATE_FIELD_ID not configured — run: task setup" -Color Yellow
+        Write-Log "  ⚠️ KANBAN_ESTIMATE_FIELD_ID not configured — run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
         return
     }
     $itemId    = Get-ProjectItemId -IssueNumber $IssueNumber
@@ -1254,12 +1254,12 @@ function Set-ProjectPriority {
     param([int]$IssueNumber, [string]$Priority)
     $fieldId = (Get-BoardSettings).PriorityFieldId
     if (-not $fieldId) {
-        Write-Log "  ⚠️ KANBAN_PRIORITY_FIELD_ID not configured — run: task setup" -Color Yellow
+        Write-Log "  ⚠️ KANBAN_PRIORITY_FIELD_ID not configured — run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
         return
     }
     $optionId = Get-PriorityOptionId -Priority $Priority
     if (-not $optionId) {
-        Write-Log "  ⚠️ No option ID for priority '$Priority' — check project options and run: task setup" -Color Yellow
+        Write-Log "  ⚠️ No option ID for priority '$Priority' — check project options and run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
         return
     }
     $itemId    = Get-ProjectItemId -IssueNumber $IssueNumber
@@ -1290,11 +1290,11 @@ function Write-CodeOwners {
     }
     $login = "$(gh api user --jq '.login' 2>$null)".Trim()
     if ($LASTEXITCODE -ne 0 -or -not $login) {
-        Write-Log "  ⚠️ Could not read your GitHub login (gh api user) — .github/CODEOWNERS not written. Re-run: task setup" -Color Yellow
+        Write-Log "  ⚠️ Could not read your GitHub login (gh api user) — .github/CODEOWNERS not written. Re-run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
         return $null
     }
     $lines = @(
-        '# Written by task setup from GovernancePaths in .github/orchestrator/lib/Config.ps1.'
+        '# Written by .github/orchestrator/setup.ps1 from GovernancePaths in .github/orchestrator/lib/Config.ps1.'
         '# Edit freely — setup never overwrites this file.'
     )
     foreach ($entry in @($OrchestratorConfig.GovernancePaths)) {

@@ -18,7 +18,7 @@ PR — refine → architect → plan → implement → review → ship.
 
 ## Generate a project
 
-Prerequisites: [uv](https://docs.astral.sh/uv/), [Task](https://taskfile.dev),
+Prerequisites: [uv](https://docs.astral.sh/uv/),
 PowerShell 7+ with [Pester 5](https://pester.dev) (the orchestrator's tests;
 `Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force`), and the GitHub CLI (`gh`).
 
@@ -26,8 +26,8 @@ PowerShell 7+ with [Pester 5](https://pester.dev) (the orchestrator's tests;
 uvx copier copy gh:architecture-that-works/agentic-sdlc path/to/new-project
 ```
 
-Copier prompts for `project_name` and `description`. Then `uv sync` and `pwsh -NoProfile -File .github/tasks/test.ps1` (every test: pytest, then Pester).
-A project starts with an MIT `LICENSE` in its own name (`<project_name> contributors`) and gets its `.github/CODEOWNERS` from `task setup`, written from `GovernancePaths` and owned by whoever runs it.
+Copier prompts for `project_name` and `description`. Then `uv sync` and `pwsh -NoProfile -File .github/orchestrator/test.ps1` (every test: pytest, then Pester).
+A project starts with an MIT `LICENSE` in its own name (`<project_name> contributors`) and gets its `.github/CODEOWNERS` from setup (`pwsh -NoProfile -File .github/orchestrator/setup.ps1`), written from `GovernancePaths` and owned by whoever runs it.
 
 To check the hello-world server: `docker build -t app:dev . && docker run --rm -p 8000:8000 app:dev`,
 then open `http://localhost:8000` (project page) and `curl http://localhost:8000/healthz` (`ok`).
@@ -44,7 +44,7 @@ Replace `HelloHandler` in `src/main.py` with your first feature.
    `KANBAN_PROJECT_OWNER`.
 3. **Add two repository secrets** (Settings → Secrets and variables → Actions): `GH_TOKEN` and
    `CLAUDE_CODE_OAUTH_TOKEN`. What each needs and how to rotate it: [`SECURITY.md`](SECURITY.md).
-4. **Run `task setup`** — discovers the board's field IDs, writes them to `.env` and to repository
+4. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** — discovers the board's field IDs, writes them to `.env` and to repository
    variables, provisions the `agent:*` / `human:*` labels, and sets `KANBAN_RUNNER_PROFILE=hosted`.
 
 ---
@@ -105,18 +105,26 @@ anything, see [`SECURITY.md` § Human Oversight](SECURITY.md#human-oversight).
 ### Commands
 
 Nothing needs a command day to day. These are for setup, backfill and local runs. Each is
-one runnable in `.github/tasks/`, run with `pwsh -NoProfile -File .github/tasks/<name>.ps1`;
-only setup has a `Taskfile.yml` target, because it also runs `src/tools/setup.py`:
+one script in `.github/orchestrator/`, beside the module, run with
+`pwsh -NoProfile -File .github/orchestrator/<name>.ps1`. `orchestrator.ps1` starts the
+orchestrator by hand, in one of four modes:
 
 ```bash
-task setup             # one-time board, label and variable setup
-afk.ps1                # cloud backfill: refine every issue with no agent:* label
-sync.ps1               # push ISSUES.md blocks to GitHub Issues (each is then refined)
-refine.ps1 [-Issue N]  # local: refine one issue, or every issue with no agent:* label
-hitl.ps1 [-Issue N]    # local: pick a backlog issue and run it in this terminal
-retry.ps1 -Issue N     # resume a failed issue (same as commenting on it)
-reconcile.ps1          # re-enter every state nothing is working on (-WhatIf to preview)
-protect.ps1            # apply branch protection to main; set merge settings (squash only, PR title, branch deleted); switch on secret scanning and push protection
+setup.ps1                          # one-time board, label and variable setup, and the code-owners file
+sync.ps1                           # push ISSUES.md blocks to GitHub Issues (each is then refined)
+orchestrator.ps1 refine [-Issue N] # refine one issue, or every issue with no agent:* label
+orchestrator.ps1 implement [-Issue N]  # build one issue in this terminal; without -Issue, pick one an implement run may start from
+orchestrator.ps1 retry -Issue N    # resume a failed issue (same as commenting on it)
+orchestrator.ps1 reconcile         # re-enter every state nothing is working on (-WhatIf to preview)
+protect.ps1                        # apply branch protection to main; set merge settings (squash only, PR title, branch deleted); switch on secret scanning and push protection
+test.ps1                           # every test: pytest, then Pester
+```
+
+The cloud backfill — refine every open issue with no `agent:*` label, on GitHub, then walk
+away — is one command:
+
+```bash
+gh workflow run afk.yml --field stage=refine --field issue_number=0
 ```
 
 Actions → **AFK** → **Run workflow** runs one stage — `refine` (issue `0` = backfill),
@@ -127,7 +135,7 @@ Actions → **AFK** → **Run workflow** runs one stage — `refine` (issue `0` 
 `KANBAN_RUNNER_PROFILE` (a repository variable) selects where the refine and implement jobs run:
 `hosted` (default, `ubuntu-latest`) or `self-hosted` (a runner you register with the label
 `gha-project`, with `uv`, `claude`, `git`, `gh` and `pwsh` installed). Switch with
-`gh variable set KANBAN_RUNNER_PROFILE --body self-hosted`. `afk.ps1` dispatches work — it does not
+`gh variable set KANBAN_RUNNER_PROFILE --body self-hosted`. Dispatching the backfill does not
 start a self-hosted runner. While the repository is public, do not switch to self-hosted — a self-hosted runner on a public repo allows fork pull request workflows to execute code on your machine.
 
 ---
@@ -152,11 +160,11 @@ The full skill index — the stages and the cross-cutting skills — is in [`AGE
 ## Repository structure
 
 ```
-src/                  application code — main.py, config.py, utils/ (generic m_*.py), tools/
+src/                  application code — main.py, config.py, utils/ (generic m_*.py)
 tests/                pytest suite mirroring src/; README.md documents conventions
 .agents/skills/       one directory per skill; README.md documents the lifecycle
-.github/orchestrator/ the pipeline — stages/, engines/, lib/ (PowerShell module)
-.github/tasks/        one runnable per Taskfile target
+.github/orchestrator/ the pipeline — the PowerShell module (stages/, engines/, lib/) and the
+                      scripts a person runs: orchestrator.ps1, setup.ps1, sync.ps1, protect.ps1, test.ps1
 .github/checks/       validators run by checks.yml
 .github/workflows/    checks.yml (CI gates), afk.yml (the pipeline), build, deploy
 docs/adr/             this project's own ADRs — ADR-000 is the blank form; add ADR-001 onwards

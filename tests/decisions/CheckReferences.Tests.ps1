@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-references.ps1: every script a workflow or the Taskfile runs,
+    Decision table — check-references.ps1: every script a workflow runs,
     every path an agent document cites and every orchestrator function it names exists.
     Each row writes one reference into a minimal repository and asserts the exit code and
     the line naming the stale reference — or that prose, placeholders and worked examples
@@ -10,13 +10,12 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
     $script:Check = 'check-references.ps1'
-    # The tree the check walks: a workflow, the Taskfile, AGENTS.md, CONTEXT.md, the tests
+    # The tree the check walks: a workflow, AGENTS.md, CONTEXT.md, the tests
     # README, a skill and one orchestrator function.
     $script:Scaffold = @{
         '.github/orchestrator/lib/Fake.ps1' = "function Get-FakeContext { }`n"
-        '.github/tasks/demo.ps1'            = "exit 0`n"
-        '.github/workflows/ci.yml'          = "jobs:`n  demo:`n    steps:`n      - run: pwsh .github/tasks/demo.ps1`n"
-        'Taskfile.yml'                      = "tasks:`n  demo:`n    cmds:`n      - pwsh .github/tasks/demo.ps1`n"
+        '.github/orchestrator/demo.ps1'     = "exit 0`n"
+        '.github/workflows/ci.yml'          = "jobs:`n  demo:`n    steps:`n      - run: pwsh .github/orchestrator/demo.ps1`n"
         'AGENTS.md'                         = "# Agents`n"
         'CONTEXT.md'                        = "# CONTEXT`n"
         'tests/README.md'                   = "# Tests`n"
@@ -32,10 +31,10 @@ Describe 'Decision: check-references' {
     It '<Case> — exit <Exit>' -ForEach @(
         @{ Case = 'every reference resolves'; Exit = 0
            Files = @{ 'AGENTS.md' = "See ``src/`` and [the skill](.agents/skills/demo/SKILL.md); ``Get-FakeContext`` hydrates the run context.`n" } }
-        @{ Case = 'a workflow runs a script that is gone'; Exit = 1; Line = '.github/workflows/ci.yml: script does not exist — .github/tasks/gone.ps1'
-           Files = @{ '.github/workflows/ci.yml' = "jobs:`n  demo:`n    steps:`n      - run: pwsh .github/tasks/gone.ps1`n" } }
-        @{ Case = 'the Taskfile runs a script that is gone'; Exit = 1; Line = 'Taskfile.yml: script does not exist — src/tools/gone.py'
-           Files = @{ 'Taskfile.yml' = "tasks:`n  demo:`n    cmds:`n      - uv run python src/tools/gone.py`n" } }
+        @{ Case = 'a workflow runs a script that is gone'; Exit = 1; Line = '.github/workflows/ci.yml: script does not exist — .github/orchestrator/gone.ps1'
+           Files = @{ '.github/workflows/ci.yml' = "jobs:`n  demo:`n    steps:`n      - run: pwsh .github/orchestrator/gone.ps1`n" } }
+        @{ Case = 'a file other than a workflow names a script that is gone'; Exit = 0
+           Files = @{ 'Makefile' = "demo:`n`tuv run python src/gone.py`n" } }
         @{ Case = 'a workflow runs checks by a pattern'; Exit = 0
            Files = @{ '.github/workflows/ci.yml' = "jobs:`n  checks:`n    steps:`n      - run: Get-ChildItem .github/checks -Filter 'check-*.ps1'`n" } }
         @{ Case = 'a document cites a path that is gone'; Exit = 1; Line = 'AGENTS.md: path does not exist — .github/scripts/kanban/'

@@ -8,8 +8,8 @@
     $OrchestratorConfig is the one place every orchestrator setting has its value. A key
     nothing reads is a setting that changes nothing: whoever edits it believes they
     changed the pipeline. A read is `$OrchestratorConfig.<Key>` or
-    `$OrchestratorConfig['<Key>']` in a .ps1 or .psm1 under .github/orchestrator/ or
-    .github/tasks/, found with PowerShell's own parser — so a comment, the `Key = ...`
+    `$OrchestratorConfig['<Key>']` in a .ps1 or .psm1 under .github/orchestrator/ (the
+    module and the Commands beside it), found with PowerShell's own parser — so a comment, the `Key = ...`
     line of the table and a property of another object (`$ctx.Engine`) do not count.
 
     Exits 0 when every key is read; exits 1 naming each key nothing reads.
@@ -54,7 +54,7 @@ $keys = @($table.KeyValuePairs | ForEach-Object { "$($_.Item1.Value)" } | Where-
 
 # Every key read anywhere in the orchestrator and the Commands.
 $read = [System.Collections.Generic.HashSet[string]]::new()
-$sources = @(foreach ($dir in @('.github/orchestrator', '.github/tasks')) {
+$sources = @(foreach ($dir in @('.github/orchestrator')) {
     $full = Join-Path $RepoRoot $dir
     if (Test-Path -LiteralPath $full) { Get-ChildItem -LiteralPath $full -Recurse -File -Include '*.ps1', '*.psm1' }
 })

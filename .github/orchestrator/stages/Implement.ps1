@@ -13,7 +13,7 @@
     only builds and ships:
 
     Phase 1 Develop -- the engine implements every requirement; verifies with
-                       the full test command (.github/tasks/test.ps1).
+                       the full test command (.github/orchestrator/test.ps1).
     Phase 2 PR      -- commits (engine-generated message), pushes, opens the PR or
                        rewrites its description, from the pull request template.
 
@@ -312,7 +312,7 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
     # in the working tree it verifies; its output is posted as signal so the reviewer
     # can read exact results. The command ends with one summary line per runner.
     Write-Log "  Running the full test command independently..." -Color DarkGray
-    $testOutput = pwsh -NoProfile -File .github/tasks/test.ps1 2>&1 | Out-String
+    $testOutput = pwsh -NoProfile -File .github/orchestrator/test.ps1 2>&1 | Out-String
     $testExit   = $LASTEXITCODE
     $phaseOneCommands = @([pscustomobject]@{ Name = 'test'; Exit = $testExit })
 
@@ -568,7 +568,7 @@ function Invoke-Implement {
     # was dispatched manually or its state block was hand-edited.
     $state = Get-IssueState -IssueNumber $IssueNumber
     if (-not (Test-Readiness -State $state)) {
-        Write-Log "  ⚠️ Issue #$IssueNumber reached Implementing without full alignment (refined+architected+planned). Proceeding; run 'pwsh -NoProfile -File .github/tasks/refine.ps1' next time to align before backlog." -Color Yellow
+        Write-Log "  ⚠️ Issue #$IssueNumber reached Implementing without full alignment (refined+architected+planned). Proceeding; run 'pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine' next time to align before backlog." -Color Yellow
     }
 
     $meta           = gh issue view $IssueNumber --repo $KanbanRepo --json title | ConvertFrom-Json

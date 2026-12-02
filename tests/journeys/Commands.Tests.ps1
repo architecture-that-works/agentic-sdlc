@@ -1,9 +1,12 @@
 #Requires -Version 7.0
 <#
-    Command journeys — the Commands a person runs by hand: sync (ISSUES.md blocks to
-    issues on the board), setup (the board's ids to .env and the Actions variables, the
-    base labels, the code owners) and protect (branch rules and merge settings, then
-    their verification).
+    Command journeys — the Commands a person runs by hand, beside the module in
+    .github/orchestrator/: orchestrator.ps1 (its four modes — refine, implement, retry,
+    reconcile — each shown reaching the module function it starts, and the implement
+    picker offering only the issues an implement run may start from), sync (ISSUES.md
+    blocks to issues on the board), setup (the board's ids to .env and the Actions
+    variables, the base labels, the code owners) and protect (branch rules and merge
+    settings, then their verification).
 
     Each Command runs in-process with the call operator against the fake GitHub, on the
     journey's temporary repository (-Root), and the journey asserts what the owner sees:
@@ -13,7 +16,7 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
-    $script:Tasks    = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/tasks')).ProviderPath
+    $script:Commands = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/orchestrator')).ProviderPath
     $script:Template = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/ISSUE_TEMPLATE/issue.md') -Raw
 
     # Runs one Command in-process; returns { Exit; Output; Error }. Output is every line
@@ -22,7 +25,7 @@ BeforeAll {
         param([Parameter(Mandatory)][string]$Name, [hashtable]$Arguments = @{})
         $global:LASTEXITCODE = 0
         $err = $null
-        $lines = try { & (Join-Path $script:Tasks "$Name.ps1") @Arguments *>&1 } catch { $err = $_; @() }
+        $lines = try { & (Join-Path $script:Commands "$Name.ps1") @Arguments *>&1 } catch { $err = $_; @() }
         return [pscustomobject]@{
             Exit   = if ($err) { 1 } else { $LASTEXITCODE }
             Output = (@($lines) + @($err) | Where-Object { $null -ne $_ } | ForEach-Object { "$_" }) -join "`n"
@@ -41,6 +44,132 @@ BeforeAll {
     function New-IssuesFile {
         param([string[]]$Blocks)
         return "# Backlog`n`nPromote an item to a block below the ``<!-- ISSUES -->`` sentinel.`n`n<!-- ISSUES -->`n`n$($Blocks -join "`n`n")`n"
+    }
+}
+
+Describe 'Command journey: orchestrator' {
+    AfterEach { Stop-Journey $script:repo }
+
+    BeforeEach {
+        $script:repo = Start-Journey -Name 'Commands: orchestrator' -Files @{ '.env' = "KANBAN_RUNNER_PROFILE=hosted`n" }
+        # The module functions each mode starts: the journeys that follow them are
+        # Refine, Build and Recovery; here only that the mode reaches them.
+        Mock Invoke-Orchestration { $true }
+        Mock Restart-Issue { 'implement' }
+        Mock Invoke-Reconciliation { @() }
+    }
+
+    It '<Mode> <Shown> reaches <Function>' -ForEach @(
+        @{ Mode = 'refine';    Shown = '-Issue 87'; Function = 'Invoke-Orchestration';  Arguments = @{ Issue = 87 }
+           Filter = { $From -eq 'refine' -and $IssueNumber -eq 87 } }
+        @{ Mode = 'implement'; Shown = '-Issue 13'; Function = 'Invoke-Orchestration';  Arguments = @{ Issue = 13 }
+           Filter = { $From -eq 'implement' -and $IssueNumber -eq 13 } }
+        @{ Mode = 'retry';     Shown = '-Issue 25'; Function = 'Restart-Issue';         Arguments = @{ Issue = 25 }
+           Filter = { $IssueNumber -eq 25 -and $Reason -eq 'retry requested' } }
+        @{ Mode = 'reconcile'; Shown = '';          Function = 'Invoke-Reconciliation'; Arguments = @{}
+           Filter = { -not $WhatIf } }
+        @{ Mode = 'reconcile'; Shown = '-WhatIf';   Function = 'Invoke-Reconciliation'; Arguments = @{ WhatIf = $true }
+           Filter = { [bool]$WhatIf } }
+    ) {
+        $run = Invoke-Command orchestrator -Arguments (@{ Mode = $Mode; Root = $script:repo.Work } + $Arguments)
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Should -Invoke $Function -Times 1 -Exactly -ParameterFilter $Filter
+        # .env is read from -Root, and the Command sets no label itself (ADR-015).
+        $env:KANBAN_RUNNER_PROFILE | Should -Be 'hosted'
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
+    }
+
+    It 'refine with no issue refines every open issue with no agent:* label, and says how many it refines' {
+        Add-FakeIssue -Number 3 -Title 'New idea'
+        Add-FakeIssue -Number 4 -Title 'Waits on the owner' -Labels @('human:decision')
+        Add-FakeIssue -Number 5 -Title 'Already queued' -Labels @('agent:backlog')
+        Add-FakeIssue -Number 6 -Title 'Another idea' -Labels @('bug')
+        Add-FakeIssue -Number 7 -Title 'Closed idea' -State 'CLOSED'
+        Mock Invoke-Orchestration { $IssueNumber -eq 3 }
+
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'refine'; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        # human:decision is no agent:* label: its owner's reply is judged.
+        Should -Invoke Invoke-Orchestration -Times 3 -Exactly -ParameterFilter { $From -eq 'refine' }
+        foreach ($n in 3, 4, 6) {
+            Should -Invoke Invoke-Orchestration -Times 1 -Exactly -ParameterFilter ([scriptblock]::Create("`$IssueNumber -eq $n"))
+        }
+        $run.Output | Should -Match 'Refining 3 issue\(s\) with no agent:\* label'
+        Assert-FakeGitHubClean
+    }
+
+    It 'implement with no issue offers only the issues an implement run may start from, and builds the one picked' {
+        Add-FakeIssue -Number 10 -Title 'Queued'       -Labels @('agent:backlog')
+        Add-FakeIssue -Number 11 -Title 'Half built'   -Labels @('agent:implementing', 'enhancement')
+        Add-FakeIssue -Number 12 -Title 'Failed'       -Labels @('agent:failed')
+        Add-FakeIssue -Number 13 -Title 'Paused'       -Labels @('agent:paused')
+        Add-FakeIssue -Number 14 -Title 'In review'    -Labels @('agent:reviewing')
+        Add-FakeIssue -Number 15 -Title 'Held'         -Labels @('human:approval')
+        Add-FakeIssue -Number 16 -Title 'Asking'       -Labels @('human:decision')
+        Add-FakeIssue -Number 17 -Title 'Refining'     -Labels @('agent:refining')
+        Add-FakeIssue -Number 18 -Title 'Unlabelled'
+        Add-FakeIssue -Number 19 -Title 'Closed queued' -Labels @('agent:backlog') -State 'CLOSED'
+        Mock Read-Host { '2' }
+
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'implement'; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $offered = @([regex]::Matches($run.Output, '(?m)^\s+\d+\. #(\d+)') | ForEach-Object { [int]$_.Groups[1].Value })
+        $offered | Should -Be @(10, 11)
+        $run.Output | Should -Not -Match 'GHA suppressed'
+        Should -Invoke Read-Host -Times 1 -Exactly
+        Should -Invoke Invoke-Orchestration -Times 1 -Exactly -ParameterFilter { $From -eq 'implement' -and $IssueNumber -eq 11 }
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
+    }
+
+    It 'implement with no issue says so and starts nothing when no issue may start' {
+        Add-FakeIssue -Number 12 -Title 'Failed' -Labels @('agent:failed')
+        Mock Read-Host { throw 'the picker must not ask' }
+
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'implement'; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Should -Invoke Invoke-Orchestration -Times 0 -Exactly
+    }
+
+    It 'implement refuses a pick outside the list and starts nothing' {
+        Add-FakeIssue -Number 10 -Title 'Queued' -Labels @('agent:backlog')
+        Mock Read-Host { '7' }
+
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'implement'; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Error | Should -Match "Invalid selection '7'"
+        Should -Invoke Invoke-Orchestration -Times 0 -Exactly
+    }
+
+    It 'retry without an issue stops with its usage, and starts nothing' {
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'retry'; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Error | Should -Match '-Issue is required\. Usage: pwsh -NoProfile -File \.github/orchestrator/orchestrator\.ps1 retry -Issue N'
+        Should -Invoke Restart-Issue -Times 0 -Exactly
+    }
+
+    It 'retry stops when the issue could not be resumed' {
+        Mock Restart-Issue { $null }
+
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'retry'; Issue = 25; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Error | Should -Match 'Could not resume issue #25'
+    }
+
+    It 'the module loads no Settings Library: only the Command reads .env' {
+        $module = Join-Path $script:Commands 'Orchestrator.psm1'
+        $files  = @($module) + @('lib', 'stages', 'engines' | ForEach-Object {
+            Get-ChildItem -LiteralPath (Join-Path $script:Commands $_) -Recurse -File -Filter '*.ps1' | ForEach-Object FullName })
+        @($files | Select-String -Pattern 'Settings\.ps1|Import-Settings') | Should -BeNullOrEmpty
+        & (Get-Module Orchestrator) { Get-Command Import-Settings -ErrorAction SilentlyContinue } | Should -BeNullOrEmpty
     }
 }
 

@@ -1,5 +1,5 @@
 #Requires -Version 7.0
-# .github/tasks/sync.ps1
+# .github/orchestrator/sync.ps1
 # Parses ISSUES.md ISSUE blocks → GitHub Issues + GitHub Project board.
 #
 # For each ISSUE: <title> ... END_ISSUE block below <!-- ISSUES -->:
@@ -21,7 +21,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# tasks/ is two levels below the repo root (.github/tasks/).
+# This script is two levels below the repo root (.github/orchestrator/).
 $_Root = if ($Root) { $Root } else { (Resolve-Path "$PSScriptRoot\..\..").ProviderPath }
 
 # ── Load .env ─────────────────────────────────────────────────────────────────
@@ -31,7 +31,7 @@ Import-Settings -Root $_Root
 
 # The orchestrator module gives the issue template's headings (Get-IssueHeadings) and
 # the repository slug, resolved without GraphQL (Get-OrchestratorContext, ADR-012).
-if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\..\orchestrator\Orchestrator.psd1" }
+if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
 if ($ProjectNumber -eq 0) {
     $ProjectNumber = if ($env:KANBAN_PROJECT_NUMBER) { [int]$env:KANBAN_PROJECT_NUMBER } else { 0 }
@@ -222,7 +222,7 @@ foreach ($match in $Found) {
                     gh project item-edit --id $itemId --project-id $ProjectId --field-id $fid --number $Estimate 2>&1 | Out-Null
                     Write-Host "  📊 Estimate → $Estimate" -ForegroundColor DarkGray
                 } else {
-                    Write-Host "  ⚠️  KANBAN_ESTIMATE_FIELD_ID not set — skipping. Run: task setup" -ForegroundColor Yellow
+                    Write-Host "  ⚠️  KANBAN_ESTIMATE_FIELD_ID not set — skipping. Run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -ForegroundColor Yellow
                 }
             }
             if ($Priority) {
@@ -238,7 +238,7 @@ foreach ($match in $Found) {
                     gh project item-edit --id $itemId --project-id $ProjectId --field-id $fid --single-select-option-id $optId 2>&1 | Out-Null
                     Write-Host "  🎯 Priority → $Priority" -ForegroundColor DarkGray
                 } else {
-                    Write-Host "  ⚠️  KANBAN_PRIORITY_FIELD_ID or option not set — skipping. Run: task setup" -ForegroundColor Yellow
+                    Write-Host "  ⚠️  KANBAN_PRIORITY_FIELD_ID or option not set — skipping. Run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -ForegroundColor Yellow
                 }
             }
         }

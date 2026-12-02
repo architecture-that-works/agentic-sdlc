@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Guards every reference a workflow, the Taskfile or an agent document makes: each script,
+    Guards every reference a workflow or an agent document makes: each script,
     path and orchestrator function it names exists.
 
 .DESCRIPTION
@@ -11,7 +11,7 @@
     gate that must stay quiet.
 
     script    Script paths (.ps1, .psd1, .psm1, .py under .github/ or src/) named in
-              .github/workflows/*.yml and Taskfile.yml exist on disk.
+              .github/workflows/*.yml exist on disk.
 
     path      Repo-relative paths cited in a backtick span or a markdown link target in
               AGENTS.md, CONTEXT.md, the skill documents and the routed docs (docs/TESTING.md,
@@ -66,11 +66,10 @@ function Add-Failure([string]$Source, [string]$Kind, [string]$Target) {
     $failures.Add([pscustomobject]@{ Source = $Source; Kind = $Kind; Target = $Target })
 }
 
-# ── Rule 1: script paths in the workflows and the Taskfile ────────────────────
+# ── Rule 1: script paths in the workflows ─────────────────────────────────────
 
 $scriptSources = @(
     Get-ChildItem -Path (Join-Path $RepoRoot '.github/workflows') -Filter '*.yml' -File -ErrorAction SilentlyContinue
-    Get-Docs @('Taskfile.yml')
 ) | Where-Object { $_ }
 
 $scriptShape = '(?:\.github|src)[/\w\-\.]+\.(?:ps1|psd1|psm1|py)'
@@ -184,7 +183,7 @@ foreach ($doc in $functionSources) {
 # ── Result ────────────────────────────────────────────────────────────────────
 
 $fixFor = @{
-    script   = 'fix the path in the workflow or Taskfile, or restore the script'
+    script   = 'fix the path in the workflow, or restore the script'
     path     = 'fix the path in the document (or the Module Map row that should list it), or restore the file'
     function = 'name the current orchestrator function in the document, or define the function in .github/orchestrator/'
 }

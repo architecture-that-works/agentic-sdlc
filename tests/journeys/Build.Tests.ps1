@@ -304,7 +304,7 @@ Describe 'Build journey' {
     It 'holds a change outside the writable paths as a proposal, and flags a change to the agent''s own boundary' {
         Add-FakeIssue -Number 27 -Title 'Run the journeys in CI' -Body (New-PlannedIssueBody -Number 27) -Labels @('agent:backlog')
         Add-ImplementRun -Edits @{
-            'Taskfile.yml'              = "version: '3'`n"
+            'Makefile'                  = "all:`n"
             '.github/workflows/ci.yml'  = "name: ci`n"
             'docs/journeys.md'          = "# Journeys`n"
         } -Message 'ci(#27): run the journeys in CI'
@@ -316,7 +316,7 @@ Describe 'Build journey' {
         (Get-FakeCommentHeadings 27)[-1] | Should -Be '🤖⏸ Held for human approval'
         $held = (Get-FakeComments 27)[-1].Body
         $held | Should -Match 'it changes governance files and files outside the agent write allowlist'
-        $held | Should -Match '(?m)^- `Taskfile\.yml` — \+1 -0$'
+        $held | Should -Match '(?m)^- `Makefile` — \+1 -0$'
         $held | Should -Match ([regex]::Escape("- ``.github/workflows/ci.yml`` — +1 -0  ⚠️ **changes the agent's own boundary**"))
         $held | Should -Not -Match '`docs/journeys\.md`'
         $pr = (Get-PullRequests)[0]

@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 <#
-    State-machine report — runs last in the Pester run (.github/tasks/test.ps1 orders it
+    State-machine report — runs last in the Pester run (.github/orchestrator/test.ps1 orders it
     so) and reads every label transition the fake GitHub recorded across the journeys
     ($global:OrchestratorJourneyTransitions).
 
@@ -98,7 +98,7 @@ Describe 'State machine' {
 
     It 'a journey or table exercises <Name>' -ForEach $script:DesignedCases {
         if (-not $global:OrchestratorJourneyStarts) {
-            Set-ItResult -Skipped -Because 'no journey or table ran in this Pester run — run .github/tasks/test.ps1'
+            Set-ItResult -Skipped -Because 'no journey or table ran in this Pester run — run .github/orchestrator/test.ps1'
             return
         }
         Test-Exercised $Transition | Should -BeTrue -Because "$Name is an AllowedFrom entry of `$PipelineStates (lib/Config.ps1), and no journey or table caused it — cause it the way the real run does, or remove the entry when nothing in the orchestrator can"

@@ -33,7 +33,7 @@
     them, and no admin-capable token is stored as an Actions secret for it (SECURITY.md:
     GH_TOKEN never carries admin:* scope).
 
-    Run via:  pwsh -NoProfile -File .github/tasks/protect.ps1
+    Run via:  pwsh -NoProfile -File .github/orchestrator/protect.ps1
     Verify:   gh api repos/{owner}/{repo}/branches/main/protection
               gh api repos/{owner}/{repo} --jq .security_and_analysis
               gh api repos/{owner}/{repo}   (merge settings: allow_squash_merge, …)
@@ -42,7 +42,7 @@
     The repository root whose .env is read. Default: the repository this script is in.
 
 .EXAMPLE
-    pwsh -NoProfile -File .github/tasks/protect.ps1
+    pwsh -NoProfile -File .github/orchestrator/protect.ps1
 #>
 param([string]$Root = '')
 
@@ -53,7 +53,7 @@ Import-Settings -Root $Root
 
 # The required check names live once, in the orchestrator config (RequiredChecks, #373):
 # ship waits for the same list on the commit it pushed.
-if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\..\orchestrator\Orchestrator.psd1" }
+if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
 # ── Resolve repo ───────────────────────────────────────────────────────────────
 # The slug comes from the run context, resolved without GraphQL (ADR-012); the

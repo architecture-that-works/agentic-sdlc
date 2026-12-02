@@ -72,7 +72,7 @@ permissions:
   pull-requests: write
 
 # Shared by every job: credentials, the default branch, and the board's field and
-# option IDs (repository variables written by `task setup`).
+# option IDs (repository variables written by .github/orchestrator/setup.ps1).
 env:
   CLAUDE_CODE_VERSION: 2.1.330
   GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -144,7 +144,7 @@ jobs:
             $null = Invoke-Orchestration -From refine -IssueNumber ([int]$env:KANBAN_ISSUE)
           } else {
             # Backfill: every open issue with no agent:* label.
-            pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/tasks/refine.ps1" -Issue 0
+            pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/orchestrator/orchestrator.ps1" refine
             exit $LASTEXITCODE
           }
 
@@ -284,7 +284,7 @@ jobs:
           $labels = gh api "repos/$env:GITHUB_REPOSITORY/issues/$($env:RESOLVED_ISSUE)/labels" `
             --jq '[.[].name] | join(",")' 2>$null
           if (",$labels," -like '*,agent:paused,*') {
-            Write-Output "Paused on the Claude usage limit — resumes on the next pipeline run or the hourly check; pwsh -NoProfile -File .github/tasks/reconcile.ps1 resumes it now."
+            Write-Output "Paused on the Claude usage limit — resumes on the next pipeline run or the hourly check; pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile resumes it now."
             exit 0
           }
           if (",$labels," -like '*,agent:backlog,*') {

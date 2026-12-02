@@ -5,7 +5,8 @@
     Import-Module exposes the functions declared in Orchestrator.psd1; the private
     $Kanban* variables and module-internal functions stay in module scope, so the
     dot-source scope leak that once ran the pipeline against issue #0 is impossible
-    by construction. The runnables in ../tasks/ and afk.yml import it and call
+    by construction. The runnables beside it (orchestrator.ps1, setup.ps1, sync.ps1,
+    protect.ps1) and afk.yml import it and call
     Get-OrchestratorContext and Invoke-Orchestration.
 
     Load order (dependencies first):

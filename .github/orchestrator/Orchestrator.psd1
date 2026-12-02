@@ -25,7 +25,7 @@
         # The conductor
         'Invoke-Orchestration'
 
-        # Stages invoked directly (by tasks/ and the workflows)
+        # Stages invoked directly (by the workflows)
         'Invoke-Ship'
 
         # Issue + board state
@@ -37,11 +37,11 @@
 
         # Recovery (lib/Reconcile.ps1). Invoke-Reconciliation is the hourly warden
         # over states nothing is working on; Restart-Issue is the single re-entry
-        # point it and retry.ps1 both use.
+        # point it and `orchestrator.ps1 retry` both use.
         #
-        # Collapsing retry.ps1 onto Restart-Issue took five functions out of this
+        # Collapsing the hand-run retry onto Restart-Issue took five functions out of this
         # list — Set-AgentState, Add-Comment, Reset-AttemptCount, Get-IssueState and
-        # Set-IssueLabel. retry.ps1 was their only external caller, and it had to
+        # Set-IssueLabel. The retry command was their only external caller, and it had to
         # sequence all five by hand to do what Restart-Issue now does in one call.
         # That sequence was a second copy of the re-entry rule, and it had drifted:
         # it keyed on failed_at, which a killed runner never records. A narrower
@@ -64,9 +64,13 @@
         # refine skill's grill.ps1 probe)
         'Invoke-Grill'
 
-        # Shared helpers used by the task scripts
+        # Shared helper used by the scripts beside the module
         'Write-Log'
-        'Get-ResolvedOwner'
+
+        # The pipeline labels a run may start from, read from StartsRun in
+        # $PipelineStates — the implement picker of orchestrator.ps1 lists the open
+        # issues that carry one
+        'Get-RunStartLabels'
 
         # setup.ps1 writes a project's .github/CODEOWNERS from GovernancePaths (#393)
         'Write-CodeOwners'

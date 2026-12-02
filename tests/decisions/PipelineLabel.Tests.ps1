@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
     Decision table — where an issue goes from each pipeline label: when it is re-entered
-    (Restart-Issue: retry.ps1, an owner's comment on agent:failed, the warden), and what
+    (Restart-Issue: orchestrator.ps1 retry, an owner's comment on agent:failed, the warden), and what
     the hourly warden does with an issue that has gone quiet at it (Invoke-Reconciliation).
     One row per label; each row enters through the exported function the real run calls
     and asserts what the owner sees: the label afterwards (always exactly one —

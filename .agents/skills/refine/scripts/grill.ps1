@@ -54,7 +54,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 # A probe a person runs by hand: it reads .env like the Commands do, before the import.
-. "$PSScriptRoot\..\..\..\..\.github\tasks\Settings.ps1"
+. "$PSScriptRoot\..\..\..\..\.github\orchestrator\Settings.ps1"
 Import-Settings
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\..\..\..\..\.github\orchestrator\Orchestrator.psd1" }
 

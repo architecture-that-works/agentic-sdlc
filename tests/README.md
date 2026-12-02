@@ -13,13 +13,13 @@ One folder per kind of test. Each folder of the repository, and where it is test
 
 | Folder of the repository | Tested in | How |
 |---|---|---|
-| `src/` (`main.py`, `config.py`), `src/utils/`, `src/tools/` | `tests/app/` | pytest, by what the code does: the HTTP server answers requests, the schema accepts and rejects states, the setup tool fills in a project. Counted by the 80% coverage gate for `src/` |
+| `src/` (`main.py`, `config.py`), `src/utils/` | `tests/app/` | pytest, by what the code does: the HTTP server answers requests, the schema accepts and rejects states, the setup tool fills in a project. Counted by the 80% coverage gate for `src/` |
 | `.github/orchestrator/` | `tests/journeys/` | Pester 5: a journey per path through `Invoke-Orchestration`, asserting what the owner sees (§ Testing the orchestrator) |
 | `.github/orchestrator/` — its decisions | `tests/decisions/` | Pester 5: a table per decision, a row per input, asserting the outcome through the module (§ Testing the orchestrator) |
 | `.github/orchestrator/lib/Config.ps1` — `$PipelineStates` | `tests/journeys/StateMachine.Tests.ps1` | Pester 5: runs last, checks every label transition the tables and journeys caused, and that each designed transition was caused |
 | `.github/orchestrator/Orchestrator.psd1` — `FunctionsToExport` | `tests/journeys/ExportReach.Tests.ps1` | Pester 5: runs last and fails, naming it, on each exported function no journey or table reached |
 | the orchestrator's outside seams (`gh`, the engine, the repository) | `tests/fakes/` | the fakes the journeys and tables run on — not tests themselves |
-| `.github/tasks/` | `tests/journeys/Commands.Tests.ps1` (sync, setup, protect, run in-process on the fake GitHub); `tests/journeys/` (the stages the other commands start); `tests/template/` (`test.ps1` in a generated project) | Pester; pytest |
+| `.github/orchestrator/` — the scripts beside the module | `tests/journeys/Commands.Tests.ps1` (`orchestrator.ps1` in each mode, reaching the module function it starts, and its implement picker; sync, setup, protect — each run in-process on the fake GitHub); `tests/journeys/` (the stages `orchestrator.ps1` starts); `tests/template/` (`test.ps1` in a generated project) | Pester; pytest |
 | `.github/workflows/`, `Dockerfile`, `.dockerignore`, `.github/ISSUE_TEMPLATE/`, `.github/PULL_REQUEST_TEMPLATE.md`, `CONTRIBUTING.md` | `tests/repository/` | pytest, reading the files: a workflow job, a template heading, a Dockerfile stage |
 | `.github/checks/` | `tests/decisions/` (`Check<Name>.Tests.ps1`, one per check) | Pester 5: a table per check, running it on a temporary repository and asserting its exit code and the violation lines it prints |
 | `.agents/skills/` | `tests/evals/` | pytest `-m eval`: a stage's instructions on a stored case, on the stage's model (§ Evals) |
@@ -36,7 +36,7 @@ One command runs every test — pytest, then Pester — and is the command CI's 
 the implement stage's verification and ship's local CI all run:
 
 ```bash
-pwsh -NoProfile -File .github/tasks/test.ps1
+pwsh -NoProfile -File .github/orchestrator/test.ps1
 ```
 
 It runs `uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80`, then one
@@ -60,7 +60,7 @@ unnoticed. The measured values are in the command's output; each limit is set in
 
 | Gate | Fails when | Set in |
 |---|---|---|
-| Coverage floor | the line coverage of `.github/orchestrator/` is below the floor, even when every test passed | `$CoverageFloor` in `.github/tasks/test.ps1` |
+| Coverage floor | the line coverage of the orchestrator module (`Orchestrator.psm1`, `lib/`, `stages/`, `engines/`) is below the floor, even when every test passed | `$CoverageFloor` in `.github/orchestrator/test.ps1` |
 | Complete state machine | a designed transition — an `AllowedFrom` entry of `$PipelineStates` — was exercised by no table or journey | `$PipelineStates` in `.github/orchestrator/lib/Config.ps1`, checked by `tests/journeys/StateMachine.Tests.ps1` |
 | Time budget | the run takes longer than the step allows | `timeout-minutes` of the step of the `test` job in `.github/workflows/checks.yml` that runs the command |
 
@@ -261,13 +261,13 @@ caller's scope too, which a Command run with `&` inherits — so the orchestrato
 runs unchanged and the `Engine` setting is not touched.
 
 **A test runs with the settings it states and none of the machine's.** Importing the module
-reads no file: the one reader of `.env` is `.github/tasks/Settings.ps1`, which only the
-Commands a person runs dot-source. The module reads the board's settings from the process
+reads no file: the one reader of `.env` is `.github/orchestrator/Settings.ps1`, which only the
+Commands a person runs dot-source; the module loader never loads it. The module reads the board's settings from the process
 environment when it uses them, so Start-Journey clears every `KANBAN_*` variable of the
 machine (and the CI run id and job summary), forgets the board an earlier journey read, and
 Stop-Journey puts them back. A journey or table that needs a board states it:
 Set-JourneyBoard puts the fake GitHub's board (its project, Status field and lanes, Estimate
-and Priority) into the environment, as `task setup` leaves it in `.env`. No test reads or
+and Priority) into the environment, as setup leaves it in `.env`. No test reads or
 writes this repository's own `.env`.
 `tests/journeys/Journey.ps1` loads the module once per run (only when it is not loaded yet)
 and starts each journey with a fresh set of fakes. `Start-Journey -ChecksTimeoutSeconds 0` lowers
@@ -313,7 +313,7 @@ Invoke-Pester tests/journeys/Build.Tests.ps1 -Output Detailed
 Invoke-Pester tests/decisions -Output Detailed             # every decision table
 ```
 
-Run alone, a journey or table file passes on its own. Only `.github/tasks/test.ps1` is sure to
+Run alone, a journey or table file passes on its own. Only `.github/orchestrator/test.ps1` is sure to
 run the two reports after every table and journey: it lists them first, sorted by name, and
 the reports last.
 `Invoke-Pester tests/journeys` runs the files in file-name order, so a journey whose name sorts
@@ -353,7 +353,7 @@ dropped. A journey or table that covers one removes its line.
 
 | Behaviour (deleted test file) | Where it will be covered, or why it is dropped |
 |---|---|
-| `-WhatIf` reports the decision it would take, giving up included, and changes nothing; the job-summary table (`test_reconcile.py`) | Dropped from the journeys: the warden's survey output for a person running `reconcile.ps1`, not what the owner sees on the issue |
+| `-WhatIf` reports the decision it would take, giving up included, and changes nothing; the job-summary table (`test_reconcile.py`) | Dropped from the journeys: the warden's survey output for a person running `orchestrator.ps1 reconcile`, not what the owner sees on the issue |
 | Liveness is not asked when no in-flight state is in question, and a deferred state spends none of its re-entry budget (`test_reconcile.py`) | A Recovery journey; the deferral itself is a row of `PipelineLabel.Tests.ps1` |
 | A failed dispatch is reported, not claimed as a re-entry (`test_reconcile.py`) | A Recovery journey once the fake GitHub can refuse `gh workflow run` |
 | Pull requests are not issues in the warden's survey (`test_reconcile.py`) | Dropped: the fake's listing holds issues only; the filter is the `--jq` the orchestrator passes |
@@ -441,14 +441,14 @@ The Claude CLI must be installed and signed in (in CI, with `CLAUDE_CODE_OAUTH_T
 **In CI** — the `eval` job runs only on a PR that changes a file an eval reads, and then
 only the evals whose files changed and whose eval file exists (a generated project has
 none); skipped, it reports success, so it can be a required
-check (`pwsh -NoProfile -File .github/tasks/protect.ps1`). The pipeline's ship stage never merges a PR with a red check.
+check (`pwsh -NoProfile -File .github/orchestrator/protect.ps1`). The pipeline's ship stage never merges a PR with a red check.
 
 ## The local gate
 
 Five commands, all clean, before any push — the last runs every check, as the checks job does:
 
 ```powershell
-pwsh -NoProfile -File .github/tasks/test.ps1 ; uv run ruff check . ; uv run ruff format . ; uv run pyright
+pwsh -NoProfile -File .github/orchestrator/test.ps1 ; uv run ruff check . ; uv run ruff format . ; uv run pyright
 Get-ChildItem .github/checks -Filter 'check-*.ps1' | ForEach-Object { pwsh -NoProfile -File $_.FullName }
 ```
 

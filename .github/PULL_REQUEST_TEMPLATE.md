@@ -1,5 +1,5 @@
 <!--
-What GitHub enforces on a pull request here (.github/tasks/protect.ps1):
+What GitHub enforces on a pull request here (.github/orchestrator/protect.ps1):
 - Required checks: lint, typecheck, test, audit, checks and eval (eval reports success when no model-facing path changed).
 - Squash merging only. The pull request's title becomes the commit's title and the commits' messages become its body,
   so write the title as `<type>(#<issue>): <subject>`.
