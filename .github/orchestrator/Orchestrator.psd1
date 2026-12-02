@@ -3,11 +3,11 @@
     ModuleVersion     = '2.0.0'
     GUID              = '7b976e4f-53df-487d-ab4c-1bd36d42699e'
     Author            = 'agentic-sdlc'
-    Description       = 'Agentic pipeline orchestrator: refine -> architect -> plan -> implement -> review -> ship. Run parameters flow via the KANBAN_* env transport and Get-OrchestratorContext (ADR-013, ADR-015).'
+    Description       = 'Agentic pipeline orchestrator: refine -> architect -> plan -> implement -> review -> ship. Run parameters flow via the KANBAN_* env transport and Get-OrchestratorContext.'
     PowerShellVersion = '7.0'
 
     # The public API. This is the ONLY place it is declared — a manifest is data,
-    # whereas Export-ModuleMember would be logic running at import (ADR-015).
+    # whereas Export-ModuleMember would be logic running at import.
     #
     # Listed explicitly, never '*': with an explicit list PowerShell resolves which
     # module provides a command from this file alone, without loading or executing
@@ -45,7 +45,7 @@
         # sequence all five by hand to do what Restart-Issue now does in one call.
         # That sequence was a second copy of the re-entry rule, and it had drifted:
         # it keyed on failed_at, which a killed runner never records. A narrower
-        # surface is the point of ADR-015 — Set-AgentState in particular should not
+        # surface keeps one state-setter — Set-AgentState in particular should not
         # be reachable from outside the module that owns every transition.
         'Invoke-Reconciliation'
         'Restart-Issue'
@@ -81,8 +81,7 @@
     )
 
     # Never variables: the $Kanban* run state stays private so it cannot leak into
-    # a caller's scope — the scope leak that once ran the pipeline against issue #0
-    # (ADR-013).
+    # a caller's scope — the scope leak that once ran the pipeline against issue #0.
     CmdletsToExport   = @()
     VariablesToExport = @()
     AliasesToExport   = @()

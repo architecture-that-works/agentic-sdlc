@@ -2,10 +2,11 @@
 <#
 .SYNOPSIS
     Guards the Module Map: every new top-level src/<domain>/ in the pull request has a row in
-    the CONTEXT.md Module Map (ADR-009).
+    the CONTEXT.md Module Map.
 
 .DESCRIPTION
-    Tracer for ADR-009. Detects new top-level src/<domain>/ directories added in this PR
+    A new top-level domain needs its Module Map row in the same change. Detects new
+    top-level src/<domain>/ directories added in this PR
     (present in HEAD, absent in BaseRef) and verifies CONTEXT.md contains a matching
     Module Map row. Exits 0 if all rows are present; exits 1 with a precise message
     naming the missing modules.

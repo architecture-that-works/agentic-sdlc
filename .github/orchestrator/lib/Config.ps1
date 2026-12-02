@@ -10,7 +10,7 @@
     settings from the environment when they are used (Get-BoardSettings), resolves
     the repo slug and default branch WITHOUT GraphQL, and exposes
     Get-OrchestratorContext — the per-run object (issue, repo, branch, runtime)
-    hydrated from the KANBAN_* env transport (ADR-013). Loaded first by
+    hydrated from the KANBAN_* env transport. Loaded first by
     Orchestrator.psm1.
 
     Reads one file: the project-owned list of approved documentation sites
@@ -225,7 +225,7 @@ $KanbanStopWords = @(
 
 # ── The pipeline state machine — one row per label ────────────────────────────
 # The single table behind every state question. An issue carries exactly one of
-# these labels (ADR-015, #225), and this is the only place that says what each one
+# these labels (#225), and this is the only place that says what each one
 # means:
 #
 #   LaneName         the board column the label implies. Set-AgentState reads it —
@@ -365,7 +365,7 @@ $UnlabelledStartsRun = 'refine'
 #            nothing, whatever the label (#430)
 function Test-RunMayStart {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][ValidateSet('refine', 'implement')][string]$Run)
-    # An issue carries one pipeline label (ADR-015); the first in table order decides
+    # An issue carries one pipeline label; the first in table order decides
     # a transient double label.
     $labels = @(Get-IssueLabel -IssueNumber $IssueNumber)
     $label  = @($PipelineStates.Keys | Where-Object { $labels -contains $_ }) | Select-Object -First 1
@@ -397,7 +397,7 @@ function Get-RunStartLabels {
 
 # ── How a stage ended — the stage outcomes (#430) ─────────────────────────────
 # The one list of the ways a stage can end, and what the conductor does after each.
-# A stage reports one of these names and never decides what follows (ADR-015); the
+# A stage reports one of these names and never decides what follows; the
 # conductor's door, its refine → architect → plan loop and its implement → review →
 # ship loop read what follows from here, and from nothing else — never from the
 # wording of an error.
@@ -498,7 +498,7 @@ function Get-StageOutcome {
 # API, which throttles independently of REST (5000 pts/hr each). When GraphQL is
 # exhausted this returned an empty string, silently breaking every downstream
 # `gh ... --repo ''` call. Prefer the GHA env var, then the git remote; fall back
-# to gh repo view only if both are absent (ADR-012).
+# to gh repo view only if both are absent, to spare the shared GraphQL budget.
 $KanbanRepo = $env:GITHUB_REPOSITORY
 if (-not $KanbanRepo) {
     $_originUrl = git remote get-url origin 2>$null
@@ -512,7 +512,7 @@ if (-not $KanbanRepo) {
     throw "Cannot resolve the repository slug — set GITHUB_REPOSITORY, add a git 'origin' remote, or check 'gh auth status'."
 }
 
-# Resolve the default branch WITHOUT a GraphQL call (ADR-012), cheapest first:
+# Resolve the default branch WITHOUT a GraphQL call, cheapest first:
 #   1. GITHUB_DEFAULT_BRANCH env (set by orchestrator.yml from the GHA event)
 #   2. local origin/HEAD symref (written by `git clone`)
 #   3. `git ls-remote --symref` (git protocol, NOT the GraphQL API)
@@ -544,7 +544,7 @@ if (-not $KanbanDefaultBranch) {
 # dot-sourcing, nested pwsh and subprocesses. Entry points (orchestrator.yml,
 # orchestrator.ps1) set KANBAN_ISSUE; everything downstream reads
 # it via Get-OrchestratorContext rather than fragile script-scope variables, which a
-# dot-sourced param() block can silently clobber (ADR-013). Add a new per-run key
+# dot-sourced param() block can silently clobber. Add a new per-run key
 # in one place here → every script gets it. Built on every call, never cached:
 # the environment it is read from is the one source.
 

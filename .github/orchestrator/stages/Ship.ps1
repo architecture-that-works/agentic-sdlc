@@ -21,7 +21,7 @@
 
 $ErrorActionPreference = 'Stop'
 # Module-internal library — loaded by Orchestrator.psm1 (which loads Config.ps1 first).
-# Not dot-sourced individually; see ADR-013.
+# Not dot-sourced individually; declares no top-level param(): dot-sourcing runs it in the caller's scope.
 
 # ── CI on the pushed commit (#373) ────────────────────────────────────────────
 # Ship calls a PR green only when every required check (RequiredChecks in
@@ -588,7 +588,7 @@ function Complete-HeldPR {
 # a round — agent:implementing (the hold moves into the carrier as approval_required,
 # so ship holds it again), one signal comment naming the merge, and the implement
 # dispatch. The round settles the conflict as any attempt does. A clean PR is not
-# touched. The label is the only idempotency (ADR-011): a repeated check sees
+# touched. The label is the only idempotency: a repeated check sees
 # agent:implementing and skips the issue, so one conflict never starts two rounds.
 # Returns one row per held PR examined: IssueNumber, PRNumber, Conflicts, RoundStarted.
 function Start-ConflictRounds {

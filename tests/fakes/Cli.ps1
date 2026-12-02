@@ -17,7 +17,7 @@
     Invoke-EngineAtSeam calls Invoke-EngineTask in the module's scope: the adapter is
     the seam the fake engine stands in for, so a table of the adapter enters there.
 
-    Dot-sourced by the tables; no top-level param() (ADR-013).
+    Dot-sourced by the tables; no top-level param().
 #>
 
 # A fresh CLI whose starts replay -Attempts: @{ Lines = @(...); Result = @{...}; Exit = 0;

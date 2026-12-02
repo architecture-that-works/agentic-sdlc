@@ -36,7 +36,7 @@ $_EnvPath = Join-Path $_Root '.env'
 . "$PSScriptRoot\Settings.ps1"
 Import-Settings -Root $_Root -Required
 
-# The run context gives the repository slug without GraphQL (ADR-012); GovernancePaths
+# The run context gives the repository slug without GraphQL; GovernancePaths
 # give the code owners.
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
@@ -297,7 +297,7 @@ if (-not $_LabelRepo) {
         @{ Name = 'planning';           Color = 'c5def5'; Description = 'Planning artifact — PRD or Agent Brief' }
         @{ Name = 'enhancement';        Color = 'a2eeef'; Description = 'New feature or request' }
         @{ Name = 'bug';                Color = 'd73a4a'; Description = 'Something is not working' }
-        # agent:* — the agent holds the ball. Exactly one at a time (ADR-015).
+        # agent:* — the agent holds the ball. Exactly one at a time.
         @{ Name = 'agent:backlog';      Color = '0075ca'; Description = 'Refined, architected, planned — implementation starts automatically' }
         @{ Name = 'agent:implementing'; Color = 'e4e669'; Description = 'Implement stage in progress' }
         @{ Name = 'agent:reviewing';    Color = '969696'; Description = 'Review stage in progress' }
@@ -305,7 +305,7 @@ if (-not $_LabelRepo) {
         @{ Name = 'agent:failed';       Color = 'd73a4a'; Description = 'A stage errored unrecoverably — see failed_at in the issue body' }
         @{ Name = 'agent:paused';       Color = 'fbca04'; Description = 'Paused on the Claude usage limit — resumes automatically (max 5 h)' }
         @{ Name = 'agent:refining';     Color = 'bfd4f2'; Description = 'Refine, architect and plan are running' }
-        # human:* — a human holds the ball; nothing advances until they act (ADR-015).
+        # human:* — a human holds the ball; nothing advances until they act.
         @{ Name = 'human:approval';     Color = 'd4c5f9'; Description = 'Green PR waiting for your merge — set when a change touches governance files' }
         @{ Name = 'human:decision';     Color = 'd4c5f9'; Description = 'Waiting on your answers — reply to the questions in a comment' }
     )

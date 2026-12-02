@@ -56,7 +56,7 @@ Import-Settings -Root $Root
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
 # ── Resolve repo ───────────────────────────────────────────────────────────────
-# The slug comes from the run context, resolved without GraphQL (ADR-012); the
+# The slug comes from the run context, resolved without GraphQL; the
 # visibility from the REST repository read.
 
 $Repo = (Get-OrchestratorContext).Repo

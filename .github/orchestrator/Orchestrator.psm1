@@ -1,6 +1,6 @@
 #Requires -Version 7.0
 <#
-    Orchestrator — the pipeline module (ADR-013, ADR-015).
+    Orchestrator — the pipeline module.
 
     Import-Module exposes the functions declared in Orchestrator.psd1; the private
     $Kanban* variables and module-internal functions stay in module scope, so the
@@ -58,7 +58,7 @@ if ($EngineAdapter.Count -ne 1) {
 
 # -- The conductor ------------------------------------------------------------
 # Sequences the six stages for one issue and owns every lane transition. This is
-# the only component that decides what runs next (ADR-015).
+# the only component that decides what runs next.
 #
 #   -From refine     refine -> architect -> plan. Grants agent:backlog when nothing
 #                    waits on the owner (the label then starts implement in orchestrator.yml);
@@ -74,7 +74,7 @@ if ($EngineAdapter.Count -ne 1) {
 #
 # There is no Export-ModuleMember call: the public surface is declared in
 # Orchestrator.psd1 FunctionsToExport, which is data rather than logic and lets
-# PowerShell resolve commands without loading the module (ADR-015).
+# PowerShell resolve commands without loading the module.
 
 # A run the start rule refused: one log line naming the label, and nothing else —
 # no label, no attempt, no carrier write, no engine call, no error. An implement run

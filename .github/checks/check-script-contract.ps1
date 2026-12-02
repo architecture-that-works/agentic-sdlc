@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Guards the Library/Runnable contract of every PowerShell script (ADR-013): a library
+    Guards the Library/Runnable contract of every PowerShell script: a library
     declares no top-level param(), a runnable is never dot-sourced, and every script
     requires PowerShell 7.
 

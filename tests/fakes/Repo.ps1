@@ -25,7 +25,7 @@
 
     Remove-FakeRepo puts everything back and deletes the folder.
 
-    Dot-sourced by the journeys; no top-level param() (ADR-013).
+    Dot-sourced by the journeys; no top-level param().
 #>
 
 function New-FakeRepo {

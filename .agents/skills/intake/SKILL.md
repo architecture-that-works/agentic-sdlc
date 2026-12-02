@@ -27,7 +27,7 @@ Turns unstructured owner thoughts into a well-formed GitHub Issue that the AFK p
 **Do NOT use for:**
 - Editing or updating an existing GitHub Issue (open it directly)
 - Automated / unattended issue creation — intake requires owner confirmation and a `gh`-capable Claude Code session
-- Label assignment — labels are the pipeline's output (ADR-015 amendment 2026-09-23)
+- Label assignment — labels are the pipeline's output
 
 ## Required Inputs
 
@@ -105,7 +105,7 @@ Each intake session creates at most one issue. If the owner has multiple thought
 Show the draft first. Wait for `yes`. Skipping the confirmation gate is the most common failure.
 
 **Adding a label to "help the pipeline".**
-The pipeline assigns its own labels. Any label added at intake time interferes with the state machine (ADR-015 amendment 2026-09-23).
+The pipeline assigns its own labels. Any label added at intake time interferes with the state machine.
 
 **Omitting a heading when the owner's input is thin.**
 Use the placeholder prompts from REFERENCE.md § Body Schema Template. A heading with a placeholder is correct; a missing heading breaks the refine parser.

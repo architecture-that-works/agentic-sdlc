@@ -73,7 +73,7 @@ When the owner's request does not belong to intake, route immediately without at
 | "Break this into sub-issues / decompose" | `plan` skill |
 | "Update / edit an existing issue" | `gh issue edit` directly |
 | "Implement this" | `implement` skill |
-| "Add a label to this issue" | Decline — labels are the pipeline's output (ADR-015) |
+| "Add a label to this issue" | Decline — labels are the pipeline's output |
 | "Create multiple issues at once" | Run intake once per issue in separate sessions |
 | "Create the issue without showing me a draft" | Decline — confirmation gate is mandatory (C-1) |
 
@@ -99,10 +99,10 @@ The returned output is a URL (`https://github.com/<owner>/<repo>/issues/<n>`). P
 
 ---
 
-## ADR References
+## Rules that apply
 
-| ADR | Relevance to intake |
+| Rule | Relevance to intake |
 |---|---|
-| ADR-009 | Skills travel with generated projects — intake ships via Copier; it must be physically present under `.agents/skills/` in every generated project |
-| ADR-011 | Issue body is the cross-runtime state carrier — intake writes the initial body; never store intake state in local files |
-| ADR-015 (2026-09-23 amendment) | Labels are the pipeline's exclusive output — intake MUST NOT set any label |
+| Skills travel | Skills travel with generated projects — intake ships via Copier; it must be physically present under `.agents/skills/` in every generated project |
+| Issue body is the carrier | Issue body is the cross-runtime state carrier — intake writes the initial body; never store intake state in local files |
+| Labels are the pipeline's output | Labels are the pipeline's exclusive output — intake MUST NOT set any label |

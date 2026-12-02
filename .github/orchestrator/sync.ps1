@@ -30,7 +30,7 @@ $_Root = if ($Root) { $Root } else { (Resolve-Path "$PSScriptRoot\..\..").Provid
 Import-Settings -Root $_Root
 
 # The orchestrator module gives the issue template's headings (Get-IssueHeadings) and
-# the repository slug, resolved without GraphQL (Get-OrchestratorContext, ADR-012).
+# the repository slug, resolved without GraphQL (Get-OrchestratorContext).
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
 if ($ProjectNumber -eq 0) {
