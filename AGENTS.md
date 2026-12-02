@@ -16,10 +16,10 @@ Load in this order before any task:
 
 **Context health.** Past ~150k tokens, finish the current stage, write large tool output (logs,
 dumps) to disk with a short summary in its place, and compact. Past ~250k, stop: record the
-stage, files changed, suite status and next action in the issue body (never a local file —
-ADR-011), then start a fresh session from step 1 and re-run the suite before continuing.
+stage, files changed, suite status and next action in the issue body (never a local
+file), then start a fresh session from step 1 and re-run the suite before continuing.
 
-## Context Protocol (ADR-009)
+## Context Protocol
 
 Mandatory before opening any source file (`.py`, `.ps1`, `.yml`):
 

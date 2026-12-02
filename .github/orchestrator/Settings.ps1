@@ -10,7 +10,7 @@
     settings as repository variables, and a test states them in the process
     environment.
 
-    No top-level param() (ADR-013).
+    No top-level param(): dot-sourcing runs it in the caller's scope.
 #>
 
 # Reads <Root>/.env into the process environment: one `KEY=value` line per setting,

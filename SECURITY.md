@@ -38,7 +38,7 @@ call) succeeds before revoking the old value.
   the `implement` job is triggered by the `agent:backlog` label.
 - **Accepted risk:** a classic PAT is broader than a fine-grained one. Generate one per
   repository and never share it across projects.
-- **Accepted risk (ADR-012):** the cloud pipeline and your local `gh` authenticate as the same
+- **Accepted risk:** the cloud pipeline and your local `gh` authenticate as the same
   user and share one GraphQL budget (5000 points/hour). A separate bot account would isolate it
   but is deferred; the pipeline's GraphQL use was cut instead.
 - **Create/rotate:** GitHub → Settings → Developer settings → Personal access tokens → Tokens

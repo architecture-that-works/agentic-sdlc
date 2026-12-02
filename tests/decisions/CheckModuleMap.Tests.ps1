@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
     Decision table — check-module-map.ps1: a new top-level src/<domain>/ in the change
-    needs a Module Map row in CONTEXT.md (ADR-009). Each row commits a base and a change
+    needs a Module Map row in CONTEXT.md. Each row commits a base and a change
     in a temporary repository, runs the check against the base, and asserts its exit code
     and the violation it prints.
 #>

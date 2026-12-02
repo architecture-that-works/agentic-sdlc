@@ -75,7 +75,7 @@ Describe 'Command journey: orchestrator' {
 
         $run.Exit | Should -Be 0 -Because $run.Output
         Should -Invoke $Function -Times 1 -Exactly -ParameterFilter $Filter
-        # .env is read from -Root, and the Command sets no label itself (ADR-015).
+        # .env is read from -Root, and the Command sets no label itself.
         $env:KANBAN_RUNNER_PROFILE | Should -Be 'hosted'
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
         Assert-FakeGitHubClean

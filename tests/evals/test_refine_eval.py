@@ -108,7 +108,7 @@ def test_refine_violations() -> None:
             "A request to localhost:8080 over the limit gets 429 with Retry-After."
         ],
         "timestamp": "2026-11-21T10:15:00Z",
-        "constraints": ["Standard library first (CONTEXT.md); ADR-009."],
+        "constraints": ["Standard library first (CONTEXT.md); ADR-001."],
     }
     question = {
         "text": "Limit per client or globally?",

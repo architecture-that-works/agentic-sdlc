@@ -21,7 +21,7 @@
     its Task. A Task with nothing scripted fails the test and names the Task —
     except EngineCheck, which answers 'pong' (the engine is ready) unless scripted.
 
-    Dot-sourced by the journeys; no top-level param() (ADR-013).
+    Dot-sourced by the journeys; no top-level param().
 #>
 
 # A fresh engine with nothing scripted.

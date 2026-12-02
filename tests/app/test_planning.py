@@ -1,6 +1,6 @@
 """The issue-carried state schema (``src/utils/m_planning.py``), by what it does.
 
-``PlanningState`` is the AGENT-STATE block in the issue body (ADR-011); ``GrillResult``
+``PlanningState`` is the AGENT-STATE block in the issue body; ``GrillResult``
 is the self-grill answer refine validates before it writes anything back. The
 properties hold for any valid state; the examples cover what the properties do not
 reach: the JSON keys of a transition and the rules a grill answer must follow.

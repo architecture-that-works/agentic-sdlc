@@ -20,7 +20,7 @@
     repo. A journey that needs a board states it: Set-JourneyBoard.
 
     Not a test file (no .Tests.ps1): Pester never runs it on its own. No top-level
-    param() (ADR-013).
+    param().
 #>
 
 if (-not (Get-Module Orchestrator)) {

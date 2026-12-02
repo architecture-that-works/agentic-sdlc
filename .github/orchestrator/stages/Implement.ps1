@@ -24,7 +24,7 @@
 
 $ErrorActionPreference = 'Stop'
 # Module-internal library -- loaded by Orchestrator.psm1, which loads Config.ps1 and
-# GitHub.ps1 before this file. See ADR-013.
+# GitHub.ps1 before this file. Declares no top-level param(): dot-sourcing runs it in the caller's scope.
 # ── The record of what changed (#346) ─────────────────────────────────────────
 # The "Files changed" list comes from git, never from the edits the agent asked for:
 # an edit the engine refused changed nothing, and a file deleted by a shell command

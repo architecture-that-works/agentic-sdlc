@@ -38,7 +38,7 @@
     The pull requests' diffs are read from the bare remote of the fake repo
     (tests/fakes/Repo.ps1), the way GitHub reads them from the repository it hosts.
 
-    Dot-sourced by the journeys; no top-level param() (ADR-013).
+    Dot-sourced by the journeys; no top-level param().
 #>
 
 if ($null -eq $global:OrchestratorJourneyTransitions) {
@@ -326,7 +326,7 @@ function Get-FakeIssue {
 }
 
 # The one pipeline label the issue carries ($null for none). Throws when it carries
-# more than one — the orchestrator promises exactly one (ADR-015).
+# more than one — the orchestrator promises exactly one.
 function Get-FakePipelineLabel {
     param([Parameter(Mandatory)][int]$Number)
     $labels = @((Get-FakeIssueRecord -Number $Number).Labels | Where-Object { $_ -in $global:FakeGitHub.PipelineLabels })

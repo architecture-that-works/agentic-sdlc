@@ -11,7 +11,7 @@
     implementation-plan section written by Invoke-Plan.
 
     Plan is the third readiness stage (refine -> architect -> plan) -- NOT a kanban
-    lane. Per ADR-011/ADR-014 the GitHub issue is the cross-runtime carrier:
+    lane. The GitHub issue is the cross-runtime carrier:
       * Blast-radius is read FROM the issue's ARCH-IMPACT body section (written by
         Architect.ps1) -- there is no .planning/ directory.
       * The Lean PRD is published as a BODY SECTION of the parent issue (between
@@ -39,7 +39,7 @@ $ErrorActionPreference = 'Stop'
 # Module-internal library -- loaded by Orchestrator.psm1 (which loads Config.ps1 and
 # GitHub.ps1 first, so $KanbanStopWords, $KanbanRepo, $_Root, the AGENT-PRD /
 # ARCH-IMPACT markers and the issue-body helpers are all in module scope). Not
-# dot-sourced individually; carries no top-level param() block (ADR-013).
+# dot-sourced individually; carries no top-level param() block.
 
 # ── Key-term extraction ──────────────────────────────────────────────────────
 # Title → top-K content tokens after stop-word filtering. Used to query
@@ -107,7 +107,7 @@ function Find-OpenIssueOverlap {
 }
 
 # ── Blast radius (read from the issue's ARCH-IMPACT body section) ────────────
-# ADR-014: the Architect step (Architect.ps1) writes the blast-radius impact
+# The Architect step (Architect.ps1) writes the blast-radius impact
 # INTO the issue body between ARCH-IMPACT markers — not a free-standing comment
 # and not a .planning/ file. Read that section back so the Plan heuristic uses
 # the freshest analysis on the cross-runtime carrier.

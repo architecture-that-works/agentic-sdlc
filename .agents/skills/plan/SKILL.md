@@ -103,7 +103,7 @@ gh issue create --title "feat: <title>" --body "<body>"
 
 ## Unattended Invocation
 
-The orchestrator runs the plan stage non-interactively via `Invoke-Plan` in `.github/orchestrator/stages/Plan.ps1`. Plan is the **third readiness stage** (refine → architect → plan) — it is not a board lane and there is no `agent:planning` label. Per ADR-011 the GitHub issue is the cross-runtime state carrier:
+The orchestrator runs the plan stage non-interactively via `Invoke-Plan` in `.github/orchestrator/stages/Plan.ps1`. Plan is the **third readiness stage** (refine → architect → plan) — it is not a board lane and there is no `agent:planning` label. The GitHub issue is the cross-runtime state carrier:
 
 - Architecture / blast-radius is read from the issue (the `## Blast-Radius Report` comment published by the architect stage), never from a local file.
 - The Lean PRD is written into the parent issue body between `<!-- AGENT-PRD:BEGIN -->` / `<!-- AGENT-PRD:END -->` markers.

@@ -76,7 +76,7 @@ tracer bullet is too wide — narrow it.
 
 ### `human:*` labels — decision rubric
 
-AFK and HITL are execution modes, not labels (ADR-015). An issue's label says who must act:
+AFK and HITL are execution modes, not labels. An issue's label says who must act:
 
 **`human:decision`:** the issue is a question — a decision with business or product
 implications (not purely technical). It never enters the pipeline.
