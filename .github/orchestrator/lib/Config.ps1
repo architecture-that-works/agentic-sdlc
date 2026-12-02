@@ -105,6 +105,7 @@ $OrchestratorConfig = @{
 
     # Turn budgets — other phases (flat)
     MaxTurns_Refine        = 40   # refine's questioning: reading CONTEXT, AGENTS, the skill, ADRs and sources takes turns
+    MaxTurns_Plan          = 40   # the plan reads the Module Map and the files it changes: the same repository as refine
     MaxTurns_Review        = 30   # read-only: inspect code + signal history, no writes; formula base
     MaxTurns_Review_Cap    = 90   # ceiling for the per-PR scaled formula (base + changed files)
 
