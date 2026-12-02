@@ -374,36 +374,38 @@ ISSUE TITLE: $($issue.title)
 ISSUE BODY:
 $($issue.body)
 $(Format-OwnerComments -IssueNumber $Number)
+Before you plan, read the repository with your tools: first the Module Map and the
+Issue-Type Index of CONTEXT.md, then the files you plan to change. Use the
+Architecture Impact section above if present.
+
 Write an ordered implementation plan: the concrete steps an engineer (or coding
 agent) will take to satisfy every requirement and acceptance criterion, in order.
-Reference the files/modules likely to change (use the Architecture Impact section
-above if present). Keep it tight — 3 to 8 numbered steps, no preamble.
+Reference the files the plan changes. Keep it tight — 3 to 8 numbered steps, no preamble.
 
-Return ONLY valid JSON — no fences, no prose — matching this shape:
-{
-  "plan_markdown": "<the ordered implementation plan, Markdown, no preamble>",
-  "paths_to_modify": ["<every relative repo path the plan will create or change>"]
-}
+Your answer has two fields, checked against the plan skill's answer.schema.json:
+- ``plan_markdown``: the ordered implementation plan in markdown, no preamble.
+- ``paths_to_modify``: every relative repository path the plan creates or changes.
+  Each path is a file you found in the repository, or one the plan creates —
+  never a path you guessed.
 "@
 
-    # No plan, no readiness: a failure fails this attempt and the conductor retries.
-    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'Plan'
+    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/plan/answer.schema.json') |
+              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+
+    # No plan, no readiness: a run that did not finish with a checked answer fails this
+    # attempt with the engine's cause, and the conductor retries. Nothing is written to
+    # the issue before the answer is in hand.
+    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'Plan' `
+        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $OrchestratorConfig.MaxTurns_Plan -Schema $schema
     Stop-StageOnUsageLimit -Run $run -Label 'Plan'
-    $raw = $run.Reply
-    if ($run.Outcome -ne 'finished' -or -not "$raw".Trim()) {
-        $why = if ($run.Cause) { $run.Cause } else { 'an empty reply' }
-        throw "Plan: the engine returned no implementation plan ($why):`n$("$($run.Output)`n$raw".Trim())"
+    if ($run.Outcome -ne 'finished' -or $null -eq $run.Answer) {
+        $why = if ($run.Cause) { $run.Cause } else { "the run ended on $($run.Outcome) without a checked answer" }
+        throw "Plan: the engine returned no implementation plan ($why)"
     }
-    $json = $raw.Trim()
-    if ($json -match '(?s)```(?:json)?\s*(\{.+\})\s*```') { $json = $Matches[1] }
-    try {
-        $result = $json | ConvertFrom-Json -ErrorAction Stop
-    } catch {
-        throw "Plan: the engine's response was not valid JSON:`n$json"
-    }
+    $result = $run.Answer
     $planMd = "$($result.plan_markdown)".Trim()
     if (-not $planMd) {
-        throw "Plan: the engine returned no plan_markdown."
+        throw "Plan: the engine's checked answer holds an empty plan_markdown."
     }
 
     $section = "## Implementation Plan`n`n$planMd"

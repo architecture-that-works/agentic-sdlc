@@ -4,7 +4,8 @@
     human:decision or agent:failed: a reply that settles the questions or leaves one
     open, a refine the owner starts by hand on a failed issue, an owner's hold from the
     start, an engine that breaks while it reads a reply, a body reshaped to the issue template, an epic split into child issues, a
-    plan proposing paths outside the writable ones, the questioning's tools and turn
+    plan read from its checked answer and proposing paths outside the writable ones, a plan
+    that ends without a checked answer, the questioning's tools and turn
     budget, and the outsider's issue. Enters only through Invoke-Orchestration
     (-From refine | comment) and asserts what the owner sees: the label, the comments,
     the sections of the issue body and the issues created.
@@ -45,7 +46,7 @@ Describe 'Refine journey' {
     It 'refines, plans and queues an issue with nothing open' {
         Add-FakeIssue -Number 7 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         Add-EngineResult -Task Refine -Reply (New-GrillReply)
-        Add-EngineResult -Task Plan -Reply (New-PlanReply)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 7 -From refine
 
@@ -70,7 +71,7 @@ Describe 'Refine journey' {
         # With a board, refine first asks for the estimate and the priority the item lacks.
         Add-EngineResult -Task Refine -Reply (@{ body = (New-IssueBody); estimate = 3; priority = 'P2' } | ConvertTo-Json -Compress)
         Add-EngineResult -Task Refine -Reply (New-GrillReply)
-        Add-EngineResult -Task Plan -Reply (New-PlanReply)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 11 -From refine
 
@@ -91,7 +92,7 @@ Describe 'Refine journey' {
             alternatives = @('Full name — formal', 'Whatever the visitor typed — no parsing')
         }
         Add-EngineResult -Task Refine -Reply (New-GrillReply -Open @($question))
-        Add-EngineResult -Task Plan -Reply (New-PlanReply)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 8 -From refine
 
@@ -102,7 +103,7 @@ Describe 'Refine journey' {
         # The owner answers in a plain comment; the comment entry point takes it from there.
         Add-FakeComment -Issue 8 -Body 'ok'
         Add-EngineResult -Task Refine -Reply '{"answers":[{"id":1,"status":"answered","decision":"Greet by first name."}],"new_questions":[]}'
-        Add-EngineResult -Task Plan -Reply (New-PlanReply)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 8 -From comment
 
@@ -128,7 +129,7 @@ Describe 'Refine journey' {
             alternatives = @('A prompt to give a name — one more step', 'An error — strict')
         }
         Add-EngineResult -Task Refine -Reply (New-GrillReply -Open @($first, $second))
-        Add-EngineResult -Task Plan -Reply (New-PlanReply)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
         $null = Invoke-Orchestration -IssueNumber 11 -From refine
         (Get-FakeCommentHeadings 11)[-1] | Should -Be '🤖⏸ Needs your decision — 2 question(s) before this can be built:' -Because (Get-JourneyStory 11)
 
@@ -170,7 +171,7 @@ Describe 'Refine journey' {
 
         # The dispatched refine run.
         Add-EngineResult -Task Refine -Reply (New-GrillReply)
-        Add-EngineResult -Task Plan -Reply (New-PlanReply)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
         $null = Invoke-Orchestration -IssueNumber 17 -From refine
 
         Get-FakePipelineLabel 17 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 17)
@@ -182,7 +183,7 @@ Describe 'Refine journey' {
     It 'refines an issue the owner held for approval from the start, and keeps the hold for ship' {
         Add-FakeIssue -Number 18 -Title 'Greet the visitor by name' -Body (New-IssueBody) -Labels @('human:approval')
         Add-EngineResult -Task Refine -Reply (New-GrillReply)
-        Add-EngineResult -Task Plan -Reply (New-PlanReply)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 18 -From refine
 
@@ -227,7 +228,7 @@ Describe 'Refine journey' {
         $shaped = New-TemplateBody -Text 'Visitors are greeted by name on the home page.'
         Add-EngineResult -Task Refine -Reply ([ordered]@{ body = $shaped; estimate = $null; priority = $null } | ConvertTo-Json -Compress)
         Add-EngineResult -Task Refine -Reply (New-GrillReply)
-        Add-EngineResult -Task Plan -Reply (New-PlanReply)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 12 -From refine
 
@@ -292,16 +293,25 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
-    It 'posts the proposal note for a plan outside the writable paths, and still queues the issue' {
+    It 'plans with read-only tools on the plan turn budget, writes the checked plan, and posts the proposal note for its paths outside the writable ones' {
         $outside = '.github/workflows/afk.yml'
         @(Get-OrchestratorSetting -Name WritablePaths | Where-Object { $outside -like $_ }) | Should -BeNullOrEmpty -Because "the journey needs a path outside WritablePaths"
         Add-FakeIssue -Number 14 -Title 'Run the pipeline on a schedule' -Body (New-IssueBody)
         Add-EngineResult -Task Refine -Reply (New-GrillReply)
-        Add-EngineResult -Task Plan -Reply (New-PlanReply -Paths @('src/main.py', $outside))
+        $plan = "1. Add a schedule trigger to the workflow.`n2. Test the trigger."
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer -Plan $plan -Paths @('src/main.py', $outside))
 
         $null = Invoke-Orchestration -IssueNumber 14 -From refine
 
         Get-FakePipelineLabel 14 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 14)
+        # The plan reads the repository and answers in the fields the plan skill's schema defines.
+        $call = @(Get-FakeEngineCalls -Task Plan)
+        $call.Count | Should -Be 1
+        $call[0].Tools | Should -Be @('Read', 'Glob', 'Grep')
+        $call[0].MaxTurns | Should -Be (Get-OrchestratorSetting -Name MaxTurns_Plan)
+        $schema = Get-Content -Raw (Join-Path $PSScriptRoot '../../.agents/skills/plan/answer.schema.json') | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+        $call[0].Schema | Should -Be $schema
+        (Get-FakeIssue 14).Body | Should -Match ([regex]::Escape("## Implementation Plan`n`n$plan"))
         $headings = Get-FakeCommentHeadings 14
         $headings | Should -Contain '🤖 Proposal — this plan changes files outside the agent write allowlist'
         @($headings | Where-Object { $_ -like '🤖⏸*' }) | Should -BeNullOrEmpty
@@ -312,10 +322,32 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'fails a plan that ends without a checked answer, and writes no plan to the issue' {
+        $retries = Get-OrchestratorSetting -Name MaxRetries
+        Add-FakeIssue -Number 22 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        # The model writes its plan as text: a finished call with a schema and no checked answer.
+        foreach ($i in 1..$retries) {
+            Add-EngineResult -Task Plan -Reply '{"plan_markdown":"1. Guess.","paths_to_modify":["lib/State.ps1"]}'
+        }
+
+        $null = Invoke-Orchestration -IssueNumber 22 -From refine
+
+        Get-FakePipelineLabel 22 | Should -Be 'agent:failed' -Because (Get-JourneyStory 22)
+        @(Get-FakeCommentHeadings 22)[-1] | Should -BeLike "🤖❌ Refine failed after $retries attempts at plan*"
+        (Get-FakeComments 22)[-1].Body | Should -Match 'no checked answer'
+        $body = (Get-FakeIssue 22).Body
+        $body | Should -Not -Match '## Implementation Plan'
+        (Get-CarrierState 22).readiness.planned.done | Should -Not -BeTrue
+        @((Get-CarrierState 22).proposed_paths) | Should -BeNullOrEmpty
+        Get-FakeCommentHeadings 22 | Should -Not -Contain '· planned — implementation plan written to issue body'
+        Assert-JourneyClean
+    }
+
     It 'questions with read-only tools on the refine turn budget' {
         Add-FakeIssue -Number 15 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         Add-EngineResult -Task Refine -Reply (New-GrillReply)
-        Add-EngineResult -Task Plan -Reply (New-PlanReply)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 15 -From refine
 

@@ -1,0 +1,19 @@
+{
+  "title": "Plan answer",
+  "description": "The implementation plan of an issue below the epic size: the plan written to the issue body, and the paths it creates or changes.",
+  "type": "object",
+  "properties": {
+    "plan_markdown": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The ordered implementation plan in markdown, with no preamble. Written to the issue body as its Implementation Plan."
+    },
+    "paths_to_modify": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Every relative repository path the plan creates or changes: a file found in the repository, or one the plan creates. Those outside the write allowlist are named in the Proposal comment."
+    }
+  },
+  "required": ["plan_markdown", "paths_to_modify"],
+  "additionalProperties": false
+}
