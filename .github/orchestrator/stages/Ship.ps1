@@ -31,18 +31,33 @@ $ErrorActionPreference = 'Stop'
 # How long ship waits, from its push, and how often it asks: RequiredChecksTimeoutSeconds
 # and RequiredChecksPollSeconds in lib/Config.ps1.
 
-# Every check run GitHub holds for one commit: id, name, status, conclusion,
-# head_sha, details_url. @() when the API cannot be read (the poll asks again).
+# Every job of every workflow run of one commit, from the Actions API: id, name,
+# status, conclusion, head_sha. The required checks are jobs (RequiredChecks holds
+# ci.yml's job names), and the Actions API answers a fine-grained token in a private
+# repository too. Each run's jobs are its latest attempt's (the endpoint's default
+# filter=latest). @() when any call fails — never a partial list, which could leave
+# out a failed job — and the poll asks again.
 function Get-CommitCheckRuns {
     param([Parameter(Mandatory)][string]$Sha)
-    $raw = gh api --paginate "repos/$KanbanRepo/commits/$Sha/check-runs?per_page=100" `
-        --jq '.check_runs[] | {id, name, status, conclusion, head_sha, details_url} | tojson' 2>$null | Out-String
+    $runIds = gh api --paginate "repos/$KanbanRepo/actions/runs?head_sha=$Sha&per_page=100" `
+        --jq '.workflow_runs[] | .id' 2>$null | Out-String
     if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not read the check runs of $Sha — asking again." -Color Yellow
+        Write-Log "  ⚠️ Could not read the jobs of $Sha — asking again." -Color Yellow
         return @()
     }
-    return @($raw -split '\r?\n' | Where-Object { $_.Trim().StartsWith('{') } |
-        ForEach-Object { $_ | ConvertFrom-Json })
+    $jobs = [System.Collections.Generic.List[object]]::new()
+    foreach ($runId in @($runIds -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d+$' })) {
+        $raw = gh api --paginate "repos/$KanbanRepo/actions/runs/$runId/jobs?per_page=100" `
+            --jq '.jobs[] | {id, name, status, conclusion, head_sha} | tojson' 2>$null | Out-String
+        if ($LASTEXITCODE -ne 0) {
+            Write-Log "  ⚠️ Could not read the jobs of $Sha — asking again." -Color Yellow
+            return @()
+        }
+        foreach ($line in @($raw -split '\r?\n' | Where-Object { $_.Trim().StartsWith('{') })) {
+            $jobs.Add(($line | ConvertFrom-Json))
+        }
+    }
+    return @($jobs)
 }
 
 # The verdict on one commit, from its check runs — a pure function. Runs on another
@@ -88,12 +103,12 @@ function Get-CheckVerdict {
 # The last lines of each failed job's own log, as Markdown blocks ('' when none can
 # be read). Read per job (actions/jobs/{id}/logs), so a job's log is there as soon as
 # that job ends — `gh run view --log-failed` returns nothing until the whole run has.
-# The job id is in the check run's details_url (…/job/{id}); for Actions it is also
-# the check run's own id.
+# Each record is a job (Get-CommitCheckRuns), so its own id is the job id the log
+# endpoint takes.
 function Get-FailedJobLogs {
     param([object[]]$CheckRuns, [int]$Tail = 60)
     $blocks = foreach ($run in @($CheckRuns | Where-Object { $_ })) {
-        $jobId = if ("$($run.details_url)" -match '/job/(\d+)') { $Matches[1] } else { "$($run.id)" }
+        $jobId = "$($run.id)"
         if (-not $jobId) { continue }
         $log = gh api "repos/$KanbanRepo/actions/jobs/$jobId/logs" 2>$null | Out-String
         if ($LASTEXITCODE -ne 0 -or -not $log.Trim()) { continue }
@@ -105,7 +120,7 @@ function Get-FailedJobLogs {
 
 # ── Local CI (#314) ───────────────────────────────────────────────────────────
 # When GitHub Actions cannot run (observed: a spent Actions allowance on a private
-# repo), KANBAN_LOCAL_CI makes ship run CI here instead of reading the commit's check runs.
+# repo), KANBAN_LOCAL_CI makes ship run CI here instead of reading the commit's jobs.
 # Mirrors ci.yml's lint / typecheck / test / audit jobs — keep the two in step.
 # The test job is the one full test command (.github/orchestrator/test.ps1), the same
 # command CI runs. The checks job is every .github/checks/check-*.ps1, the same rule
