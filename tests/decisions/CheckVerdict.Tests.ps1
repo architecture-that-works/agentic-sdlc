@@ -32,11 +32,14 @@ Describe 'Decision: the checks on the pushed commit' {
         @{ Case = 'eval skipped, every other passed';                  Verdict = 'merged'; Conclusions = @{ eval = 'skipped' } }
         @{ Case = 'an older failed run, the newest passed';            Verdict = 'merged'; Runs = @(@{ Name = 'test'; Conclusion = 'failure'; Age = 'older' }) }
         @{ Case = 'a run reported in progress with a success';         Verdict = 'merged'; Missing = @('lint'); Runs = @(@{ Name = 'lint'; Conclusion = 'success'; Status = 'in_progress' }) }
+        @{ Case = 'a required check passed in a second workflow run';  Verdict = 'merged'; Missing = @('eval'); Runs = @(@{ Name = 'eval'; Conclusion = 'success'; Workflow = 'second' }) }
         @{ Case = 'a failed run on another commit';                    Verdict = 'merged'; Runs = @(@{ Name = 'audit'; Conclusion = 'failure'; OtherCommit = $true }) }
         @{ Case = 'a required check failed';                           Verdict = 'failed: test'; Conclusions = @{ test = 'failure' } }
         @{ Case = 'a required check was cancelled';                    Verdict = 'failed: lint'; Conclusions = @{ lint = 'cancelled' } }
         @{ Case = 'a required check timed out';                        Verdict = 'failed: audit'; Conclusions = @{ audit = 'timed_out' } }
         @{ Case = 'a check that is not required failed';               Verdict = 'failed: docs'; Runs = @(@{ Name = 'docs'; Conclusion = 'failure' }) }
+        @{ Case = 'a check that is not required failed in a second workflow run'; Verdict = 'failed: docs'; Runs = @(@{ Name = 'docs'; Conclusion = 'failure'; Workflow = 'second' }) }
+        @{ Case = 'a required check failed in a second workflow run';  Verdict = 'failed: eval'; Missing = @('eval'); Runs = @(@{ Name = 'eval'; Conclusion = 'failure'; Workflow = 'second' }) }
         @{ Case = 'an older passed run, the newest failed';            Verdict = 'failed: typecheck'; Runs = @(@{ Name = 'typecheck'; Conclusion = 'failure' }); Conclusions = @{ typecheck = 'success' } }
         @{ Case = 'a required check has no run';                       Verdict = 'not passed: eval (not reported)'; Missing = @('eval') }
         @{ Case = 'a required check passed only on another commit';    Verdict = 'not passed: checks (not reported)'; Missing = @('checks'); Runs = @(@{ Name = 'checks'; Conclusion = 'success'; OtherCommit = $true }) }

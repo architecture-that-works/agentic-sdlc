@@ -57,7 +57,8 @@ $global:FakeGhJq = @{
     Owner       = '.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | select((.body | startswith("🤖") or startswith("·")) | not) | {login: .user.login, created_at: .created_at, body: .body} | @json'
     Bodies      = 'map(.body) | .[]'
     Issues      = '.[] | select(.pull_request == null) | .number'
-    CheckRuns   = '.check_runs[] | {id, name, status, conclusion, head_sha, details_url} | tojson'
+    WorkflowRuns = '.workflow_runs[] | .id'
+    RunJobs     = '.jobs[] | {id, name, status, conclusion, head_sha} | tojson'
     Files       = '.[] | "\(.filename)\t+\(.additions) -\(.deletions)"'
     Login       = '.login'
     Survey      = '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name]} | @json'
@@ -90,7 +91,8 @@ function New-FakeGitHub {
         Issues         = [ordered]@{}
         Comments       = [System.Collections.Generic.List[object]]::new()
         PullRequests   = [System.Collections.Generic.List[object]]::new()
-        CheckRuns      = @{}          # sha → runs; a sha without runs gets the default runs
+        CheckRuns      = @{}          # sha → jobs; a sha without jobs gets the default jobs
+        WorkflowRuns   = @{}          # workflow run id → @{ Sha; Workflow }, as the runs listing served it
         CheckConclusion = 'success'   # every required check on every pushed commit, unless set
         CheckDefaults  = @{ Conclusions = @{}; Missing = @(); Runs = @() }   # Set-FakeChecks
         LiveRuns       = 0            # orchestrator.yml runs in progress or queued (the hourly check's liveness check)
@@ -257,9 +259,9 @@ function Add-FakeComment {
     $record.UpdatedAt = $global:FakeGitHub.Comments[-1].CreatedAt
 }
 
-# Check runs for one commit: @{ name = conclusion }. Without them a commit gets the
-# default runs (Set-FakeChecks). -Logs @{ name = '<log text>' } is what the failed
-# job's log read answers for that run.
+# The jobs of one commit, all in one workflow run: @{ name = conclusion }. Without them
+# a commit gets the default jobs (Set-FakeChecks). -Logs @{ name = '<log text>' } is
+# what the failed job's log read answers for that job.
 function Set-FakeCheckRuns {
     param([Parameter(Mandatory)][string]$Sha, [Parameter(Mandatory)][hashtable]$Conclusions, [hashtable]$Logs = @{})
     $id = 1000
@@ -270,16 +272,19 @@ function Set-FakeCheckRuns {
     })
 }
 
-# The check runs every pushed commit gets, whatever its sha — a journey cannot know
-# the sha before the orchestrator pushes. Each required check (RequiredChecks, read
-# from the orchestrator) concludes CheckConclusion unless:
+# The jobs every pushed commit gets, whatever its sha — a journey cannot know the sha
+# before the orchestrator pushes. They sit in one workflow run of the commit unless a
+# -Runs entry sets Workflow. Each required check (RequiredChecks, read from the
+# orchestrator) concludes CheckConclusion unless:
 #   -Conclusions @{ name = 'failure' | 'neutral' | $null }  — $null: still running
-#   -Missing     @('name')                                   — no run at all
+#   -Missing     @('name')                                   — no job at all
 #   -Logs        @{ name = '<log text>' }                    — that job's log
-#   -Runs        @(@{ Name; Conclusion; Status; Age; OtherCommit }) — more runs beside
-#                those: any check name; Age 'older' or 'newer' than the required runs
-#                (default newer); OtherCommit for a run on another commit; Status for a
-#                status GitHub reports beside the conclusion (default from the conclusion)
+#   -Runs        @(@{ Name; Conclusion; Status; Age; OtherCommit; Workflow }) — more jobs
+#                beside those: any check name; Age 'older' or 'newer' than the required
+#                jobs (default newer); OtherCommit for a job on another commit; Status for
+#                a status GitHub reports beside the conclusion (default from the
+#                conclusion); Workflow 'second' puts the job in a second workflow run of
+#                the commit (default: the one run the required jobs are in)
 function Set-FakeChecks {
     param([hashtable]$Conclusions = @{}, [string[]]$Missing = @(), [hashtable]$Logs = @{}, [object[]]$Runs = @())
     $fake = $global:FakeGitHub
@@ -479,13 +484,25 @@ function Invoke-FakeRemoteGit {
     return @($out | ForEach-Object { "$_" })
 }
 
+# One job of a workflow run. Workflow is the fake's own: which of the commit's workflow
+# runs holds the job (1, or 2 for a -Runs entry with Workflow); it is never served.
 function New-FakeCheckRun {
-    param([int]$Id, [string]$Name, $Conclusion, [string]$Sha)
+    param([int]$Id, [string]$Name, $Conclusion, [string]$Sha, [int]$Workflow = 1)
     return [pscustomobject]@{
         id = $Id; name = $Name; head_sha = $Sha
         status = if ($null -eq $Conclusion) { 'in_progress' } else { 'completed' }; conclusion = $Conclusion
-        details_url = "https://github.com/$($global:FakeGitHub.Repo)/actions/runs/1/job/$Id"
+        workflow = $Workflow
     }
+}
+
+# Every job of one commit's workflow runs: its own (Set-FakeCheckRuns), else the
+# default jobs (Set-FakeChecks) while CheckConclusion is set, else none.
+function Get-FakeCommitJobs {
+    param([string]$Sha)
+    $fake = $global:FakeGitHub
+    if ($fake.CheckRuns.ContainsKey($Sha)) { return @($fake.CheckRuns[$Sha]) }
+    if ($fake.CheckConclusion) { return @(Get-FakeDefaultCheckRuns -Sha $Sha) }
+    return @()
 }
 
 # A default run's job id: the same for one check name on every commit.
@@ -494,7 +511,7 @@ function Get-FakeDefaultJobId {
     return 2001 + [array]::IndexOf([string[]]@($global:FakeGitHub.RequiredChecks), $Name)
 }
 
-# The runs a commit without its own (Set-FakeCheckRuns) gets: Set-FakeChecks.
+# The jobs a commit without its own (Set-FakeCheckRuns) gets: Set-FakeChecks.
 function Get-FakeDefaultCheckRuns {
     param([string]$Sha)
     $fake = $global:FakeGitHub
@@ -503,7 +520,8 @@ function Get-FakeDefaultCheckRuns {
     $extra = @(foreach ($r in @($defaults.Runs)) {
         $i++
         $id  = if ($r.Age -eq 'older') { 1000 + $i } else { 3000 + $i }
-        $run = New-FakeCheckRun -Id $id -Name $r.Name -Conclusion $r.Conclusion -Sha $(if ($r.OtherCommit) { 'f' * 40 } else { $Sha })
+        $run = New-FakeCheckRun -Id $id -Name $r.Name -Conclusion $r.Conclusion -Sha $(if ($r.OtherCommit) { 'f' * 40 } else { $Sha }) `
+            -Workflow $(if ($r.Workflow) { 2 } else { 1 })
         if ($r.Status) { $run.status = $r.Status }
         $run
     })
@@ -740,12 +758,28 @@ function Invoke-FakeGhRoute {
                     $_.State -eq $state -and (-not $query['labels'] -or $_.Labels.Contains($query['labels']))
                 } | ForEach-Object { "$($_.Number)" })
             }
-            if ($rest -match '^commits/([0-9a-f]{40})/check-runs$' -and $jq -eq $global:FakeGhJq.CheckRuns) {
-                $sha  = $Matches[1]
-                $runs = if ($fake.CheckRuns.ContainsKey($sha)) { $fake.CheckRuns[$sha] }
-                        elseif ($fake.CheckConclusion) { Get-FakeDefaultCheckRuns -Sha $sha }
-                        else { @() }
-                return @($runs | ForEach-Object { $_ | Select-Object id, name, status, conclusion, head_sha, details_url | ConvertTo-Json -Compress })
+            # The workflow runs of one commit (Actions API): one per workflow its jobs sit in.
+            # A run's id is given once per commit and workflow, and remembered so the jobs
+            # read below finds the commit again.
+            if ($rest -eq 'actions/runs' -and $method -eq 'GET' -and $query['head_sha'] -and $jq -eq $global:FakeGhJq.WorkflowRuns) {
+                $sha = $query['head_sha']
+                $workflows = @(Get-FakeCommitJobs -Sha $sha | ForEach-Object { [int]$_.workflow } | Sort-Object -Unique)
+                return @(foreach ($w in $workflows) {
+                    $known = @($fake.WorkflowRuns.Keys | Where-Object {
+                        $fake.WorkflowRuns[$_].Sha -eq $sha -and $fake.WorkflowRuns[$_].Workflow -eq $w })
+                    if ($known) { $known[0]; continue }
+                    $runId = "$(5001 + $fake.WorkflowRuns.Count)"
+                    $fake.WorkflowRuns[$runId] = @{ Sha = $sha; Workflow = $w }
+                    $runId
+                })
+            }
+            # The jobs of one workflow run (Actions API), the latest attempt's: 404 for a run
+            # the runs listing never served.
+            if ($rest -match '^actions/runs/(\d+)/jobs$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.RunJobs) {
+                $run = $fake.WorkflowRuns[$Matches[1]]
+                if (-not $run) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return @(Get-FakeCommitJobs -Sha $run.Sha | Where-Object { [int]$_.workflow -eq $run.Workflow } |
+                    ForEach-Object { $_ | Select-Object id, name, status, conclusion, head_sha | ConvertTo-Json -Compress })
             }
             # A job's own log, as plain text (no --jq): 404 for a job with no log scripted.
             if ($rest -match '^actions/jobs/(\d+)/logs$' -and $method -eq 'GET' -and -not $jq) {
