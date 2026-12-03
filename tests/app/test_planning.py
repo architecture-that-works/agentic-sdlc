@@ -1,9 +1,9 @@
 """The issue-carried state schema (``src/utils/m_planning.py``), by what it does.
 
-``PlanningState`` is the AGENT-STATE block in the issue body; ``GrillResult``
-is the self-grill answer refine validates before it writes anything back. The
+``PlanningState`` is the AGENT-STATE block in the issue body; ``RefineResult``
+is the questioning's answer refine validates before it writes anything back. The
 properties hold for any valid state; the examples cover what the properties do not
-reach: the JSON keys of a transition and the rules a grill answer must follow.
+reach: the JSON keys of a transition and the rules a refine answer must follow.
 """
 
 from __future__ import annotations
@@ -16,12 +16,12 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from src.utils.m_planning import (
-    GrillResult,
     Lane,
     PlanningState,
     Question,
     Readiness,
     ReadinessFlag,
+    RefineResult,
     Transition,
 )
 
@@ -98,11 +98,11 @@ def test_a_transition_is_written_with_the_from_and_to_keys() -> None:
     assert "from_lane" not in out
 
 
-def test_a_grill_answer_needs_only_a_brief() -> None:
-    result = GrillResult.model_validate(
+def test_a_refine_answer_needs_only_a_brief() -> None:
+    result = RefineResult.model_validate(
         {
             "agent_brief": {
-                "feature_name": "self-grill-subagent",
+                "feature_name": "refine-questioning",
                 "problem_statement": "AFK refine needs an actual alignment phase.",
             }
         }
@@ -113,8 +113,8 @@ def test_a_grill_answer_needs_only_a_brief() -> None:
     assert result.agent_brief.tracer_bullet is None
 
 
-def test_a_full_grill_answer_survives_a_trip_through_json() -> None:
-    result = GrillResult.model_validate(
+def test_a_full_refine_answer_survives_a_trip_through_json() -> None:
+    result = RefineResult.model_validate(
         {
             "agent_brief": {
                 "feature_name": "sse-endpoint",
@@ -137,7 +137,7 @@ def test_a_full_grill_answer_survives_a_trip_through_json() -> None:
     )
     assert result.glossary_diffs[0].action == "add"
 
-    restored = GrillResult.model_validate(json.loads(result.model_dump_json()))
+    restored = RefineResult.model_validate(json.loads(result.model_dump_json()))
     assert restored == result
 
 
@@ -156,6 +156,6 @@ def test_a_full_grill_answer_survives_a_trip_through_json() -> None:
         ),
     ],
 )
-def test_refine_rejects_a_grill_answer_that_breaks_the_contract(payload) -> None:
+def test_refine_rejects_a_refine_answer_that_breaks_the_contract(payload) -> None:
     with pytest.raises(ValidationError):
-        GrillResult.model_validate(payload)
+        RefineResult.model_validate(payload)

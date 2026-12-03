@@ -30,7 +30,7 @@ BeforeAll {
         $body = New-PlannedIssueBody -Number $Number
         if ($Until) { $body = $body -replace '"open_questions"', "`"paused_until`": `"$($Until.ToString('o'))`", `"open_questions`"" }
         if ($OpenQuestion) {
-            $body = $body -replace '"open_questions":\s*\[\s*\]', '"open_questions": [{"id": 1, "text": "First name or full name?", "raised_by": "self-grill-subagent"}]'
+            $body = $body -replace '"open_questions":\s*\[\s*\]', '"open_questions": [{"id": 1, "text": "First name or full name?", "raised_by": "refine"}]'
         }
         return $body
     }

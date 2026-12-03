@@ -1,14 +1,14 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Backlog gate, Plan decomposition -- Lean PRD synthesis + child issues (epics).
+    Backlog gate, Plan -- the implementation plan, or Lean PRD synthesis + child issues (epics).
 
 .DESCRIPTION
-    Orchestrator library -- loaded by Orchestrator.psm1. This is the heavy Plan path: when the
-    Plan step (Refine.ps1 -> Invoke-Plan) sees an EPIC (estimate >= DecomposeThreshold)
-    it hands off to Invoke-PlanDecomposition here, which synthesises a Lean PRD and
-    fans the epic out into child issues. Ordinary issues keep the lightweight
-    implementation-plan section written by Invoke-Plan.
+    Orchestrator library -- loaded by Orchestrator.psm1. The Plan step, Invoke-Plan
+    (at the end of this file), dispatches on size: an ordinary issue gets the
+    lightweight implementation-plan section; an EPIC (estimate >= DecomposeThreshold)
+    is handed to Invoke-PlanDecomposition, which synthesises a Lean PRD and fans the
+    epic out into child issues.
 
     Plan is the third readiness stage (refine -> architect -> plan) -- NOT a kanban
     lane. The GitHub issue is the cross-runtime carrier:
@@ -394,7 +394,7 @@ Rules:
 }
 
 # ── Epic decomposition entry point ───────────────────────────────────────────
-# Called by Invoke-Plan (Refine.ps1) when the issue is an epic. Returns the
+# Called by Invoke-Plan (below) when the issue is an epic. Returns the
 # number of child issues created, or $null when it aborts (duplicate / zero
 # children). On abort it deliberately does NOT set readiness.planned, so the
 # alignment gate stays closed for a duplicate epic.
@@ -480,4 +480,130 @@ function Invoke-PlanDecomposition {
     Set-PlanningReadiness -IssueNumber $IssueNumber -Stage 'planned' -StageLabel 'plan' -PopulatedBy 'plan-decomposition'
     Write-Log "  Plan decomposition complete for #$IssueNumber — $($createdUrls.Count) child(ren) created." -Color Green
     return $createdUrls.Count
+}
+
+# ── Plan (Backlog gate, third step) ───────────────────────────────────────────
+# Dispatches on issue size:
+#   * EPIC (estimate ≥ DecomposeThreshold) — too big to implement directly, so
+#     decompose it into child issues via Lean PRD synthesis (Invoke-PlanDecomposition,
+#     above). That path owns its own readiness/abort semantics.
+#   * ordinary issue — write an ordered implementation plan into the body and mark
+#     readiness.planned. A failure throws: the conductor's attempt loop retries it.
+function Invoke-Plan {
+    param([int]$Number)
+    Write-Log "  Plan — issue #$Number" -Color Yellow
+
+    # Epic → hand off to decomposition (it sets readiness.planned on success, and
+    # deliberately withholds it on a duplicate/zero-children abort so the gate stays
+    # closed).
+    $estimate = Get-IssueEstimate -IssueNumber $Number
+    if ($estimate -ge $OrchestratorConfig.DecomposeThreshold) {
+        Write-Log "  Estimate $estimate ≥ $($OrchestratorConfig.DecomposeThreshold) — epic; decomposing into child issues." -Color DarkGray
+        $null = Invoke-PlanDecomposition -IssueNumber $Number
+        return
+    }
+
+    $issue = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+
+    $prompt = @"
+You are writing a concise implementation plan for a GitHub issue that has already
+been refined and had its architectural impact analysed.
+
+ISSUE TITLE: $($issue.title)
+ISSUE BODY:
+$($issue.body)
+$(Format-OwnerComments -IssueNumber $Number)
+Before you plan, read the repository with your tools: first the Module Map and the
+Issue-Type Index of CONTEXT.md, then the files you plan to change. Use the
+Architecture Impact section above if present.
+
+Write an ordered implementation plan: the concrete steps an engineer (or coding
+agent) will take to satisfy every requirement and acceptance criterion, in order.
+Reference the files the plan changes. Keep it tight — 3 to 8 numbered steps, no preamble.
+
+Your answer has two fields, checked against the plan skill's answer.schema.json:
+- ``plan_markdown``: the ordered implementation plan in markdown, no preamble.
+- ``paths_to_modify``: every relative repository path the plan creates or changes.
+  Each path is a file you found in the repository, or one the plan creates —
+  never a path you guessed.
+"@
+
+    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/plan/answer.schema.json') |
+              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+
+    # No plan, no readiness: a run that did not finish with a checked answer fails this
+    # attempt with the engine's cause, and the conductor retries. Nothing is written to
+    # the issue before the answer is in hand.
+    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'Plan' `
+        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $OrchestratorConfig.MaxTurns_Plan -Schema $schema
+    Stop-StageOnUsageLimit -Run $run -Label 'Plan'
+    if ($run.Outcome -ne 'finished' -or $null -eq $run.Answer) {
+        $why = if ($run.Cause) { $run.Cause } else { "the run ended on $($run.Outcome) without a checked answer" }
+        throw "Plan: the engine returned no implementation plan ($why)"
+    }
+    $result = $run.Answer
+    $planMd = "$($result.plan_markdown)".Trim()
+    if (-not $planMd) {
+        throw "Plan: the engine's checked answer holds an empty plan_markdown."
+    }
+
+    $section = "## Implementation Plan`n`n$planMd"
+    $ok = Set-IssueBodySection -IssueNumber $Number `
+        -BeginMarker $KanbanPlanBeginMarker -EndMarker $KanbanPlanEndMarker -Markdown $section
+    if ($ok) { Write-Log "  Implementation Plan written to issue #$Number body." -Color DarkGray }
+
+    Set-PlanningReadiness -IssueNumber $Number -Stage 'planned' -StageLabel 'plan' -PopulatedBy "plan ($($OrchestratorConfig.Engine))"
+
+    # Writable-path gate: a plan that touches a path outside WritablePaths cannot be
+    # auto-implemented. readiness.planned still goes true (the plan was written) —
+    # the injected open question is what blocks Test-Readiness and routes to
+    # Request-Decisions, the same human:decision flow an unresolved question uses.
+    # Paths outside WritablePaths are a *proposal*, not a question (#285). The agent
+    # implements them like anything else; ship then holds the PR at human:approval
+    # with the files and their diffstat named, and the owner merges or rejects. The
+    # PR is never auto-merged, so the change is a proposal the owner approves.
+    #
+    # This used to inject an open question, which was unanswerable by construction:
+    # Invoke-Plan regenerates it from the plan on every run, so answering it re-ran
+    # architect and plan, which re-created it. #273 looped three times that way, and
+    # the question's own recommended answer was "implement it hands-on" — a question
+    # whose best outcome is "the pipeline cannot help you" should not be asked.
+    $plannedPaths = @($result.paths_to_modify | Where-Object { $_ })
+    $proposed     = Get-UnwritablePaths -Paths $plannedPaths
+
+    # Get-IssueState returns $null when the carrier cannot be parsed. Skip the write
+    # rather than crash the stage: ship re-derives the proposal from the PR diff, so
+    # an unwritten note costs an early warning, not the hold itself.
+    $state = Get-IssueState -IssueNumber $Number
+    if ($state) {
+        # Drop the legacy question so issues the old gate parked unblock on their next
+        # plan run instead of needing the carrier edited by hand.
+        $open  = @($state.open_questions | Where-Object { $_ })
+        $kept  = @($open | Where-Object { "$($_.text)" -notlike '*outside the agent-writable allowlist*' })
+        $dirty = $kept.Count -ne $open.Count
+
+        if ($proposed.Count -gt 0) {
+            $state | Add-Member -NotePropertyName proposed_paths -NotePropertyValue $proposed -Force
+            $dirty = $true
+        }
+        if ($dirty) {
+            $state.open_questions = $kept
+            Set-PlanningState -IssueNumber $Number -State $state
+        }
+    } else {
+        Write-Log "  ⚠️ Carrier unreadable on #${Number} — skipping the proposal note; ship still derives it from the PR." -Color Yellow
+    }
+    if ($proposed.Count -gt 0) {
+        Write-Log "  Plan proposes $($proposed.Count) path(s) outside the write allowlist — the PR will be held for approval." -Color DarkGray
+    }
+
+    if ($proposed.Count -gt 0) {
+        Add-Comment -Number $Number -Body ("🤖 Proposal — this plan changes files outside the agent write allowlist`n`n" +
+            (($proposed | ForEach-Object { "- ``$_``" }) -join "`n") +
+            "`n`nThe agent will implement them, but the PR will **not** be merged automatically: it is held at " +
+            "``human:approval`` with the exact diff for you to approve or reject. Nothing here reaches the default branch without you.")
+    }
+
+    Add-Comment -Number $Number -Body '· planned — implementation plan written to issue body'
+    Write-Log "  Issue #$Number — readiness.planned ✓" -Color Green
 }

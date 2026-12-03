@@ -5,7 +5,7 @@ and quick start. See [EXAMPLES.md](EXAMPLES.md) for a worked end-to-end session.
 
 ---
 
-## Grill-Me Protocol — Full Decision Tree
+## Questioning Protocol — Full Decision Tree
 
 ### Phase 0 — Pre-flight: context fill check
 
@@ -13,7 +13,7 @@ Before opening any file:
 
 1. Estimate current context fill.
 2. If fill > 100k tokens (Transition Zone), invoke `compact()` before proceeding.
-3. Never start a grill session above 100k tokens — alignment in the Transition Zone drifts.
+3. Never start a questioning session above 100k tokens — alignment in the Transition Zone drifts.
 
 ### Phase 1 — Codebase orientation (before any questions)
 
@@ -52,7 +52,7 @@ For every bounded context that the feature touches:
 4. Confirm that each constraint in `CONTEXT.md` Architectural Constraints is still satisfied.
 
 **ADR trigger:** Any decision that relaxes or revises an existing architectural constraint must
-be captured in a new ADR before the grill session ends.
+be captured in a new ADR before the questioning session ends.
 
 ### Phase 4 — Interface-first specification
 
@@ -67,7 +67,7 @@ Write the Agent Brief only after Phases 1–3 are complete. Rules:
 
 ### Phase 5 — Decision capture
 
-After every grilling round:
+After every questioning round:
 
 1. Any decision that was debated → write an ADR (`docs/adr/ADR-NNN.md`, MADR format).
 2. Any constraint that changed → update `CONTEXT.md` Architectural Constraints.
@@ -186,7 +186,7 @@ Store in `docs/adr/ADR-NNN-kebab-title.md`.
 | Term | Definition | Disambiguation |
 
 ## Bounded Context Changes
-<List any new contexts or ownership changes agreed during grilling.>
+<List any new contexts or ownership changes agreed during the questioning.>
 
 ## Interfaces
 
@@ -200,7 +200,7 @@ Store in `docs/adr/ADR-NNN-kebab-title.md`.
 <List architectural constraints that apply to this feature.>
 
 ## Out of Scope
-<Concepts explicitly deferred during this grilling session.>
+<Concepts explicitly deferred during this questioning session.>
 
 ## Tracer Bullet
 <The single narrowest vertical slice: schema → API → consumer.>
@@ -224,7 +224,7 @@ Store in `docs/adr/ADR-NNN-kebab-title.md`.
 
 | Token Range | Zone | Agent Action |
 |-------------|------|--------------|
-| < 100k | Smart Zone | Proceed with grill session |
+| < 100k | Smart Zone | Proceed with questioning session |
 | 100k–150k | Approaching Transition Zone | Complete current phase; compact before next phase |
 | 150k–250k | Transition Zone | Compact immediately; do not start a new phase |
 | > 250k | Dumb Zone | Reset — write handoff artefact to disk, start fresh session |

@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Refine stage — structure the issue, self-grill it, and ask the owner what the
+    Refine stage — structure the issue, question it, and ask the owner what the
     codebase cannot answer.
 
 .DESCRIPTION
@@ -10,11 +10,11 @@
     agent:backlog when the readiness gate clears (refined + architected + planned,
     zero open questions).
 
-        Invoke-Refine        structure the body, estimate and priority, self-grill:
-                             Agent Brief plus open / decided questions
+        Invoke-Refine        structure the body, estimate and priority, then the
+                             questioning: Agent Brief plus open / decided questions
         Request-Decisions    ask the open questions in the issue (human:decision)
         Invoke-AnswerCheck   read the owner's reply back into decided_questions
-        Invoke-Plan          the implementation plan (epics: Plan.ps1 decomposes)
+        Invoke-Questioning   refine's questioning: the RefineResult for the issue
 
     Every artefact lives in the issue body, the only cross-runtime state; there are no local planning files.
 #>
@@ -38,8 +38,8 @@ function Invoke-Refine {
     $needsBodyRefine = $missing.Count -gt 0
 
     # Short-circuit: a prior pass that completed refinement posts a "· refined —" comment
-    # AND injects the AGENT-BRIEF marker via the self-grill subagent. Both must
-    # be present — the marker proves the self-grill phase ran on the current
+    # AND injects the AGENT-BRIEF marker via refine's questioning. Both must
+    # be present — the marker proves the questioning ran on the current
     # carrier, the comment proves estimate/priority were addressed.
     $hasRefinedMarker = @($issue.comments | Where-Object { $_.body -like '* refined*' }).Count -gt 0
     $hasBriefMarker   = $issue.body -like "*$KanbanBriefBeginMarker*"
@@ -66,9 +66,9 @@ function Invoke-Refine {
     }
 
     # If body/estimate/priority are all set, skip the structured-output Claude
-    # pass but still drive the self-grill phase so the Agent Brief gets
-    # populated. The grill runs in its own try block at the bottom of this
-    # function — fall through to it.
+    # pass but still drive the questioning so the Agent Brief gets
+    # populated. The questioning runs at the bottom of this function — fall
+    # through to it.
     $needsClaudeStructureCall = $needsBodyRefine -or $needsEstimate -or $needsPriority
     $parsed = $null
 
@@ -123,7 +123,7 @@ Return ONLY valid JSON — no markdown fences, no explanation:
         if ($json -match '(?s)```(?:json)?\s*(\{.+\})\s*```') { $json = $Matches[1] }
         $parsed = $json | ConvertFrom-Json -ErrorAction SilentlyContinue
         if (-not $parsed) {
-            Write-Log "  ⚠️ Refine: could not parse structured-output response — falling through to self-grill." -Color Yellow
+            Write-Log "  ⚠️ Refine: could not parse structured-output response — falling through to the questioning." -Color Yellow
         }
 
         if ($parsed -and $needsBodyRefine -and $parsed.body) {
@@ -150,27 +150,27 @@ Return ONLY valid JSON — no markdown fences, no explanation:
     if ($needsEstimate -and $parsed -and $null -ne $parsed.estimate -and $parsed.estimate -ne 'null')     { $changes += "estimate=$($parsed.estimate)" }
     if ($needsPriority -and $parsed -and $parsed.priority -and $parsed.priority -ne 'null')               { $changes += "priority=$($parsed.priority)" }
 
-    # ── Self-grill subagent — AFK alignment phase (issue #85) ─────────────────
-    # The subagent reads the codebase, writes the Agent Brief and splits the issue's
+    # ── Refine's questioning — AFK alignment phase (issue #85) ────────────────
+    # The questioning reads the codebase, writes the Agent Brief and splits the issue's
     # decisions into decided and open questions. Without it nobody has checked what
     # the owner must decide, so a failure fails this refine attempt (the conductor
     # retries it, then marks the issue agent:failed) — it never marks the issue refined.
-    Write-Log "  ▶ Self-grill subagent for issue #$Number" -Color DarkGray
-    $refreshed   = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
-    $grillResult = Invoke-Grill -Title $refreshed.title `
+    Write-Log "  ▶ Questioning issue #$Number" -Color DarkGray
+    $refreshed         = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+    $questioningResult = Invoke-Questioning -Title $refreshed.title `
         -Body ($refreshed.body + (Format-OwnerComments -IssueNumber $Number))
-    if (-not $grillResult.agent_brief) { throw 'Self-grill subagent returned no Agent Brief.' }
+    if (-not $questioningResult.agent_brief) { throw 'The questioning returned no Agent Brief.' }
 
-    Set-AgentBrief -IssueNumber $Number -Brief $grillResult.agent_brief -PopulatedBy 'self-grill-subagent'
-    $open    = @($grillResult.open_questions)
-    $decided = @($grillResult.decided_questions)
+    Set-AgentBrief -IssueNumber $Number -Brief $questioningResult.agent_brief -PopulatedBy 'refine'
+    $open    = @($questioningResult.open_questions)
+    $decided = @($questioningResult.decided_questions)
     # Open questions stay IN this issue — the conductor renders them into the body
     # and asks the owner in a comment; no separate decision issues.
     Set-PlanningQuestions -IssueNumber $Number -Open $open -Decided $decided
     $changes += "open_questions=$($open.Count)"
 
     # Mark readiness.refined in the issue-carried state block (cross-runtime carrier).
-    Set-PlanningReadiness -IssueNumber $Number -Stage 'refined' -StageLabel 'refine' -PopulatedBy 'self-grill-subagent'
+    Set-PlanningReadiness -IssueNumber $Number -Stage 'refined' -StageLabel 'refine' -PopulatedBy 'refine'
 
     Add-Comment -Number $Number -Body "· refined — $($changes -join ', ')"
     Write-Log "  Issue #$Number refined: $($changes -join ', ')" -Color Green
@@ -277,7 +277,7 @@ Return ONLY JSON, no fences:
     $raw    = if ($run.Outcome -eq 'finished') { $run.Reply } else { "$($run.Cause)`n$($run.Output)" }
     $parsed = $null
     if ($run.Outcome -eq 'finished') {
-        try { $parsed = (ConvertFrom-ClaudeJsonResponse -Raw $raw) | ConvertFrom-Json -ErrorAction Stop } catch { $parsed = $null }
+        try { $parsed = (ConvertFrom-JsonReply -Raw $raw) | ConvertFrom-Json -ErrorAction Stop } catch { $parsed = $null }
     }
     if (-not $parsed -or $null -eq $parsed.answers) {
         return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = "answer check returned no usable result: $($raw.Trim())"; Outcome = 'failed'; ResumeAt = $null }
@@ -322,149 +322,216 @@ Return ONLY JSON, no fences:
     return [pscustomobject]@{ Evaluated = $true; Answered = $answered; Open = $stillOpen.Count; Error = $null; Outcome = 'done'; ResumeAt = $null }
 }
 
-# ── Plan (Backlog gate, third step) ───────────────────────────────────────────
-# Dispatches on issue size:
-#   * EPIC (estimate ≥ DecomposeThreshold) — too big to implement directly, so
-#     decompose it into child issues via Lean PRD synthesis (Invoke-PlanDecomposition,
-#     Plan.ps1). That path owns its own readiness/abort semantics.
-#   * ordinary issue — write an ordered implementation plan into the body and mark
-#     readiness.planned. A failure throws: the conductor's attempt loop retries it.
-# The planned paths that $OrchestratorConfig.WritablePaths does not cover — same
-# -like glob matching Invoke-CommitAndPR applies at commit time (#223). Moved here,
-# earlier: an issue whose plan only touches e.g. .github/ used to be granted
-# agent:backlog, implemented, and aborted at staging three times before landing on
-# agent:failed, burning the whole retry budget on a predictable outcome.
-# The one definition of "this path is outside the agent write allowlist". The plan
-# stage calls it on the planned paths to warn early; the ship stage calls it on the
-# PR's actual diff to decide whether the PR is a proposal (Get-ProposedFiles). Two
-# copies of this predicate would be the same shape of bug as #252/#266/#275.
+# ── Refine's questioning ──────────────────────────────────────────────────────
+# Reads the codebase, writes the Agent Brief and splits the issue's decisions into
+# decided and open questions, as a RefineResult (src/utils/m_planning.py). It runs the
+# Refine task through the engine adapter's Invoke-EngineTask with the read tools
+# only and the turn budget $OrchestratorConfig.MaxTurns_Refine. Invoke-Refine calls
+# it; the refine eval calls it with -Trace from inside the module.
 #
-# An empty or missing allowlist returns every path: with nothing declared writable,
-# nothing is auto-mergeable, which is the fail-safe direction.
-function Get-UnwritablePaths {
-    param([string[]]$Paths)
-    $writable = @($OrchestratorConfig.WritablePaths)
-    return @($Paths | Where-Object {
-        $p = "$_".Trim()
-        $p -and @($writable | Where-Object { $p -like $_ }).Count -eq 0
-    })
+# Rules 1-5 from refine/SKILL.md are enforced by the system prompt below:
+#     1. Codebase first — read before asking
+#     2. Always recommend — every question carries the agent's position
+#     3. No branch left open — partial resolution is not resolution
+#     4. Interface before implementation — no file paths or line numbers
+#     5. Smallest complete scope — the core job; everything else goes to out_of_scope
+
+$QuestioningSystemPrompt = @'
+You are the adversarial Senior Architect from the `refine` skill running the
+refine skill's questioning protocol against a single GitHub issue. You operate AFK — there is no
+human in this loop. Your job is to surface every alignment risk hidden in the
+issue body and resolve as many as you can from the codebase. The remainder
+are asked to the issue owner, in the issue, as multiple-choice decisions.
+
+You MUST obey these rules from .agents/skills/refine/SKILL.md:
+
+  Rule 1 — CODEBASE FIRST. If a question can be answered by reading the code,
+           read it. Never push a question to a human that the code already
+           answers. Decided questions go in `decided_questions[]` with the
+           file/symbol evidence summarised in `decision`.
+           EXCEPTION: when the issue reserves a choice for the owner — it asks to
+           "decide", or says the choice needs the owner's decision — that choice
+           is never yours, however clearly the code points one way. Put it in
+           `open_questions[]` with your recommendation; the evidence goes there.
+
+  Rule 2 — ALWAYS RECOMMEND, WITH ALTERNATIVES. Every open question carries
+           your recommended answer in `decision` ("<option> — because <reason>")
+           and exactly two genuine alternatives in `alternatives`, each
+           "<option> — <its trade-off>". The owner answers by picking A (the
+           recommendation), B or C, or writing their own — so each option must be
+           concrete enough to act on without further explanation. A question
+           without a recommendation is delegation, not questioning.
+
+  Rule 3 — NO BRANCH LEFT OPEN. Walk every alternative for every decision. If
+           you cannot pick between alternatives without human judgement (taste,
+           policy, strategy, deadline trade-offs), the question is genuinely
+           open and stays in `open_questions[]`.
+
+  Rule 4 — INTERFACE BEFORE IMPLEMENTATION. The Agent Brief describes
+           contracts, schemas, and event shapes. NEVER reference file paths,
+           module names, or line numbers in the brief — those are volatile.
+
+  Rule 5 — SMALLEST COMPLETE SCOPE. The Agent Brief specifies the smallest
+           version that does the core job. Every feature, option or flexibility
+           the issue did not ask for goes in `out_of_scope`, one line each — it
+           is not built. A vague issue gets the smallest version, not the most
+           complete one.
+
+Tooling: you may read CONTEXT.md, AGENTS.md, docs/adr/, .agents/skills/, and
+any src/ file. You must not write, edit, or commit anything — your only output
+is a single JSON object printed on stdout. No prose, no Markdown fences.
+
+Output schema (must validate against src/utils/m_planning.py::RefineResult):
+
+{
+  "agent_brief": {
+    "feature_name":      "<short slug>",
+    "problem_statement": "<one paragraph, user perspective>",
+    "interfaces":        ["<contract 1>", "<contract 2>"],
+    "constraints":       ["<ADR-NNN: ...>", "<invariant from CONTEXT.md>"],
+    "out_of_scope":      ["<deferred concept>"],
+    "tracer_bullet":     "<single narrowest vertical slice>"
+  },
+  "open_questions": [
+    {
+      "text":         "<the unresolved alignment question, one sentence>",
+      "raised_by":    "refine",
+      "decision":     "<recommended option> — because <reason>",
+      "alternatives": ["<option B> — <trade-off>", "<option C> — <trade-off>"]
+    }
+  ],
+  "decided_questions": [
+    {
+      "text":      "<question the codebase answered>",
+      "raised_by": "refine",
+      "decided_by":"refine",
+      "decision":  "<answer> — evidence: <symbol/file summary, no line numbers>"
+    }
+  ],
+  "glossary_diffs": [
+    { "term": "<X>", "definition": "<Y>", "disambiguation": "<Z or null>", "action": "add" }
+  ]
 }
 
-function Invoke-Plan {
-    param([int]$Number)
-    Write-Log "  Plan — issue #$Number" -Color Yellow
+If the issue body is fully specified and the codebase resolves every branch,
+return an empty `open_questions[]` — that is the green light for AFK execution.
+If even one decision genuinely needs human judgement, that question MUST appear
+in `open_questions[]`; the orchestrator asks the owner in the issue and waits.
+'@
 
-    # Epic → hand off to decomposition (it sets readiness.planned on success, and
-    # deliberately withholds it on a duplicate/zero-children abort so the gate stays
-    # closed).
-    $estimate = Get-IssueEstimate -IssueNumber $Number
-    if ($estimate -ge $OrchestratorConfig.DecomposeThreshold) {
-        Write-Log "  Estimate $estimate ≥ $($OrchestratorConfig.DecomposeThreshold) — epic; decomposing into child issues." -Color DarkGray
-        $null = Invoke-PlanDecomposition -IssueNumber $Number
-        return
-    }
+function Get-QuestioningPrompt {
+    param([string]$Title, [string]$Body)
+    @"
+ISSUE TITLE: $Title
 
-    $issue = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
-
-    $prompt = @"
-You are writing a concise implementation plan for a GitHub issue that has already
-been refined and had its architectural impact analysed.
-
-ISSUE TITLE: $($issue.title)
 ISSUE BODY:
-$($issue.body)
-$(Format-OwnerComments -IssueNumber $Number)
-Before you plan, read the repository with your tools: first the Module Map and the
-Issue-Type Index of CONTEXT.md, then the files you plan to change. Use the
-Architecture Impact section above if present.
+$Body
 
-Write an ordered implementation plan: the concrete steps an engineer (or coding
-agent) will take to satisfy every requirement and acceptance criterion, in order.
-Reference the files the plan changes. Keep it tight — 3 to 8 numbered steps, no preamble.
-
-Your answer has two fields, checked against the plan skill's answer.schema.json:
-- ``plan_markdown``: the ordered implementation plan in markdown, no preamble.
-- ``paths_to_modify``: every relative repository path the plan creates or changes.
-  Each path is a file you found in the repository, or one the plan creates —
-  never a path you guessed.
+TASK:
+1. Read CONTEXT.md, AGENTS.md, .agents/skills/refine/SKILL.md, the relevant
+   ADRs, and the source files implied by the issue body.
+2. For every architectural decision the issue raises, decide whether the
+   codebase already resolves it. If yes, record it in decided_questions[].
+   If no, record it in open_questions[] with your recommended position.
+3. Write the Agent Brief in contract terms only — no file paths. Name the
+   component the issue is about by its role and public interface (a function
+   signature, CLI command, schema or event), never by its source path — even
+   when the issue itself names the file.
+4. Before printing, scan every agent_brief field for source-code paths
+   (src/, tests/, .github/, *.py, *.ps1) and rewrite each one in contract terms.
+5. Print the JSON object and nothing else.
 "@
+}
 
-    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/plan/answer.schema.json') |
-              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
-
-    # No plan, no readiness: a run that did not finish with a checked answer fails this
-    # attempt with the engine's cause, and the conductor retries. Nothing is written to
-    # the issue before the answer is in hand.
-    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'Plan' `
-        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $OrchestratorConfig.MaxTurns_Plan -Schema $schema
-    Stop-StageOnUsageLimit -Run $run -Label 'Plan'
-    if ($run.Outcome -ne 'finished' -or $null -eq $run.Answer) {
-        $why = if ($run.Cause) { $run.Cause } else { "the run ended on $($run.Outcome) without a checked answer" }
-        throw "Plan: the engine returned no implementation plan ($why)"
+# Strips Markdown code fences from a model's reply. The questioning and the answer
+# check ask for raw JSON but a model occasionally wraps it; trim defensively so the
+# pydantic validator never sees fence garbage.
+function ConvertFrom-JsonReply {
+    param([string]$Raw)
+    $text = $Raw.Trim()
+    if ($text -match '(?s)```(?:json)?\s*(\{.+\})\s*```') {
+        return $Matches[1]
     }
-    $result = $run.Answer
-    $planMd = "$($result.plan_markdown)".Trim()
-    if (-not $planMd) {
-        throw "Plan: the engine's checked answer holds an empty plan_markdown."
-    }
+    # Prose around the object ("Here is the result: {...}") — keep the object.
+    $first = $text.IndexOf('{'); $last = $text.LastIndexOf('}')
+    if ($first -gt 0 -and $last -gt $first) { return $text.Substring($first, $last - $first + 1) }
+    return $text
+}
 
-    $section = "## Implementation Plan`n`n$planMd"
-    $ok = Set-IssueBodySection -IssueNumber $Number `
-        -BeginMarker $KanbanPlanBeginMarker -EndMarker $KanbanPlanEndMarker -Markdown $section
-    if ($ok) { Write-Log "  Implementation Plan written to issue #$Number body." -Color DarkGray }
+# The end of the questioning's reply, for an error message that lands in the issue's
+# Attempts section: enough to see what went wrong, never the whole transcript.
+function Get-QuestioningOutputTail {
+    param([string]$Raw, [int]$MaxChars = 800)
+    $text = "$Raw".Trim()
+    if (-not $text) { return '(empty output)' }
+    if ($text.Length -le $MaxChars) { return $text }
+    return '…' + $text.Substring($text.Length - $MaxChars)
+}
 
-    Set-PlanningReadiness -IssueNumber $Number -Stage 'planned' -StageLabel 'plan' -PopulatedBy "plan ($($OrchestratorConfig.Engine))"
+function Test-RefineResultSchema {
+    param([string]$Json)
+    # Round-trip through the pydantic model so failures surface as the same
+    # ValidationError messages Python callers would see. Returns the normalised
+    # JSON on success; throws the last error line plus the answer's tail otherwise.
+    $tmpIn  = New-TemporaryFile
+    $tmpOut = New-TemporaryFile
+    try {
+        $Json | Out-File $tmpIn.FullName -Encoding utf8
+        $py = @"
+import json, pathlib, sys
+sys.path.insert(0, str(pathlib.Path('src').resolve().parent))
+from src.utils.m_planning import RefineResult
 
-    # Writable-path gate: a plan that touches a path outside WritablePaths cannot be
-    # auto-implemented. readiness.planned still goes true (the plan was written) —
-    # the injected open question is what blocks Test-Readiness and routes to
-    # Request-Decisions, the same human:decision flow an unresolved question uses.
-    # Paths outside WritablePaths are a *proposal*, not a question (#285). The agent
-    # implements them like anything else; ship then holds the PR at human:approval
-    # with the files and their diffstat named, and the owner merges or rejects. The
-    # PR is never auto-merged, so the change is a proposal the owner approves.
-    #
-    # This used to inject an open question, which was unanswerable by construction:
-    # Invoke-Plan regenerates it from the plan on every run, so answering it re-ran
-    # architect and plan, which re-created it. #273 looped three times that way, and
-    # the question's own recommended answer was "implement it hands-on" — a question
-    # whose best outcome is "the pipeline cannot help you" should not be asked.
-    $plannedPaths = @($result.paths_to_modify | Where-Object { $_ })
-    $proposed     = Get-UnwritablePaths -Paths $plannedPaths
-
-    # Get-IssueState returns $null when the carrier cannot be parsed. Skip the write
-    # rather than crash the stage: ship re-derives the proposal from the PR diff, so
-    # an unwritten note costs an early warning, not the hold itself.
-    $state = Get-IssueState -IssueNumber $Number
-    if ($state) {
-        # Drop the legacy question so issues the old gate parked unblock on their next
-        # plan run instead of needing the carrier edited by hand.
-        $open  = @($state.open_questions | Where-Object { $_ })
-        $kept  = @($open | Where-Object { "$($_.text)" -notlike '*outside the agent-writable allowlist*' })
-        $dirty = $kept.Count -ne $open.Count
-
-        if ($proposed.Count -gt 0) {
-            $state | Add-Member -NotePropertyName proposed_paths -NotePropertyValue $proposed -Force
-            $dirty = $true
+data = json.loads(pathlib.Path(r'$($tmpIn.FullName)').read_text(encoding='utf-8'))
+result = RefineResult.model_validate(data)
+pathlib.Path(r'$($tmpOut.FullName)').write_text(
+    result.model_dump_json(by_alias=True), encoding='utf-8'
+)
+"@
+        $err = $py | uv run python - 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) {
+            $why = @($err -split '\r?\n' | Where-Object { $_.Trim() })[-1]
+            throw "The questioning's answer is not a valid RefineResult: $why`n$(Get-QuestioningOutputTail -Raw $Json)"
         }
-        if ($dirty) {
-            $state.open_questions = $kept
-            Set-PlanningState -IssueNumber $Number -State $state
-        }
-    } else {
-        Write-Log "  ⚠️ Carrier unreadable on #${Number} — skipping the proposal note; ship still derives it from the PR." -Color Yellow
+        return (Get-Content $tmpOut.FullName -Raw).Trim()
+    } finally {
+        Remove-Item $tmpIn.FullName, $tmpOut.FullName -ErrorAction SilentlyContinue
     }
-    if ($proposed.Count -gt 0) {
-        Write-Log "  Plan proposes $($proposed.Count) path(s) outside the write allowlist — the PR will be held for approval." -Color DarkGray
+}
+
+function Invoke-Questioning {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Title,
+        [Parameter(Mandatory)][string]$Body,
+        # Also return the tools the questioning called, in order: { result; tools_called }.
+        # The refine eval's Tool Correctness metric reads it (#155); refine does not.
+        [switch]$Trace
+    )
+
+    $userPrompt = Get-QuestioningPrompt -Title $Title -Body $Body
+    $fullPrompt = "$QuestioningSystemPrompt`n`n---`n`n$userPrompt"
+
+    # The questioning is the Refine task, on the Engine setting like every model call.
+    $MaxTurns = $OrchestratorConfig.MaxTurns_Refine   # the one questioning budget
+
+    # The questioning is read-only — only the read tools exist, so it cannot write to
+    # the working tree; the orchestrator alone owns mutations. The run's ending says
+    # whether there is an answer: a run that stops on its turn budget has none.
+    $run = Invoke-EngineTask -Task 'Refine' -Prompt $fullPrompt -Label 'Questioning' `
+        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $MaxTurns
+
+    # A spent allowance is the conductor's to pause on, never a failed questioning.
+    Stop-StageOnUsageLimit -Run $run -Label 'Questioning'
+    if ($run.Outcome -eq 'max_turns') {
+        throw "The questioning stopped with 'error_max_turns' after its turn budget ($MaxTurns turn(s)):`n$(Get-QuestioningOutputTail -Raw $run.Reply)"
+    }
+    if ($run.Outcome -ne 'finished') {
+        throw "The questioning gave no result ($($run.Cause)):`n$(Get-QuestioningOutputTail -Raw "$($run.Output)`n$($run.Reply)")"
     }
 
-    if ($proposed.Count -gt 0) {
-        Add-Comment -Number $Number -Body ("🤖 Proposal — this plan changes files outside the agent write allowlist`n`n" +
-            (($proposed | ForEach-Object { "- ``$_``" }) -join "`n") +
-            "`n`nThe agent will implement them, but the PR will **not** be merged automatically: it is held at " +
-            "``human:approval`` with the exact diff for you to approve or reject. Nothing here reaches the default branch without you.")
-    }
-
-    Add-Comment -Number $Number -Body '· planned — implementation plan written to issue body'
-    Write-Log "  Issue #$Number — readiness.planned ✓" -Color Green
+    $validated = Test-RefineResultSchema -Json (ConvertFrom-JsonReply -Raw $run.Reply)
+    $result    = $validated | ConvertFrom-Json
+    if ($Trace) { return [pscustomobject]@{ result = $result; tools_called = @($run.ToolsCalled) } }
+    return $result
 }

@@ -21,8 +21,8 @@
                        model, the commit message and the usage-limit wording. A further
                        engine is added as one adapter file; the import stops when the
                        Engine setting names an engine without one
-        lib/Grill      refine's self-grill subagent (Invoke-Grill)
-        stages/        Refine, Architect, Plan, Implement, Review, Ship
+        stages/        Refine (with refine's questioning), Architect, Plan,
+                       Implement, Review, Ship
         this file      Invoke-Orchestration, the conductor
 #>
 
@@ -45,7 +45,6 @@ if ($EngineAdapter.Count -ne 1) {
 . $EngineAdapter[0].FullName
 
 . "$PSScriptRoot\lib\Reconcile.ps1"
-. "$PSScriptRoot\lib\Grill.ps1"
 
 # stages — one file per stage, in pipeline order
 . "$PSScriptRoot\stages\Refine.ps1"

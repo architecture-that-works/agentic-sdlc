@@ -177,7 +177,7 @@ function New-PlannedIssueBody {
         issue_number      = $Number
         lane              = 'backlog'
         readiness         = [ordered]@{
-            refined     = @{ done = $true; populated_by = 'self-grill-subagent'; timestamp = '2026-11-01T10:00:00Z' }
+            refined     = @{ done = $true; populated_by = 'refine'; timestamp = '2026-11-01T10:00:00Z' }
             architected = @{ done = -not $Unplanned; populated_by = 'architecture'; timestamp = '2026-11-01T10:01:00Z' }
             planned     = @{ done = -not $Unplanned; populated_by = 'plan (claude)'; timestamp = '2026-11-01T10:02:00Z' }
         }
@@ -222,8 +222,8 @@ function New-TemplateBody {
     return ($lines -join "`n")
 }
 
-# The self-grill's answer: an Agent Brief and the questions, as JSON text.
-function New-GrillReply {
+# The questioning's answer: an Agent Brief and the questions, as JSON text.
+function New-QuestioningReply {
     param([object[]]$Open = @())
     return ([ordered]@{
         agent_brief       = [ordered]@{
@@ -236,8 +236,8 @@ function New-GrillReply {
         }
         open_questions    = @($Open)
         decided_questions = @([ordered]@{
-            text = 'Where is the name read from?'; raised_by = 'self-grill-subagent'
-            decided_by = 'self-grill-subagent'; decision = 'The query string — evidence: the handler reads the query.'
+            text = 'Where is the name read from?'; raised_by = 'refine'
+            decided_by = 'refine'; decision = 'The query string — evidence: the handler reads the query.'
         })
     } | ConvertTo-Json -Depth 6 -Compress)
 }

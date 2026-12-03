@@ -60,10 +60,6 @@
         # cheap pre-check and Complete-HeldPR's own guard both call this (#275)
         'Test-IssueShipped'
 
-        # Self-grill subagent (refine stage; also driven standalone by the
-        # refine skill's grill.ps1 probe)
-        'Invoke-Grill'
-
         # Shared helper used by the scripts beside the module
         'Write-Log'
 

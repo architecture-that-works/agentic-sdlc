@@ -49,7 +49,7 @@ function Set-IssueLabel {
 $KanbanStateBeginMarker = '<!-- AGENT-STATE:BEGIN -->'
 $KanbanStateEndMarker   = '<!-- AGENT-STATE:END -->'
 
-# AGENT-BRIEF is the self-grill subagent's structured Agent Brief, rendered as a
+# AGENT-BRIEF is refine's questioning's structured Agent Brief, rendered as a
 # Markdown section (same carrier as AGENT-STATE, different markers so each can be
 # regex-replaced independently).
 $KanbanBriefBeginMarker = '<!-- AGENT-BRIEF:BEGIN -->'
@@ -178,8 +178,8 @@ function Set-PlanningReadiness {
         }
     }
     # `(phase-1 stub)` remains the default provenance for the architect/plan stubs
-    # that have not yet been replaced. The self-grill subagent (issue #85) passes
-    # -PopulatedBy 'self-grill-subagent' so audit trails distinguish the real
+    # that have not yet been replaced. Refine's questioning (issue #85) passes
+    # -PopulatedBy 'refine' so audit trails distinguish the real
     # alignment phase from the stub copies.
     if (-not $PopulatedBy) {
         $PopulatedBy = "$StageLabel (phase-1 stub)"
@@ -236,9 +236,9 @@ function Set-PlanningReadiness {
     Set-PlanningState -IssueNumber $IssueNumber -State $state
 }
 
-# Merges the self-grill subagent's open_questions[] and decided_questions[] into
+# Merges refine's questioning's open_questions[] and decided_questions[] into
 # the issue-carried planning state. Open questions are REPLACED on each refine run
-# (the latest grill is authoritative); decided questions are APPENDED.
+# (the latest questioning is authoritative); decided questions are APPENDED.
 function Set-PlanningQuestions {
     param(
         [Parameter(Mandatory)][int]$IssueNumber,
@@ -261,12 +261,12 @@ function Set-PlanningQuestions {
     Set-PlanningState -IssueNumber $IssueNumber -State $state
 }
 
-# ── Agent Brief writer (self-grill subagent output → issue body) ─────────────
+# ── Agent Brief writer (refine's questioning output → issue body) ────────────
 function Set-AgentBrief {
     param(
         [Parameter(Mandatory)][int]$IssueNumber,
         [Parameter(Mandatory)][pscustomobject]$Brief,
-        [string]$PopulatedBy = 'self-grill-subagent'
+        [string]$PopulatedBy = 'refine'
     )
 
     $body = gh issue view $IssueNumber --repo $KanbanRepo --json body --jq '.body' 2>&1 | Out-String

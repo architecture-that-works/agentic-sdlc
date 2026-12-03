@@ -39,9 +39,9 @@ BeforeAll {
     function New-WaitingIssueBody {
         param([int]$Number, [hashtable]$State = @{})
         $open = @(
-            [ordered]@{ id = 1; text = 'Greet by first name or full name?'; raised_by = 'self-grill-subagent'
+            [ordered]@{ id = 1; text = 'Greet by first name or full name?'; raised_by = 'refine'
                 decision = 'First name — because it reads friendlier'; alternatives = @('Full name — formal') }
-            [ordered]@{ id = 2; text = 'What does a visitor without a name see?'; raised_by = 'self-grill-subagent'
+            [ordered]@{ id = 2; text = 'What does a visitor without a name see?'; raised_by = 'refine'
                 decision = 'The greeting of today — nothing changes for them'; alternatives = @('An error — strict') }
         )
         return New-PlannedIssueBody -Number $Number -Unplanned -State (@{ open_questions = $open } + $State)
