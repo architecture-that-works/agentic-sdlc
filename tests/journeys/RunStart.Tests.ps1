@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
-    Run-start journeys — the conductor's door (#424). Whether a refine or an implement run
-    may start is read from StartsRun in $PipelineStates, before the engine is asked, the
+    Run-start journeys — the orchestrator's door (#424). Whether a refine or an implement run
+    may start is read from StartsRun in $StateLabels, before the engine is asked, the
     lock is taken or a label is set. A run that may not start stops there and changes
     nothing; a refine run that finds agent:failed re-enters the issue once instead.
 
@@ -19,7 +19,7 @@ BeforeAll {
     function Get-IssueSnapshot {
         param([int]$Number)
         return [pscustomobject]@{
-            Label       = Get-FakePipelineLabel $Number
+            Label       = Get-FakeStateLabel $Number
             Body        = (Get-FakeIssue $Number).Body
             Comments    = @(Get-FakeComments $Number).Count
             Transitions = @(Get-FakeTransitions).Count
@@ -48,7 +48,7 @@ Describe 'Run-start journey' {
 
     It 'stops an implement run on a shipped issue with the stopped line, and without an error' {
         $pr = Invoke-BuildRound -Number 80 -Edits @{ 'docs/decisions.md' = "# Decisions`n" }
-        Get-FakePipelineLabel 80 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 80)
+        Get-FakeStateLabel 80 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 80)
         $before = Get-IssueSnapshot 80
 
         # A stage=implement dispatch by hand, or a run on a person's machine.
@@ -61,7 +61,7 @@ Describe 'Run-start journey' {
     }
 
     It 'starts no round for an implement run on an issue held for the owner''s merge' {
-        $null = New-HeldIssue -Number 81 -Title 'Name the journeys in the glossary' -Row '| Journey | A test that follows an issue through the conductor |'
+        $null = New-HeldIssue -Number 81 -Title 'Name the journeys in the glossary' -Row '| Journey | A test that follows an issue through the orchestrator |'
         $before = Get-IssueSnapshot 81
 
         $started = Invoke-Orchestration -IssueNumber 81 -From implement
@@ -93,7 +93,7 @@ Describe 'Run-start journey' {
         $null = Invoke-Orchestration -IssueNumber 83 -From refine
 
         # Re-entered through Restart-Issue: the label is cleared and refine is dispatched.
-        Get-FakePipelineLabel 83 | Should -BeNullOrEmpty -Because (Get-JourneyStory 83)
+        Get-FakeStateLabel 83 | Should -BeNullOrEmpty -Because (Get-JourneyStory 83)
         $dispatch = @(Get-FakeDispatches)
         $dispatch.Count | Should -Be 1
         $dispatch[0].Stage | Should -Be 'refine'
@@ -144,7 +144,7 @@ Describe 'Run-start journey' {
 
         $null = Invoke-Orchestration -IssueNumber 84 -From refine
 
-        Get-FakePipelineLabel 84 | Should -Be 'human:decision' -Because (Get-JourneyStory 84)
+        Get-FakeStateLabel 84 | Should -Be 'human:decision' -Because (Get-JourneyStory 84)
         $last = @(Get-FakeComments 84)[-1].Body
         ($last -split '\r?\n')[0] | Should -BeLike '🤖⏸ Needs your decision — this issue failed again after refine was already triggered from agent:failed*'
         $last | Should -Match 'Plan returned no paths to modify, again\.'

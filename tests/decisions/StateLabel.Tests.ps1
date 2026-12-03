@@ -1,14 +1,14 @@
 #Requires -Version 7.0
 <#
-    Decision table — where an issue goes from each pipeline label: when it is re-entered
-    (Restart-Issue: orchestrator.ps1 retry, an owner's comment on agent:failed, the warden), and what
-    the hourly warden does with an issue that has gone quiet at it (Invoke-Reconciliation).
+    Decision table — where an issue goes from each state label: when it is re-entered
+    (Restart-Issue: orchestrator.ps1 retry, an owner's comment on agent:failed, the hourly check), and what
+    the hourly check does with an issue that has gone quiet at it (Invoke-Reconciliation).
     One row per label; each row enters through the exported function the real run calls
     and asserts what the owner sees: the label afterwards (always exactly one —
-    Get-FakePipelineLabel throws on two), the comment, the workflow dispatched.
+    Get-FakeStateLabel throws on two), the comment, the workflow dispatched.
 
     The rows assert outcomes, never the AllowedFrom, Holder or Recovery values of
-    $PipelineStates (lib/Config.ps1): the table is written once, there. Every label
+    $StateLabels (lib/Config.ps1): the table is written once, there. Every label
     change a row causes is checked against it by StateMachine.Tests.ps1.
 #>
 
@@ -35,7 +35,7 @@ Describe 'Decision: re-entering an issue' {
         $stage = Restart-Issue -IssueNumber 40 -Reason 'retry requested'
 
         $stage | Should -Be 'implement'
-        Get-FakePipelineLabel 40 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 40)
+        Get-FakeStateLabel 40 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 40)
         @(Get-FakeCommentHeadings 40)[-1] | Should -Be '· restarting from implement (retry requested)'
         Assert-JourneyClean
     }
@@ -45,18 +45,18 @@ Describe 'Decision: re-entering an issue' {
 
         $null = Restart-Issue -IssueNumber 41
 
-        Get-FakePipelineLabel 41 | Should -Be 'agent:backlog'
+        Get-FakeStateLabel 41 | Should -Be 'agent:backlog'
         (Get-FakeIssue 41).Body | Should -Match '"approval_required":\s*true'
         Assert-JourneyClean
     }
 
-    It 'sends an issue that is not planned yet back to refine, without a pipeline label' {
+    It 'sends an issue that is not planned yet back to refine, without a state label' {
         Add-FakeIssue -Number 42 -Title 'Greet the visitor by name' -Body (New-IssueBody) -Labels @('agent:implementing', 'enhancement')
 
         $stage = Restart-Issue -IssueNumber 42 -Reason 'retry requested'
 
         $stage | Should -Be 'refine'
-        Get-FakePipelineLabel 42 | Should -BeNullOrEmpty
+        Get-FakeStateLabel 42 | Should -BeNullOrEmpty
         @((Get-FakeIssue 42).Labels) | Should -Be @('enhancement')
         @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=refine issue_number=42')
         @(Get-FakeCommentHeadings 42)[-1] | Should -Be '· restarting refine (retry requested)'
@@ -64,14 +64,14 @@ Describe 'Decision: re-entering an issue' {
     }
 
     # agent:backlog is already the go signal: setting it again would start nothing, so
-    # its implement run is dispatched, as the warden does.
+    # its implement run is dispatched, as the hourly check does.
     It 'gives a planned issue at agent:backlog its implement run again, and leaves its label' {
         Add-FakeIssue -Number 43 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 43) -Labels @('agent:backlog')
 
         $stage = Restart-Issue -IssueNumber 43 -Reason 'retry requested'
 
         $stage | Should -Be 'implement'
-        Get-FakePipelineLabel 43 | Should -Be 'agent:backlog'
+        Get-FakeStateLabel 43 | Should -Be 'agent:backlog'
         @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=implement issue_number=43')
         @(Get-FakeCommentHeadings 43)[-1] | Should -Be '· re-dispatching implement (retry requested)'
         Get-FakeTransitions | Should -BeNullOrEmpty
@@ -84,7 +84,7 @@ Describe 'Decision: re-entering an issue' {
 
         { Restart-Issue -IssueNumber 43 } | Should -Throw "*transition from 'agent:shipped' to 'agent:backlog' is not allowed*"
 
-        Get-FakePipelineLabel 43 | Should -Be 'agent:shipped'
+        Get-FakeStateLabel 43 | Should -Be 'agent:shipped'
         Get-FakeTransitions | Should -BeNullOrEmpty
     }
 
@@ -100,7 +100,7 @@ Describe 'Decision: re-entering an issue' {
     }
 }
 
-Describe 'Decision: the hourly warden' {
+Describe 'Decision: the hourly check' {
     BeforeEach {
         $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)"
         $script:stale = (Get-OrchestratorSetting -Name StuckAfterMinutes) + 30
@@ -128,21 +128,21 @@ Describe 'Decision: the hourly warden' {
         $headings   = @(Get-FakeCommentHeadings 45)
         switch ($Outcome) {
             'left alone' {
-                Get-FakePipelineLabel 45 | Should -Be $Label
+                Get-FakeStateLabel 45 | Should -Be $Label
                 $headings | Should -BeNullOrEmpty
                 $dispatched | Should -BeNullOrEmpty
             }
             'given its implement run again' {
-                Get-FakePipelineLabel 45 | Should -Be 'agent:backlog'
+                Get-FakeStateLabel 45 | Should -Be 'agent:backlog'
                 $dispatched | Should -Be @('orchestrator.yml stage=implement issue_number=45')
                 $headings[-1] | Should -BeLike '· re-dispatching implement (no activity for * min at agent:backlog)'
             }
             'resumed at implement' {
-                Get-FakePipelineLabel 45 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 45)
+                Get-FakeStateLabel 45 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 45)
                 $headings[-1] | Should -Be '· restarting from implement (usage limit lifted)'
             }
             default {
-                Get-FakePipelineLabel 45 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 45)
+                Get-FakeStateLabel 45 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 45)
                 $headings[-1] | Should -BeLike '· restarting from implement (no activity for * min at *)'
             }
         }
@@ -154,7 +154,7 @@ Describe 'Decision: the hourly warden' {
 
         $null = Invoke-Reconciliation
 
-        Get-FakePipelineLabel 46 | Should -Be 'agent:implementing'
+        Get-FakeStateLabel 46 | Should -Be 'agent:implementing'
         Get-FakeCommentHeadings 46 | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
@@ -165,7 +165,7 @@ Describe 'Decision: the hourly warden' {
 
         $null = Invoke-Reconciliation
 
-        Get-FakePipelineLabel 47 | Should -Be 'agent:reviewing'
+        Get-FakeStateLabel 47 | Should -Be 'agent:reviewing'
         Get-FakeCommentHeadings 47 | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
@@ -177,7 +177,7 @@ Describe 'Decision: the hourly warden' {
 
         $null = Invoke-Reconciliation
 
-        Get-FakePipelineLabel 48 | Should -Be 'agent:failed' -Because (Get-JourneyStory 48)
+        Get-FakeStateLabel 48 | Should -Be 'agent:failed' -Because (Get-JourneyStory 48)
         @(Get-FakeCommentHeadings 48)[-1] | Should -Be '🤖❌ Stuck at **agent:implementing** and re-entry is not working — needs you'
         Assert-JourneyClean
     }

@@ -14,8 +14,8 @@
                  this mode with no issue.
       implement  implement → review → ship, in this terminal. With -Issue N, that one
                  issue. Without, a picker of the open issues an implement run may start
-                 from — the labels whose StartsRun is 'implement' in $PipelineStates
-                 (lib/Config.ps1), read through Get-RunStartLabels. The conductor checks
+                 from — the labels whose StartsRun is 'implement' in $StateLabels
+                 (lib/Config.ps1), read through Get-RunStartLabels. The orchestrator checks
                  the start rule again at its door.
       retry      -Issue N is required. Starts a new round of attempts on the issue from
                  where it got to (Restart-Issue), as an owner's comment on an
@@ -25,8 +25,8 @@
                  -WhatIf reports the verdict for every issue and changes nothing.
 
     It reads <Root>/.env through Settings.ps1 before it imports the module, takes the
-    repository from Get-OrchestratorContext, and sets no label itself: the conductor
-    sets every pipeline label.
+    repository from Get-OrchestratorContext, and sets no label itself: the orchestrator
+    sets every state label.
 
     The cloud backfill — refine every open issue with no agent:* label, on GitHub —
     is one command: gh workflow run orchestrator.yml --field stage=refine --field issue_number=0

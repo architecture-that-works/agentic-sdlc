@@ -38,7 +38,7 @@ def test_f_log_info(caplog):
 def test_f_log_stage_emoji(caplog):
     setup_logging(profile="TEST")
     with caplog.at_level(STAGE, logger="app"):
-        f_log("pipeline started", level="start")
+        f_log("run started", level="start")
     assert STAGE_EMOJI[LogLevel.START] in caplog.text
 
 

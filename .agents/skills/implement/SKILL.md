@@ -41,10 +41,10 @@ through its callers).
 
 ## Primary Outputs
 
-- The tests of what you changed pass; the full suite passes in the pipeline's verification run
+- The tests of what you changed pass; the full suite passes in the orchestrator's verification run
 - Minimal implementation code that satisfies acceptance criteria
 - Refactored modules with deeper interfaces and less duplication
-- A closing note, given as the checked answer that `answer.schema.json` beside this skill defines — three lists, `implemented`, `left_undone` and `issues_discovered`, each field described there. In the pipeline the orchestrator posts every item to the issue, under `Implemented:`, `Left undone:` and `Issues discovered:`, for `review` and the owner, and writes it into the pull request
+- A closing note, given as the checked answer that `answer.schema.json` beside this skill defines — three lists, `implemented`, `left_undone` and `issues_discovered`, each field described there. In an orchestrator run the orchestrator posts every item to the issue, under `Implemented:`, `Left undone:` and `Issues discovered:`, for `review` and the owner, and writes it into the pull request
 
 ## Core Pattern
 
@@ -62,7 +62,7 @@ Write exactly one pytest test that verifies a specific behaviour through a publi
 
 **Rules:**
 - Test must fail before any implementation is written — verify this
-- Run the tests of what you changed (a test, a file or a folder), not the whole suite; the pipeline's verification runs the full suite
+- Run the tests of what you changed (a test, a file or a folder), not the whole suite; the orchestrator's verification runs the full suite
 - Test targets a public interface, never internal implementation details
 - Mocks are allowed only at system boundaries: external APIs, databases, time (`datetime.now`), filesystem
 - Internal collaborators are never mocked — test through them

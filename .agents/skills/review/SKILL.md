@@ -41,7 +41,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 ## Primary Outputs
 
 - Review answer: two fields, defined by [answer.schema.json](answer.schema.json) — `verdict` (`approved` or `rejected`) and `report` (markdown: numbered three-part findings, most important first)
-- In the pipeline: `approved` proceeds to `ship`; `rejected` returns the issue to `implement` with the findings; a run that gives no valid answer is a failed attempt, never a rejection
+- In the orchestrator: `approved` proceeds to `ship`; `rejected` returns the issue to `implement` with the findings; a run that gives no valid answer is a failed attempt, never a rejection
 - Escalation when the rejection budget is spent (the issue lands on `agent:failed`)
 
 ## Core Pattern
@@ -75,7 +75,7 @@ Plus the governance checks — `CONTEXT.md` constraints, internal mocks, Module 
 
 ### Step 4 — Report
 
-The answer has two fields ([answer.schema.json](answer.schema.json)); the engine checks it, and the pipeline reads only `verdict`:
+The answer has two fields ([answer.schema.json](answer.schema.json)); the engine checks it, and the orchestrator reads only `verdict`:
 
 - `verdict` — `approved` or `rejected`, by the verdict rule below.
 - `report` — the review in markdown, posted to the issue as written.

@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Guards the pipeline's tokens: no secret sits in the workflow-level env of orchestrator.yml, and no
+    Guards the orchestrator's tokens: no secret sits in the workflow-level env of orchestrator.yml, and no
     installer step runs after a checkout that stored credentials in the same job.
 
 .DESCRIPTION

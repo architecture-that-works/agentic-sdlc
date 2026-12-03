@@ -129,7 +129,7 @@ $OrchestratorConfig = @{
     )
 
     # The orchestrator's workflow, by file name: every dispatch (gh workflow run) and the
-    # read of its live runs (Test-PipelineBusy) take it from here. The workflow names its
+    # read of its live runs (Test-OrchestratorBusy) take it from here. The workflow names its
     # own file where its drain step dispatches itself.
     OrchestratorWorkflow = 'orchestrator.yml'
 
@@ -162,7 +162,7 @@ $OrchestratorConfig = @{
         'pyproject.toml', 'uv.lock'
     )
 
-    # Trusted authors: the pipeline acts only on issues opened by these GitHub author
+    # Trusted authors: the orchestrator acts only on issues opened by these GitHub author
     # associations (#312). It runs with the owner's tokens, so a public repo's stranger
     # must never reach refine or implement — not through the workflow trigger, the
     # backfill, nor an owner comment on their issue. orchestrator.yml's jobs check the same list.
@@ -176,15 +176,15 @@ $OrchestratorConfig = @{
     # exit the CLI non-zero after its own internal retries. 20s × attempt between them.
     EngineTaskMaxAttempts = 3
 
-    # Reconciliation (the hourly warden, lib/Reconcile.ps1). An agent-held label
+    # Reconciliation (the hourly check, lib/Reconcile.ps1). An agent-held label
     # claims work in progress; when nothing has touched the issue for this long,
     # no runner is doing that work and the state is stale. Must stay comfortably
     # above the longest silent stretch of a live run — a complex-tier implement can go a
-    # while between its `·` progress comments — or the warden re-enters live work.
+    # while between its `·` progress comments — or the hourly check re-enters live work.
     StuckAfterMinutes = 90
 
     # How many times one issue may be re-entered at the same label before the
-    # warden stops and hands it to the owner on agent:failed. Prevents a
+    # hourly check stops and hands it to the owner on agent:failed. Prevents a
     # permanently broken issue from being re-dispatched every hour forever.
     MaxReconcile = 2
 
@@ -245,7 +245,7 @@ $KanbanStopWords = @(
     'fix','feat','add','update','remove'
 )
 
-# ── The pipeline state machine — one row per label ────────────────────────────
+# ── The state machine — one row per state label ────────────────────────────
 # The single table behind every state question. An issue carries exactly one of
 # these labels (#225), and this is the only place that says what each one
 # means:
@@ -257,8 +257,8 @@ $KanbanStopWords = @(
 #                    variables and must be read when the transition runs, not frozen
 #                    when this file loads (Get-LaneOptionId in lib/GitHub.ps1).
 #   Holder           who owes the next move while the label is set:
-#                      agent — the pipeline owes progress, so a state that has gone
-#                              quiet is stale and the warden may re-enter it
+#                      agent — the orchestrator owes progress, so a state that has gone
+#                              quiet is stale and the hourly check may re-enter it
 #                      human — a person owes the move; reconciliation never touches it
 #                      none  — terminal; nothing is owed
 #   Recovery         what re-entry means for an agent-held state that has stalled
@@ -268,7 +268,7 @@ $KanbanStopWords = @(
 #                      restart   — re-enter from the carrier's stage (Restart-Issue)
 #                      resume    — the time-gated usage-limit path (Resume-PausedIssues)
 #                      none      — never re-entered
-#   AllowedFrom      the set of pipeline labels (or $null for "no pipeline label")
+#   AllowedFrom      the set of state labels (or $null for "no state label")
 #                    that may transition INTO this state. Set-AgentState throws when
 #                    the current label is absent from this list — strict enforcement
 #                    so callers never reach an invalid transition silently. Setting
@@ -284,18 +284,18 @@ $KanbanStopWords = @(
 #                      ack     — post "· comment noted", no further action
 #                      ''      — skip (terminal or in-flight states)
 #   StartsRun        the run that may start on an issue carrying the label — the one
-#                    rule the conductor asks at its door (Test-RunMayStart), before it
+#                    rule the orchestrator asks at its door (Test-RunMayStart), before it
 #                    asks the engine, takes the lock or sets a label:
 #                      refine    — a refine run starts
 #                      implement — an implement run starts
 #                      restart   — a refine run does not start; it re-enters the issue
 #                                  through Restart-Issue, once (Restart-FailedIssue)
 #                      ''        — no run starts; a run that finds it stops, changing nothing
-#                    An issue with no pipeline label starts $UnlabelledStartsRun.
+#                    An issue with no state label starts $UnlabelledStartsRun.
 #
 # Adding a state means adding one row. Nothing else in the module may switch on a
 # label; a second mapping is how #252, #266 and #275 each shipped the same bug.
-$PipelineStates = [ordered]@{
+$StateLabels = [ordered]@{
     'agent:refining' = @{
         LaneName    = 'Backlog'
         Holder      = 'agent'
@@ -373,25 +373,25 @@ $PipelineStates = [ordered]@{
     }
 }
 
-# The run an issue with no pipeline label starts: a new issue is refined first.
+# The run an issue with no state label starts: a new issue is refined first.
 $UnlabelledStartsRun = 'refine'
 
-# May this run start on the issue? Asked by the conductor at its door. Reads the
-# issue's pipeline label over REST and answers from StartsRun in $PipelineStates
+# May this run start on the issue? Asked by the orchestrator at its door. Reads the
+# issue's state label over REST and answers from StartsRun in $StateLabels
 # only; changes nothing and calls no engine.
 #   Allowed  the run may start
-#   Label    the pipeline label read ($null for none)
+#   Label    the state label read ($null for none)
 #   ReEntry  a refine run that finds this label re-enters the issue instead
 #            (StartsRun 'restart') — Restart-FailedIssue
 #   Closed   a refine run found the issue closed: it starts nothing and re-enters
 #            nothing, whatever the label (#430)
 function Test-RunMayStart {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][ValidateSet('refine', 'implement')][string]$Run)
-    # An issue carries one pipeline label; the first in table order decides
+    # An issue carries one state label; the first in table order decides
     # a transient double label.
     $labels = @(Get-IssueLabel -IssueNumber $IssueNumber)
-    $label  = @($PipelineStates.Keys | Where-Object { $labels -contains $_ }) | Select-Object -First 1
-    $starts = if ($label) { $PipelineStates[$label].StartsRun } else { $UnlabelledStartsRun }
+    $label  = @($StateLabels.Keys | Where-Object { $labels -contains $_ }) | Select-Object -First 1
+    $starts = if ($label) { $StateLabels[$label].StartsRun } else { $UnlabelledStartsRun }
     # A closed issue is never refined, and never re-entered from agent:failed: the
     # re-entry would set agent:backlog on it and start the implement job (#430). The
     # state is read over REST, like the labels.
@@ -408,23 +408,23 @@ function Test-RunMayStart {
     }
 }
 
-# The pipeline labels a run may start from: every label whose StartsRun is that run,
-# in table order. Read from $PipelineStates only, with no gh call — the hand-run
+# The state labels a run may start from: every label whose StartsRun is that run,
+# in table order. Read from $StateLabels only, with no gh call — the hand-run
 # implement picker (.github/orchestrator/orchestrator.ps1) lists the open issues that
-# carry one, and the conductor still asks Test-RunMayStart at its door.
+# carry one, and the orchestrator still asks Test-RunMayStart at its door.
 function Get-RunStartLabels {
     param([Parameter(Mandatory)][ValidateSet('refine', 'implement')][string]$Run)
-    return @($PipelineStates.Keys | Where-Object { $PipelineStates[$_].StartsRun -eq $Run })
+    return @($StateLabels.Keys | Where-Object { $StateLabels[$_].StartsRun -eq $Run })
 }
 
 # ── How a stage ended — the stage outcomes (#430) ─────────────────────────────
-# The one list of the ways a stage can end, and what the conductor does after each.
+# The one list of the ways a stage can end, and what the orchestrator does after each.
 # A stage reports one of these names and never decides what follows; the
-# conductor's door, its refine → architect → plan loop and its implement → review →
+# orchestrator's door, its refine → architect → plan loop and its implement → review →
 # ship loop read what follows from here, and from nothing else — never from the
 # wording of an error.
 #
-#   Follows  what the conductor does next:
+#   Follows  what the orchestrator does next:
 #              next   the next stage; after ship the round is over (merged or held)
 #              close  ship and close the issue without a pull request; attempts reset
 #              stop   one 🤖⏹ Stopped line — no label, no attempt
@@ -432,9 +432,9 @@ function Get-RunStartLabels {
 #                     🤖❌ comment (Suspend-ForUsageLimit)
 #              fail   the round ends on agent:failed at once, no retry
 #              retry  an attempt is counted; a retry within MaxRetries
-#   Advice   for 'fail': what the conductor's 🤖❌ comment tells the owner to do. None
+#   Advice   for 'fail': what the orchestrator's 🤖❌ comment tells the owner to do. None
 #            when the stage already told the owner (its own 🤖❌ comment), so the
-#            conductor posts nothing more.
+#            orchestrator posts nothing more.
 #
 # A normal return carries the name on the returned object (.Outcome); an abnormal
 # end raises it with Stop-Stage, on the error's Data — Outcome, AttemptRecorded (the

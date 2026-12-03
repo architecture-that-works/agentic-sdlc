@@ -143,7 +143,7 @@ function Assert-JourneyClean {
     Assert-FakeEngineClean
 }
 
-# What happened to an issue, for an assertion's -Because: its pipeline comments in
+# What happened to an issue, for an assertion's -Because: its orchestrator comments in
 # order, then any call a fake did not expect.
 function Get-JourneyStory {
     param([Parameter(Mandatory)][int]$Issue)
@@ -304,7 +304,7 @@ function New-ClosingNote {
     return @{ implemented = @($Implemented); left_undone = @($LeftUndone); issues_discovered = @($IssuesDiscovered) }
 }
 
-# One queued issue through one implement → review → ship round of the conductor: the
+# One queued issue through one implement → review → ship round of the orchestrator: the
 # agent edits -Edits and commits, the review approves. Returns the issue's pull request.
 function Invoke-BuildRound {
     param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][hashtable]$Edits, [string]$Title = 'Describe the decisions')
@@ -326,14 +326,14 @@ function Add-ReviewVerdict {
 }
 
 # A queued issue held for the owner: one implement → review → ship run through the
-# conductor on a change to the glossary (a governance file). Returns its pull request.
+# orchestrator on a change to the glossary (a governance file). Returns its pull request.
 function New-HeldIssue {
     param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Row)
     Add-FakeIssue -Number $Number -Title $Title -Body (New-PlannedIssueBody -Number $Number) -Labels @('agent:backlog')
     Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $Row) } -Message "docs(#$Number): $($Title.ToLower())"
     Add-ReviewVerdict
     Invoke-Orchestration -IssueNumber $Number -From implement
-    $label = Get-FakePipelineLabel $Number
+    $label = Get-FakeStateLabel $Number
     if ($label -ne 'human:approval') { throw "New-HeldIssue: #$Number ended at '$label', not human:approval.`n$(Get-JourneyStory $Number)" }
     return @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -like "feature/$Number-*" })[0]
 }

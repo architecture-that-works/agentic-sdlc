@@ -12,7 +12,7 @@ BeforeAll {
     # A page under docs/: inside WritablePaths and outside GovernancePaths, so a
     # change to it alone is merged by the workflow without the owner.
     function Get-DocsEdit {
-        param([string]$Line = 'A journey follows an issue through the conductor.')
+        param([string]$Line = 'A journey follows an issue through the orchestrator.')
         return @{ 'docs/journeys.md' = "# Journeys`n`n$Line`n" }
     }
 
@@ -25,13 +25,13 @@ Describe 'Build journey' {
 
     It 'implements and reviews a change to a governance file, then holds it ready for the owner' {
         Add-FakeIssue -Number 12 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 12) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue through the conductor |') } `
+        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue through the orchestrator |') } `
             -Message 'docs(#12): name the journeys in the glossary'
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 12 -From implement
 
-        Get-FakePipelineLabel 12 | Should -Be 'human:approval' -Because (Get-JourneyStory 12)
+        Get-FakeStateLabel 12 | Should -Be 'human:approval' -Because (Get-JourneyStory 12)
         $branch = 'feature/12-name-journeys-glossary'
         $pr = Get-FakePullRequest -Head $branch
         $pr.State   | Should -Be 'OPEN'
@@ -59,13 +59,13 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 13 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 13) -Labels @('agent:backlog')
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test |') } -Message 'docs(#13): name the journeys in the glossary'
         Add-ReviewVerdict -Verdict rejected -Report 'Fix 1. The definition does not say what a journey follows.'
-        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue through the conductor |') } `
+        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue through the orchestrator |') } `
             -Message 'docs(#13): say what a journey follows'
         Add-ReviewVerdict -Report 'Fix 1 is done; every criterion is met.'
 
         Invoke-Orchestration -IssueNumber 13 -From implement
 
-        Get-FakePipelineLabel 13 | Should -Be 'human:approval' -Because (Get-JourneyStory 13)
+        Get-FakeStateLabel 13 | Should -Be 'human:approval' -Because (Get-JourneyStory 13)
         $branch = 'feature/13-name-journeys-glossary'
         $pr = Get-FakePullRequest -Head $branch
         $pr.State   | Should -Be 'OPEN'
@@ -94,7 +94,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 20 -From implement
 
-        Get-FakePipelineLabel 20 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 20)
+        Get-FakeStateLabel 20 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 20)
         @(Get-PullRequests).Count | Should -Be 1
         $pr = (Get-PullRequests)[0]
         $pr.State | Should -Be 'MERGED'
@@ -125,7 +125,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 25 -From implement
 
-        Get-FakePipelineLabel 25 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 25)
+        Get-FakeStateLabel 25 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 25)
         # The engine was asked for the checked answer the implement skill's schema defines.
         $schema = Get-Content -Raw (Join-Path $PSScriptRoot '../../.agents/skills/implement/answer.schema.json') | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
         (Get-FakeEngineCalls -Task ImplementSmall)[0].Schema | Should -Be $schema
@@ -155,7 +155,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 26 -From implement
 
-        Get-FakePipelineLabel 26 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 26)
+        Get-FakeStateLabel 26 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 26)
         $max = Get-OrchestratorSetting -Name MaxRetries
         $headings = Get-FakeCommentHeadings 26
         $headings | Should -Contain "🤖🔁 Attempt 1/$max failed at **implement** — Implement produced no checked answer: the result holds no structured_output"
@@ -184,7 +184,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 28 -From implement
 
-        Get-FakePipelineLabel 28 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 28)
+        Get-FakeStateLabel 28 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 28)
         $max = Get-OrchestratorSetting -Name MaxRetries
         $headings = Get-FakeCommentHeadings 28
         @($headings | Where-Object { $_ -like "🤖🔁 Attempt 1/$max failed at **implement** — Implement used its whole turn budget (*) before it finished." }).Count | Should -Be 1
@@ -201,7 +201,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 29 -From implement
 
-        Get-FakePipelineLabel 29 | Should -Be 'agent:failed' -Because (Get-JourneyStory 29)
+        Get-FakeStateLabel 29 | Should -Be 'agent:failed' -Because (Get-JourneyStory 29)
         @(Get-FakeEngineCalls -Task Review).Count | Should -Be 1 -Because 'the same review on the same budget would end the same way'
         @(Get-FakeEngineCalls -Task ImplementSmall).Count | Should -Be 1
         $headings = Get-FakeCommentHeadings 29
@@ -222,7 +222,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 21 -From implement
 
-        Get-FakePipelineLabel 21 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 21)
+        Get-FakeStateLabel 21 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 21)
         $headings = Get-FakeCommentHeadings 21
         $headings | Should -Contain '🤖⚠️ Tests Failing'
         $max = Get-OrchestratorSetting -Name MaxRetries
@@ -248,7 +248,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 22 -From implement
 
-        Get-FakePipelineLabel 22 | Should -Be 'agent:failed' -Because (Get-JourneyStory 22)
+        Get-FakeStateLabel 22 | Should -Be 'agent:failed' -Because (Get-JourneyStory 22)
         $failed = @(Get-FakeComments 22 | Where-Object { $_.Body.StartsWith('🤖❌ CI Failed') })
         $failed.Count | Should -Be $max
         foreach ($c in $failed) {
@@ -282,7 +282,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 23 -From implement
 
-        Get-FakePipelineLabel 23 | Should -Be 'agent:failed' -Because (Get-JourneyStory 23)
+        Get-FakeStateLabel 23 | Should -Be 'agent:failed' -Because (Get-JourneyStory 23)
         $waited = @(Get-FakeComments 23 | Where-Object { $_.Body.StartsWith('🤖⚠️ CI did not pass within 0s') })
         $waited.Count | Should -Be $max
         foreach ($c in $waited) {
@@ -312,7 +312,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 27 -From implement
 
-        Get-FakePipelineLabel 27 | Should -Be 'human:approval' -Because (Get-JourneyStory 27)
+        Get-FakeStateLabel 27 | Should -Be 'human:approval' -Because (Get-JourneyStory 27)
         (Get-FakeCommentHeadings 27)[-1] | Should -Be '🤖⏸ Held for human approval'
         $held = (Get-FakeComments 27)[-1].Body
         $held | Should -Match 'it changes governance files and files outside the agent write allowlist'
@@ -332,7 +332,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 24 -From implement
 
-        Get-FakePipelineLabel 24 | Should -Be 'agent:failed' -Because (Get-JourneyStory 24)
+        Get-FakeStateLabel 24 | Should -Be 'agent:failed' -Because (Get-JourneyStory 24)
         @(Get-FakeEngineCalls -Task ImplementSmall).Count | Should -Be 1
         @(Get-FakeEngineCalls -Task Review).Count | Should -Be 0
         @(Get-PullRequests).Count | Should -Be 0
@@ -371,7 +371,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 25 -From implement
 
-        Get-FakePipelineLabel 25 | Should -Be 'human:approval' -Because (Get-JourneyStory 25)
+        Get-FakeStateLabel 25 | Should -Be 'human:approval' -Because (Get-JourneyStory 25)
         $denied = @(Get-FakeComments 25 | Where-Object { $_.Body.StartsWith('🤖 Secrets Denylist') })
         $denied.Count | Should -Be 1
         $lines = @($denied[0].Body -split '\r?\n' | Where-Object { $_ -like 'Unstaged by the secrets denylist: *' })
@@ -404,7 +404,7 @@ Describe 'Build journey' {
 
         Invoke-Orchestration -IssueNumber 26 -From implement
 
-        Get-FakePipelineLabel 26 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 26)
+        Get-FakeStateLabel 26 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 26)
         @(Get-PullRequests).Count | Should -Be 1
         $pr = (Get-PullRequests)[0]
         $pr.State | Should -Be 'MERGED'

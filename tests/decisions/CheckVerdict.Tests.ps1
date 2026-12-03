@@ -3,7 +3,7 @@
     Decision table — ship's verdict on the checks of the commit it pushed: green (merge),
     failed (a failed attempt naming the checks), or not passed at the ceiling (missing or
     still running: nothing is merged). One row per shape of check runs; each row runs one
-    implement → review → ship round through the conductor on a page under docs/ — a
+    implement → review → ship round through the orchestrator on a page under docs/ — a
     change ship merges on its own once the checks are green — with one attempt per round
     and the ceiling at 0 (the runs are read once), and asserts what the owner sees.
 
@@ -58,19 +58,19 @@ Describe 'Decision: the checks on the pushed commit' {
         $headings = @(Get-FakeCommentHeadings 52)
         switch -Wildcard ($Verdict) {
             'merged' {
-                Get-FakePipelineLabel 52 | Should -Be 'agent:shipped' -Because $story
+                Get-FakeStateLabel 52 | Should -Be 'agent:shipped' -Because $story
                 $headings[-1] | Should -Be '🤖✅ Merged'
             }
             'failed: *' {
                 $name = $Verdict.Substring('failed: '.Length)
-                Get-FakePipelineLabel 52 | Should -Be 'agent:failed' -Because $story
+                Get-FakeStateLabel 52 | Should -Be 'agent:failed' -Because $story
                 $failed = @(Get-FakeComments 52 | Where-Object { $_.Body.StartsWith('🤖❌ CI Failed') })
                 $failed.Count | Should -Be 1 -Because $story
                 $failed[0].Body | Should -Match "Failed checks: $name — on commit [0-9a-f]{40}\."
             }
             'not passed: *' {
                 $line = $Verdict.Substring('not passed: '.Length)
-                Get-FakePipelineLabel 52 | Should -Be 'agent:failed' -Because $story
+                Get-FakeStateLabel 52 | Should -Be 'agent:failed' -Because $story
                 $waited = @(Get-FakeComments 52 | Where-Object { $_.Body.StartsWith('🤖⚠️ CI did not pass within 0s') })
                 $waited.Count | Should -Be 1 -Because $story
                 $waited[0].Body | Should -Match ([regex]::Escape("- ``$line``"))

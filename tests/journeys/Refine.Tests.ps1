@@ -50,7 +50,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 7 -From refine
 
-        Get-FakePipelineLabel 7 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 7)
+        Get-FakeStateLabel 7 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 7)
         $body = (Get-FakeIssue 7).Body
         $body | Should -Match '## Agent Brief'
         $body | Should -Match '## Architecture Impact'
@@ -75,7 +75,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 11 -From refine
 
-        Get-FakePipelineLabel 11 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 11)
+        Get-FakeStateLabel 11 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 11)
         $item = Get-FakeBoardItem 11
         $item | Should -Not -BeNullOrEmpty -Because 'refine adds an issue opened outside sync to the board'
         $item.status   | Should -Be 'Backlog'
@@ -96,7 +96,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 8 -From refine
 
-        Get-FakePipelineLabel 8 | Should -Be 'human:decision' -Because (Get-JourneyStory 8)
+        Get-FakeStateLabel 8 | Should -Be 'human:decision' -Because (Get-JourneyStory 8)
         (Get-FakeCommentHeadings 8)[-1] | Should -Be '🤖⏸ Needs your decision — 1 question(s) before this can be built:'
         (Get-FakeIssue 8).Body | Should -Match '### Waiting on you'
 
@@ -107,7 +107,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 8 -From comment
 
-        Get-FakePipelineLabel 8 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 8)
+        Get-FakeStateLabel 8 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 8)
         $body = (Get-FakeIssue 8).Body
         $body | Should -Match '### Decided'
         $body | Should -Match 'Greet by first name or full name\? → Greet by first name\.'
@@ -146,7 +146,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 11 -From comment
 
-        Get-FakePipelineLabel 11 | Should -Be 'human:decision' -Because (Get-JourneyStory 11)
+        Get-FakeStateLabel 11 | Should -Be 'human:decision' -Because (Get-JourneyStory 11)
         (Get-FakeCommentHeadings 11)[-1] | Should -Be '🤖⏸ Thanks — 1 answer(s) recorded. Still needed:'
         $ask = (Get-FakeComments 11)[-1].Body
         $ask | Should -Match ([regex]::Escape($second.text))
@@ -166,7 +166,7 @@ Describe 'Refine journey' {
         # its label and dispatches refine.
         Add-FakeIssue -Number 17 -Title 'Greet the visitor by name' -Body (New-IssueBody) -Labels @('agent:failed')
         $null = Invoke-Orchestration -IssueNumber 17 -From refine
-        Get-FakePipelineLabel 17 | Should -BeNullOrEmpty -Because (Get-JourneyStory 17)
+        Get-FakeStateLabel 17 | Should -BeNullOrEmpty -Because (Get-JourneyStory 17)
         @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 17 }).Count | Should -Be 1
 
         # The dispatched refine run.
@@ -174,7 +174,7 @@ Describe 'Refine journey' {
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
         $null = Invoke-Orchestration -IssueNumber 17 -From refine
 
-        Get-FakePipelineLabel 17 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 17)
+        Get-FakeStateLabel 17 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 17)
         (Get-FakeIssue 17).Body | Should -Match '## Implementation Plan'
         @(Get-FakeCommentHeadings 17)[-1] | Should -BeLike '🤖✅ Ready — refined, architected and planned*'
         Assert-JourneyClean
@@ -187,7 +187,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 18 -From refine
 
-        Get-FakePipelineLabel 18 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 18)
+        Get-FakeStateLabel 18 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 18)
         (Get-CarrierState 18).approval_required | Should -BeTrue
         @(Get-FakeCommentHeadings 18)[-1] | Should -BeLike '🤖✅ Ready — refined, architected and planned*'
         Assert-JourneyClean
@@ -203,7 +203,7 @@ Describe 'Refine journey' {
         Add-EngineResult -Task Refine -Reply (New-PartialAnswerReply)
         $null = Invoke-Orchestration -IssueNumber 19 -From refine
 
-        Get-FakePipelineLabel 19 | Should -Be 'human:decision' -Because (Get-JourneyStory 19)
+        Get-FakeStateLabel 19 | Should -Be 'human:decision' -Because (Get-JourneyStory 19)
         @(Get-FakeCommentHeadings 19)[-1] | Should -Be '🤖⏸ Thanks — 1 answer(s) recorded. Still needed:'
         (Get-FakeIssue 19).Body | Should -Match 'Greet by first name or full name\? → Greet by first name\.'
         Get-FakeEngineCalls -Task Plan | Should -BeNullOrEmpty
@@ -217,7 +217,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 21 -From comment
 
-        Get-FakePipelineLabel 21 | Should -Be 'agent:failed' -Because (Get-JourneyStory 21)
+        Get-FakeStateLabel 21 | Should -Be 'agent:failed' -Because (Get-JourneyStory 21)
         @(Get-FakeCommentHeadings 21)[-1] | Should -Be '🤖❌ Orchestrator Error'
         (Get-FakeComments 21)[-1].Body | Should -Match 'broken pipe'
         Assert-JourneyClean
@@ -232,7 +232,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 12 -From refine
 
-        Get-FakePipelineLabel 12 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 12)
+        Get-FakeStateLabel 12 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 12)
         $body = (Get-FakeIssue 12).Body
         foreach ($name in @(Get-IssueHeadings).Name) { $body | Should -Match ([regex]::Escape("**$name**:")) }
         $body | Should -Not -Match 'Visitors should be greeted by name on the home page\.'
@@ -281,7 +281,7 @@ Describe 'Refine journey' {
             foreach ($name in @(Get-IssueHeadings).Name) { $child.Body | Should -Match ([regex]::Escape("**$name**:")) }
             $child.Body | Should -Match 'Parent: #13'
             # A child carries no label: it is refined on open like any issue.
-            Get-FakePipelineLabel $child.Number | Should -BeNullOrEmpty
+            Get-FakeStateLabel $child.Number | Should -BeNullOrEmpty
         }
         # No implementation plan of its own: the children are the plan.
         (Get-FakeIssue 13).Body | Should -Not -Match '## Implementation Plan'
@@ -289,21 +289,21 @@ Describe 'Refine journey' {
         # would run on the epic as well as on its children. Whether the parent should instead be
         # held or closed is an open follow-up (raised under "Issues discovered" on #410); if the
         # orchestrator changes, update this line rather than read its failure as a regression.
-        Get-FakePipelineLabel 13 | Should -Be 'agent:backlog'
+        Get-FakeStateLabel 13 | Should -Be 'agent:backlog'
         Assert-JourneyClean
     }
 
     It 'plans with read-only tools on the plan turn budget, writes the checked plan, and posts the proposal note for its paths outside the writable ones' {
         $outside = '.github/workflows/orchestrator.yml'
         @(Get-OrchestratorSetting -Name WritablePaths | Where-Object { $outside -like $_ }) | Should -BeNullOrEmpty -Because "the journey needs a path outside WritablePaths"
-        Add-FakeIssue -Number 14 -Title 'Run the pipeline on a schedule' -Body (New-IssueBody)
+        Add-FakeIssue -Number 14 -Title 'Run the orchestrator on a schedule' -Body (New-IssueBody)
         Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         $plan = "1. Add a schedule trigger to the workflow.`n2. Test the trigger."
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer -Plan $plan -Paths @('src/main.py', $outside))
 
         $null = Invoke-Orchestration -IssueNumber 14 -From refine
 
-        Get-FakePipelineLabel 14 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 14)
+        Get-FakeStateLabel 14 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 14)
         # The plan reads the repository and answers in the fields the plan skill's schema defines.
         $call = @(Get-FakeEngineCalls -Task Plan)
         $call.Count | Should -Be 1
@@ -333,7 +333,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 22 -From refine
 
-        Get-FakePipelineLabel 22 | Should -Be 'agent:failed' -Because (Get-JourneyStory 22)
+        Get-FakeStateLabel 22 | Should -Be 'agent:failed' -Because (Get-JourneyStory 22)
         @(Get-FakeCommentHeadings 22)[-1] | Should -BeLike "🤖❌ Refine failed after $retries attempts at plan*"
         (Get-FakeComments 22)[-1].Body | Should -Match 'no checked answer'
         $body = (Get-FakeIssue 22).Body
@@ -366,7 +366,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 16 -From refine
 
-        Get-FakePipelineLabel 16 | Should -Be 'agent:failed' -Because (Get-JourneyStory 16)
+        Get-FakeStateLabel 16 | Should -Be 'agent:failed' -Because (Get-JourneyStory 16)
         @(Get-FakeCommentHeadings 16)[-1] | Should -BeLike "🤖❌ Refine failed after $retries attempts at refine*"
         (Get-FakeComments 16)[-1].Body | Should -Match ([regex]::Escape("turn budget ($turns turn(s))"))
         $body = (Get-FakeIssue 16).Body
@@ -382,7 +382,7 @@ Describe 'Refine journey' {
 
         $null = Invoke-Orchestration -IssueNumber 9 -From refine
 
-        Get-FakePipelineLabel 9 | Should -BeNullOrEmpty
+        Get-FakeStateLabel 9 | Should -BeNullOrEmpty
         Get-FakeComments 9 | Should -BeNullOrEmpty
         Get-FakeEngineCalls | Should -BeNullOrEmpty
         Get-FakeTransitions | Should -BeNullOrEmpty
@@ -391,11 +391,11 @@ Describe 'Refine journey' {
 
     It 'answers an owner comment on an untrusted issue with a noise line, and starts nothing' {
         Add-FakeIssue -Number 10 -Title 'Please add my feature' -Body (New-IssueBody) -AuthorAssociation 'CONTRIBUTOR'
-        Add-FakeComment -Issue 10 -Body 'Looks useful — can the pipeline take this?'
+        Add-FakeComment -Issue 10 -Body 'Looks useful — can the orchestrator take this?'
 
         $null = Invoke-Orchestration -IssueNumber 10 -From comment
 
-        Get-FakePipelineLabel 10 | Should -BeNullOrEmpty
+        Get-FakeStateLabel 10 | Should -BeNullOrEmpty
         (Get-FakeCommentHeadings 10) | Should -Be @('· not processed — opened by an outside contributor; open your own issue to adopt it')
         Get-FakeEngineCalls | Should -BeNullOrEmpty
         Assert-JourneyClean

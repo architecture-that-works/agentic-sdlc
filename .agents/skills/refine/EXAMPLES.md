@@ -21,7 +21,7 @@ Agent estimates context fill: ~18k tokens. Smart Zone — proceed.
 
 Agent reads (in order):
 1. `CONTEXT.md` — no SSE in bounded contexts.
-2. `AGENTS.md` — confirms skill sequence: refine → architecture → plan → tdd.
+2. `AGENTS.md` — confirms skill sequence: refine → architect → plan → implement → review → ship.
 3. List `docs/adr/` — loads any ADR whose title matches the task.
 4. `src/main.py` — finds `HTTPHandler` serving `GET /hello` only.
 5. `src/config.py` — finds `Settings`; no streaming config yet.
@@ -131,18 +131,18 @@ New context: src/streaming/ — owns SSE lifecycle and Claude streaming adapter.
 
 ## Example 2: Revising a Glossary Term Mid-Session
 
-**Context:** During the questioning, the engineer uses "pipeline" to mean two different things in
+**Context:** During the questioning, the engineer uses "flow" to mean two different things in
 two consecutive sentences.
 
 **Agent action:**
 
-> You used "pipeline" twice with different meanings:
-> - "the data pipeline" → appears to mean the ETL process (Raw → Bronze → Silver → Gold)
-> - "the request pipeline" → appears to mean the HTTP middleware chain
+> You used "flow" twice with different meanings:
+> - "the data flow" → appears to mean the ETL process (Raw → Bronze → Silver → Gold)
+> - "the request flow" → appears to mean the HTTP middleware chain
 >
 > These are distinct concepts. I recommend:
-> - **ETL Pipeline** — the Medallion data flow (Raw → Bronze → Silver → Gold)
-> - **Request Pipeline** — the HTTP middleware chain in front of each handler
+> - **ETL Flow** — the Medallion data layers (Raw → Bronze → Silver → Gold)
+> - **Middleware Chain** — the HTTP middleware in front of each handler
 >
 > Which term applies to what you are designing right now?
 

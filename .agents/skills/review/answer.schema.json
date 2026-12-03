@@ -1,6 +1,6 @@
 {
   "title": "Review answer",
-  "description": "The review's answer: the verdict the pipeline reads, and the report posted to the issue.",
+  "description": "The review's answer: the verdict the orchestrator reads, and the report posted to the issue.",
   "type": "object",
   "properties": {
     "verdict": {

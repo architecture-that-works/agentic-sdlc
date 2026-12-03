@@ -44,7 +44,7 @@ The body is the issue template, `.github/ISSUE_TEMPLATE/issue.md` — everything
 - Every template heading is mandatory. Omitting any heading is a violation of C-3.
 - Placeholder text is acceptable; a missing heading is not.
 - Do not add additional headings (e.g. `**Notes**`, `**Background**`) — refine and plan expect exactly the template's.
-- Do not add labels, estimates, or priorities to the body. Those are pipeline outputs.
+- Do not add labels, estimates, or priorities to the body. Those are orchestrator outputs.
 
 ---
 
@@ -73,7 +73,7 @@ When the owner's request does not belong to intake, route immediately without at
 | "Break this into sub-issues / decompose" | `plan` skill |
 | "Update / edit an existing issue" | `gh issue edit` directly |
 | "Implement this" | `implement` skill |
-| "Add a label to this issue" | Decline — labels are the pipeline's output |
+| "Add a label to this issue" | Decline — labels are the orchestrator's output |
 | "Create multiple issues at once" | Run intake once per issue in separate sessions |
 | "Create the issue without showing me a draft" | Decline — confirmation gate is mandatory (C-1) |
 
@@ -90,9 +90,9 @@ gh issue create \
 ```
 
 **Never add:**
-- `--label` or `-l` — labels are the pipeline's exclusive output
-- `--assignee` — the pipeline manages assignment
-- `--milestone` — not used by this pipeline
+- `--label` or `-l` — labels are the orchestrator's exclusive output
+- `--assignee` — the orchestrator manages assignment
+- `--milestone` — not used by the orchestrator
 - `--project` — the orchestrator workflow adds the issue to the board on open
 
 The returned output is a URL (`https://github.com/<owner>/<repo>/issues/<n>`). Print it as confirmation.
@@ -105,4 +105,4 @@ The returned output is a URL (`https://github.com/<owner>/<repo>/issues/<n>`). P
 |---|---|
 | Skills travel | Skills travel with generated projects — intake ships via Copier; it must be physically present under `.agents/skills/` in every generated project |
 | Issue body is the carrier | Issue body is the cross-runtime state carrier — intake writes the initial body; never store intake state in local files |
-| Labels are the pipeline's output | Labels are the pipeline's exclusive output — intake MUST NOT set any label |
+| Labels are the orchestrator's output | Labels are the orchestrator's exclusive output — intake MUST NOT set any label |

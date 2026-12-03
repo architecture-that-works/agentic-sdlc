@@ -8,7 +8,7 @@
 .DESCRIPTION
     Dot-sourcing a file runs its top-level param() block in the caller's scope, where its
     defaults silently overwrite the caller's variables — that is how a probe's
-    `param([int]$Issue = 0)` once ran the whole pipeline against issue #0. So:
+    `param([int]$Issue = 0)` once ran the whole orchestrator against issue #0. So:
 
     requires   every .ps1 and .psm1 holds `#Requires -Version 7.0` (or a later 7.x).
     library    a Library — a PascalCase .ps1, or any file another script dot-sources by

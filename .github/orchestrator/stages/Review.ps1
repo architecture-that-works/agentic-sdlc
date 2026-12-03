@@ -14,10 +14,10 @@
     How the review ends is a stage outcome ($StageOutcomes, lib/Config.ps1):
     verdict approved → returns Outcome 'done'; label agent:reviewing, Review lane.
     verdict rejected → post the report; label agent:implementing; ends on 'failed' —
-                       the conductor records the attempt and retries.
+                       the orchestrator records the attempt and retries.
     turn budget spent → ends on 'turns_spent' — the round fails at once.
-    allowance spent   → ends on 'usage_limit' — the conductor pauses the issue.
-    No checked answer → ends on 'failed'; the conductor records a failed attempt.
+    allowance spent   → ends on 'usage_limit' — the orchestrator pauses the issue.
+    No checked answer → ends on 'failed'; the orchestrator records a failed attempt.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -137,7 +137,7 @@ Your answer has two fields, checked against the skill's answer.schema.json:
     if (-not $approved) {
         Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
         Write-Log "❌ Review REJECTED — issue #$IssueNumber returned to Implementing." -Color Red
-        # A failed attempt like any other: the conductor records it and retries.
+        # A failed attempt like any other: the orchestrator records it and retries.
         Stop-Stage -Outcome failed -Message 'Review rejected the implementation — the latest 🤖❌ Review Rejected comment lists what to fix.'
     }
 

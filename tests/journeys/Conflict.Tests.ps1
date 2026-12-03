@@ -10,7 +10,7 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
 
-    $script:RowA = '| Journey | A test that follows an issue through the conductor |'
+    $script:RowA = '| Journey | A test that follows an issue through the orchestrator |'
     $script:RowB = '| Fake | The one stand-in for a seam the journeys run on |'
 
     # Two issues held for the owner, both adding a glossary row at the same place. The
@@ -33,7 +33,7 @@ Describe 'Conflict journey' {
         Add-ImplementRun -Edits @{ 'SECURITY.md' = "# Security`n`nThe owner reads every report.`n" } -Message 'docs(#42): say who reads the security policy'
         Add-ReviewVerdict
         Invoke-Orchestration -IssueNumber 42 -From implement
-        Get-FakePipelineLabel 42 | Should -Be 'human:approval' -Because (Get-JourneyStory 42)
+        Get-FakeStateLabel 42 | Should -Be 'human:approval' -Because (Get-JourneyStory 42)
         $prC = @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -like 'feature/42-*' })[0]
         Start-HeldConflict
         $cleanHeadings = Get-FakeCommentHeadings 42
@@ -44,17 +44,17 @@ Describe 'Conflict journey' {
         $rows | Sort-Object IssueNumber | ForEach-Object { "#$($_.IssueNumber) PR #$($_.PRNumber) conflicts=$($_.Conflicts) round=$($_.RoundStarted)" } |
             Should -Be @("#41 PR #$($prB.Number) conflicts=True round=True", "#42 PR #$($prC.Number) conflicts=False round=False")
 
-        Get-FakePipelineLabel 41 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 41)
+        Get-FakeStateLabel 41 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 41)
         (Get-FakeCommentHeadings 41)[-1] | Should -Be "🤖⚠️ Merge conflict after PR #$($prA.Number) merged — a round is starting"
         @($global:FakeGitHub.Dispatches | Where-Object { $_.Fields -contains 'issue_number=41' -and $_.Fields -contains 'stage=implement' }).Count | Should -Be 1
 
-        Get-FakePipelineLabel 42 | Should -Be 'human:approval'
+        Get-FakeStateLabel 42 | Should -Be 'human:approval'
         Get-FakeCommentHeadings 42 | Should -Be $cleanHeadings
         @($global:FakeGitHub.Dispatches | Where-Object { $_.Fields -contains 'issue_number=42' }) | Should -BeNullOrEmpty
         $prC.IsDraft | Should -BeFalse
 
         # The merged issue shipped, and the check skips its PR.
-        Get-FakePipelineLabel 40 | Should -Be 'agent:shipped'
+        Get-FakeStateLabel 40 | Should -Be 'agent:shipped'
         @($rows | Where-Object { $_.IssueNumber -eq 40 }) | Should -BeNullOrEmpty
         # The probe changed no branch on the remote.
         @(Get-RemoteBranches $repo | ForEach-Object { "$_ $(Get-RemoteHead $repo -Branch $_)" }) | Should -Be $heads
@@ -76,7 +76,7 @@ Describe 'Conflict journey' {
 
         Invoke-Orchestration -IssueNumber 41 -From implement
 
-        Get-FakePipelineLabel 41 | Should -Be 'human:approval' -Because (Get-JourneyStory 41)
+        Get-FakeStateLabel 41 | Should -Be 'human:approval' -Because (Get-JourneyStory 41)
         $headings = Get-FakeCommentHeadings 41
         $headings | Should -Contain '🤖⚠️ Merge conflict with main — the agent resolves it first'
         (Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⚠️ Merge conflict with main') }).Body | Should -Match '- `CONTEXT.md`'
@@ -109,7 +109,7 @@ Describe 'Conflict journey' {
 
         Invoke-Orchestration -IssueNumber 41 -From implement
 
-        Get-FakePipelineLabel 41 | Should -Be 'agent:failed' -Because (Get-JourneyStory 41)
+        Get-FakeStateLabel 41 | Should -Be 'agent:failed' -Because (Get-JourneyStory 41)
         $headings = Get-FakeCommentHeadings 41
         $headings | Should -Contain '🤖⚠️ Merge conflict with main — the agent resolves it first'
         $headings[-1] | Should -Be '🤖❌ Conflict markers left — needs you'
@@ -133,7 +133,7 @@ Describe 'Conflict journey' {
 
         Invoke-Orchestration -IssueNumber 43 -From implement
 
-        Get-FakePipelineLabel 43 | Should -Be 'human:approval' -Because (Get-JourneyStory 43)
+        Get-FakeStateLabel 43 | Should -Be 'human:approval' -Because (Get-JourneyStory 43)
         $headings = Get-FakeCommentHeadings 43
         $headings | Should -Contain '🤖❌ Merge Conflict'
         (Get-FakeComments 43 | Where-Object { $_.Body.StartsWith('🤖❌ Merge Conflict') }).Body | Should -Match '- `CONTEXT.md`'

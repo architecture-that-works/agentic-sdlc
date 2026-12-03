@@ -54,7 +54,7 @@ Mandatory before opening any source file (`.py`, `.ps1`, `.yml`):
 
 Template-owned paths are not edited in a generated project — `.agents/skills/`,
 `.github/orchestrator/` (the module and the scripts beside it), `.github/checks/`, the
-pipeline workflows, `AGENTS.md`, `.devcontainer/`. File the improvement as an issue on the
+orchestrator workflows, `AGENTS.md`, `.devcontainer/`. File the improvement as an issue on the
 template repo and take it with `copier update`.
 
 ## Skills
@@ -78,7 +78,7 @@ Invoke the matching skill before implementing manually. Each lives at
 | Skill | When to invoke |
 |-------|----------------|
 | `diagnosis` | Implementation or CI fails and the root cause is unclear — before attempting a fix |
-| `intake` | When converting raw owner thoughts into a pipeline-ready issue, before any pipeline stage runs |
+| `intake` | When converting raw owner thoughts into a ready-to-refine issue, before any stage runs |
 
 - Branch names: `feature/{number}-{slug}`.
 - Commit messages: `<type>(#<issue>): <subject>` — Conventional Commits, issue number as scope.

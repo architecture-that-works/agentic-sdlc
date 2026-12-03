@@ -191,7 +191,7 @@ Describe 'Command journey: sync' {
         $issue.Title | Should -Be 'Greet the visitor by name'
         $issue.Body  | Should -Match '^\*\*Goal\*\*:'
         $issue.Body  | Should -Not -Match 'ESTIMATE:|PRIORITY:|LABELS:'
-        # Labels are the pipeline's output: refine sets agent:*, sync never does.
+        # Labels are the orchestrator's output: refine sets agent:*, sync never does.
         @($issue.Labels) | Should -Be @('enhancement')
         $item = Get-FakeBoardItem $issue.Number
         $item.estimate | Should -Be 3
@@ -280,7 +280,7 @@ Describe 'Command journey: setup' {
         $written | Should -Contain '# the owner''s settings'
         $written | Should -Contain 'PORT=8000'
         $global:FakeGitHub.Variables['KANBAN_RUNNER_PROFILE'] | Should -Be 'hosted'
-        foreach ($label in $global:FakeGitHub.PipelineLabels) { $global:FakeGitHub.RepoLabels.Keys | Should -Contain $label }
+        foreach ($label in $global:FakeGitHub.StateLabels) { $global:FakeGitHub.RepoLabels.Keys | Should -Contain $label }
 
         $owners = Get-Content -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS')
         $paths  = @(Get-OrchestratorSetting -Name GovernancePaths)

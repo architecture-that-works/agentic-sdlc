@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Orchestrator library -- loaded by Orchestrator.psm1; Invoke-Architect is called by
-    the conductor (Invoke-Orchestration -From refine) between Refine and Plan, as part of the
+    the orchestrator (Invoke-Orchestration -From refine) between Refine and Plan, as part of the
     pre-backlog alignment that grants agent:backlog.
 
     Computes the architectural blast radius for the change and records it as the

@@ -83,7 +83,7 @@ Break the PRD into individual GitHub Issues. Rules:
 
 - **Tracer bullet first** — always Issue #1
 - Each issue is independently mergeable
-- **No labels at creation.** Every issue is refined on open, and the pipeline sets
+- **No labels at creation.** Every issue is refined on open, and the orchestrator sets
   the labels: refine sets `agent:backlog` or `human:decision` (open questions), and
   ship sets `human:approval` when the PR touches governance files.
 
@@ -117,7 +117,7 @@ Import-Module .github/orchestrator/Orchestrator.psd1
 Invoke-Plan -IssueNumber 42
 ```
 
-The conductor (`Invoke-Orchestration -From refine`) calls the same function directly. On success the function marks `readiness.planned` in the issue-carried AGENT-STATE block; on a dedupe hit it posts a `🤖❌ Plan Aborted — duplicate` signal comment and returns `$null` without flipping readiness.
+The orchestrator (`Invoke-Orchestration -From refine`) calls the same function directly. On success the function marks `readiness.planned` in the issue-carried AGENT-STATE block; on a dedupe hit it posts a `🤖❌ Plan Aborted — duplicate` signal comment and returns `$null` without flipping readiness.
 
 ## Planner note — when a child needs a human
 

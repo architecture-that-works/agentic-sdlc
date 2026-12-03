@@ -57,7 +57,7 @@ Describe 'Decision: the engine reports a spent allowance' {
 
         $null = Invoke-Orchestration -IssueNumber 60 -From implement
 
-        Get-FakePipelineLabel 60 | Should -Be 'agent:paused' -Because (Get-JourneyStory 60)
+        Get-FakeStateLabel 60 | Should -Be 'agent:paused' -Because (Get-JourneyStory 60)
         $until = Get-PausedUntil 60
         [math]::Abs(($until - $expected).TotalMinutes) | Should -BeLessOrEqual 1 -Because "the carrier says $($until.ToString('o'))"
         $headings = @(Get-FakeCommentHeadings 60)
@@ -73,7 +73,7 @@ Describe 'Decision: the engine reports a spent allowance' {
 
         { Invoke-Orchestration -IssueNumber 61 -From implement } | Should -Throw '*authentication or execution failed*'
 
-        Get-FakePipelineLabel 61 | Should -Be 'agent:backlog'
+        Get-FakeStateLabel 61 | Should -Be 'agent:backlog'
         Get-PausedUntil 61 | Should -BeNullOrEmpty
         @(Get-FakeEngineCalls).Task | Should -Be @('EngineCheck') -Because 'the door makes one engine call'
         Assert-JourneyClean
@@ -85,7 +85,7 @@ Describe 'Decision: the engine reports a spent allowance' {
 
         $null = Invoke-Orchestration -IssueNumber 62 -From implement
 
-        Get-FakePipelineLabel 62 | Should -Be 'agent:paused' -Because (Get-JourneyStory 62)
+        Get-FakeStateLabel 62 | Should -Be 'agent:paused' -Because (Get-JourneyStory 62)
         $signals = @(Get-FakeCommentHeadings 62 | Where-Object { $_ -like '🤖*' })
         $signals.Count | Should -Be 1 -Because (Get-JourneyStory 62)
         $signals[0] | Should -BeLike '🤖⏳ Paused*'
@@ -110,11 +110,11 @@ Describe 'Decision: a paused issue' {
         Resume-PausedIssues
 
         if ($Outcome -eq 'left paused') {
-            Get-FakePipelineLabel 63 | Should -Be 'agent:paused'
+            Get-FakeStateLabel 63 | Should -Be 'agent:paused'
             Get-FakeCommentHeadings 63 | Should -BeNullOrEmpty
             Get-FakeEngineCalls | Should -BeNullOrEmpty -Because 'nothing is due, so the engine is not asked'
         } else {
-            Get-FakePipelineLabel 63 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 63)
+            Get-FakeStateLabel 63 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 63)
             # The resume posts only the restart's own comment.
             @(Get-FakeCommentHeadings 63) | Should -Be @('· restarting from implement (usage limit lifted)')
             Get-PausedUntil 63 | Should -BeNullOrEmpty
@@ -129,7 +129,7 @@ Describe 'Decision: a paused issue' {
 
         Resume-PausedIssues
 
-        Get-FakePipelineLabel 64 | Should -Be 'agent:paused'
+        Get-FakeStateLabel 64 | Should -Be 'agent:paused'
         [math]::Abs(((Get-PausedUntil 64) - $reset).TotalMinutes) | Should -BeLessOrEqual 1
         Get-FakeCommentHeadings 64 | Should -BeNullOrEmpty
         Assert-JourneyClean
@@ -140,7 +140,7 @@ Describe 'Decision: a paused issue' {
 
         Resume-PausedIssues
 
-        Get-FakePipelineLabel 65 | Should -BeNullOrEmpty
+        Get-FakeStateLabel 65 | Should -BeNullOrEmpty
         @(Get-FakeCommentHeadings 65) | Should -Be @('· restarting refine (usage limit lifted)')
         @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=refine issue_number=65')
         Assert-JourneyClean

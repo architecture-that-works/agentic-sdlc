@@ -146,12 +146,12 @@ foreach ($match in $Found) {
     $Body = $Body -replace '(?m)^PRIORITY:\s*P[0-4](\r?\n|$)', ''
     $Body = $Body.TrimStart()
 
-    # Labels are the pipeline's output: refine sets agent:* and human:decision when the
+    # Labels are the orchestrator's output: refine sets agent:* and human:decision when the
     # issue is opened (orchestrator.yml), so sync never applies them. Only human:approval — the
     # owner forcing a merge hold — passes through.
-    $pipelineLabels = @($ExtraLabels | Where-Object { $_ -like 'agent:*' -or $_ -eq 'human:decision' })
-    if ($pipelineLabels.Count -gt 0) {
-        Write-Host "  ⚠️  Ignoring label(s) [$($pipelineLabels -join ', ')] — refine sets these." -ForegroundColor Yellow
+    $stateLabels = @($ExtraLabels | Where-Object { $_ -like 'agent:*' -or $_ -eq 'human:decision' })
+    if ($stateLabels.Count -gt 0) {
+        Write-Host "  ⚠️  Ignoring label(s) [$($stateLabels -join ', ')] — refine sets these." -ForegroundColor Yellow
     }
     $Labels   = @($ExtraLabels | Where-Object { $_ -notlike 'agent:*' -and $_ -ne 'human:decision' })
     $LabelCsv = $Labels -join ','

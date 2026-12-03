@@ -5,7 +5,7 @@
     codebase cannot answer.
 
 .DESCRIPTION
-    Orchestrator library — loaded by Orchestrator.psm1, whose conductor runs
+    Orchestrator library — loaded by Orchestrator.psm1, whose orchestrator runs
     refine → architect → plan (Invoke-Orchestration -From refine) and grants
     agent:backlog when the readiness gate clears (refined + architected + planned,
     zero open questions).
@@ -153,7 +153,7 @@ Return ONLY valid JSON — no markdown fences, no explanation:
     # ── Refine's questioning — AFK alignment phase (issue #85) ────────────────
     # The questioning reads the codebase, writes the Agent Brief and splits the issue's
     # decisions into decided and open questions. Without it nobody has checked what
-    # the owner must decide, so a failure fails this refine attempt (the conductor
+    # the owner must decide, so a failure fails this refine attempt (the orchestrator
     # retries it, then marks the issue agent:failed) — it never marks the issue refined.
     Write-Log "  ▶ Questioning issue #$Number" -Color DarkGray
     $refreshed         = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
@@ -164,7 +164,7 @@ Return ONLY valid JSON — no markdown fences, no explanation:
     Set-AgentBrief -IssueNumber $Number -Brief $questioningResult.agent_brief -PopulatedBy 'refine'
     $open    = @($questioningResult.open_questions)
     $decided = @($questioningResult.decided_questions)
-    # Open questions stay IN this issue — the conductor renders them into the body
+    # Open questions stay IN this issue — the orchestrator renders them into the body
     # and asks the owner in a comment; no separate decision issues.
     Set-PlanningQuestions -IssueNumber $Number -Open $open -Decided $decided
     $changes += "open_questions=$($open.Count)"
@@ -521,7 +521,7 @@ function Invoke-Questioning {
     $run = Invoke-EngineTask -Task 'Refine' -Prompt $fullPrompt -Label 'Questioning' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $MaxTurns
 
-    # A spent allowance is the conductor's to pause on, never a failed questioning.
+    # A spent allowance is the orchestrator's to pause on, never a failed questioning.
     Stop-StageOnUsageLimit -Run $run -Label 'Questioning'
     if ($run.Outcome -eq 'max_turns') {
         throw "The questioning stopped with 'error_max_turns' after its turn budget ($MaxTurns turn(s)):`n$(Get-QuestioningOutputTail -Raw $run.Reply)"

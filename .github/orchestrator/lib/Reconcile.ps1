@@ -1,8 +1,8 @@
 #Requires -Version 7.0
 <#
-    Reconcile.ps1 — recovery of the pipeline's own stuck states (#278).
+    Reconcile.ps1 — recovery of the orchestrator's own stuck states (#278).
 
-    Every other recovery path in the orchestrator runs inside the conductor's
+    Every other recovery path in the orchestrator runs inside the orchestrator's
     try/catch: a failed stage is retried, a spent usage allowance pauses the issue,
     a rejected review re-implements. A killed process runs no catch. A lost runner,
     a cancelled job, an Actions timeout, or a drain step whose `gh workflow run`
@@ -10,8 +10,8 @@
     is doing — and until this file, nothing noticed. Recovery was a human running
     `orchestrator.ps1 retry` after spotting it.
 
-    What counts as stuck is read from $PipelineStates (lib/Config.ps1), not decided
-    here: a label whose Holder is 'agent' means the pipeline owes progress, so an
+    What counts as stuck is read from $StateLabels (lib/Config.ps1), not decided
+    here: a label whose Holder is 'agent' means the orchestrator owes progress, so an
     issue sitting on one with nothing happening is stale. A label held by a human
     — human:decision, human:approval, agent:failed — is never touched, however long
     it waits. That is the whole point of those states.
@@ -25,7 +25,7 @@
 
     Re-entry is bounded. Each reconciliation of an issue increments a counter in
     the carrier, reset whenever the issue reaches a different state. Past
-    MaxReconcile the warden stops re-dispatching and hands the issue to the owner
+    MaxReconcile the hourly check stops re-dispatching and hands the issue to the owner
     on agent:failed with the history named, so a permanently broken issue cannot be
     re-queued every hour forever.
 
@@ -37,7 +37,7 @@
 
 # The one implementation of "start this issue again from where it got to".
 # `orchestrator.ps1 retry` calls it, the owner's comment on an agent:failed issue
-# reaches it through Restart-FailedIssue, and the warden calls it for a state that stalled.
+# reaches it through Restart-FailedIssue, and the hourly check calls it for a state that stalled.
 #
 # Readiness decides the entry point, not failed_at. A runner killed mid-stage
 # never records failed_at, and the old rule ("failed_at is refine/architect/plan →
@@ -59,7 +59,7 @@ function Restart-Issue {
 
     if (Test-Readiness -State $state) {
         # Already at agent:backlog: setting it again changes nothing and so starts
-        # nothing — dispatch its implement run, as the warden does.
+        # nothing — dispatch its implement run, as the hourly check does.
         if (@(Get-IssueLabel -IssueNumber $IssueNumber) -contains 'agent:backlog') {
             return Start-ImplementRun -IssueNumber $IssueNumber -Reason $Reason
         }
@@ -72,10 +72,10 @@ function Restart-Issue {
     }
 
     # Not ready: refine → architect → plan has to run before agent:backlog can be
-    # granted. Clear any stale pipeline label first — a refine run starts only from
+    # granted. Clear any stale state label first — a refine run starts only from
     # the labels StartsRun allows (Test-RunMayStart), and from none.
     foreach ($stale in @(Get-IssueLabel -IssueNumber $IssueNumber |
-                         Where-Object { $PipelineStates.Contains($_) })) {
+                         Where-Object { $StateLabels.Contains($_) })) {
         Set-IssueLabel -Number $IssueNumber -Remove $stale
     }
     $out = gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
@@ -164,7 +164,7 @@ function Start-ImplementRun {
 
 # Is any orchestrator run live right now? One global question, and it is enough.
 #
-# The implement job is a single serial concurrency group (implement-pipeline), so
+# The implement job is a single serial concurrency group (implement-ship), so
 # at most one issue in the whole repository can be mid-implement or mid-review at
 # a time. That makes "is anything running" equivalent to "might this in-flight
 # state have a runner on it", with no per-issue correlation — which the Actions
@@ -173,22 +173,22 @@ function Start-ImplementRun {
 #
 # The grace period alone would be probabilistic: a run can be genuinely alive yet
 # silent between progress comments, and re-entering it would queue a second
-# pipeline behind live work. This check makes the in-flight states safe outright.
+# orchestrator run behind live work. This check makes the in-flight states safe outright.
 #
 # Self is excluded — the reconciliation pass is itself an orchestrator.yml run and would
-# otherwise always see the pipeline as busy. A failed check reads as busy: never
+# otherwise always see the orchestrator as busy. A failed check reads as busy: never
 # re-enter work that might be live.
-function Test-PipelineBusy {
+function Test-OrchestratorBusy {
     $self = if ($env:GITHUB_RUN_ID) { [long]$env:GITHUB_RUN_ID } else { 0 }
     $raw  = gh api "repos/$KanbanRepo/actions/workflows/$($OrchestratorConfig.OrchestratorWorkflow)/runs?per_page=50" `
         --jq "[.workflow_runs[] | select((.status == `"in_progress`" or .status == `"queued`") and .id != $self)] | length" 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not check for live orchestrator runs — assuming the pipeline is busy." -Color Yellow
+        Write-Log "  ⚠️ Could not check for live orchestrator runs — assuming the orchestrator is busy." -Color Yellow
         return $true
     }
     $count = 0
     if (-not [int]::TryParse($raw.Trim(), [ref]$count)) {
-        Write-Log "  ⚠️ Unexpected run count '$($raw.Trim())' — assuming the pipeline is busy." -Color Yellow
+        Write-Log "  ⚠️ Unexpected run count '$($raw.Trim())' — assuming the orchestrator is busy." -Color Yellow
         return $true
     }
     return $count -gt 0
@@ -196,7 +196,7 @@ function Test-PipelineBusy {
 
 # ── Survey ────────────────────────────────────────────────────────────────────
 
-# Every open issue with the warden's verdict for each. One REST call for the whole
+# Every open issue with the hourly check's verdict for each. One REST call for the whole
 # repository: `gh issue list` goes through GraphQL and the orchestrator is
 # GraphQL-bound. The REST /issues collection includes pull requests, so
 # anything carrying .pull_request is dropped.
@@ -218,16 +218,16 @@ function Get-StuckIssue {
     $rows = [System.Collections.Generic.List[pscustomobject]]::new()
     foreach ($line in @($raw -split '\r?\n' | Where-Object { $_.Trim().StartsWith('{') })) {
         $issue  = $line | ConvertFrom-Json
-        # An issue carries exactly one pipeline label; take the first in
-        # $PipelineStates order so a transient double-label is still decided, never skipped.
-        $label  = @(@($issue.l) | Where-Object { $PipelineStates.Contains($_) })[0]
+        # An issue carries exactly one state label; take the first in
+        # $StateLabels order so a transient double-label is still decided, never skipped.
+        $label  = @(@($issue.l) | Where-Object { $StateLabels.Contains($_) })[0]
         $idle   = [int]($Now - ([datetime]$issue.u).ToUniversalTime()).TotalMinutes
 
-        # No pipeline label means refine has not claimed the issue yet. That is the
+        # No state label means refine has not claimed the issue yet. That is the
         # agent's move — a new issue is refined on its `opened` event — so a silent
         # unlabelled issue is a refine job that died before it could label anything.
-        $holder   = if ($label) { $PipelineStates[$label].Holder   } else { 'agent'   }
-        $recovery = if ($label) { $PipelineStates[$label].Recovery } else { 'restart' }
+        $holder   = if ($label) { $StateLabels[$label].Holder   } else { 'agent'   }
+        $recovery = if ($label) { $StateLabels[$label].Recovery } else { 'restart' }
 
         $verdict = if     ($holder -eq 'human')       { 'held'   }
                    elseif ($holder -eq 'none')        { 'done'   }
@@ -270,7 +270,7 @@ function Set-ReconcileCount {
     Set-PlanningState -IssueNumber $IssueNumber -State $State
 }
 
-# The warden's pass over the whole repository. Called hourly by orchestrator.yml's schedule
+# The hourly check's pass over the whole repository. Called hourly by orchestrator.yml's schedule
 # job, and runnable by hand (`orchestrator.ps1 reconcile`) to see the verdicts without waiting.
 #
 # -WhatIf reports what it would do and changes nothing — the intended way to check
@@ -285,7 +285,7 @@ function Invoke-Reconciliation {
     Write-Log "⚖ Reconciliation — $($rows.Count) open issue(s); stuck after ${StuckAfterMinutes}m, cap $MaxReconcile." -Color Cyan
 
     # agent:paused has its own time gate (the engine's reported reset time), which
-    # Resume-PausedIssues owns. The warden only decides that it should run.
+    # Resume-PausedIssues owns. The hourly check only decides that it should run.
     $paused = @($rows | Where-Object { $_.Verdict -eq 'paused' })
     if ($paused.Count -gt 0 -and -not $WhatIf) { Resume-PausedIssues }
 
@@ -295,10 +295,10 @@ function Invoke-Reconciliation {
     # One liveness check for the whole pass, and only when an in-flight state is
     # actually in question — agent:backlog and an unlabelled issue are dispatched
     # either way, because both entry points queue behind live work rather than
-    # racing it (the implement-pipeline group is serial; refine's group is per issue).
+    # racing it (the implement-ship group is serial; refine's group is per issue).
     $busy = $false
     if (@($stuck | Where-Object { $_.Recovery -eq 'restart' -and $_.Label -ne '(none)' }).Count -gt 0) {
-        $busy = Test-PipelineBusy
+        $busy = Test-OrchestratorBusy
         if ($busy) { Write-Log "  ⏳ An orchestrator run is live — leaving in-flight states to it this pass." -Color DarkGray }
     }
 
@@ -331,12 +331,12 @@ function Invoke-Reconciliation {
 
         if ($count -gt $MaxReconcile) {
             # Re-entry is not working. Stop, and say exactly what was tried — an issue
-            # the pipeline cannot move is the owner's call, not something to re-queue
+            # the orchestrator cannot move is the owner's call, not something to re-queue
             # on the hour forever.
             Set-AgentFailedState -IssueNumber $row.Number -FailedAt $row.Label `
                 -Reason "Reconciliation gave up after $MaxReconcile attempts at $($row.Label)."
             Add-Comment -Number $row.Number -Body ("🤖❌ Stuck at **$($row.Label)** and re-entry is not working — needs you`n`n" +
-                "The pipeline found this issue idle at ``$($row.Label)`` and restarted it $MaxReconcile time(s); " +
+                "The orchestrator found this issue idle at ``$($row.Label)`` and restarted it $MaxReconcile time(s); " +
                 "each time it stalled there again. It has stopped retrying rather than re-queue every hour.`n`n" +
                 "The **Attempts** section lists every attempt. Fix what you can hands-on, or comment with what " +
                 "should change — your comment starts a fresh round.")

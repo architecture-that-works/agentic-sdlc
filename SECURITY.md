@@ -1,7 +1,7 @@
 # Security
 
 Secrets this project uses and why, accepted risks, and how a human halts, overrides or rolls
-back the agent pipeline. Setup steps live in the [README](README.md).
+back the agent orchestrator. Setup steps live in the [README](README.md).
 
 ## Reporting a vulnerability
 
@@ -15,9 +15,9 @@ issue for a suspected vulnerability.
 
 | Secret | Used by | Local dev | CI | Production |
 |---|---|---|---|---|
-| `GH_TOKEN` | every `gh` call in the pipeline — issues, labels, board, PRs, merges; `task` commands locally | `.env` | Actions secret | Azure Key Vault (corporate) / GCP Secret Manager (personal) |
-| `CLAUDE_CODE_OAUTH_TOKEN` | every `claude` call in the pipeline — refine, plan, implement, review, commit messages | your own `claude` login | Actions secret | — (developer credential) |
-| `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the pipeline | `.env` | Actions secret | Azure Key Vault / GCP Secret Manager |
+| `GH_TOKEN` | every `gh` call in the orchestrator — issues, labels, board, PRs, merges; `task` commands locally | `.env` | Actions secret | Azure Key Vault (corporate) / GCP Secret Manager (personal) |
+| `CLAUDE_CODE_OAUTH_TOKEN` | every `claude` call in the orchestrator — refine, plan, implement, review, commit messages | your own `claude` login | Actions secret | — (developer credential) |
+| `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the orchestrator | `.env` | Actions secret | Azure Key Vault / GCP Secret Manager |
 
 `.env` is git-ignored and must never be committed. In production, secrets are read at runtime
 through workload identity (Azure) or the attached service account (GCP) — no secret value is
@@ -38,9 +38,9 @@ call) succeeds before revoking the old value.
   the `implement` job is triggered by the `agent:backlog` label.
 - **Accepted risk:** a classic PAT is broader than a fine-grained one. Generate one per
   repository and never share it across projects.
-- **Accepted risk:** the cloud pipeline and your local `gh` authenticate as the same
+- **Accepted risk:** the cloud orchestrator and your local `gh` authenticate as the same
   user and share one GraphQL budget (5000 points/hour). A separate bot account would isolate it
-  but is deferred; the pipeline's GraphQL use was cut instead.
+  but is deferred; the orchestrator's GraphQL use was cut instead.
 - **Create/rotate:** GitHub → Settings → Developer settings → Personal access tokens → Tokens
   (classic).
 
@@ -86,7 +86,7 @@ could in principle widen `WritablePaths`, weaken a CI workflow, and edit `CODEOW
 Nothing merges without a human reading that diff, and such files are called out separately in
 the hold comment for exactly this reason — but the control is review, not impossibility. The
 previous design also blocked the agent from *staging* those paths; that was dropped because it
-made every pipeline-improvement issue hands-on while adding no merge-time protection that
+made every orchestrator-improvement issue hands-on while adding no merge-time protection that
 `GovernancePaths` did not already provide.
 
 - **Test coverage:** the build journeys in `tests/journeys/Build.Tests.ps1` — a change to a
@@ -142,7 +142,7 @@ Guidance for anyone who makes a repository public — for example so GitHub Acti
 free. Apply these one-time repository settings before you change the visibility:
 
 - **Public visibility:** Settings → General → Danger Zone → Change visibility → Public. Actions minutes are free on public repos, and fork-PR isolation is effective only when the visibility setting is public.
-- **Fork-PR approval gate:** Settings → Actions → General → "Approval for running fork pull request workflows from contributors" is set to "Require approval for all external contributors" — prevents untrusted code from running in the pipeline without review.
+- **Fork-PR approval gate:** Settings → Actions → General → "Approval for running fork pull request workflows from contributors" is set to "Require approval for all external contributors" — prevents untrusted code from running in the orchestrator without review.
 - **Hosted-only runner profile:** `KANBAN_RUNNER_PROFILE` is not `self-hosted` (`gh variable set KANBAN_RUNNER_PROFILE --body hosted`) — a self-hosted runner on a public repo lets fork pull requests execute code on the owner's machine.
 - **No registered self-hosted runner:** no runner is registered under Settings → Actions → Runners — reinforces the hosted-only constraint even if the variable is misconfigured.
 - **Merge settings:** `pwsh -NoProfile -File .github/orchestrator/protect.ps1` also sets them with the owner's own `gh` login, in a call of its own after the branch rules: squash merging only (no merge commits, no rebase merging), the pull request's title as the squash commit's title with the commits' messages as its body, merged branches deleted, and the "Update branch" button always offered. A merge by hand then lands like the orchestrator's. No workflow or `GH_TOKEN` applies them.
@@ -154,13 +154,13 @@ free. Apply these one-time repository settings before you change the visibility:
 ## Human Oversight
 
 Every agent action can be halted, overridden or rolled back by a human, and every one of these
-steps works from the GitHub mobile app or web UI. The pipeline acts on its own only within
+steps works from the GitHub mobile app or web UI. The orchestrator acts on its own only within
 fixed bounds: it refines new issues, implements what carries `agent:backlog`, and retries a
 failure at most `MaxRetries` (3, in `lib/Config.ps1`) times per round before stopping on `agent:failed`. It
 acts only on issues opened by, and comments from, the owner and collaborators (`TrustedAuthors`
 in `lib/Config.ps1`, matched by `orchestrator.yml`): it runs with the owner's tokens, so on a public
 repository a stranger's issue is never processed (#312). When the Claude usage allowance is spent
-it stops work on `agent:paused`, and the next pipeline run (or the hourly job) resumes it once the
+it stops work on `agent:paused`, and the next orchestrator run (or the hourly job) resumes it once the
 allowance resets (at most 5 hours later).
 
 An hourly reconciliation pass recovers work that stopped without failing — a lost runner, a
@@ -168,8 +168,8 @@ cancelled job, an Actions timeout. It re-enters only states the agent holds and 
 is working on, and it is bounded: an issue it cannot move lands on `agent:failed` after
 `MaxReconcile` (2, in `lib/Config.ps1`) attempts with the history named. **It never touches a state a human
 holds** — `human:decision`, `human:approval` and `agent:failed` wait indefinitely, by design.
-Which labels those are is declared once, in `$PipelineStates` (`lib/Config.ps1`); nothing else
-in the pipeline decides it.
+Which labels those are is declared once, in `$StateLabels` (`lib/Config.ps1`); nothing else
+in the orchestrator decides it.
 
 ### Halt
 
@@ -177,7 +177,7 @@ in the pipeline decides it.
 |---|---|
 | Everything, immediately | Actions → Orchestrator → **⋯ → Disable workflow** (`gh workflow disable orchestrator.yml`). Nothing runs — not refine, not implement, not comment handling — until re-enabled. |
 | The current run | Actions → the running Orchestrator run → **Cancel workflow** (`gh run cancel <run-id>`). The feature branch and any open PR are kept. **Temporary:** the issue keeps its agent-held label, so the hourly reconciliation re-enters it within the hour — cancel to interrupt, not to stop. |
-| An issue from being processed | Close it; reopen it to release it. The pipeline only processes open issues. |
+| An issue from being processed | Close it; reopen it to release it. The orchestrator only processes open issues. |
 | An issue from auto-merging | Nothing, for governance changes: a PR touching agent instructions, CI, the orchestrator, ADRs, security docs or skills (`GovernancePaths` in `lib/Config.ps1`) is always held, green, for a human to merge, and the issue is labelled `human:approval`. To hold any other issue, add `human:approval` yourself before ship — it is kept even when a later state replaces the label (`approval_required` in the issue). |
 
 A cancelled run leaves the issue on `agent:implementing` or `agent:reviewing`. The hourly
@@ -187,7 +187,7 @@ issue) or `pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile
 would do and changes nothing.
 
 Note the asymmetry, and that it is deliberate: **halting by cancelling a run is temporary** —
-the issue still carries an agent-held label, so reconciliation treats it as work the pipeline
+the issue still carries an agent-held label, so reconciliation treats it as work the orchestrator
 owes and picks it up again. To stop an issue for good, close it, or disable the workflow.
 
 ### Override
@@ -341,7 +341,7 @@ Secrets live under **Settings → Secrets and variables → Actions → Secrets*
 
 ### Running the GHCR image locally for manual testing
 
-Pull and run the same image the pipeline will deploy. Useful for reproducing a
+Pull and run the same image the orchestrator will deploy. Useful for reproducing a
 production issue or smoke-testing before triggering `deploy.yml`.
 
 1. **Authenticate Docker to GHCR** (only required while the package is private):

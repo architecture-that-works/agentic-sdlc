@@ -8,7 +8,7 @@
     Orchestrator.psm1 for an issue in the Implementing lane.
 
     Refine, Architect and Plan are NOT run here -- they are the pre-backlog
-    alignment gate (Refine.ps1) that already granted agent:backlog. By the time an
+    refine → architect → plan (Refine.ps1) that already granted agent:backlog. By the time an
     issue reaches Implementing it is refined, architected and planned, so this lane
     only builds and ships:
 
@@ -381,7 +381,7 @@ function Invoke-CommitAndPR {
     # ship then holds the PR at human:approval with the diff named, so the owner
     # approves or rejects it. Blocking the commit instead meant the agent could not
     # even produce a diff for the owner to read — and the owner had to write every
-    # pipeline change by hand.
+    # orchestrator change by hand.
     #
     # An empty WritablePaths is fail-safe, not fatal: with no allowlist
     # nothing is auto-mergeable, so every path counts as a proposal and ship holds.
@@ -720,7 +720,7 @@ function Invoke-Implement {
 
         if ($null -eq $prUrl) {
             # The branch has no commits ahead of the default branch. Skip the
-            # PR/review/merge stages; the conductor closes the issue (no_change).
+            # PR/review/merge stages; the orchestrator closes the issue (no_change).
             Write-Log "✅ Implement complete — issue already satisfied; no PR needed." -Color Green
             return [pscustomobject]@{ Outcome = 'no_change'; PrUrl = $null }
         }
@@ -733,8 +733,8 @@ function Invoke-Implement {
         # again and sees the conflict fresh.
         if (Test-MergeInProgress) { git merge --abort 2>&1 | Out-Null }
         # The 🤖❌ comment is for a failure nobody announced yet. A recorded attempt
-        # posted its own record; the shipped stop is the conductor's to announce (#377),
-        # once; and a spent allowance shows only as the conductor's 🤖⏳ Paused.
+        # posted its own record; the shipped stop is the orchestrator's to announce (#377),
+        # once; and a spent allowance shows only as the orchestrator's 🤖⏳ Paused.
         $ended = Get-StageOutcome -ErrorRecord $_
         if (-not $ended.AttemptRecorded -and $ended.Follows -notin 'stop', 'pause') {
             $errBlock = Format-ErrorBlock -Raw "$_"
