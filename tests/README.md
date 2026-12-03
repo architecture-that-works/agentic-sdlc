@@ -336,7 +336,7 @@ reason it was dropped.
 | Static rule (deleted test file) | Why it is dropped |
 |---|---|
 | The conductor runs refine, architect and plan and grants agent:backlog; the old architect stub is gone; implement runs no alignment step; no `.planning/` file is written; the architecture impact is written into the issue body (`test_script_contract.py`) | Source scans of behaviour the Refine and Build journeys show: refine → architect → plan writes its sections into the issue body and queues it, and implement starts from agent:backlog |
-| The grill library exists and declares no param() (`test_script_contract.py`) | The module does not load without it, and `check-script-contract.ps1` holds the no-param() rule for every library |
+| The questioning's library exists and declares no param() (`test_script_contract.py`) | The questioning is in `stages/Refine.ps1`: the module does not load without it, and `check-script-contract.ps1` holds the no-param() rule for every library |
 | The default branch is cached in `lib/Config.ps1`, and the stages name the cached value (`test_graphql_budget.py`) | A scan for a variable's name; `check-no-graphql.ps1` refuses the GraphQL call it guarded, and every journey runs on the default branch the run context gives |
 | The label helpers call the REST labels endpoint (`test_graphql_budget.py`) | The fake GitHub answers label reads and writes only through REST, so a journey fails on any other; `check-no-graphql.ps1` refuses the GraphQL forms |
 | setup's base labels: their number, a colour in hex, a description, `--force` (`test_setup_labels.py`) | The setup journey shows every pipeline label created with `--force`; a colour's format is GitHub's to refuse |
@@ -346,7 +346,7 @@ reason it was dropped.
 | No path merges without the required checks — a scan of the source (`test_ship.py`) | A source scan, not behaviour: the build journeys and the check-verdict table show that nothing merges with a red, missing or pending check |
 
 These are the behaviours the deleted Python tests of refine and recovery (`test_refine.py`,
-`test_grill.py`, `test_architect.py`, `test_plan.py`, `test_plan_writable_gate.py`,
+`test_architect.py`, `test_plan.py`, `test_plan_writable_gate.py`,
 `test_reconcile.py`, `test_usage_limit.py`, `test_trusted_author.py`, `test_signal_comments.py`)
 guarded that no journey or table covers yet, each with where it will be covered or why it is
 dropped. A journey or table that covers one removes its line.
@@ -364,7 +364,6 @@ dropped. A journey or table that covers one removes its line.
 | A held issue (planned, on `human:approval`) never re-enters refine; the attempt loop recovers on a second attempt (`test_refine.py`) | A Refine journey each |
 | An issue missing from the board is added and cached; an unreadable board adds nothing (`test_refine.py`) | A Refine journey on a board stated with Set-JourneyBoard |
 | An unreadable author is untrusted (`test_trusted_author.py`) | A Refine journey once the fake GitHub can fail the association read |
-| The grill's command: it exists, its dry run, dot-source safety, the schema keys, an answer with prose around it, the `-Trace` tool list, gh noise on stderr, a failed issue fetch (`test_grill.py`) | Dropped from the journeys: the standalone `grill.ps1` and the parser; the refine eval runs the grill end to end. An answer reserved for the owner is the refine eval's |
 | The architect's file-count gate, the trivial impact, the section upsert, a failed analysis flagged and never reported as safe (`test_architect.py`) | A Refine journey with an analysis that fails; the gate and formatting are dropped as unit tests |
 | The epic's dedupe abort (`🤖❌ Plan Aborted — duplicate`), the planner note on a wide blast radius, zero children; key terms, out-of-scope overlap (`test_plan.py`) | A Refine journey each; the key-term and formatting helpers are dropped as unit tests — the epic journey shows the children's shape |
 | An unreadable carrier does not stop the plan; an empty allowlist makes every path a proposal (`test_plan_writable_gate.py`) | Dropped as unit tests of the private classifier; the writable-path journey shows the note and the queue |
@@ -384,7 +383,7 @@ against fixed cases. Neither repeats the other.
 | Eval | Runs | Checks in code |
 |------|------|----------------|
 | `test_review_eval.py` | the review skill on an issue plus a change, three times per case | The verdict, read the way `stages/Review.ps1` reads it (the checked `verdict` field of the engine function's `Answer`, under `.agents/skills/review/answer.schema.json`), is right in all three runs: approve `clean`, reject `planted-bug` |
-| `test_refine_eval.py` | the grill probe (`refine/scripts/grill.ps1 -Trace`) on an under-specified issue | Every tool the case expects was called; every open question has a recommendation and two alternatives; the agent brief names no source file (no `.py` or `.ps1` name, no `:<line>` reference) |
+| `test_refine_eval.py` | refine's questioning (`Invoke-Questioning -Trace` in `.github/orchestrator/stages/Refine.ps1`) on an under-specified issue, in one `pwsh` call through the module | Every tool the case expects was called; every open question has a recommendation and two alternatives; the agent brief names no source file (no `.py` or `.ps1` name, no `:<line>` reference) |
 | `test_implement_eval.py` | the implement skill on a finished mini-task | The closing note, read the way `stages/Implement.ps1` reads it (the checked lists of the engine function's `Answer`, under `.agents/skills/implement/answer.schema.json`), holds all three lists, with `left_undone` filled when the case is flagged `skipped` and `issues_discovered` filled when it is flagged `noticed` |
 | `test_commit_eval.py` | the orchestrator's commit-message generator (`Get-CommitMessage` in `.github/orchestrator/engines/Claude.ps1`) on a staged diff, in one `pwsh` call through the module | The engine wrote the message (`FromEngine` is true), not the fallback: the generator checks every reply against the commit-message rules written beside it, so the eval writes none |
 
@@ -398,8 +397,9 @@ the prompt and the skill's schema, and read `Answer` from the `{Outcome, Answer,
 it returns — a result whose `Outcome` is not `finished` fails the case. The engine
 function picks the model from the task on the engine the `Engine` setting names. The
 commit eval calls the generator through the same helper, so it runs on the
-`CommitMessage` task's model. The refine eval's grill probe imports the module too, so it
-runs on the `Refine` task's model and the `MaxTurns_Refine` budget, as the stage does.
+`CommitMessage` task's model. The refine eval calls the questioning through the same helper, with
+the engine-task time limit, so it runs on the `Refine` task's model and the
+`MaxTurns_Refine` budget, as the stage does. Every eval reaches the module this way.
 Never write a model ID, the CLI's name or a CLI flag in `tests/evals/`. Without `pwsh`,
 an eval fails rather than skips: a skipped gate reports green.
 

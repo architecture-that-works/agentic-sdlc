@@ -16,11 +16,10 @@ Fields
 - ``decided_questions``  — resolved questions, kept for audit.
 - ``transitions``        — append-only audit log of lane transitions.
 
-The self-grill subagent (``.agents/skills/refine/scripts/grill.ps1``) emits a
-``GrillResult`` — bundling the ``AgentBrief`` interface-first specification,
-open/decided questions, and proposed glossary diffs. ``Invoke-Refine`` validates
-the subagent's JSON against this contract before writing anything back to the
-issue body.
+Refine's questioning emits a ``RefineResult`` — bundling the ``AgentBrief``
+interface-first specification, open/decided questions, and proposed glossary
+diffs. ``Invoke-Refine`` validates the questioning's JSON against this contract
+before writing anything back to the issue body.
 """
 
 from __future__ import annotations
@@ -116,7 +115,7 @@ class PlanningState(BaseModel):
 
 
 class GlossaryDiff(BaseModel):
-    """Proposed change to ``CONTEXT.md`` Glossary surfaced by the self-grill subagent."""
+    """Proposed change to ``CONTEXT.md`` Glossary surfaced by refine's questioning."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -143,8 +142,8 @@ class AgentBrief(BaseModel):
     tracer_bullet: str | None = None
 
 
-class GrillResult(BaseModel):
-    """Structured output of the self-grill subagent. Validated before the
+class RefineResult(BaseModel):
+    """Structured output of refine's questioning. Validated before the
     orchestrator writes anything back to the GitHub issue body."""
 
     model_config = ConfigDict(extra="ignore")
