@@ -1,14 +1,14 @@
 #Requires -Version 7.0
 <#
-    Decision table — the kinds of comment on an issue, and the secrets a pipeline comment
-    never shows. A comment is pipeline history (a 🤖 signal by a trusted author), an
+    Decision table — the kinds of comment on an issue, and the secrets a orchestrator comment
+    never shows. A comment is orchestrator history (a 🤖 signal by a trusted author), an
     owner comment (anything else by someone with write access, passed to every agent
     prompt), or neither (a · noise line, or anyone without write access, whatever it
     starts with). Each row seeds one comment, runs one implement → review → ship round
-    through the conductor, and asserts where the comment reached the review's prompt.
+    through the orchestrator, and asserts where the comment reached the review's prompt.
 
-    Then the masking: a pipeline comment never carries the value of GH_TOKEN or
-    CLAUDE_CODE_OAUTH_TOKEN, and every comment the pipeline posts starts with 🤖 or ·.
+    Then the masking: a orchestrator comment never carries the value of GH_TOKEN or
+    CLAUDE_CODE_OAUTH_TOKEN, and every comment the orchestrator posts starts with 🤖 or ·.
 #>
 
 BeforeAll {
@@ -57,7 +57,7 @@ Describe 'Decision: a comment on the issue' {
     }
 }
 
-Describe 'Decision: a secret in a pipeline comment' {
+Describe 'Decision: a secret in a orchestrator comment' {
     BeforeEach {
         $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -Files (Get-JourneyFiles)
         $script:tokens = @{ GH_TOKEN = $env:GH_TOKEN; CLAUDE_CODE_OAUTH_TOKEN = $env:CLAUDE_CODE_OAUTH_TOKEN }
@@ -95,7 +95,7 @@ Describe 'Decision: a secret in a pipeline comment' {
         Assert-JourneyClean
     }
 
-    It 'every comment the pipeline posts in a round starts with 🤖 or ·' {
+    It 'every comment the orchestrator posts in a round starts with 🤖 or ·' {
         $null = Invoke-BuildRound -Number 72 -Edits $script:Docs
 
         $bodies = @(Get-FakeComments 72 | ForEach-Object { $_.Body.TrimStart() })

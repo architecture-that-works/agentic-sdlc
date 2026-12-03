@@ -12,7 +12,7 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
 
-    $script:Row = '| Journey | A test that follows an issue through the conductor |'
+    $script:Row = '| Journey | A test that follows an issue through the orchestrator |'
 }
 
 Describe 'Held journey' {
@@ -28,18 +28,18 @@ Describe 'Held journey' {
             $routed = Invoke-Orchestration -IssueNumber 50 -From comment
 
             $routed | Should -BeTrue
-            Get-FakePipelineLabel 50 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 50)
+            Get-FakeStateLabel 50 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 50)
             @($global:FakeGitHub.Dispatches | Where-Object { $_.Fields -contains 'issue_number=50' -and $_.Fields -contains 'stage=implement' }).Count | Should -Be 1
             $pr.IsDraft | Should -BeFalse   # nothing changed the PR yet
 
             # The dispatched implement job.
-            $revised = Get-GlossaryText -Rows "| Journey | A test that follows an issue through the conductor and asserts only what the owner sees |"
+            $revised = Get-GlossaryText -Rows "| Journey | A test that follows an issue through the orchestrator and asserts only what the owner sees |"
             Add-ImplementRun -Edits @{ 'CONTEXT.md' = $revised } -Message 'docs(#50): say what a journey asserts'
             Add-ReviewVerdict
 
             Invoke-Orchestration -IssueNumber 50 -From implement
 
-            Get-FakePipelineLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
+            Get-FakeStateLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
             @($global:FakeGitHub.PullRequests).Count | Should -Be 1
             # A draft again while the round ran, ready again once held.
             $timeline = @(Get-FakePrTimeline $pr.Number)
@@ -59,12 +59,12 @@ Describe 'Held journey' {
         It 'holds the pull request again when the owner runs ship by hand while a revision is queued' {
             Add-FakeComment -Issue 50 -Body 'Please also say that a journey asserts only what the owner sees.'
             $null = Invoke-Orchestration -IssueNumber 50 -From comment
-            Get-FakePipelineLabel 50 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 50)
+            Get-FakeStateLabel 50 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 50)
 
             # The owner changes their mind and runs stage=ship, as the workflow's ship job does.
             $null = Invoke-Ship -IssueNumber 50 -PRNumber (Resolve-PR -IssueNumber 50)
 
-            Get-FakePipelineLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
+            Get-FakeStateLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
             $headings = @(Get-FakeCommentHeadings 50)
             @($headings | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 2
             $pr.State   | Should -Be 'OPEN'
@@ -78,7 +78,7 @@ Describe 'Held journey' {
 
             Complete-HeldPR @closed
 
-            Get-FakePipelineLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
+            Get-FakeStateLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
             (Get-FakeCommentHeadings 50)[-1] | Should -Be "🤖⏸ PR #$($pr.Number) closed without merging"
             $pr.State | Should -Be 'CLOSED'
             Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText).TrimEnd("`n")
@@ -90,7 +90,7 @@ Describe 'Held journey' {
 
             Complete-HeldPR @merged
 
-            Get-FakePipelineLabel 50 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 50)
+            Get-FakeStateLabel 50 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 50)
             $headings = Get-FakeCommentHeadings 50
             $headings[-1] | Should -Be '🤖✅ Merged'
             (Get-FakeComments 50)[-1].Body | Should -Match "PR #$($pr.Number) merged"
@@ -100,7 +100,7 @@ Describe 'Held journey' {
             $count = @(Get-FakeComments 50).Count
             Complete-HeldPR @merged
             @(Get-FakeComments 50).Count | Should -Be $count
-            Get-FakePipelineLabel 50 | Should -Be 'agent:shipped'
+            Get-FakeStateLabel 50 | Should -Be 'agent:shipped'
             Assert-JourneyClean
         }
 
@@ -109,7 +109,7 @@ Describe 'Held journey' {
                 Add-FakeComment -Issue 50 -Body 'Please also say that a journey asserts only what the owner sees.'
                 Add-EngineResult -Task EngineCheck -Outcome usage_limit
                 $null = Invoke-Orchestration -IssueNumber 50 -From comment
-                Get-FakePipelineLabel 50 | Should -Be 'agent:paused' -Because (Get-JourneyStory 50)
+                Get-FakeStateLabel 50 | Should -Be 'agent:paused' -Because (Get-JourneyStory 50)
                 $pr.State   | Should -Be 'OPEN'
                 $pr.IsDraft | Should -BeFalse
             }
@@ -119,7 +119,7 @@ Describe 'Held journey' {
 
                 Complete-HeldPR @merged
 
-                Get-FakePipelineLabel 50 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 50)
+                Get-FakeStateLabel 50 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 50)
                 (Get-FakeCommentHeadings 50)[-1] | Should -Be '🤖✅ Merged'
                 (Get-FakeComments 50)[-1].Body | Should -Match "PR #$($pr.Number) merged"
                 Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText -Rows $Row).TrimEnd("`n")
@@ -131,7 +131,7 @@ Describe 'Held journey' {
 
                 Complete-HeldPR @closed
 
-                Get-FakePipelineLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
+                Get-FakeStateLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
                 (Get-FakeCommentHeadings 50)[-1] | Should -Be "🤖⏸ PR #$($pr.Number) closed without merging"
 
                 # The pause falls due; the run that resumes due pauses leaves the issue alone.
@@ -143,7 +143,7 @@ Describe 'Held journey' {
 
                 Resume-PausedIssues
 
-                Get-FakePipelineLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
+                Get-FakeStateLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
                 @(Get-FakeComments 50).Count | Should -Be $comments
                 @(Get-FakeEngineCalls).Count | Should -Be $calls
                 Get-FakeDispatches | Should -BeNullOrEmpty
@@ -152,7 +152,7 @@ Describe 'Held journey' {
         }
     }
 
-    It 'ships an issue the pipeline failed when the owner fixes its pull request by hand and merges it' {
+    It 'ships an issue the orchestrator failed when the owner fixes its pull request by hand and merges it' {
         $max = Get-OrchestratorSetting -Name MaxRetries
         Add-FakeIssue -Number 51 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 51) -Labels @('agent:backlog')
         Set-FakeChecks -Conclusions @{ test = 'failure' }
@@ -161,7 +161,7 @@ Describe 'Held journey' {
             Add-ReviewVerdict
         }
         Invoke-Orchestration -IssueNumber 51 -From implement
-        Get-FakePipelineLabel 51 | Should -Be 'agent:failed' -Because (Get-JourneyStory 51)
+        Get-FakeStateLabel 51 | Should -Be 'agent:failed' -Because (Get-JourneyStory 51)
         $failed = @($global:FakeGitHub.PullRequests)[0]
 
         # The owner fixes the branch, marks the draft ready and merges it.
@@ -169,7 +169,7 @@ Describe 'Held journey' {
         $merged = Complete-FakePullRequest -Number $failed.Number -Merged -Ready
         Complete-HeldPR @merged
 
-        Get-FakePipelineLabel 51 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 51)
+        Get-FakeStateLabel 51 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 51)
         (Get-FakeCommentHeadings 51)[-1] | Should -Be '🤖✅ Merged'
         Get-RemoteFileContent $repo -Branch main -Path 'docs/journeys.md' | Should -Be "# Journeys`n`nFixed by hand."
         Assert-JourneyClean

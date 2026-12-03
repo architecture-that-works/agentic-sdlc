@@ -11,7 +11,7 @@
 
     Then: the estimate on the board chooses the implement task (ImplementLarge from
     ImplementLargeFrom story points, ImplementSmall below it and with no estimate),
-    entered through the conductor on a board the row states.
+    entered through the orchestrator on a board the row states.
 #>
 
 BeforeAll {
@@ -90,7 +90,7 @@ Describe 'Decision: the model of a task' {
         Use-ChangedSetting -Name TaskTiers -Change { param($t) $t.Remove('EngineCheck'); $t } -Body {
             { Invoke-Orchestration -IssueNumber 80 -From implement } | Should -Throw '*fill TaskTiers.EngineCheck*'
         }
-        Get-FakePipelineLabel 80 | Should -Be 'agent:backlog'
+        Get-FakeStateLabel 80 | Should -Be 'agent:backlog'
         Get-FakeComments 80 | Should -BeNullOrEmpty
         Get-FakeCliCalls | Should -BeNullOrEmpty
     }
@@ -142,7 +142,7 @@ Describe 'Decision: the implement task' {
         Invoke-Orchestration -IssueNumber 81 -From implement
 
         @(Get-FakeEngineCalls | Where-Object { $_.Task -like 'Implement*' } | ForEach-Object Task) | Should -Be @($Task) -Because (Get-JourneyStory 81)
-        Get-FakePipelineLabel 81 | Should -Be 'agent:shipped'
+        Get-FakeStateLabel 81 | Should -Be 'agent:shipped'
         (Get-FakeBoardItem 81).status | Should -Be 'Shipped'
         Assert-JourneyClean
     }

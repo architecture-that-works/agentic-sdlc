@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     Orchestrator library — loaded by Orchestrator.psm1. Invoke-Ship is reached only
-    after the review stage approved (the conductor) or by the owner's manual
+    after the review stage approved (the orchestrator) or by the owner's manual
     dispatch (orchestrator.yml stage=ship), so it does not re-derive approval. It merges the
     default branch into the branch (Update-Branch — a conflict ends the attempt and
     the next one settles it at implement), waits for every required check to pass
@@ -16,7 +16,7 @@
     close (orchestrator.yml, pull_request closed) — merged ships it, closed-unmerged fails it —
     skipping only an issue already agent:shipped, so a direct `gh pr merge` that
     bypasses Invoke-Ship still lands the issue on agent:shipped / Shipped, even one
-    the pipeline had already marked agent:failed before the owner fixed it by hand.
+    the orchestrator had already marked agent:failed before the owner fixed it by hand.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -294,7 +294,7 @@ function Get-GovernanceFiles {
 # Files the PR changes that sit outside the agent write allowlist — the "proposal"
 # half of the merge decision (#285). These are committed like any other change, but
 # they are what makes the PR something the owner approves rather than something the
-# pipeline merges. Delegates to Get-UnwritablePaths so the plan stage's early
+# orchestrator merges. Delegates to Get-UnwritablePaths so the plan stage's early
 # warning and this merge-time decision cannot disagree.
 function Get-ProposedFiles {
     param([Parameter(Mandatory)][int]$PRNumber)
@@ -472,9 +472,9 @@ function Invoke-Ship {
     # ── Human-approval hold ───────────────────────────────────────────────────
     # Decided here, from the actual diff, once CI is green: a PR that touches a
     # governance file (GovernancePaths) is held for the owner to merge, and the issue
-    # is labelled human:approval — a state the pipeline sets, like human:decision.
+    # is labelled human:approval — a state the orchestrator sets, like human:decision.
     # The owner can also add the label by hand to hold any issue. The gate lives in
-    # Invoke-Ship, not the conductor, because a manual stage=ship calls Invoke-Ship
+    # Invoke-Ship, not the orchestrator, because a manual stage=ship calls Invoke-Ship
     # directly. -Force overrides, for a deliberate merge from a local session.
     if (-not $Force) {
         $governance = @(Get-GovernanceFiles -PRNumber $PRNumber)
@@ -528,11 +528,11 @@ function Invoke-Ship {
 }
 
 # ── After the merge ───────────────────────────────────────────────────────────
-# Shared by the pipeline's own merge and the owner's merge of a held PR: the issue
+# Shared by the orchestrator's own merge and the owner's merge of a held PR: the issue
 # reaches agent:shipped and gets its signal comment — nothing else. Ship makes no
 # commit, push or branch switch after the merge: knowledge reaches the default branch
 # only inside the reviewed PR (#349), and returning to a clean default branch is the
-# conductor's final cleanup and New-FeatureBranch's job.
+# orchestrator's final cleanup and New-FeatureBranch's job.
 function Complete-Ship {
     param([int]$IssueNumber, [int]$PRNumber, [string]$How)
 
@@ -544,7 +544,7 @@ function Complete-Ship {
 
 # Reconciles the issue after ANY PR on a feature/{n}-* branch closes (orchestrator.yml, on the
 # PR's closed event) — a held PR the owner merged, a PR merged directly outside the
-# pipeline (gh pr merge, bypassing Invoke-Ship), or one closed unmerged. This is the
+# orchestrator (gh pr merge, bypassing Invoke-Ship), or one closed unmerged. This is the
 # single deterministic backstop: whatever merged the PR, the issue must still reach
 # agent:shipped / Shipped. Merged: ships it. Closed unmerged: agent:failed at review,
 # so the owner's comment saying what should change starts the next attempt (Restart-FailedIssue).
@@ -555,7 +555,7 @@ function Complete-Ship {
 # practice always wins: this handler's job has to cold-start (checkout, install uv)
 # before it ever reads a label. Whichever path gets there first
 # wins; the other is a no-op. agent:failed is deliberately NOT a skip condition (#266):
-# issues #223/#251/#256 all reached agent:failed from the pipeline's own blocked
+# issues #223/#251/#256 all reached agent:failed from the orchestrator's own blocked
 # attempts, were then fixed hands-on and merged on the matching branch — exactly the
 # case this handler exists to catch. Treating agent:failed as terminal left all three
 # stuck, because the merge that should have shipped them saw the stale failed label and
@@ -601,8 +601,8 @@ function Start-ConflictRounds {
         if ($pr.number -eq $MergedPR -or $pr.isCrossRepository) { continue }
         if ($pr.headRefName -notmatch '^feature/(\d+)-') { continue }
         $issue    = [int]$Matches[1]
-        $pipeline = @(Get-IssueLabel -IssueNumber $issue | Where-Object { $PipelineStates.Contains($_) })
-        if (($pipeline -join ',') -ne 'human:approval') { continue }
+        $stateLabel = @(Get-IssueLabel -IssueNumber $issue | Where-Object { $StateLabels.Contains($_) })
+        if (($stateLabel -join ',') -ne 'human:approval') { continue }
 
         # One PR that cannot be probed (e.g. opened after this job fetched) does not
         # stop the check for the others; the next merge checks it again.

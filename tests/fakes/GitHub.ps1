@@ -9,11 +9,11 @@
     as the owner on a pull request (Complete-FakePullRequest: merge or close it), lets
     time pass on an issue (Set-FakeIssueIdle, or Add-FakeIssue -IdleMinutes), runs a
     journey, and reads the end state (Get-FakeIssue, Get-FakeComments,
-    Get-FakePullRequest, Get-FakePrTimeline, Get-FakePipelineLabel, Get-FakeDispatches).
+    Get-FakePullRequest, Get-FakePrTimeline, Get-FakeStateLabel, Get-FakeDispatches).
 
     Each issue has a last-activity time (updated_at) that every change to it moves to
     now: a label, a comment, a body edit. The repository-wide open-issues listing the
-    hourly warden reads serves it. The orchestrator workflow-runs listing the warden's liveness
+    hourly check reads serves it. The orchestrator workflow-runs listing the hourly check's liveness
     check reads answers no live run unless the journey sets LiveRuns (a count).
 
     It also holds one project board (its fields, options and items: Get-FakeBoardItem;
@@ -29,7 +29,7 @@
     orchestrator caught the throw.
 
     Every label change on an issue becomes a transition { Issue, From, To } — From and
-    To are pipeline labels or $null — appended to $global:OrchestratorJourneyTransitions,
+    To are state labels or $null — appended to $global:OrchestratorJourneyTransitions,
     which lasts for the whole Pester run and is read by StateMachine.Tests.ps1. Set-AgentState
     removes the old label (DELETE) before it adds the new one (POST); the fake pairs a
     removal with the add that follows it, and a removal nothing follows becomes
@@ -76,13 +76,13 @@ function New-FakeGitHub {
     $facts = & $module { @{
         Repo          = $KanbanRepo
         DefaultBranch = $KanbanDefaultBranch
-        States        = @($PipelineStates.Keys)
+        States        = @($StateLabels.Keys)
         Required      = @($OrchestratorConfig.RequiredChecks)
     } }
     $global:FakeGitHub = @{
         Repo           = $facts.Repo
         DefaultBranch  = $facts.DefaultBranch
-        PipelineLabels = $facts.States
+        StateLabels    = $facts.States
         RequiredChecks = $facts.Required
         Remote         = $Remote
         Journey        = $Journey
@@ -93,7 +93,7 @@ function New-FakeGitHub {
         CheckRuns      = @{}          # sha → runs; a sha without runs gets the default runs
         CheckConclusion = 'success'   # every required check on every pushed commit, unless set
         CheckDefaults  = @{ Conclusions = @{}; Missing = @(); Runs = @() }   # Set-FakeChecks
-        LiveRuns       = 0            # orchestrator.yml runs in progress or queued (the warden's liveness check)
+        LiveRuns       = 0            # orchestrator.yml runs in progress or queued (the hourly check's liveness check)
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
@@ -112,7 +112,7 @@ function New-FakeGitHub {
         Changes        = [System.Collections.Generic.List[string]]::new()
         Unknown        = [System.Collections.Generic.List[string]]::new()
         Transitions    = [System.Collections.Generic.List[object]]::new()
-        Pending        = @{}          # issue → pipeline label removed, waiting for its successor
+        Pending        = @{}          # issue → state label removed, waiting for its successor
         Clock          = 0
     }
     return $global:FakeGitHub
@@ -217,7 +217,7 @@ function Add-FakeIssue {
         AuthorAssociation = $AuthorAssociation
         Labels            = [System.Collections.Generic.List[string]]::new([string[]]@($Labels))
         Assignees         = [System.Collections.Generic.List[string]]::new()
-        # When anything last touched it (-IdleMinutes ago): the warden reads it as updated_at.
+        # When anything last touched it (-IdleMinutes ago): the hourly check reads it as updated_at.
         UpdatedAt         = Get-FakeNow
     }
     if ($IdleMinutes -gt 0) { Set-FakeIssueIdle -Number $Number -Minutes $IdleMinutes }
@@ -325,12 +325,12 @@ function Get-FakeIssue {
     return Get-FakeIssueRecord -Number $Number
 }
 
-# The one pipeline label the issue carries ($null for none). Throws when it carries
+# The one state label the issue carries ($null for none). Throws when it carries
 # more than one — the orchestrator promises exactly one.
-function Get-FakePipelineLabel {
+function Get-FakeStateLabel {
     param([Parameter(Mandatory)][int]$Number)
-    $labels = @((Get-FakeIssueRecord -Number $Number).Labels | Where-Object { $_ -in $global:FakeGitHub.PipelineLabels })
-    if ($labels.Count -gt 1) { throw "Issue #$Number carries more than one pipeline label: $($labels -join ', ')" }
+    $labels = @((Get-FakeIssueRecord -Number $Number).Labels | Where-Object { $_ -in $global:FakeGitHub.StateLabels })
+    if ($labels.Count -gt 1) { throw "Issue #$Number carries more than one state label: $($labels -join ', ')" }
     return $labels | Select-Object -First 1
 }
 
@@ -339,7 +339,7 @@ function Get-FakeComments {
     return @($global:FakeGitHub.Comments | Where-Object { $_.Issue -eq $Issue })
 }
 
-# The first line of every pipeline comment on the issue, oldest first — what the
+# The first line of every orchestrator comment on the issue, oldest first — what the
 # owner sees in the timeline: a 🤖 signal with its heading, or a · noise line.
 function Get-FakeCommentHeadings {
     param([Parameter(Mandatory)][int]$Issue)
@@ -410,7 +410,7 @@ function Add-FakeTransition {
     $global:OrchestratorJourneyTransitions.Add($t)
 }
 
-# A removal no add followed: the issue was left without that pipeline label.
+# A removal no add followed: the issue was left without that state label.
 function Complete-FakeTransitions {
     param([int]$Except = 0)
     foreach ($n in @($global:FakeGitHub.Pending.Keys)) {
@@ -432,7 +432,7 @@ function Remove-FakeLabel {
     if (-not $issue.Labels.Remove($Label)) { return $false }
     Update-FakeActivity $issue
     $global:FakeGitHub.Changes.Add("#${Number}: label - $Label")
-    if ($Label -in $global:FakeGitHub.PipelineLabels -and -not $global:FakeGitHub.Pending.ContainsKey("$Number")) {
+    if ($Label -in $global:FakeGitHub.StateLabels -and -not $global:FakeGitHub.Pending.ContainsKey("$Number")) {
         $global:FakeGitHub.Pending["$Number"] = $Label
     }
     return $true
@@ -442,9 +442,9 @@ function Add-FakeLabel {
     param([int]$Number, [string]$Label)
     $issue = Get-FakeIssueRecord -Number $Number
     if ($issue.Labels.Contains($Label)) { return }
-    if ($Label -in $global:FakeGitHub.PipelineLabels) {
+    if ($Label -in $global:FakeGitHub.StateLabels) {
         $from = if ($global:FakeGitHub.Pending.ContainsKey("$Number")) { $global:FakeGitHub.Pending["$Number"] }
-                else { @($issue.Labels | Where-Object { $_ -in $global:FakeGitHub.PipelineLabels }) | Select-Object -First 1 }
+                else { @($issue.Labels | Where-Object { $_ -in $global:FakeGitHub.StateLabels }) | Select-Object -First 1 }
         $global:FakeGitHub.Pending.Remove("$Number")
         Add-FakeTransition -Issue $Number -From $from -To $Label
     }
@@ -724,7 +724,7 @@ function Invoke-FakeGhRoute {
             if ($rest -match '^issues/(\d+)/comments$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Bodies) {
                 return @(Get-FakeComments -Issue ([int]$Matches[1]) | ForEach-Object { $_.Body })
             }
-            # Every open issue with its last activity and labels: the hourly warden's survey.
+            # Every open issue with its last activity and labels: the hourly check's survey.
             if ($rest -eq 'issues' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Survey) {
                 return @($fake.Issues.Values | Where-Object State -eq 'OPEN' | ForEach-Object {
                     [ordered]@{ n = $_.Number; u = $_.UpdatedAt; l = @($_.Labels) } | ConvertTo-Json -Compress
@@ -824,7 +824,7 @@ function Invoke-FakeGhRoute {
             $n = [int]$Pos[2]
             Get-FakeIssueRecord -Number $n | Out-Null
             if (-not $Flags['--body-file']) { throw 'unknown' }
-            # The pipeline posts with the owner's token.
+            # The orchestrator posts with the owner's token.
             Add-FakeComment -Issue $n -Body (Read-FakeBodyFile -Path $Flags['--body-file'])
             $fake.Changes.Add("#${n}: comment")
             return "https://github.com/$($fake.Repo)/issues/$n#issuecomment-$($fake.Comments.Count)"

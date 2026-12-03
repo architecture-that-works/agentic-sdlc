@@ -10,8 +10,8 @@ name: Orchestrator
 #   issue opened by the owner or a collaborator → refine (refine → architect → plan); an
 #                                                  outsider's issue is never processed (#312)
 #   agent:backlog label added                   → implement → review → ship
-#   owner comment on open issue                 → central router reads the live pipeline
-#     (not a 🤖/· pipeline comment,               label and dispatches:
+#   owner comment on open issue                 → central router reads the live state
+#     (not a 🤖/· orchestrator comment,           label and dispatches:
 #      write-access author)                        human:decision → refine (judge the reply)
 #                                                  agent:failed   → retry the failed stage
 #                                                  human:approval + open PR → revision cycle
@@ -165,8 +165,8 @@ jobs:
 
   # ── Comment (central router) — owner comment on any open issue ───────────────
   # The sole issue_comment consumer. Filters: open issue (not a PR), write-access
-  # author, not a pipeline signal (🤖) or noise (·) comment. Reads the live pipeline
-  # label and dispatches via OnComment in $PipelineStates:
+  # author, not an orchestrator signal (🤖) or noise (·) comment. Reads the live state
+  # label and dispatches via OnComment in $StateLabels:
   #   human:decision → refine (judge the reply against open questions)
   #   agent:failed   → retry the failed stage
   #   human:approval + open PR → revision cycle (implement → review → ship)
@@ -217,7 +217,7 @@ jobs:
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           $null = Invoke-Orchestration -From comment -IssueNumber ([int]$env:KANBAN_ISSUE)
 
-  # ── Implement (full pipeline: implement → review loop → ship) ────────────────
+  # ── Implement (full run: implement → review loop → ship) ────────────────
   implement:
     name: Implement
     # agent:backlog is the go signal: refine grants it when nothing waits on the owner.
@@ -227,7 +227,7 @@ jobs:
        github.event.label.name == 'agent:backlog')
     runs-on: ${{ vars.KANBAN_RUNNER_PROFILE == 'self-hosted' && fromJSON('["self-hosted","gha-project"]') || 'ubuntu-latest' }}
     concurrency:
-      group: implement-pipeline
+      group: implement-ship
       cancel-in-progress: false
     env:
       TRIGGERED_ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
@@ -251,8 +251,8 @@ jobs:
           token: ${{ secrets.GH_TOKEN }}
 
       # Only picks the issue: the named one, or the oldest queued one when none is
-      # named. Whether a run may start from the issue's label is the conductor's
-      # call (StartsRun in $PipelineStates), so no label is checked here.
+      # named. Whether a run may start from the issue's label is the orchestrator's
+      # call (StartsRun in $StateLabels), so no label is checked here.
       - name: Resolve backlog issue
         id: resolve
         shell: pwsh
@@ -274,7 +274,7 @@ jobs:
             "issue_number=$issue" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 
-      - name: Run full pipeline (implement → review loop → ship)
+      - name: Run full run (implement → review loop → ship)
         if: steps.resolve.outputs.issue_number != ''
         shell: pwsh
         env:
@@ -299,11 +299,11 @@ jobs:
           $labels = gh api "repos/$env:GITHUB_REPOSITORY/issues/$($env:RESOLVED_ISSUE)/labels" `
             --jq '[.[].name] | join(",")' 2>$null
           if (",$labels," -like '*,agent:paused,*') {
-            Write-Output "Paused on the Claude usage limit — resumes on the next pipeline run or the hourly check; pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile resumes it now."
+            Write-Output "Paused on the Claude usage limit — resumes on the next orchestrator run or the hourly check; pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile resumes it now."
             exit 0
           }
           if (",$labels," -like '*,agent:backlog,*') {
-            Write-Output "::error::Issue #$($env:RESOLVED_ISSUE) is still agent:backlog after the pipeline — no progress; halting drain to avoid an infinite loop."
+            Write-Output "::error::Issue #$($env:RESOLVED_ISSUE) is still agent:backlog after the orchestrator — no progress; halting drain to avoid an infinite loop."
             exit 1
           }
           $remaining = gh issue list --repo $env:GITHUB_REPOSITORY `
@@ -322,14 +322,14 @@ jobs:
           }
 
   # ── Ship (manual) — merge one issue's PR ─────────────────────────────────────
-  # The conductor ships in-process after review approves; this is the owner's manual
+  # The orchestrator ships in-process after review approves; this is the owner's manual
   # override, so dispatching it is the approval. The governance hold still applies.
   ship:
     name: Ship an issue's PR
     if: github.event_name == 'workflow_dispatch' && inputs.stage == 'ship'
     runs-on: ubuntu-latest
     concurrency:
-      group: implement-pipeline
+      group: implement-ship
       cancel-in-progress: false
     env:
       ISSUE_NUMBER: ${{ inputs.issue_number }}
@@ -393,7 +393,7 @@ jobs:
           persist-credentials: false
 
       # Cheap check first: skip only if Test-IssueShipped already says so — the
-      # pipeline's own in-process merge path almost always wins that race (see
+      # orchestrator's own in-process merge path almost always wins that race (see
       # Ship.ps1), so by the time this job has cold-started, the
       # common case is already done. Calls the exact same function Complete-HeldPR
       # itself calls (#275) — no second, hand-synced copy of the rule to drift from.
@@ -419,7 +419,7 @@ jobs:
 
   # ── Feature-branch PR merged — start a round for each held PR that now conflicts ─
   # A job of its own, not a step behind pr-closed's shipped-issue gate: it must run
-  # after every merge, the pipeline's own included (#374). Concurrency is per job,
+  # after every merge, the orchestrator's own included (#374). Concurrency is per job,
   # and a shared group on pr-closed would let a newer pending run replace an older
   # one and drop its Complete-HeldPR; here a replaced pending run loses nothing,
   # because each run checks every held PR. One group for all PRs serialises the
@@ -460,7 +460,7 @@ jobs:
           $rows | Format-Table IssueNumber, PRNumber, Conflicts, RoundStarted -AutoSize | Out-String | Write-Output
 
   # ── Reconcile (hourly) — states nothing is working on ───────────────────────
-  # The warden. Every other recovery path runs inside the conductor's try/catch,
+  # The hourly check. Every other recovery path runs inside the orchestrator's try/catch,
   # which a killed process never reaches: a lost runner, a cancelled job, an
   # Actions timeout or a failed drain re-dispatch leaves an issue holding a label
   # that claims work nobody is doing. This pass re-enters those, and resumes

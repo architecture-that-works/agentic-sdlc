@@ -23,7 +23,7 @@ The body is the issue template's: copy the headings of [`.github/ISSUE_TEMPLATE/
 Header fields — all optional, must appear before the body, in any order:
 
 - `LABELS:` — comma-separated subset of the allowed label set. Agents must not create new labels. Allowed values:
-  - *(no label)* — the **default, and almost always right**: labels are set by the pipeline, not when writing issues
+  - *(no label)* — the **default, and almost always right**: labels are set by the orchestrator, not when writing issues
   - `human:approval` — only to force a merge hold on a change that does not touch governance files (those are held automatically)
   - `human:decision` — set by refine, never by hand: the issue waits on questions listed in it
   - `agent:refining` `agent:backlog` `agent:implementing` `agent:reviewing` `agent:shipped` `agent:failed` `agent:paused` — orchestrator state machine; set by the orchestrator, never by humans or agents writing issues
@@ -56,7 +56,7 @@ A true 1 is rare as a standalone issue — in practice issues bundle and land at
 | 3 | New document or single function with a clear spec; no architectural decision required | Add a `SECURITY.md`; write a multi-stage `Dockerfile`; add a coverage gate to CI |
 | 5 | New cross-cutting behaviour touching multiple modules; tests required; path is clear | Add a new config field propagated through config, tests, and docs; port a script to a new runtime |
 | 8 | Significant feature spanning multiple subsystems or requiring an explicit design decision | Multi-cloud deployment workflow with WIF; template restructure affecting generation output |
-| 13 | Major system creation or replacement; end-to-end behaviour must be verified | Replace a polling-based pipeline with an event-driven one; introduce a new orchestration layer |
+| 13 | Major system creation or replacement; end-to-end behaviour must be verified | Replace a polling-based scheduler with an event-driven one; introduce a new orchestration layer |
 | 21 | Spans every bounded context; compounding unknowns. **Decompose before implementation.** | A PRD tackled as a single issue rather than decomposed child issues |
 
 **Rules of thumb:**

@@ -16,7 +16,7 @@ One folder per kind of test. Each folder of the repository, and where it is test
 | `src/` (`main.py`, `config.py`), `src/utils/` | `tests/app/` | pytest, by what the code does: the HTTP server answers requests, the schema accepts and rejects states. Counted by the 80% coverage gate for `src/` |
 | `.github/orchestrator/` | `tests/journeys/` | Pester 5: a journey per path through `Invoke-Orchestration`, asserting what the owner sees (§ Testing the orchestrator) |
 | `.github/orchestrator/` — its decisions | `tests/decisions/` | Pester 5: a table per decision, a row per input, asserting the outcome through the module (§ Testing the orchestrator) |
-| `.github/orchestrator/lib/Config.ps1` — `$PipelineStates` | `tests/journeys/StateMachine.Tests.ps1` | Pester 5: runs last, checks every label transition the tables and journeys caused, and that each designed transition was caused |
+| `.github/orchestrator/lib/Config.ps1` — `$StateLabels` | `tests/journeys/StateMachine.Tests.ps1` | Pester 5: runs last, checks every label transition the tables and journeys caused, and that each designed transition was caused |
 | `.github/orchestrator/Orchestrator.psd1` — `FunctionsToExport` | `tests/journeys/ExportReach.Tests.ps1` | Pester 5: runs last and fails, naming it, on each exported function no journey or table reached |
 | the orchestrator's outside seams (`gh`, the engine, the repository) | `tests/fakes/` | the fakes the journeys and tables run on — not tests themselves |
 | `.github/orchestrator/` — the scripts beside the module | `tests/journeys/Commands.Tests.ps1` (`orchestrator.ps1` in each mode, reaching the module function it starts, and its implement picker; sync, setup, protect — each run in-process on the fake GitHub); `tests/journeys/` (the stages `orchestrator.ps1` starts); `tests/template/` (`test.ps1` in a generated project) | Pester; pytest |
@@ -61,7 +61,7 @@ unnoticed. The measured values are in the command's output; each limit is set in
 | Gate | Fails when | Set in |
 |---|---|---|
 | Coverage floor | the line coverage of the orchestrator module (`Orchestrator.psm1`, `lib/`, `stages/`, `engines/`) is below the floor, even when every test passed | `$CoverageFloor` in `.github/orchestrator/test.ps1` |
-| Complete state machine | a designed transition — an `AllowedFrom` entry of `$PipelineStates` — was exercised by no table or journey | `$PipelineStates` in `.github/orchestrator/lib/Config.ps1`, checked by `tests/journeys/StateMachine.Tests.ps1` |
+| Complete state machine | a designed transition — an `AllowedFrom` entry of `$StateLabels` — was exercised by no table or journey | `$StateLabels` in `.github/orchestrator/lib/Config.ps1`, checked by `tests/journeys/StateMachine.Tests.ps1` |
 | Time budget | the run takes longer than the step allows | `timeout-minutes` of the step of the `test` job in `.github/workflows/ci.yml` that runs the command |
 
 None of them applies in a generated project, where Pester does not run.
@@ -200,14 +200,14 @@ file in `tests/journeys/`, named after the path it follows:
 | `Conflict.Tests.ps1` | a branch that conflicts with the default branch: the post-merge conflict rounds, the agent settling the conflict, markers left behind, the default branch moving during a round |
 | `Held.Tests.ps1` | a pull request held for the owner, or left by a failed issue: a revision started by a comment, the owner's merge or close |
 | `Recovery.Tests.ps1` | a stalled issue moving again: re-entered after the stuck time and handed to the owner after the allowed re-entries (an issue without a carrier too), a state a person holds left alone, a pause on a spent usage allowance and its resume, an owner's comment on a failed issue or on one the agent holds |
-| `RunStart.Tests.ps1` | the conductor's door: a run whose issue's label starts no such run stops and changes nothing (an implement run on a shipped issue, one held for the owner's merge, one waiting on a decision, a refine run on a closed issue), and a refine run on a failed issue re-enters it once — its error notes in one code block — then hands it to the owner |
+| `RunStart.Tests.ps1` | the orchestrator's door: a run whose issue's label starts no such run stops and changes nothing (an implement run on a shipped issue, one held for the owner's merge, one waiting on a decision, a refine run on a closed issue), and a refine run on a failed issue re-enters it once — its error notes in one code block — then hands it to the owner |
 | `Commands.Tests.ps1` | the Commands a person runs by hand: sync turns an ISSUES.md block into an issue on the board with its estimate and priority, refuses a block without a heading of the issue template or without its fence, and changes nothing in a dry run; setup writes the board's ids to `.env` and the Actions variables, the base labels and the code owners; protect applies the required checks, the branch rules and the merge settings, then verifies them |
 
 A Command journey runs the Command itself, in-process with the call operator and its
 `-Root` pointing at the journey's temporary repository, so it reads and writes that
 repository's `.env`, `ISSUES.md` and code-owners file, never this one's.
 
-A journey enters only through a public entry point the workflow calls — the conductor,
+A journey enters only through a public entry point the workflow calls — the orchestrator,
 `Invoke-Orchestration -IssueNumber <n> -From refine|implement|comment`, or the function a
 workflow step calls itself: `Complete-HeldPR -PRNumber <n> -Branch <branch> -Merged <bool>`
 (orchestrator.yml `pr-closed`), `Start-ConflictRounds -MergedPR <n>` (orchestrator.yml `conflict-rounds`), and the
@@ -219,23 +219,23 @@ and its heading, or a · noise line), the pull request's state, draft flag and t
 was pushed to the remote. Nothing in a journey reaches into a private function.
 
 A **decision table** is a Pester 5 file in `tests/decisions/`, named after one decision the
-orchestrator makes. Each row is one input — a pipeline state, say — and the outcome the owner
+orchestrator makes. Each row is one input — a state label, say — and the outcome the owner
 sees for it, each row one test result, entered through the module's public surface or a
-Command. A table asserts what the decision produces, never the rows of `$PipelineStates` or
+Command. A table asserts what the decision produces, never the rows of `$StateLabels` or
 any other setting: those are written once, in `lib/Config.ps1`, and a second copy is removed,
 not guarded by a test. A table dot-sources `tests/journeys/Journey.ps1` and runs on the same
 fakes.
 
 | File | Decision |
 |------|----------|
-| `OwnerComment.Tests.ps1` | what an owner's comment leads to in each pipeline state |
-| `PipelineLabel.Tests.ps1` | where an issue goes from each label: re-entered (Restart-Issue) or left alone, and what the hourly warden does with a quiet issue (Invoke-Reconciliation) |
+| `OwnerComment.Tests.ps1` | what an owner's comment leads to in each state label |
+| `StateLabel.Tests.ps1` | where an issue goes from each label: re-entered (Restart-Issue) or left alone, and what the hourly check does with a quiet issue (Invoke-Reconciliation) |
 | `Paths.Tests.ps1` | a changed path: merged, held as a governance file or a proposal, or never staged (the secrets denylist) |
 | `CheckVerdict.Tests.ps1` | ship's verdict on the pushed commit's checks: green, failed, or not passed at the ceiling |
 | `UsageLimit.Tests.ps1` | how long a spent allowance pauses the issue (the engine's resume time, one hour when it names none, never more than the longest pause), a stage's call that meets it pausing the run alone, and when a paused issue resumes |
 | `ModelTier.Tests.ps1` | task → tier → model, the missing value that stops a run, the engine the setting names, and the estimate that chooses the implement task |
 | `IssueHeadings.Tests.ps1` | the issue template's headings and the style of each section |
-| `CommentKinds.Tests.ps1` | pipeline history, owner comment or neither; the secrets a pipeline comment never shows |
+| `CommentKinds.Tests.ps1` | orchestrator history, owner comment or neither; the secrets a orchestrator comment never shows |
 | `EngineCall.Tests.ps1` | the engine call against a stand-in CLI: its flags (an agentic call's web tool, one rule per approved site), retries, turn budget, checked answer (`no_answer` without one), which words are a spent allowance (`usage_limit`) and the resume time they name, tool calls and refused edits |
 | `AllowedWebDomains.Tests.ps1` | the approved documentation sites: the hosts the project-owned list file approves, in order, and the missing file that stops the import |
 | `CommitMessage.Tests.ps1` | the commit message against a stand-in CLI: a reply used, its trailers removed, asked once more naming the broken rule, or the fallback cut to fit |
@@ -250,7 +250,7 @@ file stands in for the engine's CLI, below the fake engine, for the engine adapt
 
 | Fake | Stands in for | What a test does with it |
 |------|---------------|--------------------------|
-| `tests/fakes/GitHub.ps1` | the `gh` command | Seeds issues and comments, reads labels, comments and pull requests back. It holds issues, labels, comments, pull requests, check runs and job logs in memory, records what changed, and records every label change as a transition. Set-FakeChecks sets what every pushed commit's required checks conclude (failed, still running, missing) and each failed job's log; Complete-FakePullRequest is the owner merging or closing a PR by hand and returns the arguments `Complete-HeldPR` gets; Get-FakePrTimeline reads what happened to a PR (opened as draft, marked ready, back to draft, merged). Each issue has a last-activity time every change moves forward, served in the open-issues listing the warden reads; Set-FakeIssueIdle ages it. `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields; `issue create` opens an issue (an epic's children); Get-FakeDispatches reads the workflow dispatches as { Stage; Issue }; the orchestrator runs listing answers no live run unless `LiveRuns` (a count) is set. A `gh` call it does not know fails the test and names the call. |
+| `tests/fakes/GitHub.ps1` | the `gh` command | Seeds issues and comments, reads labels, comments and pull requests back. It holds issues, labels, comments, pull requests, check runs and job logs in memory, records what changed, and records every label change as a transition. Set-FakeChecks sets what every pushed commit's required checks conclude (failed, still running, missing) and each failed job's log; Complete-FakePullRequest is the owner merging or closing a PR by hand and returns the arguments `Complete-HeldPR` gets; Get-FakePrTimeline reads what happened to a PR (opened as draft, marked ready, back to draft, merged). Each issue has a last-activity time every change moves forward, served in the open-issues listing the hourly check reads; Set-FakeIssueIdle ages it. `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields; `issue create` opens an issue (an epic's children); Get-FakeDispatches reads the workflow dispatches as { Stage; Issue }; the orchestrator runs listing answers no live run unless `LiveRuns` (a count) is set. A `gh` call it does not know fails the test and names the call. |
 | `tests/fakes/Engine.ps1` | `Invoke-EngineTask`, the one function that starts a model | Scripts what each Task returns, in order: an outcome, a reply, a checked answer (the implement tasks' closing note, the review's verdict — a call with a schema that finishes without one ends on `no_answer`, as the adapter's does; a spent allowance is the outcome `usage_limit` of the call that met it, with the engine's `-ResumeAt`), refused edits, and for an implement task the files it edits; `-During` is what someone else does while that call runs (the owner merging the PR, a change reaching the default branch). Each call is recorded with its Task, Label, Prompt, Tools and turn budget (MaxTurns). A Task with nothing scripted fails the test and names it. |
 | `tests/fakes/Repo.ps1` | the repository | Gives the journey a temporary git repository with a bare remote; git runs for real, so the test asks the remote what was pushed. The stand-in full test command reports one exit code per run (`Start-Journey -TestExit 1, 0`); Push-RemoteCommit pushes someone else's commit; Sync-FakeRepo fetches every branch, as a workflow's full checkout does. New-CheckRepo and Invoke-CheckScript give a check's table a repository of its own. |
 | `tests/fakes/Cli.ps1` | the Claude CLI | Only for the engine adapter's own tables: stands in for `claude`, records each start's arguments and piped prompt, and replays the lines and exit code each attempt prints; a retry's back-off is recorded, not waited. Get-CliUsageLimitText is the CLI's spent-allowance message, taken from the adapter's wording, with a reset time when asked. |
@@ -285,13 +285,13 @@ It 'holds a change to a governance file for the owner' {
     Add-EngineResult -Task CommitMessage -Reply 'docs(#12): name the journeys'
     Add-EngineResult -Task Review -Answer @{ verdict = 'approved'; report = 'ok' }
     Invoke-Orchestration -IssueNumber 12 -From implement
-    Get-FakePipelineLabel 12 | Should -Be 'human:approval'
+    Get-FakeStateLabel 12 | Should -Be 'human:approval'
     Assert-JourneyClean
 }
 ```
 
 `tests/journeys/StateMachine.Tests.ps1` runs last in the same Pester run. It reads every label
-transition the tables and journeys caused, fails — naming it — on one that `$PipelineStates` in
+transition the tables and journeys caused, fails — naming it — on one that `$StateLabels` in
 `lib/Config.ps1` does not allow, and fails once for each designed transition (an `AllowedFrom`
 entry) that no table or journey exercised, naming it. Never widen `AllowedFrom` to make it
 pass. A designed transition is caused by a journey or row entered the way the real run enters;
@@ -335,11 +335,11 @@ reason it was dropped.
 
 | Static rule (deleted test file) | Why it is dropped |
 |---|---|
-| The conductor runs refine, architect and plan and grants agent:backlog; the old architect stub is gone; implement runs no alignment step; no `.planning/` file is written; the architecture impact is written into the issue body (`test_script_contract.py`) | Source scans of behaviour the Refine and Build journeys show: refine → architect → plan writes its sections into the issue body and queues it, and implement starts from agent:backlog |
+| The orchestrator runs refine, architect and plan and grants agent:backlog; the old architect stub is gone; implement runs no alignment step; no `.planning/` file is written; the architecture impact is written into the issue body (`test_script_contract.py`) | Source scans of behaviour the Refine and Build journeys show: refine → architect → plan writes its sections into the issue body and queues it, and implement starts from agent:backlog |
 | The questioning's library exists and declares no param() (`test_script_contract.py`) | The questioning is in `stages/Refine.ps1`: the module does not load without it, and `check-script-contract.ps1` holds the no-param() rule for every library |
 | The default branch is cached in `lib/Config.ps1`, and the stages name the cached value (`test_graphql_budget.py`) | A scan for a variable's name; `check-no-graphql.ps1` refuses the GraphQL call it guarded, and every journey runs on the default branch the run context gives |
 | The label helpers call the REST labels endpoint (`test_graphql_budget.py`) | The fake GitHub answers label reads and writes only through REST, so a journey fails on any other; `check-no-graphql.ps1` refuses the GraphQL forms |
-| setup's base labels: their number, a colour in hex, a description, `--force` (`test_setup_labels.py`) | The setup journey shows every pipeline label created with `--force`; a colour's format is GitHub's to refuse |
+| setup's base labels: their number, a colour in hex, a description, `--force` (`test_setup_labels.py`) | The setup journey shows every state label created with `--force`; a colour's format is GitHub's to refuse |
 | setup calls the code-owners step (`test_setup_codeowners.py`) | A scan; the setup journey shows the file written |
 | sync strips the header fields, matches the sentinel on its own line, uses the fenced-block pattern and resolves the root two levels up (`test_sync_issues.py`) | Scans of the source; the sync journeys show the issue body without its header fields, the sentinel mentioned in prose above the real one, the fence refused and burned down, and `check-script-contract.ps1` holds every `$PSScriptRoot` path |
 | The settings keep the values a change gave them (`test_config_table.py`) | It pins values — a second copy of the settings table; `check-settings-read.ps1` holds the rule that every setting is read |
@@ -353,11 +353,11 @@ dropped. A journey or table that covers one removes its line.
 
 | Behaviour (deleted test file) | Where it will be covered, or why it is dropped |
 |---|---|
-| `-WhatIf` reports the decision it would take, giving up included, and changes nothing; the job-summary table (`test_reconcile.py`) | Dropped from the journeys: the warden's survey output for a person running `orchestrator.ps1 reconcile`, not what the owner sees on the issue |
-| Liveness is not asked when no in-flight state is in question, and a deferred state spends none of its re-entry budget (`test_reconcile.py`) | A Recovery journey; the deferral itself is a row of `PipelineLabel.Tests.ps1` |
+| `-WhatIf` reports the decision it would take, giving up included, and changes nothing; the job-summary table (`test_reconcile.py`) | Dropped from the journeys: the hourly check's survey output for a person running `orchestrator.ps1 reconcile`, not what the owner sees on the issue |
+| Liveness is not asked when no in-flight state is in question, and a deferred state spends none of its re-entry budget (`test_reconcile.py`) | A Recovery journey; the deferral itself is a row of `StateLabel.Tests.ps1` |
 | A failed dispatch is reported, not claimed as a re-entry (`test_reconcile.py`) | A Recovery journey once the fake GitHub can refuse `gh workflow run` |
-| Pull requests are not issues in the warden's survey (`test_reconcile.py`) | Dropped: the fake's listing holds issues only; the filter is the `--jq` the orchestrator passes |
-| The rows of `$PipelineStates`: every label has a holder, a recovery, `AllowedFrom` and `OnComment`; a disallowed transition throws (`test_reconcile.py`) | Dropped: a second copy of the table. `StateMachine.Tests.ps1` checks every transition the journeys cause against it |
+| Pull requests are not issues in the hourly check's survey (`test_reconcile.py`) | Dropped: the fake's listing holds issues only; the filter is the `--jq` the orchestrator passes |
+| The rows of `$StateLabels`: every label has a holder, a recovery, `AllowedFrom` and `OnComment`; a disallowed transition throws (`test_reconcile.py`) | Dropped: a second copy of the table. `StateMachine.Tests.ps1` checks every transition the journeys cause against it |
 | The owner's `human:approval` on a new issue survives refine (`approval_required`) (`test_reconcile.py`) | A Refine journey starting from an owner-labelled issue, then a Held one |
 | A failing resume does not stop the run (`test_usage_limit.py`) | A Recovery journey once the fake GitHub can fail the resume's label change |
 | The answer check: an unusable model reply or a failed comment read posts `🤖⚠️ Could not check your reply`; no new reply calls no model; the `since` format (`test_refine.py`) | A Refine journey each; the `since` format is dropped — the fake reads it as GitHub does |
@@ -373,7 +373,7 @@ dropped. A journey or table that covers one removes its line.
 An **eval** is a pytest test marked `eval` that runs one stage's instructions on a stored
 case, on the model that stage uses, and checks the outcome in code. There is no second
 model, no rubric and no pass mark: the check reads what the orchestrator or the owner
-reads, so a red eval means the stage's instructions produced an outcome the pipeline would
+reads, so a red eval means the stage's instructions produced an outcome the orchestrator would
 mishandle. The review stage judges a *change* against its issue; an eval checks a *stage*
 against fixed cases. Neither repeats the other.
 
@@ -441,7 +441,7 @@ The Claude CLI must be installed and signed in (in CI, with `CLAUDE_CODE_OAUTH_T
 **In CI** — the `eval` job runs only on a PR that changes a file an eval reads, and then
 only the evals whose files changed and whose eval file exists (a generated project has
 none); skipped, it reports success, so it can be a required
-check (`pwsh -NoProfile -File .github/orchestrator/protect.ps1`). The pipeline's ship stage never merges a PR with a red check.
+check (`pwsh -NoProfile -File .github/orchestrator/protect.ps1`). The orchestrator's ship stage never merges a PR with a red check.
 
 ## The local gate
 

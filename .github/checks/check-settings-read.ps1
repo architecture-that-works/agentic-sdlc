@@ -7,7 +7,7 @@
 .DESCRIPTION
     $OrchestratorConfig is the one place every orchestrator setting has its value. A key
     nothing reads is a setting that changes nothing: whoever edits it believes they
-    changed the pipeline. A read is `$OrchestratorConfig.<Key>` or
+    changed the orchestrator. A read is `$OrchestratorConfig.<Key>` or
     `$OrchestratorConfig['<Key>']` in a .ps1 or .psm1 under .github/orchestrator/ (the
     module and the Commands beside it), found with PowerShell's own parser — so a comment, the `Key = ...`
     line of the table and a property of another object (`$ctx.Engine`) do not count.

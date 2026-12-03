@@ -13,7 +13,7 @@
 
 # ── Label helpers ─────────────────────────────────────────────────────────────
 # Base labels (agent:*, HITL, etc.) are provisioned once by setup.ps1. The
-# pipeline assumes a configured project and never re-creates them per issue.
+# orchestrator assumes a configured project and never re-creates them per issue.
 
 function Set-IssueLabel {
     param([int]$Number, [string]$Add = '', [string]$Remove = '')
@@ -441,7 +441,7 @@ function Set-DecisionSection {
 }
 
 # Comments written by a person with write access — the owner's answers and
-# guidance. Excluded: pipeline comments (it posts as the owner's PAT, so it is
+# guidance. Excluded: orchestrator comments (it posts as the owner's PAT, so it is
 # recognised by the 🤖 / · prefix Add-Comment enforces) and anyone without write
 # access, whose text must never reach an agent prompt. -Since limits to comments
 # created or edited after that moment; it takes a string or a [datetime], because
@@ -459,7 +459,7 @@ function Get-OwnerComments {
         $path += "&since=$($at.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture))"
     }
     # One JSON object per line (@json), across every page — an issue that went
-    # through the pipeline carries many noise comments, so the newest owner comment
+    # through the orchestrator carries many noise comments, so the newest owner comment
     # can sit beyond the first page.
     $jq = '.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")' +
           ' | select((.body | startswith("🤖") or startswith("·")) | not)' +
@@ -488,10 +488,10 @@ function Format-OwnerComments {
            "they take precedence over earlier agent output):`n" + ($lines -join "`n---`n") + "`n"
 }
 
-# The pipeline's own signal comments on an issue, oldest first: comments that start with
+# The orchestrator's own signal comments on an issue, oldest first: comments that start with
 # -Prefix AND were written by a trusted author ($OrchestratorConfig.TrustedAuthors). The
 # prefix alone is not proof of origin — anyone who can comment can type it — so a comment
-# from any other author is never pipeline history, whatever it starts with.
+# from any other author is never orchestrator history, whatever it starts with.
 function Get-SignalComments {
     param([Parameter(Mandatory)][int]$IssueNumber, [string]$Prefix = '🤖')
 
@@ -598,7 +598,7 @@ function Set-AttemptsSection {
 # ── Usage-limit pause and resume ──────────────────────────────────────────────
 # A spent usage allowance parks the issue on agent:paused with the resume time in
 # the carrier; no attempt is counted and no stage is stored — where the issue goes
-# on is decided at the resume, from its readiness (#380). Every pipeline run calls
+# on is decided at the resume, from its readiness (#380). Every orchestrator run calls
 # Resume-PausedIssues before its own stage (#306); orchestrator.yml's hourly reconcile is the
 # fallback for a quiet repo.
 function Suspend-ForUsageLimit {
@@ -610,7 +610,7 @@ function Suspend-ForUsageLimit {
     }
     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:paused'
     Add-Comment -Number $IssueNumber -Body ("🤖⏳ Paused — the Claude usage limit is reached. Work resumes " +
-        "after $($Until.ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC, on the next pipeline run or the hourly check " +
+        "after $($Until.ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC, on the next orchestrator run or the hourly check " +
         "(``pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile`` resumes it now). No attempt was counted; nothing for you to do.")
     Write-Log "⏳ Issue #$IssueNumber paused until $($Until.ToString('o'))." -Color Yellow
 }
@@ -620,11 +620,11 @@ function Suspend-ForUsageLimit {
 # usage_limit, the resume times move to the new reset time (Get-PauseUntil) without a
 # comment. A due issue — also one with no resume time
 # stored — starts again through Restart-Issue, the one re-entry function: a ready
-# issue goes to agent:backlog, any other loses its pipeline labels and gets a refine
+# issue goes to agent:backlog, any other loses its state labels and gets a refine
 # run, which reads an owner's answer that came during the pause (#380). The resume
 # posts no comment of its own; Restart-Issue's comment is the record.
 function Resume-PausedIssues {
-    # REST, not `gh issue list` (GraphQL): every pipeline run now pays for this call.
+    # REST, not `gh issue list` (GraphQL): every orchestrator run now pays for this call.
     $raw = gh api "repos/$KanbanRepo/issues?labels=agent:paused&state=open&per_page=100" `
         --jq '.[] | select(.pull_request == null) | .number' 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Failed to list agent:paused issues: $raw" }
@@ -694,7 +694,7 @@ function Set-AgentFailedState {
     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:failed'
 }
 
-# The one setter for every pipeline label: the agent:* states and the two human:*
+# The one setter for every state label: the agent:* states and the two human:*
 # holds. An issue carries exactly one of them (#225) — setting one replaces whichever
 # the issue has, other labels are untouched, and the board lane follows. An owner's
 # human:approval is a merge-hold request: when a later state replaces the label, the
@@ -702,14 +702,14 @@ function Set-AgentFailedState {
 function Set-AgentState {
     param([int]$IssueNumber, [string]$Label)
 
-    # The lane comes from $PipelineStates (lib/Config.ps1) — the one table that says
-    # what each pipeline label means. This used to be two parallel switch statements
+    # The lane comes from $StateLabels (lib/Config.ps1) — the one table that says
+    # what each state label means. This used to be two parallel switch statements
     # over the same label set, i.e. two copies of one mapping that could disagree.
     #
     # The board option id is resolved here, not stored in the table: the KANBAN_OPT_*
     # ids are repository variables, and freezing them into the table at load time made
     # every lane move a no-op whenever they were set after the module loaded.
-    $spec     = $PipelineStates[$Label]
+    $spec     = $StateLabels[$Label]
     $laneName = if ($spec) { $spec.LaneName } else { '' }
     $laneId   = if ($laneName) { Get-LaneOptionId -LaneName $laneName } else { '' }
 
@@ -723,10 +723,10 @@ function Set-AgentState {
     }
 
     # Read the labels via REST (Get-IssueLabel), not the GraphQL `gh issue view`.
-    # Hot path — runs on every transition. "Which labels are the pipeline's" is the
-    # key set of $PipelineStates, so a new state is recognised here by adding its row.
+    # Hot path — runs on every transition. "Which labels are the orchestrator's" is the
+    # key set of $StateLabels, so a new state is recognised here by adding its row.
     $current = @(Get-IssueLabel -IssueNumber $IssueNumber |
-        Where-Object { $PipelineStates.Contains($_) })
+        Where-Object { $StateLabels.Contains($_) })
     $replace = @($current | Where-Object { $_ -ne $Label })
 
     # The label the issue already carries is no transition: nothing on the issue
@@ -763,7 +763,7 @@ function Set-AgentState {
     }
 }
 
-# True when the issue was opened by an author in TrustedAuthors (#312). The pipeline
+# True when the issue was opened by an author in TrustedAuthors (#312). The orchestrator
 # runs with the owner's tokens, so an outsider's issue on a public repo is never
 # processed. One REST call — never GraphQL: it runs on every Invoke-Orchestration.
 # Fail-closed: an unreadable association is untrusted.
@@ -810,7 +810,7 @@ function Test-IssueShipped {
 # The shipped guard (#377): checked at the start of every attempt and right before
 # every push, PR lookup and PR creation. The shipped label can arrive at any moment
 # of the agent's run (the owner merged by hand), so one check per round is not
-# enough. It ends the stage on the outcome 'shipped' (Stop-Stage); the conductor says
+# enough. It ends the stage on the outcome 'shipped' (Stop-Stage); the orchestrator says
 # so once and changes no label.
 function Assert-NotShipped {
     param([int]$IssueNumber)
@@ -858,10 +858,10 @@ function Set-PRReady {
 
 function Add-Comment {
     param([int]$Number, [string]$Body)
-    # Every pipeline comment starts with 🤖 (signal) or · (noise). The pipeline posts
+    # Every orchestrator comment starts with 🤖 (signal) or · (noise). The orchestrator posts
     # with the owner's PAT, so this prefix is the only thing that tells its comments
     # apart from the owner's — orchestrator.yml ignores prefixed comments, and a missing prefix
-    # would make the pipeline react to its own output.
+    # would make the orchestrator react to its own output.
     $lead = $Body.TrimStart()
     if (-not ($lead.StartsWith('🤖') -or $lead.StartsWith('·'))) { $Body = "· $Body" }
     foreach ($name in @('GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')) {
@@ -881,7 +881,7 @@ function Add-Comment {
 }
 
 # Dispatches the implement job for one issue (orchestrator.yml stage=implement), so every
-# implement run waits in the one implement-pipeline queue. The caller has already
+# implement run waits in the one implement-ship queue. The caller has already
 # moved the issue to agent:implementing, a label an implement run starts from.
 # Shared by the owner-comment revision route and the conflict rounds a merge starts
 # (Start-ConflictRounds, #374). True when the dispatch was accepted.
@@ -1112,7 +1112,7 @@ function Get-ProjectItemId {
     return $match.id
 }
 
-# The board option id for one of the four lanes. Separate from $PipelineStates on
+# The board option id for one of the four lanes. Separate from $StateLabels on
 # purpose: that table declares the state machine, which is fixed, while these ids
 # are repository variables written by setup.ps1 and read from the environment.
 # Resolving them here means a transition reads whatever is configured when it runs

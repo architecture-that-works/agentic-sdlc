@@ -127,4 +127,4 @@ Every block must include a concrete recommendation: refactor X before proceeding
 A complete walk of a big repo produces two hundred nits and misses the race. Go where a mistake costs the most — input, auth, writes, shared state — and say what you did not read.
 
 **Opening audit issues with labels.**
-Labels are the pipeline's output. Write the block without one; `refine` sets `agent:backlog` or `human:decision`.
+Labels are the orchestrator's output. Write the block without one; `refine` sets `agent:backlog` or `human:decision`.

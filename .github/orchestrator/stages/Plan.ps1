@@ -17,7 +17,7 @@
       * The Lean PRD is published as a BODY SECTION of the parent issue (between
         AGENT-PRD markers) -- not as a free-floating comment.
 
-    Pipeline for one parent epic issue:
+    Steps for one parent epic issue:
       1. Dedupe -- query open issues + grep `.out-of-scope.md` against the parent
          issue's key terms. Abort with a `🤖❌ Plan Aborted -- duplicate` signal
          comment (and WITHOUT granting readiness.planned) if overlap is found.
@@ -397,7 +397,7 @@ Rules:
 # Called by Invoke-Plan (below) when the issue is an epic. Returns the
 # number of child issues created, or $null when it aborts (duplicate / zero
 # children). On abort it deliberately does NOT set readiness.planned, so the
-# alignment gate stays closed for a duplicate epic.
+# refine → architect → plan stays closed for a duplicate epic.
 
 function Invoke-PlanDecomposition {
     param([int]$IssueNumber)
@@ -488,7 +488,7 @@ function Invoke-PlanDecomposition {
 #     decompose it into child issues via Lean PRD synthesis (Invoke-PlanDecomposition,
 #     above). That path owns its own readiness/abort semantics.
 #   * ordinary issue — write an ordered implementation plan into the body and mark
-#     readiness.planned. A failure throws: the conductor's attempt loop retries it.
+#     readiness.planned. A failure throws: the orchestrator's attempt loop retries it.
 function Invoke-Plan {
     param([int]$Number)
     Write-Log "  Plan — issue #$Number" -Color Yellow
@@ -532,7 +532,7 @@ Your answer has two fields, checked against the plan skill's answer.schema.json:
               ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
 
     # No plan, no readiness: a run that did not finish with a checked answer fails this
-    # attempt with the engine's cause, and the conductor retries. Nothing is written to
+    # attempt with the engine's cause, and the orchestrator retries. Nothing is written to
     # the issue before the answer is in hand.
     $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'Plan' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $OrchestratorConfig.MaxTurns_Plan -Schema $schema
@@ -567,7 +567,7 @@ Your answer has two fields, checked against the plan skill's answer.schema.json:
     # Invoke-Plan regenerates it from the plan on every run, so answering it re-ran
     # architect and plan, which re-created it. #273 looped three times that way, and
     # the question's own recommended answer was "implement it hands-on" — a question
-    # whose best outcome is "the pipeline cannot help you" should not be asked.
+    # whose best outcome is "the orchestrator cannot help you" should not be asked.
     $plannedPaths = @($result.paths_to_modify | Where-Object { $_ })
     $proposed     = Get-UnwritablePaths -Paths $plannedPaths
 

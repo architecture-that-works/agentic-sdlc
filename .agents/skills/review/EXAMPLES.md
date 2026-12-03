@@ -53,7 +53,7 @@ Not checked: rounding of fractional tax rates — no criterion asks for it.
 ```
 
 Findings 1 and 2 are BLOCK and 3 is an unwaived WARN by the reviewer's rule, so the verdict
-is `rejected` and the report names all three; no tag is printed. The pipeline posts this as `🤖❌ Review Rejected` and sets
+is `rejected` and the report names all three; no tag is printed. The orchestrator posts this as `🤖❌ Review Rejected` and sets
 `agent:implementing`.
 
 ### Round 2 — `implement` fixes all three; review re-reads the current diff
@@ -90,7 +90,7 @@ Looks good. Checked: the one caller of Settings, extra="ignore" still set, the t
 ```
 
 A suggestion like this never changes the verdict; a rejected report names only what must be
-fixed. The pipeline proceeds to `ship`.
+fixed. The orchestrator proceeds to `ship`.
 
 ---
 

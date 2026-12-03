@@ -1,10 +1,10 @@
 #Requires -Version 7.0
 <#
-    Orchestrator — the pipeline module.
+    Orchestrator — the orchestrator module.
 
     Import-Module exposes the functions declared in Orchestrator.psd1; the private
     $Kanban* variables and module-internal functions stay in module scope, so the
-    dot-source scope leak that once ran the pipeline against issue #0 is impossible
+    dot-source scope leak that once ran the orchestrator against issue #0 is impossible
     by construction. The runnables beside it (orchestrator.ps1, setup.ps1, sync.ps1,
     protect.ps1) and orchestrator.yml import it and call
     Get-OrchestratorContext and Invoke-Orchestration.
@@ -12,10 +12,10 @@
     Load order (dependencies first):
 
         lib/Config     settings, run context (Get-OrchestratorContext), the
-                       $PipelineStates label table, model selection (Get-TaskModel)
+                       $StateLabels label table, model selection (Get-TaskModel)
         lib/Util       logging, runtime, lock, issue template reader, engine ping, usage limit
         lib/GitHub     labels, lanes, comments, board, issue-body carrier sections
-        lib/Reconcile  re-entry (Restart-Issue) and the hourly warden over stuck states
+        lib/Reconcile  re-entry (Restart-Issue) and the hourly check over stuck states
         engines/       the adapter the Engine setting names (engines/Claude.ps1 for
                        'claude'): Invoke-EngineTask, the one function that starts a
                        model, the commit message and the usage-limit wording. A further
@@ -23,7 +23,7 @@
                        Engine setting names an engine without one
         stages/        Refine (with refine's questioning), Architect, Plan,
                        Implement, Review, Ship
-        this file      Invoke-Orchestration, the conductor
+        this file      Invoke-Orchestration, which runs the stages
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -46,7 +46,7 @@ if ($EngineAdapter.Count -ne 1) {
 
 . "$PSScriptRoot\lib\Reconcile.ps1"
 
-# stages — one file per stage, in pipeline order
+# stages — one file per stage, in stage order
 . "$PSScriptRoot\stages\Refine.ps1"
 . "$PSScriptRoot\stages\Architect.ps1"
 . "$PSScriptRoot\stages\Plan.ps1"
@@ -55,7 +55,7 @@ if ($EngineAdapter.Count -ne 1) {
 . "$PSScriptRoot\stages\Ship.ps1"
 
 
-# -- The conductor ------------------------------------------------------------
+# -- The orchestrator ---------------------------------------------------------
 # Sequences the six stages for one issue and owns every lane transition. This is
 # the only component that decides what runs next.
 #
@@ -64,7 +64,7 @@ if ($EngineAdapter.Count -ne 1) {
 #                    otherwise asks in the issue and labels it human:decision
 #   -From implement  implement -> review -> ship
 #
-# A stage tells the conductor how it ended in one field — a name from $StageOutcomes
+# A stage tells the orchestrator how it ended in one field — a name from $StageOutcomes
 # (lib/Config.ps1), on what it returns or on the error it raises (Stop-Stage) — and
 # what follows each name is written there too: the door and both loops read it from
 # there, never from the words of an error. A failure is retried up to
@@ -84,7 +84,7 @@ function Stop-RunAtDoor {
         Write-Log "  ⏹ Issue #$IssueNumber is closed — a $Run run does not start on it." -Color Yellow
         return $false
     }
-    $which = if ($Label) { $Label } else { 'no pipeline label' }
+    $which = if ($Label) { $Label } else { 'no state label' }
     Write-Log "  ⏹ Issue #$IssueNumber carries $which — a $Run run does not start from it (StartsRun, lib/Config.ps1)." -Color Yellow
     if ($Run -eq 'implement' -and (Test-IssueShipped -IssueNumber $IssueNumber)) { Add-ShippedStopComment -IssueNumber $IssueNumber }
     return $false
@@ -107,7 +107,7 @@ function Invoke-Orchestration {
         return $false
     }
 
-    # The start rule (#424) — StartsRun in $PipelineStates, the one place that says from
+    # The start rule (#424) — StartsRun in $StateLabels, the one place that says from
     # which label a refine or an implement run may start. Asked before the engine, the
     # lock or any label: a run that may not start changes nothing and ends in no error.
     # A comment's run is known only once the router reads the label; it asks below.
@@ -152,13 +152,13 @@ function Invoke-Orchestration {
         $meta = gh issue view $IssueNumber --repo $ctx.Repo --json title,labels,state | ConvertFrom-Json
 
         # ── comment router — central dispatch for every owner comment ─────────
-        # Reads the live pipeline label and routes via OnComment in $PipelineStates.
+        # Reads the live state label and routes via OnComment in $StateLabels.
         # Runs before refine/implement so the comment job in orchestrator.yml has one entry point.
         if ($From -eq 'comment') {
             $liveLabels   = @(Get-IssueLabel -IssueNumber $IssueNumber)
-            $currentLabel = @($liveLabels | Where-Object { $PipelineStates.Contains($_) }) | Select-Object -First 1
-            $onComment    = if ($currentLabel -and $PipelineStates.Contains($currentLabel)) {
-                $PipelineStates[$currentLabel].OnComment
+            $currentLabel = @($liveLabels | Where-Object { $StateLabels.Contains($_) }) | Select-Object -First 1
+            $onComment    = if ($currentLabel -and $StateLabels.Contains($currentLabel)) {
+                $StateLabels[$currentLabel].OnComment
             } else {
                 'refine'
             }
@@ -188,7 +188,7 @@ function Invoke-Orchestration {
                     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
                     # Dispatch to the implement job so all implement runs stay in one queue.
                     $null = Start-ImplementRound -IssueNumber $IssueNumber
-                    Add-Comment -Number $IssueNumber -Body "· revision dispatched — implement pipeline will pick up the owner's change request"
+                    Add-Comment -Number $IssueNumber -Body "· revision dispatched — the implement run will pick up the owner's change request"
                     return $true
                 }
                 'ack' {
@@ -280,7 +280,7 @@ function Invoke-Orchestration {
                     }
                     if ($ended.Follows -ne 'retry') {
                         # No refine, architect or plan step ends any other way; one that
-                        # does is the conductor's error, below.
+                        # does is the orchestrator's error, below.
                         throw
                     }
                     $attempt++

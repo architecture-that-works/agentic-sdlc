@@ -5,7 +5,7 @@
     ($global:OrchestratorJourneyTransitions).
 
     It fails, naming the transition, when a journey moved an issue into a state from a
-    label that state's AllowedFrom in $PipelineStates (lib/Config.ps1) does not list.
+    label that state's AllowedFrom in $StateLabels (lib/Config.ps1) does not list.
     The table is never widened to make it pass: a refused transition means the journey
     left the designed path somewhere (CONTEXT.md, "The state machine is rigid").
 
@@ -22,7 +22,7 @@ BeforeDiscovery {
     # discovery runs before Pester's coverage is set up and hides the lines it ran.
     $config = Join-Path $PSScriptRoot '../../.github/orchestrator/lib/Config.ps1'
     $ast    = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $config).ProviderPath, [ref]$null, [ref]$null)
-    $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$PipelineStates' }, $false)
+    $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$StateLabels' }, $false)
     $table  = $assign.Right.Expression.Child.SafeGetValue()   # [ordered]@{…} → its @{…}
     $script:DesignedCases = @(foreach ($to in $table.Keys) {
         foreach ($from in @($table[$to].AllowedFrom)) {
@@ -36,9 +36,9 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
 
     # Every designed transition: one per AllowedFrom entry, { From; To }, From $null
-    # for "no pipeline label".
+    # for "no state label".
     function Get-DesignedTransitions {
-        $table = & (Get-Module Orchestrator) { $PipelineStates }
+        $table = & (Get-Module Orchestrator) { $StateLabels }
         foreach ($to in $table.Keys) {
             foreach ($from in @($table[$to].AllowedFrom)) { [pscustomobject]@{ From = $from; To = $to } }
         }
@@ -51,10 +51,10 @@ BeforeAll {
         return "$from → $to"
     }
 
-    # The recorded transitions into a pipeline state that its AllowedFrom refuses.
+    # The recorded transitions into a state label that its AllowedFrom refuses.
     function Get-RefusedTransitions {
         param([object[]]$Recorded)
-        $table = & (Get-Module Orchestrator) { $PipelineStates }
+        $table = & (Get-Module Orchestrator) { $StateLabels }
         return @($Recorded | Where-Object {
             $null -ne $_.To -and (-not $table.Contains($_.To) -or -not (@($table[$_.To].AllowedFrom) -contains $_.From))
         })
@@ -82,7 +82,7 @@ Describe 'State machine' {
     It 'saw only transitions the table allows' {
         $refused = @(Get-RefusedTransitions -Recorded $script:Recorded)
         $names   = @($refused | ForEach-Object { "$(Format-Transition $_) (issue #$($_.Issue), $($_.Journey))" })
-        $names | Should -BeNullOrEmpty -Because "these transitions are not in `$PipelineStates AllowedFrom: $($names -join '; ')"
+        $names | Should -BeNullOrEmpty -Because "these transitions are not in `$StateLabels AllowedFrom: $($names -join '; ')"
     }
 
     It 'lists the designed transitions and those not exercised' {
@@ -101,6 +101,6 @@ Describe 'State machine' {
             Set-ItResult -Skipped -Because 'no journey or table ran in this Pester run — run .github/orchestrator/test.ps1'
             return
         }
-        Test-Exercised $Transition | Should -BeTrue -Because "$Name is an AllowedFrom entry of `$PipelineStates (lib/Config.ps1), and no journey or table caused it — cause it the way the real run does, or remove the entry when nothing in the orchestrator can"
+        Test-Exercised $Transition | Should -BeTrue -Because "$Name is an AllowedFrom entry of `$StateLabels (lib/Config.ps1), and no journey or table caused it — cause it the way the real run does, or remove the entry when nothing in the orchestrator can"
     }
 }

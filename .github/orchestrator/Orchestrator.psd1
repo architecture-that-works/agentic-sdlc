@@ -3,7 +3,7 @@
     ModuleVersion     = '2.0.0'
     GUID              = '7b976e4f-53df-487d-ab4c-1bd36d42699e'
     Author            = 'agentic-sdlc'
-    Description       = 'Agentic pipeline orchestrator: refine -> architect -> plan -> implement -> review -> ship. Run parameters flow via the KANBAN_* env transport and Get-OrchestratorContext.'
+    Description       = 'Agentic orchestrator: refine -> architect -> plan -> implement -> review -> ship. Run parameters flow via the KANBAN_* env transport and Get-OrchestratorContext.'
     PowerShellVersion = '7.0'
 
     # The public API. This is the ONLY place it is declared — a manifest is data,
@@ -22,7 +22,7 @@
         # Run context
         'Get-OrchestratorContext'
 
-        # The conductor
+        # The orchestrator
         'Invoke-Orchestration'
 
         # Stages invoked directly (by the workflows)
@@ -35,7 +35,7 @@
         # Hourly resume of issues paused on the engine's usage limit (orchestrator.yml)
         'Resume-PausedIssues'
 
-        # Recovery (lib/Reconcile.ps1). Invoke-Reconciliation is the hourly warden
+        # Recovery (lib/Reconcile.ps1). Invoke-Reconciliation is the hourly check
         # over states nothing is working on; Restart-Issue is the single re-entry
         # point it and `orchestrator.ps1 retry` both use.
         #
@@ -63,8 +63,8 @@
         # Shared helper used by the scripts beside the module
         'Write-Log'
 
-        # The pipeline labels a run may start from, read from StartsRun in
-        # $PipelineStates — the implement picker of orchestrator.ps1 lists the open
+        # The state labels a run may start from, read from StartsRun in
+        # $StateLabels — the implement picker of orchestrator.ps1 lists the open
         # issues that carry one
         'Get-RunStartLabels'
 
@@ -77,7 +77,7 @@
     )
 
     # Never variables: the $Kanban* run state stays private so it cannot leak into
-    # a caller's scope — the scope leak that once ran the pipeline against issue #0.
+    # a caller's scope — the scope leak that once ran the orchestrator against issue #0.
     CmdletsToExport   = @()
     VariablesToExport = @()
     AliasesToExport   = @()

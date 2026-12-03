@@ -8,7 +8,7 @@
     (Get-RemoteBranches, Get-RemoteCommits, Get-RemoteFiles). It then makes the
     working tree the orchestrator's: the current location, and the folder of its log
     and lock files, so nothing a journey does reaches this repository's own clone —
-    the conductor resets the working tree to origin when it finishes.
+    the orchestrator resets the working tree to origin when it finishes.
 
     The working tree holds a stand-in for the full test command
     (.github/orchestrator/test.ps1): the implement stage runs that command in the tree it

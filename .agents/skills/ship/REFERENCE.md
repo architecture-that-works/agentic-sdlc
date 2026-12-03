@@ -179,8 +179,8 @@ gh pr comment <pr-number> --body \
 ### Step 4 — Investigate before re-implementing
 
 A reverted PR cannot be re-merged without root-cause analysis. Open a new issue for the
-root cause fix, reference the reverted PR, and run the full pipeline (refine → architecture
-→ plan → tdd → harness → review → ship) for the fix.
+root cause fix, reference the reverted PR, and run every stage (refine → architect
+→ plan → implement → review → ship) for the fix.
 
 **Rule:** Never re-merge the same PR after a revert — squash and open a new PR instead.
 The reverted PR's commit hash is now part of history; a second merge would produce a

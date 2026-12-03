@@ -79,7 +79,7 @@ tracer bullet is too wide — narrow it.
 AFK and HITL are execution modes, not labels. An issue's label says who must act:
 
 **`human:decision`:** the issue is a question — a decision with business or product
-implications (not purely technical). It never enters the pipeline.
+implications (not purely technical). It never enters the orchestrator.
 
 **`human:approval`:** the agent can implement and self-review it, but a human must merge —
 a human review step that cannot be automated, external credentials or access the agent cannot
@@ -128,7 +128,7 @@ first — do not sneak it into a `plan` session.
 | API endpoint | Request handler (schema validation, routing) | Full request → response cycle | HTTP status + response body matches contract |
 | Domain service | Business logic through public method | Service → storage boundary | Observable state change or return value |
 | Background task | Task function (mocked I/O) | Task → external service boundary | Side effect observable via storage or event |
-| Data pipeline stage | Transform function (input → output) | Stage → next stage | Output schema valid + row count/quality check |
+| Data transform step | Transform function (input → output) | Stage → next stage | Output schema valid + row count/quality check |
 | CLI tool | Command handler (arg parsing, output) | Command → filesystem/process | stdout/stderr + exit code |
 
 ---

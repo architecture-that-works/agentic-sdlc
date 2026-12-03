@@ -77,7 +77,7 @@ function Get-IssueTemplate {
     param([string]$Root = $_Root)
     $path = Join-Path $Root $KanbanIssueTemplatePath
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        throw "The issue template $KanbanIssueTemplatePath is missing. It gives every issue its headings; restore it before running the pipeline."
+        throw "The issue template $KanbanIssueTemplatePath is missing. It gives every issue its headings; restore it before running the orchestrator."
     }
     $text = "$(Get-Content -LiteralPath $path -Raw)" -replace "`r`n", "`n"
     if ($text -match '(?s)\A---\n.*?\n---(?:\n|\z)(.*)\z') { $text = $Matches[1] }
@@ -133,7 +133,7 @@ function Get-PullRequestTemplate {
     param([string]$Root = $_Root)
     $path = Join-Path $Root $KanbanPullRequestTemplatePath
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        throw "The pull request template $KanbanPullRequestTemplatePath is missing. It gives every pull request its sections; restore it before running the pipeline."
+        throw "The pull request template $KanbanPullRequestTemplatePath is missing. It gives every pull request its sections; restore it before running the orchestrator."
     }
     return "$(Get-Content -LiteralPath $path -Raw)"
 }
@@ -286,7 +286,7 @@ function Invoke-EngineCheck {
 }
 
 # Fails fast before any stage runs, with one engine call. A spent allowance ends the
-# check on the stage outcome usage_limit (Stop-Stage), so the conductor pauses the
+# check on the stage outcome usage_limit (Stop-Stage), so the orchestrator pauses the
 # issue; any other ending but 'finished' stops the run.
 function Assert-EngineReady {
     $engine = (Get-OrchestratorContext).Engine

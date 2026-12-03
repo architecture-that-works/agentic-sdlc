@@ -93,7 +93,7 @@ gain` — never a silent drop.
 
 ## Fix loop
 
-The loop is the pipeline's implement ↔ review bounce; there is no separate fixer agent.
+The loop is the orchestrator's implement ↔ review bounce; there is no separate fixer agent.
 
 1. `rejected` posts the report to the issue as a signal comment and sets `agent:implementing`.
    A run that ends without a valid answer is a failed attempt, not a rejection.
@@ -116,7 +116,7 @@ gh pr diff <number>     # re-read, then re-apply Steps 1–4 of SKILL.md
 
 ## Escalation
 
-When the budget is spent (pipeline: `agent:failed`, set by the orchestrator; HITL: three
+When the budget is spent (orchestrator: `agent:failed`, set by the orchestrator; HITL: three
 unresolved rounds):
 
 1. Post the escalation comment on the PR:
@@ -135,7 +135,7 @@ unresolved rounds):
    )"
    ```
 
-2. Stop fixing that finding. Set no label — labels are the pipeline's output.
+2. Stop fixing that finding. Set no label — labels are the orchestrator's output.
 3. Continue with independent findings that do not depend on the escalated one.
 4. Do not merge.
 

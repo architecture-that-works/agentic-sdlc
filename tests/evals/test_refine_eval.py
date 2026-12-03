@@ -1,4 +1,4 @@
-"""Eval: refine's questioning — the pipeline-side example.
+"""Eval: refine's questioning — the orchestrator-side example.
 
 Each stored case is an under-specified issue. The eval calls the questioning
 (`Invoke-Questioning -Trace`) inside the orchestrator module, so it exercises the real

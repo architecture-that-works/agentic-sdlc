@@ -26,7 +26,7 @@
       - Coverage floor: the run fails when the line coverage of the orchestrator module
         is below $CoverageFloor, set once below in this file.
       - Complete state machine: the state-machine report fails, naming it, for each
-        designed transition (an AllowedFrom entry of $PipelineStates in
+        designed transition (an AllowedFrom entry of $StateLabels in
         .github/orchestrator/lib/Config.ps1) no table or journey exercised.
       - Time budget: the step of the `test` job in .github/workflows/ci.yml that
         runs this command stops at its timeout-minutes.

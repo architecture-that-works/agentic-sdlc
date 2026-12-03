@@ -3,7 +3,7 @@
 Python Copier template for a fully agentic software development life cycle. Your idea's in, merged Pull Requests out. AI Engineering project scaffold.
 
 Copier-based Python 3.14 + UV project scaffold with typed config, structured logging, test
-parity, GitHub Actions CI, and an agentic pipeline that takes a GitHub issue from idea to merged
+parity, GitHub Actions CI, and an agentic orchestrator that takes a GitHub issue from idea to merged
 PR — refine → architect → plan → implement → review → ship.
 
 | Document | Holds |
@@ -35,7 +35,7 @@ Replace `HelloHandler` in `src/main.py` with your first feature.
 
 ---
 
-## Set up the pipeline
+## Set up the orchestrator
 
 1. **Create a GitHub Project (v2)** with a single-select **Status** field: `Backlog`,
    `Implementing`, `Review`, `Shipped`. Optionally add **Estimate** (number) and **Priority**
@@ -49,10 +49,10 @@ Replace `HelloHandler` in `src/main.py` with your first feature.
 
 ---
 
-## How the pipeline works
+## How the orchestrator works
 
 **The issue is the interface.** You write issues and comments, from a phone if you like; the
-pipeline does the rest and writes everything it knows — brief, questions, decisions, plan,
+orchestrator does the rest and writes everything it knows — brief, questions, decisions, plan,
 attempts — into the issue body.
 
 ```mermaid
@@ -71,18 +71,18 @@ flowchart LR
     F -- your comment --> I
 ```
 
-| When the issue has… | The pipeline is… | You… |
+| When the issue has… | The orchestrator is… | You… |
 |---|---|---|
 | no label | refining it (starts when the issue is opened) | nothing |
 | `human:decision` | waiting on questions listed in the issue, each with a recommended answer (A), two alternatives (B, C) and "other" | reply in a comment: `ok` accepts every recommendation; `1B`, `2C` or `2: your own words` answer one question |
 | `agent:backlog` → `agent:implementing` → `agent:reviewing` | building, reviewing and shipping it — `agent:backlog` starts it | nothing; comments you add are passed to the agent |
-| `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) — set by ship, replacing `agent:reviewing`; comments here do not restart the pipeline | review and merge the PR — the issue then ships on its own; or close the PR and comment what should change |
+| `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) — set by ship, replacing `agent:reviewing`; comments here do not restart the orchestrator | review and merge the PR — the issue then ships on its own; or close the PR and comment what should change |
 | `agent:failed` | stopped after 3 failed attempts, each listed in the issue's **Attempts** section | fix it hands-on or explain what to change, then comment — any comment (e.g. `retry`) starts a new round of 3 attempts |
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
 | `agent:shipped` | done: merged and closed | nothing |
 
 - **Your comment is the trigger.** Only comments from people with write access count, and
-  never the pipeline's own (they start with 🤖 or ·). No @-mention or keyword is needed. Edits to
+  never the orchestrator's own (they start with 🤖 or ·). No @-mention or keyword is needed. Edits to
   the issue body do not trigger anything — add a short comment after editing.
 - **Refine** writes an Agent Brief, Architecture Impact and Implementation Plan into the body,
   adds the issue to the board (in Backlog until it starts), and grants `agent:backlog` only
@@ -90,7 +90,7 @@ flowchart LR
 - **Failures retry themselves.** Test failures, review rejections, red CI (with its log) and
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.
-- **Labels are the pipeline's, not yours.** Write issues without labels. Refine sets
+- **Labels are the orchestrator's, not yours.** Write issues without labels. Refine sets
   `agent:backlog` or `human:decision`; ship sets `human:approval`.
 - **Ship** waits for CI, then squash-merges and updates `CONTEXT.md` — unless the PR touches a
   governance file (the list is `GovernancePaths` in `lib/Config.ps1`), in which case it holds
@@ -163,10 +163,10 @@ The full skill index — the stages and the cross-cutting skills — is in [`AGE
 src/                  application code — main.py, config.py, utils/ (generic m_*.py)
 tests/                pytest suite mirroring src/; README.md documents conventions
 .agents/skills/       one directory per skill; README.md documents the lifecycle
-.github/orchestrator/ the pipeline — the PowerShell module (stages/, engines/, lib/) and the
+.github/orchestrator/ the orchestrator — the PowerShell module (stages/, engines/, lib/) and the
                       scripts a person runs: orchestrator.ps1, setup.ps1, sync.ps1, protect.ps1, test.ps1
 .github/checks/       validators run by ci.yml
-.github/workflows/    ci.yml (CI gates), orchestrator.yml (the pipeline), build, deploy
+.github/workflows/    ci.yml (CI gates), orchestrator.yml (the orchestrator), build, deploy
 docs/adr/             this project's own ADRs — ADR-000 is the blank form; add ADR-001 onwards
 ```
 

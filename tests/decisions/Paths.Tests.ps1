@@ -4,7 +4,7 @@
     (inside WritablePaths, outside GovernancePaths), held for the owner (a governance
     file, or a proposal outside WritablePaths), or never staged (the secrets denylist).
     One row per path; each row runs one implement → review → ship round through the
-    conductor on a change to that path beside a page under docs/, and asserts what the
+    orchestrator on a change to that path beside a page under docs/, and asserts what the
     owner sees: the label, the hold comment, the denylist comment, and what reached the
     default branch.
 
@@ -49,12 +49,12 @@ Describe 'Decision: a changed path' {
         $denied = @(Get-FakeComments 50 | Where-Object { $_.Body.StartsWith('🤖 Secrets Denylist') })
         switch -Wildcard ($Outcome) {
             'merged' {
-                Get-FakePipelineLabel 50 | Should -Be 'agent:shipped' -Because $story
+                Get-FakeStateLabel 50 | Should -Be 'agent:shipped' -Because $story
                 Get-RemoteFileContent $script:repo -Branch main -Path $Path | Should -Be 'changed'
                 $denied | Should -BeNullOrEmpty
             }
             'held as *' {
-                Get-FakePipelineLabel 50 | Should -Be 'human:approval' -Because $story
+                Get-FakeStateLabel 50 | Should -Be 'human:approval' -Because $story
                 $last | Should -Match ([regex]::Escape("- ``$Path``"))
                 $why = @{
                     'held as a governance file' = 'it changes governance files'
@@ -68,7 +68,7 @@ Describe 'Decision: a changed path' {
                 $denied.Count | Should -Be 1 -Because $story
                 $denied[0].Body | Should -Match ([regex]::Escape("Unstaged by the secrets denylist: $Path"))
                 Get-RemoteFiles $script:repo -Branch $pr.Head | Should -Not -Contain $Path
-                Get-FakePipelineLabel 50 | Should -Be 'agent:shipped' -Because 'the rest of the change merges'
+                Get-FakeStateLabel 50 | Should -Be 'agent:shipped' -Because 'the rest of the change merges'
             }
         }
         Assert-JourneyClean
@@ -80,7 +80,7 @@ Describe 'Decision: a changed path' {
             Set-OrchestratorSetting -Name WritablePaths -Value @()
             $null = Invoke-BuildRound -Number 51 -Edits $script:Docs
 
-            Get-FakePipelineLabel 51 | Should -Be 'human:approval' -Because (Get-JourneyStory 51)
+            Get-FakeStateLabel 51 | Should -Be 'human:approval' -Because (Get-JourneyStory 51)
             @(Get-FakeComments 51)[-1].Body | Should -Match '- `docs/decisions\.md`'
         } finally {
             Set-OrchestratorSetting -Name WritablePaths -Value $saved

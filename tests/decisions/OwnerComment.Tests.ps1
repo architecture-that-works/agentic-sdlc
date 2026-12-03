@@ -1,12 +1,12 @@
 #Requires -Version 7.0
 <#
-    Decision table — what an owner's comment leads to, by the pipeline state the issue
+    Decision table — what an owner's comment leads to, by the state label the issue
     is in. One row per state; each row enters through Invoke-Orchestration -From comment
-    and asserts what the owner sees: the comment the pipeline answers with, whether the
+    and asserts what the owner sees: the comment the orchestrator answers with, whether the
     label stays, and that no model was called. Then the states whose comment starts
     something: a retry of a failed issue, and a revision of a held pull request.
 
-    The table asserts outcomes, never the OnComment values of $PipelineStates
+    The table asserts outcomes, never the OnComment values of $StateLabels
     (lib/Config.ps1): those are written once, there (CONTEXT.md, "One definition").
     A comment that starts refine (human:decision, an unlabelled issue) is the Refine
     journey's.
@@ -34,7 +34,7 @@ Describe 'Decision: an owner comment' {
 
         $expected = if ($Answer -eq 'nothing') { @() } else { @($Answer) }
         @(Get-FakeCommentHeadings 30 | Where-Object { $_ -ne 'How is this going?' }) | Should -Be $expected -Because (Get-JourneyStory 30)
-        Get-FakePipelineLabel 30 | Should -Be $Label
+        Get-FakeStateLabel 30 | Should -Be $Label
         # Every run pings the engine first (EngineCheck); no stage's model runs.
         @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
         Get-FakeTransitions | Should -BeNullOrEmpty
@@ -48,7 +48,7 @@ Describe 'Decision: an owner comment' {
         $stage = Invoke-Orchestration -IssueNumber 31 -From comment
 
         $stage | Should -Be 'implement'
-        Get-FakePipelineLabel 31 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 31)
+        Get-FakeStateLabel 31 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 31)
         @(Get-FakeCommentHeadings 31)[-1] | Should -Be '· restarting from implement (owner comment)'
         @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
         Assert-JourneyClean
@@ -61,7 +61,7 @@ Describe 'Decision: an owner comment' {
         $stage = Invoke-Orchestration -IssueNumber 32 -From comment
 
         $stage | Should -Be 'refine'
-        Get-FakePipelineLabel 32 | Should -BeNullOrEmpty
+        Get-FakeStateLabel 32 | Should -BeNullOrEmpty
         @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=refine issue_number=32')
         Assert-JourneyClean
     }
@@ -74,8 +74,8 @@ Describe 'Decision: an owner comment' {
 
         $null = Invoke-Orchestration -IssueNumber 33 -From comment
 
-        Get-FakePipelineLabel 33 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 33)
-        @(Get-FakeCommentHeadings 33)[-1] | Should -Be "· revision dispatched — implement pipeline will pick up the owner's change request"
+        Get-FakeStateLabel 33 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 33)
+        @(Get-FakeCommentHeadings 33)[-1] | Should -Be "· revision dispatched — the implement run will pick up the owner's change request"
         @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=implement issue_number=33')
         Assert-JourneyClean
     }

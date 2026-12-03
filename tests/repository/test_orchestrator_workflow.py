@@ -71,7 +71,7 @@ def test_a_strangers_issue_never_starts_refine():
 def test_owner_comment_re_refines_or_retries():
     """A comment from someone with write access is now handled by the central comment
     router job, not the refine job. The router calls Invoke-Orchestration -From comment
-    which dispatches to refine, retry, revise, or ack based on the live pipeline label."""
+    which dispatches to refine, retry, revise, or ack based on the live state label."""
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.search(r"issue_comment:\s*\n\s*types: \[created\]", text)
     comment = _job("comment")
@@ -109,7 +109,7 @@ def test_ship_runs_only_on_the_owners_dispatch():
 
 def test_any_feature_pr_close_reconciles_the_issue():
     """Any feature-branch PR's closed event reconciles its issue — merged outside
-    the pipeline, merged by Invoke-Ship, or a held PR the owner merged — so a direct
+    the orchestrator, merged by Invoke-Ship, or a held PR the owner merged — so a direct
     `gh pr merge` still lands the issue on agent:shipped (#252). The job skips only
     an issue Test-IssueShipped already reports as shipped, not merely an unheld or
     a previously-failed one (#266/#275)."""
@@ -142,7 +142,7 @@ def test_the_pr_closed_job_stores_no_credentials_and_runs_no_model():
 def test_every_merge_checks_the_held_prs_for_a_conflict():
     """After every merged feature-branch PR, whoever merged it, the conflict-rounds
     job starts a round for each held PR that now conflicts (#374). It is a job of
-    its own, not a step behind pr-closed's shipped-issue gate, so the pipeline's own
+    its own, not a step behind pr-closed's shipped-issue gate, so the orchestrator's own
     merge — whose issue is already agent:shipped — runs it too."""
     job = _job("conflict-rounds")
     pr_closed = _job("pr-closed")
@@ -178,6 +178,19 @@ def test_conflict_checks_run_one_at_a_time_and_store_no_credentials():
     assert "npm install" not in job
 
 
+def test_implement_and_ship_share_one_concurrency_group():
+    """An implement run ships in-process and the owner's manual ship dispatch merges too,
+    so the two jobs wait in one serial queue: neither starts while the other runs."""
+    groups = {}
+    for name in ("implement", "ship"):
+        job = _job(name)
+        group = re.search(r"concurrency:\s*\n\s*group: (\S+)", job)
+        assert group, f"job {name!r} declares no concurrency group"
+        assert "cancel-in-progress: false" in job
+        groups[name] = group.group(1)
+    assert groups["implement"] == groups["ship"]
+
+
 def test_a_comment_on_a_held_issue_does_not_trigger_refine():
     """The refine job no longer handles issue_comment events at all — the central
     comment router job is the sole issue_comment consumer. A comment on a
@@ -210,8 +223,8 @@ def test_refine_job_has_no_issue_comment_trigger():
     )
 
 
-def test_pipeline_comment_skipped_in_comment_job():
-    """The 🤖/· prefix filter prevents the pipeline from reacting to its own
+def test_orchestrator_comment_skipped_in_comment_job():
+    """The 🤖/· prefix filter prevents the orchestrator from reacting to its own
     comments and must be present in the comment job's if: condition."""
     comment = _job("comment")
     assert "startsWith(github.event.comment.body, '🤖')" in comment

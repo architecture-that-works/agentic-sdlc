@@ -18,7 +18,7 @@ TEMPLATE_TEST_FOLDERS = (
     "repository",
     "template",
 )
-# Imports the orchestrator module in a generated project and finds its conductor.
+# Imports the orchestrator module in a generated project and finds Invoke-Orchestration.
 _IMPORT_MODULE = (
     "$env:GITHUB_REPOSITORY = 'octocat/sandbox'; "
     "$env:GITHUB_DEFAULT_BRANCH = 'main'; "

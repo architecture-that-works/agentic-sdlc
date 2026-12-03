@@ -1,13 +1,13 @@
 ---
 name: intake
-description: Use when converting raw owner thoughts into a pipeline-ready GitHub issue, before any pipeline stage runs
+description: Use when converting raw owner thoughts into a ready-to-refine GitHub issue, before any stage runs
 ---
 
 # Intake
 
 ## Overview
 
-Turns unstructured owner thoughts into a well-formed GitHub Issue that the AFK pipeline immediately recognises. The agent drafts a title and body in the ISSUES.md schema, presents the draft for owner confirmation, and only then creates the issue — no labels, no reformatting needed downstream.
+Turns unstructured owner thoughts into a well-formed GitHub Issue that the AFK orchestrator immediately recognises. The agent drafts a title and body in the ISSUES.md schema, presents the draft for owner confirmation, and only then creates the issue — no labels, no reformatting needed downstream.
 
 **Primary artifact:** A GitHub Issue whose body follows the issue template, `.github/ISSUE_TEMPLATE/issue.md`, and no labels.
 
@@ -15,19 +15,19 @@ Turns unstructured owner thoughts into a well-formed GitHub Issue that the AFK p
 
 **Owns:** Raw-thought → structured draft (the issue template's headings), owner confirmation gate, `gh issue create` execution with no labels.
 
-**Does not own:** Pipeline stages (→ `refine`, `architect`, `plan`, `implement`, `review`, `ship`), label assignment of any kind (→ orchestrator), editing or updating existing issues, unattended / AFK issue creation.
+**Does not own:** Stages (→ `refine`, `architect`, `plan`, `implement`, `review`, `ship`), label assignment of any kind (→ orchestrator), editing or updating existing issues, unattended / AFK issue creation.
 
-**Interfaces with:** `refine` — the AFK pipeline's refine stage reads the issue body this skill writes. The issue template, `.github/ISSUE_TEMPLATE/issue.md`, is the contract between intake and refine.
+**Interfaces with:** `refine` — the AFK orchestrator's refine stage reads the issue body this skill writes. The issue template, `.github/ISSUE_TEMPLATE/issue.md`, is the contract between intake and refine.
 
 ## When to Use
 
-- Owner has raw thoughts, a problem statement, or a brief feature idea they want to push into the pipeline
-- Before any pipeline stage — intake is the entry point, not a stage itself
+- Owner has raw thoughts, a problem statement, or a brief feature idea they want to push into the orchestrator
+- Before any stage — intake is the entry point, not a stage itself
 
 **Do NOT use for:**
 - Editing or updating an existing GitHub Issue (open it directly)
 - Automated / unattended issue creation — intake requires owner confirmation and a `gh`-capable Claude Code session
-- Label assignment — labels are the pipeline's output
+- Label assignment — labels are the orchestrator's output
 
 ## Required Inputs
 
@@ -85,12 +85,12 @@ The following constraints close specific loopholes observed in the baseline:
 `gh issue create` is called only after the owner types `yes` or an unambiguous equivalent. Creating on the first turn, before showing the draft, is a violation.
 
 **C-2 — Never add labels.**
-The `gh issue create` command MUST NOT include any `--label` flag. Labels are the pipeline's exclusive output. Adding labels "as a convenience" or "to help routing" is a violation.
+The `gh issue create` command MUST NOT include any `--label` flag. Labels are the orchestrator's exclusive output. Adding labels "as a convenience" or "to help routing" is a violation.
 
 **C-3 — Every template heading, always.**
 Every created issue body MUST contain every heading of the issue template, `.github/ISSUE_TEMPLATE/issue.md`. Omitting any heading, even when the owner's input is thin, is a violation. Use placeholder prompts rather than omitting.
 
-**C-4 — No pipeline-stage work.**
+**C-4 — No stage work.**
 Intake drafts and creates. It does not refine, architect, plan, or implement. If the owner asks intake to do any of those, route to the correct skill.
 
 **C-5 — HITL only.**
@@ -104,8 +104,8 @@ Each intake session creates at most one issue. If the owner has multiple thought
 **Drafting and creating in one turn.**
 Show the draft first. Wait for `yes`. Skipping the confirmation gate is the most common failure.
 
-**Adding a label to "help the pipeline".**
-The pipeline assigns its own labels. Any label added at intake time interferes with the state machine.
+**Adding a label to "help the orchestrator".**
+The orchestrator assigns its own labels. Any label added at intake time interferes with the state machine.
 
 **Omitting a heading when the owner's input is thin.**
 Use the placeholder prompts from REFERENCE.md § Body Schema Template. A heading with a placeholder is correct; a missing heading breaks the refine parser.
