@@ -274,7 +274,7 @@ jobs:
             "issue_number=$issue" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
           }
 
-      - name: Run full run (implement → review loop → ship)
+      - name: Run implement → review loop → ship
         if: steps.resolve.outputs.issue_number != ''
         shell: pwsh
         env:

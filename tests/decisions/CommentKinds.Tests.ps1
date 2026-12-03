@@ -1,13 +1,13 @@
 #Requires -Version 7.0
 <#
-    Decision table — the kinds of comment on an issue, and the secrets a orchestrator comment
+    Decision table — the kinds of comment on an issue, and the secrets an orchestrator comment
     never shows. A comment is orchestrator history (a 🤖 signal by a trusted author), an
     owner comment (anything else by someone with write access, passed to every agent
     prompt), or neither (a · noise line, or anyone without write access, whatever it
     starts with). Each row seeds one comment, runs one implement → review → ship round
     through the orchestrator, and asserts where the comment reached the review's prompt.
 
-    Then the masking: a orchestrator comment never carries the value of GH_TOKEN or
+    Then the masking: an orchestrator comment never carries the value of GH_TOKEN or
     CLAUDE_CODE_OAUTH_TOKEN, and every comment the orchestrator posts starts with 🤖 or ·.
 #>
 
@@ -57,7 +57,7 @@ Describe 'Decision: a comment on the issue' {
     }
 }
 
-Describe 'Decision: a secret in a orchestrator comment' {
+Describe 'Decision: a secret in an orchestrator comment' {
     BeforeEach {
         $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -Files (Get-JourneyFiles)
         $script:tokens = @{ GH_TOKEN = $env:GH_TOKEN; CLAUDE_CODE_OAUTH_TOKEN = $env:CLAUDE_CODE_OAUTH_TOKEN }
