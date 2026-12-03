@@ -1,23 +1,20 @@
-"""Eval: the refine skill's self-grill — the pipeline-side example.
+"""Eval: refine's questioning — the pipeline-side example.
 
-Each stored case is an under-specified issue. The grill probe (the skill's own script, so
-the eval exercises the real skill prompt) grills it with Claude and returns its result
-with the tools it called. The check reads both: every tool the case expects was called
-(Rule 1, codebase first); every open question has a recommendation and two alternatives
-(Rule 2); and the agent brief names no source file or line (Rule 4).
+Each stored case is an under-specified issue. The eval calls the questioning
+(`Invoke-Questioning -Trace`) inside the orchestrator module, so it exercises the real
+stage prompt, and gets back its result with the tools it called. The check reads both:
+every tool the case expects was called (Rule 1, codebase first); every open question has
+a recommendation and two alternatives (Rule 2); and the agent brief names no source file
+or line (Rule 4).
 """
 
 import json
-import os
 import re
-import subprocess
-from pathlib import Path
 
 import pytest
 from eval_goldens import load_goldens
+from orchestrator_call import ENGINE_TASK_TIMEOUT, run_in_orchestrator
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-GRILL = REPO_ROOT / ".agents" / "skills" / "refine" / "scripts" / "grill.ps1"
 GOLDENS = load_goldens("refine")
 
 # A file name ending in .py or .ps1, with its `:<line>` reference if any (`Util.ps1:113`).
@@ -25,38 +22,21 @@ GOLDENS = load_goldens("refine")
 # port (`localhost:8080`) in a brief is not a line reference.
 SOURCE_REFERENCE = re.compile(r"[\w*-]+\.(?:py|ps1)(?::L?\d+)?\b")
 
+# The title and body come from the environment (EVAL_TITLE, EVAL_BODY), never quoted
+# into the script.
+_QUESTIONING = """
+    Invoke-Questioning -Title $env:EVAL_TITLE -Body $env:EVAL_BODY -Trace |
+        ConvertTo-Json -Depth 20 -Compress
+"""
 
-def grill(title: str, body: str) -> dict:
-    """Run the probe with -Trace: { result: GrillResult, tools_called: [...] }."""
-    out = subprocess.run(
-        [
-            "pwsh",
-            "-NoProfile",
-            "-File",
-            str(GRILL),
-            "-Title",
-            title,
-            "-Body",
-            body,
-            "-Trace",
-        ],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        cwd=REPO_ROOT,
-        # grill.ps1 imports the orchestrator module, which needs a repository slug and
-        # a default branch; a run without an 'origin' remote has neither.
-        env={
-            **os.environ,
-            "GITHUB_REPOSITORY": os.environ.get("GITHUB_REPOSITORY")
-            or "octocat/sandbox",
-            "GITHUB_DEFAULT_BRANCH": os.environ.get("GITHUB_DEFAULT_BRANCH") or "main",
-        },
-        timeout=900,
-        check=False,
+
+def question(title: str, body: str) -> dict:
+    """Run the questioning with -Trace: { result: RefineResult, tools_called: [...] }."""
+    return run_in_orchestrator(
+        _QUESTIONING,
+        env={"EVAL_TITLE": title, "EVAL_BODY": body},
+        timeout=ENGINE_TASK_TIMEOUT,
     )
-    assert out.returncode == 0, out.stderr or out.stdout
-    return json.loads(out.stdout[out.stdout.index("{") :])
 
 
 def _strings(value: object) -> list[str]:
@@ -70,7 +50,7 @@ def _strings(value: object) -> list[str]:
 
 
 def refine_violations(run: dict, expected_tools: list[str]) -> list[str]:
-    """The rules the grill run breaks; empty when it passes."""
+    """The rules the questioning breaks; empty when it passes."""
     result = run["result"]
     violations = [
         f"expected tool not called: {tool}"
@@ -94,8 +74,8 @@ def refine_violations(run: dict, expected_tools: list[str]) -> list[str]:
 
 @pytest.mark.eval
 @pytest.mark.parametrize("case", GOLDENS, ids=[g["id"] for g in GOLDENS])
-def test_refine_grill(case) -> None:
-    run = grill(case["title"], case["input"])
+def test_refine_questioning(case) -> None:
+    run = question(case["title"], case["input"])
     violations = refine_violations(run, case["expected_tools"])
     assert violations == [], f"{violations}\n{json.dumps(run, indent=2)}"
 

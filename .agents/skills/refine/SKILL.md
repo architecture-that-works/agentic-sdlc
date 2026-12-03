@@ -13,7 +13,7 @@ Prevents premature implementation by forcing full alignment on domain language, 
 
 ## Scope
 
-**Owns:** Grill-me protocol, shared language construction, `CONTEXT.md` schema, `AGENTS.md` persistence rules, ADR creation (MADR format), Agent Brief synthesis, context window initialisation.
+**Owns:** The questioning protocol, shared language construction, `CONTEXT.md` schema, `AGENTS.md` persistence rules, ADR creation (MADR format), Agent Brief synthesis, context window initialisation.
 
 **Does not own:** Architecture mapping and static analysis (→ `architect`), PRD and issue creation (→ `plan`), code implementation (→ `implement`).
 
@@ -38,18 +38,18 @@ Prevents premature implementation by forcing full alignment on domain language, 
 - `CONTEXT.md` with glossary, bounded contexts, and architectural constraints
 - `.out-of-scope.md` entries for rejected concepts
 - `AGENTS.md` persistence rules (one-time setup; updated only in `refine` sessions)
-- ADRs (one per architectural decision made during grilling)
+- ADRs (one per architectural decision made during the questioning)
 - Agent Brief (interface-first specification; input to `plan`)
 
 ## Core Pattern
 
-### The Grill-Me Protocol
+### The Questioning Protocol
 
 Run relentlessly. Walk every branch of the decision tree. Resolve dependencies between decisions one by one before moving on.
 
 **Rule 1 — Codebase first.** If a question can be answered by reading the codebase, read it. Never ask the human what the code already says.
 
-**Rule 2 — Always recommend.** Every question must include the agent's recommended answer. Asking without a recommendation is not grilling — it is delegating.
+**Rule 2 — Always recommend.** Every question must include the agent's recommended answer. Asking without a recommendation is not questioning — it is delegating.
 
 **Rule 3 — No branch left open.** A decision is resolved only when every alternative has been examined and rejected or accepted. Partial resolution is not resolution.
 
@@ -57,7 +57,7 @@ Run relentlessly. Walk every branch of the decision tree. Resolve dependencies b
 
 **Rule 5 — Smallest complete scope.** The Agent Brief specifies the smallest version that does the core job. Every feature, option or flexibility the issue did not ask for is named in Out of Scope in one line — it is not built, and `plan` does not re-propose it. A vague issue gets the smallest version, not the most complete one.
 
-**Pragmatic Programmer checks during grilling:**
+**Pragmatic Programmer checks during the questioning:**
 - Dig for real requirements, not stated desires (PP-51)
 - Think like a user, not a builder (PP-52)
 - Prefer long-lived abstractions over implementation details (PP-53)
@@ -86,7 +86,7 @@ Concepts explicitly deferred or rejected (prevents re-proposal in `plan`).
 
 ### ADR Format (MADR)
 
-Every architectural decision made during grilling becomes a MADR:
+Every architectural decision made during the questioning becomes a MADR:
 
 ```markdown
 # ADR-NNN: Title
@@ -121,24 +121,25 @@ Store ADRs in `docs/adr/`. Reference by number in `CONTEXT.md` Architectural Con
 |---|---|---|
 | `CONTEXT.md` | `refine` | Start of session; Module Map / Index rows ride in the implementing PR |
 | `AGENTS.md` | `refine` | One-time setup; updated only in `refine` sessions |
-| ADR (MADR) | `refine` | One per architectural decision made during grilling |
-| Agent Brief | `refine` | End of grilling; input to `plan` |
+| ADR (MADR) | `refine` | One per architectural decision made during the questioning |
+| Agent Brief | `refine` | End of the questioning; input to `plan` |
 
-**Context sensitivity:** High. Begin only in Smart Zone (< 100k tokens). If already in Transition Zone, compact before starting. Never begin a grill-me session in the Dumb Zone (> 250k tokens).
+**Context sensitivity:** High. Begin only in Smart Zone (< 100k tokens). If already in Transition Zone, compact before starting. Never begin a questioning session in the Dumb Zone (> 250k tokens).
 
-## AFK Invocation Pattern (self-grill subagent)
+## Unattended run (refine's questioning)
 
-The interactive grill-me protocol has an AFK analog: a subagent spawned by the
-kanban orchestrator's `Invoke-Refine` phase. The subagent enforces Rules 1-5
-above without a human in the loop and emits a structured `GrillResult`
-(`src/utils/m_planning.py::GrillResult`) bundling the Agent Brief, open and
+The interactive questioning has an unattended analog: refine's questioning,
+`Invoke-Questioning` in `.github/orchestrator/stages/Refine.ps1`, which the
+orchestrator's `Invoke-Refine` calls. It enforces Rules 1-5 above without a human
+in the loop and emits a structured `RefineResult`
+(`src/utils/m_planning.py::RefineResult`) bundling the Agent Brief, open and
 decided questions, and proposed glossary diffs.
 
 **Carrier.** The output is written into the GitHub issue body —
 the single cross-runtime carrier; there are no local planning files such as `.planning/`.
 
 - Agent Brief → Markdown section bounded by `<!-- AGENT-BRIEF:BEGIN/END -->`
-  markers. Frontmatter records `populated_by: self-grill-subagent`.
+  markers. Frontmatter records `populated_by: refine`.
 - Open/decided questions → the `open_questions[]` / `decided_questions[]` arrays
   inside the AGENT-STATE JSON block. Open questions block backlog entry per the
   readiness gate (`Test-Readiness`).
@@ -153,23 +154,14 @@ they are pre-backlog readiness flags in the same JSON state block. The four
 board lanes (Backlog, Implementing, Review, Shipped) are the only lanes the
 project board surfaces.
 
-**Standalone harness probe.** The subagent is invocable directly for one-shot
-test runs from a developer machine:
+**Running it by hand.** The questioning is private to the orchestrator module and
+has no script of its own. To run it on stored cases, run the refine eval
+(`uv run pytest -m eval tests/evals/test_refine_eval.py`), which calls
+`Invoke-Questioning -Trace` inside the module. The whole refine stage runs on a
+live issue, writing to it, with
+`pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine -Issue <N>`.
 
-```powershell
-# Grill a live GitHub issue and print the JSON to stdout:
-pwsh .agents/skills/refine/scripts/grill.ps1 -Issue 42
-
-# Probe an under-specified body without touching GitHub:
-pwsh .agents/skills/refine/scripts/grill.ps1 `
-    -Title 'Add SSE endpoint' `
-    -Body  'we want streaming completions'
-
-# Render the assembled prompt only — no Claude call:
-pwsh .agents/skills/refine/scripts/grill.ps1 -Issue 42 -DryRun
-```
-
-The output is validated against `GrillResult` (pydantic) before the orchestrator
+The output is validated against `RefineResult` (pydantic) before the orchestrator
 writes anything to the issue. Validation failure raises and aborts the refine
 phase — partial alignment never makes it to the issue body.
 
@@ -184,7 +176,7 @@ An agent that only asks is not a Senior Architect — it is a junior taking note
 **Agent Brief contains file paths.**
 File paths are volatile. The brief must reference interfaces, schemas, and contracts only. A brief with file paths will rot before it reaches `plan`.
 
-**Starting a grill session mid-Transition Zone.**
+**Starting a questioning session mid-Transition Zone.**
 Alignment requires precise reasoning. A session started at 150k tokens will drift before it reaches agreement. Compact first.
 
 **A brief that builds the most complete version.**

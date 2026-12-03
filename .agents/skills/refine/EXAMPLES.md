@@ -131,7 +131,7 @@ New context: src/streaming/ — owns SSE lifecycle and Claude streaming adapter.
 
 ## Example 2: Revising a Glossary Term Mid-Session
 
-**Context:** During grilling, the engineer uses "pipeline" to mean two different things in
+**Context:** During the questioning, the engineer uses "pipeline" to mean two different things in
 two consecutive sentences.
 
 **Agent action:**

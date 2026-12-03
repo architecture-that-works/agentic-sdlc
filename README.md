@@ -88,7 +88,7 @@ flowchart LR
   adds the issue to the board (in Backlog until it starts), and grants `agent:backlog` only
   when no question is open.
 - **Failures retry themselves.** Test failures, review rejections, red CI (with its log) and
-  refine errors (a self-grill that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
+  refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.
 - **Labels are the pipeline's, not yours.** Write issues without labels. Refine sets
   `agent:backlog` or `human:decision`; ship sets `human:approval`.

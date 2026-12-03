@@ -72,7 +72,7 @@ Describe 'Run-start journey' {
     }
 
     It 'starts no round for an implement run on an issue waiting on the owner''s decision' {
-        $open = @([ordered]@{ id = 1; text = 'Greet by first name or full name?'; raised_by = 'self-grill-subagent'
+        $open = @([ordered]@{ id = 1; text = 'Greet by first name or full name?'; raised_by = 'refine'
                 decision = 'First name — because it reads friendlier'; alternatives = @('Full name — formal') })
         Add-FakeIssue -Number 82 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 82 -Unplanned -State @{ open_questions = $open }) -Labels @('human:decision')
         $before = Get-IssueSnapshot 82

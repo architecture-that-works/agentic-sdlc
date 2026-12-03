@@ -20,7 +20,7 @@
     default branch, or on a feature branch), from a clone of its own; Sync-FakeRepo
     fetches every branch into the working tree, as a workflow's full checkout does.
 
-    uv commands the stages run in the working tree (the grill's schema check, ruff)
+    uv commands the stages run in the working tree (the questioning's schema check, ruff)
     use this project's environment (UV_PROJECT).
 
     Remove-FakeRepo puts everything back and deletes the folder.

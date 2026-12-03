@@ -19,9 +19,9 @@ BeforeAll {
     function New-WaitingIssueBody {
         param([int]$Number)
         $open = @(
-            [ordered]@{ id = 1; text = 'Greet by first name or full name?'; raised_by = 'self-grill-subagent'
+            [ordered]@{ id = 1; text = 'Greet by first name or full name?'; raised_by = 'refine'
                 decision = 'First name — because it reads friendlier'; alternatives = @('Full name — formal') }
-            [ordered]@{ id = 2; text = 'What does a visitor without a name see?'; raised_by = 'self-grill-subagent'
+            [ordered]@{ id = 2; text = 'What does a visitor without a name see?'; raised_by = 'refine'
                 decision = 'The greeting of today — nothing changes for them'; alternatives = @('An error — strict') }
         )
         return New-PlannedIssueBody -Number $Number -Unplanned -State @{ open_questions = $open }
@@ -45,7 +45,7 @@ Describe 'Refine journey' {
 
     It 'refines, plans and queues an issue with nothing open' {
         Add-FakeIssue -Number 7 -Title 'Greet the visitor by name' -Body (New-IssueBody)
-        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 7 -From refine
@@ -70,7 +70,7 @@ Describe 'Refine journey' {
         Add-FakeIssue -Number 11 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         # With a board, refine first asks for the estimate and the priority the item lacks.
         Add-EngineResult -Task Refine -Reply (@{ body = (New-IssueBody); estimate = 3; priority = 'P2' } | ConvertTo-Json -Compress)
-        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 11 -From refine
@@ -87,11 +87,11 @@ Describe 'Refine journey' {
     It 'asks the owner, records the answer from a comment, and queues the issue' {
         Add-FakeIssue -Number 8 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         $question = [ordered]@{
-            text = 'Greet by first name or full name?'; raised_by = 'self-grill-subagent'
+            text = 'Greet by first name or full name?'; raised_by = 'refine'
             decision = 'First name — because it reads friendlier'
             alternatives = @('Full name — formal', 'Whatever the visitor typed — no parsing')
         }
-        Add-EngineResult -Task Refine -Reply (New-GrillReply -Open @($question))
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply -Open @($question))
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 8 -From refine
@@ -119,16 +119,16 @@ Describe 'Refine journey' {
     It 'answers a reply that leaves a question open with a follow-up, and keeps the issue at human:decision' {
         Add-FakeIssue -Number 11 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         $first = [ordered]@{
-            text = 'Greet by first name or full name?'; raised_by = 'self-grill-subagent'
+            text = 'Greet by first name or full name?'; raised_by = 'refine'
             decision = 'First name — because it reads friendlier'
             alternatives = @('Full name — formal', 'Whatever the visitor typed — no parsing')
         }
         $second = [ordered]@{
-            text = 'What does a visitor without a name see?'; raised_by = 'self-grill-subagent'
+            text = 'What does a visitor without a name see?'; raised_by = 'refine'
             decision = 'The greeting of today — because nothing changes for them'
             alternatives = @('A prompt to give a name — one more step', 'An error — strict')
         }
-        Add-EngineResult -Task Refine -Reply (New-GrillReply -Open @($first, $second))
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply -Open @($first, $second))
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
         $null = Invoke-Orchestration -IssueNumber 11 -From refine
         (Get-FakeCommentHeadings 11)[-1] | Should -Be '🤖⏸ Needs your decision — 2 question(s) before this can be built:' -Because (Get-JourneyStory 11)
@@ -170,7 +170,7 @@ Describe 'Refine journey' {
         @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 17 }).Count | Should -Be 1
 
         # The dispatched refine run.
-        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
         $null = Invoke-Orchestration -IssueNumber 17 -From refine
 
@@ -182,7 +182,7 @@ Describe 'Refine journey' {
 
     It 'refines an issue the owner held for approval from the start, and keeps the hold for ship' {
         Add-FakeIssue -Number 18 -Title 'Greet the visitor by name' -Body (New-IssueBody) -Labels @('human:approval')
-        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 18 -From refine
@@ -227,7 +227,7 @@ Describe 'Refine journey' {
         Add-FakeIssue -Number 12 -Title 'Greet the visitor by name' -Body 'Visitors should be greeted by name on the home page.'
         $shaped = New-TemplateBody -Text 'Visitors are greeted by name on the home page.'
         Add-EngineResult -Task Refine -Reply ([ordered]@{ body = $shaped; estimate = $null; priority = $null } | ConvertTo-Json -Compress)
-        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 12 -From refine
@@ -250,7 +250,7 @@ Describe 'Refine journey' {
         Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
         # An unrelated open issue: the duplicate search before each child must not match it.
         Add-FakeIssue -Number 20 -Title 'Export the report as a spreadsheet' -Body 'The monthly report can be downloaded.'
-        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         $children = @('Greet by name on the home page', 'Greet by name on the about page', 'Greet by name on the contact page')
         Add-EngineResult -Task Plan -Reply ([ordered]@{
             problem_statement        = 'Visitors want to be greeted by name on every page.'
@@ -297,7 +297,7 @@ Describe 'Refine journey' {
         $outside = '.github/workflows/orchestrator.yml'
         @(Get-OrchestratorSetting -Name WritablePaths | Where-Object { $outside -like $_ }) | Should -BeNullOrEmpty -Because "the journey needs a path outside WritablePaths"
         Add-FakeIssue -Number 14 -Title 'Run the pipeline on a schedule' -Body (New-IssueBody)
-        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         $plan = "1. Add a schedule trigger to the workflow.`n2. Test the trigger."
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer -Plan $plan -Paths @('src/main.py', $outside))
 
@@ -325,7 +325,7 @@ Describe 'Refine journey' {
     It 'fails a plan that ends without a checked answer, and writes no plan to the issue' {
         $retries = Get-OrchestratorSetting -Name MaxRetries
         Add-FakeIssue -Number 22 -Title 'Greet the visitor by name' -Body (New-IssueBody)
-        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         # The model writes its plan as text: a finished call with a schema and no checked answer.
         foreach ($i in 1..$retries) {
             Add-EngineResult -Task Plan -Reply '{"plan_markdown":"1. Guess.","paths_to_modify":["lib/State.ps1"]}'
@@ -346,15 +346,15 @@ Describe 'Refine journey' {
 
     It 'questions with read-only tools on the refine turn budget' {
         Add-FakeIssue -Number 15 -Title 'Greet the visitor by name' -Body (New-IssueBody)
-        Add-EngineResult -Task Refine -Reply (New-GrillReply)
+        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 15 -From refine
 
-        $grill = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Self-grill')
-        $grill.Count | Should -Be 1 -Because (Get-JourneyStory 15)
-        $grill[0].Tools | Should -Be @('Read', 'Glob', 'Grep')
-        $grill[0].MaxTurns | Should -Be (Get-OrchestratorSetting -Name MaxTurns_Refine)
+        $questioning = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Questioning')
+        $questioning.Count | Should -Be 1 -Because (Get-JourneyStory 15)
+        $questioning[0].Tools | Should -Be @('Read', 'Glob', 'Grep')
+        $questioning[0].MaxTurns | Should -Be (Get-OrchestratorSetting -Name MaxTurns_Refine)
         Assert-JourneyClean
     }
 
