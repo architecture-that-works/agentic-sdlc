@@ -29,9 +29,9 @@ _IMPORT_MODULE = (
 
 def test_generated_project_passes_tests(tmp_path: Path) -> None:
     # vcs_ref="HEAD" ensures staged-but-uncommitted template changes are included —
-    # without it, Copier defaults to the latest git tag (v0.1.1, long stale), so this
-    # smoke test was silently exercising a months-old snapshot instead of the current
-    # template (surfaced by the devcontainer image assertion below going stale).
+    # without it, Copier defaults to the newest git tag, which can lag the working
+    # template, so this smoke test would silently exercise an old snapshot instead of
+    # the current template (surfaced by the devcontainer image assertion below going stale).
     copier.run_copy(
         src_path=str(TEMPLATE_ROOT),
         dst_path=str(tmp_path),
