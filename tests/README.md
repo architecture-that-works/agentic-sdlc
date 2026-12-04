@@ -17,9 +17,11 @@ One folder per kind of test. Each folder of the repository, and where it is test
 | `docs/adr/`, `AGENTS.md`, `CONTEXT.md` and the other documents | `.github/checks/` (`check-references.ps1`, `check-module-map.ps1`) | the checks job, not a test |
 | the PowerShell scripts as source: the Library/Runnable contract, the GraphQL budget, the engine boundary, the settings table | `.github/checks/` (`check-script-contract.ps1`, `check-no-graphql.ps1`, `check-engine-adapter.ps1`, `check-settings-read.ps1`) | the checks job, not a test |
 | the size of the Python code: a module under `src/`, and every function's complexity, arguments and statements | `.github/checks/check-source-size.ps1`; the `[tool.ruff.lint]` section of `pyproject.toml` | the checks job and the lint job, not a test |
+| `.github/orchestrator/` — the scripts beside the module, and the whole repository as a project: a copy set up by `setup.ps1`, its full test command and every check, and the update recipe | `tests/journeys/Commands.Tests.ps1` | Pester, on the fake GitHub |
+| the orchestrator, its checks, workflows and skills | `tests/journeys/`, `tests/decisions/`, `tests/fakes/`, `tests/repository/`, `tests/evals/` | each folder's guide beside it: `tests/journeys/README.md`, `tests/repository/README.md`, `tests/evals/README.md` |
 
-The template repository tests its orchestrator, checks, workflows and skills in folders of
-its own, each with its guide beside it, and a generated project does not carry them.
+The template owns those last folders: every project carries and runs them, and takes them
+anew with the orchestrator (`.github/orchestrator/README.md` § Take a newer template).
 
 `tests/conftest.py` holds the fixtures every pytest test shares (§ conftest.py).
 
@@ -35,9 +37,6 @@ pwsh -NoProfile -File .github/orchestrator/test.ps1
 It runs `uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80` first.
 It ends with one line per runner: passed or failed, how long it took, and for Pester the
 measured line coverage and the floor, and exits non-zero when either runner failed.
-
-With no Pester test folder — a generated project — it runs pytest alone and says Pester was
-not run.
 
 **The application** (pytest):
 

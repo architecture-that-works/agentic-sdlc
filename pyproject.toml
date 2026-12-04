@@ -1,6 +1,6 @@
 [project]
 name = "agentic-sdlc"
-description = "Python Copier template for a fully agentic software development life cycle. Your idea's in, merged Pull Requests out. AI Engineering project scaffold."
+description = "Python template for a fully agentic software development life cycle. Your idea's in, merged Pull Requests out. AI Engineering project scaffold."
 version = "0.2.0"
 requires-python = "==3.14.*"
 dependencies = [
@@ -16,7 +16,6 @@ dev = [
     "ruff>=0.17.6",
     "pytest-cov>=7.1.0",
     "pip-audit>=2.10.1",
-    "copier>=9.19.1",
     "pre-commit>=4.7.0",
 ]
 

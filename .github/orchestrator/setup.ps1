@@ -10,16 +10,23 @@
       2. Sets matching GitHub Actions repository variables for orchestrator.yml (the
          Orchestrator library's Move-ToLane reads them via env to move board lanes).
       3. Provisions the base labels.
-      4. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
+      4. Makes a repository created from the template the project's own, once: reads
+         its name and description from GitHub (REST) and writes them into
+         pyproject.toml, the lock file's root package, the licence line and the
+         project's README, and replaces the template's .github/CODEOWNERS. In the
+         template repository itself, and once the project is its own, it writes none
+         of these.
+      5. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
 
-    Run once after creating the GitHub Project and setting KANBAN_PROJECT_NUMBER
-    and KANBAN_PROJECT_OWNER in .env — the only settings it needs before the first run.
+    Run once after creating the repository from the template on GitHub, creating the
+    GitHub Project and setting KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER in .env —
+    the only settings it needs before the first run. Running it again is safe.
     It runs on your own `gh` login (it writes repository variables); GH_TOKEN is an
     Actions repository secret only and never belongs in .env (SECURITY.md § Secrets).
 
 .PARAMETER Root
-    The repository root whose .env is read and written, and whose .github/CODEOWNERS
-    is written. Default: the repository this script is in.
+    The repository root whose .env is read and written, and whose project files and
+    .github/CODEOWNERS are written. Default: the repository this script is in.
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/setup.ps1
@@ -299,6 +306,13 @@ if (-not $_LabelRepo) {
         }
     }
 }
+
+# ── The project's own files ───────────────────────────────────────────────────
+# Only in a repository created from the template and not yet claimed (Initialize-Project).
+
+Write-Host ""
+Write-Host "📦 Making the repository the project's own..." -ForegroundColor Cyan
+$null = Initialize-Project -Root $_Root
 
 # ── Code owners ───────────────────────────────────────────────────────────────
 # One line per GovernancePaths entry (lib/Config.ps1), owned by whoever runs setup.

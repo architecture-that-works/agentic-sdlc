@@ -14,5 +14,3 @@ logs/
 .pytest_cache/
 dist/
 *.egg-info/
-copier.yml
-copier.yaml

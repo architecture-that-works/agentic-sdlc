@@ -21,7 +21,6 @@ updates:
           - "pyright"
           - "ruff"
           - "pip-audit"
-          - "copier"
 
   - package-ecosystem: docker
     directory: /

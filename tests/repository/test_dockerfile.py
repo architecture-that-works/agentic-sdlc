@@ -21,18 +21,6 @@ def test_dockerfile_no_pip() -> None:
     )
 
 
-def test_dockerfile_no_jinja2() -> None:
-    assert "{{" not in DOCKERFILE.read_text(), (
-        "Dockerfile must not contain Jinja2 syntax"
-    )
-
-
-def test_dockerignore_no_jinja2() -> None:
-    assert "{{" not in DOCKERIGNORE.read_text(), (
-        ".dockerignore must not contain Jinja2 syntax"
-    )
-
-
 def test_dockerfile_two_stage_build() -> None:
     content = DOCKERFILE.read_text()
     assert "AS builder" in content, "Dockerfile must have a 'builder' stage"
