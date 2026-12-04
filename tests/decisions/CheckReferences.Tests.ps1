@@ -1,7 +1,8 @@
 #Requires -Version 7.0
 <#
     Decision table — check-references.ps1: every script a workflow runs,
-    every path an agent document or the README cites and every orchestrator function an agent
+    every path an agent document, the READMEs and the orchestrator guide cite and every
+    orchestrator function an agent
     document names exists.
     Each row writes one reference into a minimal repository and asserts the exit code and
     the line naming the stale reference — or that prose, placeholders and worked examples
@@ -46,6 +47,10 @@ Describe 'Decision: check-references' {
            Files = @{ 'README.md' = "The orchestrator starts from ``.github/orchestrator/gone.ps1``.`n" } }
         @{ Case = 'the README holds a URL, an issue-query link and a subfolder-relative path'; Exit = 0
            Files = @{ 'README.md' = "See [uv](https://docs.astral.sh/uv/), [open](../../issues?q=is%3Aopen) and ``lib/Config.ps1``.`n" } }
+        @{ Case = 'the orchestrator guide cites a path that is gone'; Exit = 1; Line = '.github/orchestrator/README.md: path does not exist — .github/orchestrator/gone.ps1'
+           Files = @{ '.github/orchestrator/README.md' = "Run ``.github/orchestrator/gone.ps1``.`n" } }
+        @{ Case = 'the orchestrator guide links up out of its folder'; Exit = 0
+           Files = @{ '.github/orchestrator/README.md' = "See [secrets](../../SECURITY.md#secrets), [open](../../../../issues?q=is%3Aopen) and ``.github/orchestrator/demo.ps1``.`n" } }
         @{ Case = 'a document names a function that is gone'; Exit = 1; Line = 'AGENTS.md: function does not exist — Get-BogusFunction'
            Files = @{ 'AGENTS.md' = "Uses ``Get-BogusFunction`` to hydrate the run context.`n" } }
         @{ Case = 'prose with slashes';            Exit = 0; Files = @{ 'AGENTS.md' = "Prose mentioning ``Planner/Generator/Evaluator`` and ``CI/CD``.`n" } }

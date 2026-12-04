@@ -1,0 +1,36 @@
+# {{ project_name }}
+
+## Purpose
+
+{{ description }}
+
+## Run it
+
+Install the dependencies, run every test, then start the server:
+
+```bash
+uv sync
+pwsh -NoProfile -File .github/orchestrator/test.ps1
+uv run python -m src.main
+```
+
+With the server running, open `http://localhost:8000` (the project page) and
+`curl http://localhost:8000/healthz` (`ok`).
+
+## How it works
+
+| Path | Holds |
+|---|---|
+| `src/` | Application code: `src/main.py` (the server), `src/config.py` (typed settings from `.env`), `src/utils/` (generic `m_*.py` modules) |
+| [`tests/README.md`](tests/README.md) | The map of what is tested where and how |
+| [`docs/adr/`](docs/adr/ADR-000-template-architecture-decision.md) | This project's Architecture Decision Records — ADR-000 is the blank form; add ADR-001 onwards |
+| [`CONTEXT.md`](CONTEXT.md) | Glossary, Module Map, architectural constraints — what the project *is* |
+| [`AGENTS.md`](AGENTS.md) | Standing instructions and skill index for AI agents |
+| [`.agents/skills/README.md`](.agents/skills/README.md) | What a skill is and how one is loaded |
+
+Issues become merged pull requests through the agentic orchestrator. How to set it up and run
+it is in [the orchestrator guide](.github/orchestrator/README.md).
+
+## Status
+
+Just generated: replace `HelloHandler` in `src/main.py` with the first feature.

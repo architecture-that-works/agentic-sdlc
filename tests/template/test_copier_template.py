@@ -206,6 +206,49 @@ def _assert_template_content_stays_home(root: Path) -> None:
         )
 
 
+PROJECT_README_SECTIONS = ["Purpose", "Run it", "How it works", "Status"]
+
+
+def _assert_project_readme(root: Path, name: str, description: str) -> None:
+    # #463: a project's README is its own, rendered from README.md.jinja2; the
+    # orchestrator's guide travels beside the orchestrator and is written there only.
+    readme = (root / "README.md").read_text()
+    assert readme.startswith(f"# {name}\n"), (
+        f"README.md must be titled after the project:\n{readme[:200]}"
+    )
+    assert description in readme, "README.md must carry the project's description"
+    headings = re.findall(r"^## (.+)$", readme, re.MULTILINE)
+    assert headings == PROJECT_README_SECTIONS, (
+        f"README.md must have exactly the sections {PROJECT_README_SECTIONS}: {headings}"
+    )
+    for absent in (
+        "Generate a project",
+        "copier copy",
+        "agentic-sdlc",
+        "{{",
+        "}}",
+        "Set up the orchestrator",
+        "Runner profile",
+    ):
+        assert absent not in readme, f"README.md must not contain {absent!r}"
+    assert ".github/orchestrator/README.md" in readme, (
+        "README.md must link the orchestrator guide"
+    )
+    assert not (root / "README.md.jinja2").exists()
+
+    guide = root / ".github" / "orchestrator" / "README.md"
+    assert guide.is_file(), "Generated project missing the orchestrator guide"
+    guide_text = guide.read_text()
+    for heading in (
+        "## Set up the orchestrator",
+        "## How the orchestrator works",
+        "### Commands",
+        "### Runner profile",
+        "## Files",
+    ):
+        assert heading in guide_text, f"The orchestrator guide lacks {heading!r}"
+
+
 def _run_test_command_and_module(root: Path, pwsh: str) -> None:
     # The one test command runs pytest alone there, and says Pester was not run.
     result = subprocess.run(
@@ -278,6 +321,7 @@ def test_generated_project_passes_tests(tmp_path: Path) -> None:
     _assert_shipped_files(tmp_path)
     _assert_devcontainer_and_docker(tmp_path)
     _assert_template_content_stays_home(tmp_path)
+    _assert_project_readme(tmp_path, "smoke-app", "Template smoke test")
 
     # The test command, the module and the checks all need pwsh. A missing pwsh fails
     # the test rather than skipping it: a skipped gate reports green.
@@ -286,6 +330,27 @@ def test_generated_project_passes_tests(tmp_path: Path) -> None:
 
     _run_test_command_and_module(tmp_path, pwsh)
     _run_every_check(tmp_path, pwsh)
+
+
+def test_regenerating_keeps_an_edited_readme(tmp_path: Path) -> None:
+    # #463: README.md is under _skip_if_exists — written once, the project's from then
+    # on. The orchestrator guide is not, so generating again renews it.
+    _generate(tmp_path, "smoke-readme", "README ownership smoke test")
+    readme = tmp_path / "README.md"
+    marker = "This line was written by the project."
+    readme.write_text(readme.read_text() + f"\n{marker}\n")
+    guide = tmp_path / ".github" / "orchestrator" / "README.md"
+    guide.write_text("stale guide\n")
+
+    _generate(tmp_path, "smoke-readme", "README ownership smoke test")
+
+    assert marker in readme.read_text(), (
+        "Generating again must leave the project's edited README.md in place"
+    )
+    assert (
+        guide.read_text()
+        == (TEMPLATE_ROOT / ".github" / "orchestrator" / "README.md").read_text()
+    ), "Generating again must renew the orchestrator guide"
 
 
 def test_pre_commit_config_inherited_via_copier(tmp_path: Path) -> None:
