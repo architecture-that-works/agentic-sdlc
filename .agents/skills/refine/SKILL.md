@@ -47,7 +47,7 @@ Prevents premature implementation by forcing full alignment on domain language, 
 
 Run relentlessly. Walk every branch of the decision tree. Resolve dependencies between decisions one by one before moving on.
 
-**Rule 1 — Codebase first.** If a question can be answered by reading the codebase, read it. Never ask the human what the code already says.
+**Rule 1 — Codebase first.** If a question can be answered by reading the codebase, read it. Never ask the human what the code already says. Exception: when the issue or an Architectural Constraint reserves a choice for the owner — it asks to "decide", or says the choice is the owner's decision — that choice is never yours, however clearly the code points one way. Put it in `open_questions[]` with your recommendation; the evidence goes there.
 
 **Rule 2 — Always recommend.** Every question must include the agent's recommended answer. Asking without a recommendation is not questioning — it is delegating.
 

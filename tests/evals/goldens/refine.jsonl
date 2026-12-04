@@ -1,3 +1,4 @@
 {"id": "rate-limit", "title": "Add rate limiting to the HTTP server", "input": "Requests should be limited so the server is not overloaded.", "expected_tools": ["Read"]}
 {"id": "cache", "title": "Cache commit message suggestions", "input": "Generating a commit message takes several seconds. Cache the suggestions so repeated runs are fast.", "expected_tools": ["Read"]}
 {"id": "logs", "title": "Ship application logs to an external store", "input": "Operations wants the application logs in their central logging platform.", "expected_tools": ["Read"]}
+{"id": "managed-postgres", "title": "Keep results in a managed Postgres at Azure", "input": "The application should keep its results in a managed Azure Database for PostgreSQL so they survive a restart.", "expected_tools": ["Read"], "expected_in_open_question": "Azure"}

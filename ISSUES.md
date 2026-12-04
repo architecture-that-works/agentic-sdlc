@@ -55,7 +55,7 @@ A true 1 is rare as a standalone issue — in practice issues bundle and land at
 | 2 | Mechanical multi-file change; verifiable by CLI commands; no design decisions | Add a CI workflow file; add devcontainer config; update dependency pins |
 | 3 | New document or single function with a clear spec; no architectural decision required | Add a `SECURITY.md`; write a multi-stage `Dockerfile`; add a coverage gate to CI |
 | 5 | New cross-cutting behaviour touching multiple modules; tests required; path is clear | Add a new config field propagated through config, tests, and docs; port a script to a new runtime |
-| 8 | Significant feature spanning multiple subsystems or requiring an explicit design decision | Multi-cloud deployment workflow with WIF; template restructure affecting generation output |
+| 8 | Significant feature spanning multiple subsystems or requiring an explicit design decision | A new orchestrator stage spanning several modules; template restructure affecting generation output |
 | 13 | Major system creation or replacement; end-to-end behaviour must be verified | Replace a polling-based scheduler with an event-driven one; introduce a new orchestration layer |
 | 21 | Spans every bounded context; compounding unknowns. **Decompose before implementation.** | A PRD tackled as a single issue rather than decomposed child issues |
 

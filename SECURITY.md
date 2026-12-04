@@ -15,13 +15,14 @@ issue for a suspected vulnerability.
 
 | Secret | Used by | Local dev | CI | Production |
 |---|---|---|---|---|
-| `GH_TOKEN` | every `gh` call the orchestrator makes in the workflow — issues, labels, board, PRs, merges | not used — the hand-run Commands (setup, sync, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | Azure Key Vault (corporate) / GCP Secret Manager (personal) |
+| `GH_TOKEN` | every `gh` call the orchestrator makes in the workflow — issues, labels, board, PRs, merges | not used — the hand-run Commands (setup, sync, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | the deployment target's secret store (project's choice) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | every `claude` call in the orchestrator — refine, plan, implement, review, commit messages | your own `claude` login | Actions secret | — (developer credential) |
-| `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the orchestrator | `.env` | Actions secret | Azure Key Vault / GCP Secret Manager |
+| `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the orchestrator | `.env` | Actions secret | the deployment target's secret store (project's choice) |
 
-`.env` is git-ignored and must never be committed. In production, secrets are read at runtime
-through workload identity (Azure) or the attached service account (GCP) — no secret value is
-stored in the repository or in host environment variables.
+`.env` is git-ignored and must never be committed. The template builds a container image and
+stops there: where it is deployed is the project's choice. In production, read secrets at run time
+through the deployment target's own identity — no secret value is stored in the repository or in
+host environment variables.
 
 Give every token an expiry, rotate it before it lapses, and rotate immediately on any suspected
 exposure. After rotating, update it everywhere in the table and confirm the next AFK run (or AI
@@ -254,123 +255,10 @@ reverts all of it.
 
 ---
 
-## Deployment Credentials
+## Running the GHCR image locally
 
-The `deploy.yml` workflow deploys the container image built by `build.yml` to either
-Azure Container Apps or GCP Cloud Run. The target cloud is selected by the repository
-variable `DEPLOY_TARGET` (`azure` or `gcp`), set once at project setup. Both jobs
-authenticate via **Workload Identity Federation (WIF)** — no service principal secret
-or service account JSON key is ever stored in the repository.
-
-### Required secrets and variables
-
-| Cloud | Repository variables | Repository secrets |
-|---|---|---|
-| Azure | `DEPLOY_TARGET=azure`, `AZURE_CONTAINER_APP_NAME`, `AZURE_RESOURCE_GROUP` | `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` |
-| GCP   | `DEPLOY_TARGET=gcp`, `GCP_CLOUD_RUN_SERVICE`, `GCP_REGION` | `GCP_WORKLOAD_IDENTITY_PROVIDER`, `GCP_SERVICE_ACCOUNT` |
-
-Variables live under **Settings → Secrets and variables → Actions → Variables**.
-Secrets live under **Settings → Secrets and variables → Actions → Secrets**.
-
-### Provisioning WIF for Azure
-
-> **Manual intervention — human action required.** This procedure cannot run from inside CI; it
-> requires Owner or User Access Administrator on the target subscription. Perform
-> it once, manually, after `deploy.yml` lands on `main`. The repository secrets
-> and variables produced in steps 4–5 are what `deploy.yml` consumes at runtime.
-
-1. **Create an Entra ID app registration**
-   ```bash
-   az ad app create --display-name "github-actions-<repo>"
-   APP_ID=$(az ad app list --display-name "github-actions-<repo>" --query "[0].appId" -o tsv)
-   az ad sp create --id "$APP_ID"
-   ```
-2. **Grant the service principal contributor on the resource group**
-   ```bash
-   SUB_ID=$(az account show --query id -o tsv)
-   az role assignment create \
-     --assignee "$APP_ID" \
-     --role contributor \
-     --scope "/subscriptions/$SUB_ID/resourceGroups/<AZURE_RESOURCE_GROUP>"
-   ```
-3. **Add a federated credential trusting this GitHub repository** (one per environment
-   you intend to deploy to — repeat for `staging` and `production`):
-   ```bash
-   az ad app federated-credential create --id "$APP_ID" --parameters '{
-     "name": "github-<repo>-staging",
-     "issuer": "https://token.actions.githubusercontent.com",
-     "subject": "repo:<owner>/<repo>:environment:staging",
-     "audiences": ["api://AzureADTokenExchange"]
-   }'
-   ```
-4. **Record the three identifiers as GitHub Actions secrets**:
-   - `AZURE_CLIENT_ID` — `$APP_ID`
-   - `AZURE_TENANT_ID` — `az account show --query tenantId -o tsv`
-   - `AZURE_SUBSCRIPTION_ID` — `$SUB_ID`
-5. **Record the deployment targets as repository variables**:
-   - `DEPLOY_TARGET=azure`
-   - `AZURE_CONTAINER_APP_NAME` — the Container App name
-   - `AZURE_RESOURCE_GROUP` — the resource group containing the Container App
-6. **Allow the Container App to pull the GHCR image** — either make the GHCR package
-   public, or configure registry credentials on the Container App (`az containerapp
-   registry set --server ghcr.io --username <user> --password <PAT>`). A PAT with
-   `read:packages` scope is sufficient.
-
-### Provisioning WIF for GCP
-
-> **Manual intervention — human action required.** This procedure cannot run from inside CI; it
-> requires `roles/iam.workloadIdentityPoolAdmin` and `roles/iam.serviceAccountAdmin`
-> on the target project. Perform it once, manually, after `deploy.yml` lands on
-> `main`. The repository secrets and variables produced in steps 4–5 are what
-> `deploy.yml` consumes at runtime.
-
-1. **Create a workload identity pool and OIDC provider for GitHub**
-   ```bash
-   PROJECT_ID=<gcp-project-id>
-   gcloud iam workload-identity-pools create "github-pool" \
-     --project="$PROJECT_ID" --location="global" \
-     --display-name="GitHub Actions Pool"
-   gcloud iam workload-identity-pools providers create-oidc "github-provider" \
-     --project="$PROJECT_ID" --location="global" \
-     --workload-identity-pool="github-pool" \
-     --display-name="GitHub OIDC" \
-     --attribute-mapping="google.subject=assertion.sub,attribute.repository=assertion.repository" \
-     --issuer-uri="https://token.actions.githubusercontent.com" \
-     --attribute-condition="assertion.repository=='<owner>/<repo>'"
-   ```
-2. **Create a service account for the deploy workflow and grant Cloud Run deploy roles**
-   ```bash
-   gcloud iam service-accounts create github-deploy \
-     --project="$PROJECT_ID" --display-name="GitHub Actions Deploy"
-   SA_EMAIL="github-deploy@$PROJECT_ID.iam.gserviceaccount.com"
-   gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-     --member="serviceAccount:$SA_EMAIL" --role="roles/run.admin"
-   gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-     --member="serviceAccount:$SA_EMAIL" --role="roles/iam.serviceAccountUser"
-   ```
-3. **Bind the GitHub repository to the service account**
-   ```bash
-   PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
-   gcloud iam service-accounts add-iam-policy-binding "$SA_EMAIL" \
-     --project="$PROJECT_ID" \
-     --role="roles/iam.workloadIdentityUser" \
-     --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github-pool/attribute.repository/<owner>/<repo>"
-   ```
-4. **Record the WIF provider resource name and service account email as secrets**:
-   - `GCP_WORKLOAD_IDENTITY_PROVIDER` — `projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github-pool/providers/github-provider`
-   - `GCP_SERVICE_ACCOUNT` — `$SA_EMAIL`
-5. **Record the deployment targets as repository variables**:
-   - `DEPLOY_TARGET=gcp`
-   - `GCP_CLOUD_RUN_SERVICE` — the Cloud Run service name
-   - `GCP_REGION` — the region the service runs in (e.g., `europe-west1`)
-6. **Allow Cloud Run to pull the GHCR image** — either make the GHCR package public,
-   or mirror the image to Artifact Registry. Cloud Run does not support pulling from a
-   private GHCR registry with credentials at runtime; mirroring is the supported path.
-
-### Running the GHCR image locally for manual testing
-
-Pull and run the same image the orchestrator will deploy. Useful for reproducing a
-production issue or smoke-testing before triggering `deploy.yml`.
+Pull and run the image `build.yml` pushed to GHCR. Useful for reproducing a production issue
+or smoke-testing the image before deploying it to the target of your choice.
 
 1. **Authenticate Docker to GHCR** (only required while the package is private), with your
    own `gh` login — add the `read:packages` scope to it once, then hand its token to Docker:

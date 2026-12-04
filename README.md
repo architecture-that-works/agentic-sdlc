@@ -183,8 +183,7 @@ What starts the orchestrator and the gates — GitHub, on an event, or a person,
 |---|---|---|
 | GitHub | `.github/workflows/ci.yml` | The CI gates on every pull request and push to main: lint, typecheck, tests, audit, the checks, and the evals when a file they read changes |
 | GitHub | `.github/workflows/orchestrator.yml` | The orchestrator, on issue events (opened, `agent:backlog` added, an owner comment), the hourly reconcile, and the manual stage dispatch |
-| GitHub | `.github/workflows/build.yml` | Builds the container image on a push to main or a tag, and pushes it to GHCR |
-| GitHub | `.github/workflows/deploy.yml` | Deploys the container image to the cloud chosen by `DEPLOY_TARGET`, by manual dispatch |
+| GitHub | `.github/workflows/build.yml` | Builds the container image on a push to main or a tag, and pushes it to GHCR — the end of the template's flow; where the image is deployed is the project's choice |
 | A person | `.github/orchestrator/orchestrator.ps1` | Starts the orchestrator by hand: refine, implement, retry or reconcile |
 | A person | `.github/orchestrator/setup.ps1` | One-time setup: the board's field IDs, labels, repository variables, and a code-owners file when none exists |
 | A person | `.github/orchestrator/sync.ps1` | Pushes `ISSUES.md` blocks to GitHub Issues, where each is then refined |
