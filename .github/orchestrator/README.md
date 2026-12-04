@@ -12,27 +12,30 @@ with the code it describes.
 A project starts on GitHub: **Use this template** on the template repository creates a
 repository of your own with the template's files. Clone it, then:
 
-1. **Create a GitHub Project (v2)** with a single-select **Status** field: `Backlog`,
-   `Implementing`, `Review`, `Shipped`. Setup creates the **Estimate** and **Priority** fields
-   when the board lacks them. Who owns the board decides the token: an organization-owned board
-   takes a fine-grained token, a board on a user account a classic one
-   ([`SECURITY.md` § Secrets](../../SECURITY.md#secrets)).
-2. **Fill `.env`** (copy `.env.example`): `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`
-   only. The hand-run Commands below run on your own `gh` login.
-3. **Add two repository secrets** (Settings → Secrets and variables → Actions): `GH_TOKEN` and
+1. **Copy `.env.example` to `.env`.** Leave `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`
+   empty and setup creates the board; set both to use an existing GitHub Project (v2) as it is.
+   Who owns the board decides the token: an organization-owned board takes a fine-grained token,
+   a board on a user account a classic one ([`SECURITY.md` § Secrets](../../SECURITY.md#secrets)).
+   The hand-run Commands below run on your own `gh` login.
+2. **Add two repository secrets** (Settings → Secrets and variables → Actions): `GH_TOKEN` and
    `CLAUDE_CODE_OAUTH_TOKEN`. Which token, what it needs and how to rotate it:
    [`SECURITY.md`](../../SECURITY.md).
-4. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login —
-   discovers the board's field IDs, creates any missing Estimate and Priority fields, writes the
-   IDs to `.env` and to repository variables, provisions the `agent:*` / `human:*` labels, and
-   sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the template it also makes
-   the copy the project's own, once, with the repository's name and description read from
-   GitHub: the name and description in `pyproject.toml` and the lock file, an MIT `LICENSE` in
+3. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login. It
+   asks nothing. When `.env` names no board it creates one titled with the repository's name
+   under the repository's owner, and writes its number and owner to `.env`. On either board it
+   adds the lanes `Backlog`, `Implementing`, `Review` and `Shipped` that the **Status** field
+   lacks. It keeps every other option of that field, and creates any missing Estimate and
+   Priority fields. It writes the IDs to `.env` and to repository variables, provisions the
+   labels (the `agent:*` / `human:*` ones from `$StateLabels`, with their colour and
+   description), and sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the
+   template it also makes the copy the project's own, once, with the repository's name and
+   description read from GitHub: the name and description in `pyproject.toml` and the lock file
+   (so the page at `/` shows the project's name and version), an MIT `LICENSE` in
    `<name> contributors`, a `README.md` of the project's own, and a `.github/CODEOWNERS` written
    from `GovernancePaths` for your login. A second run, or a run in the template itself, writes
    none of them. Commit what it wrote. A login without the `project` scope stops it with gh's
    own message, which names the fix: `gh auth refresh -s project`.
-5. **Run `pwsh -NoProfile -File .github/orchestrator/protect.ps1`** on your own `gh` login
+4. **Run `pwsh -NoProfile -File .github/orchestrator/protect.ps1`** on your own `gh` login
    (repository admin rights) — sets the branch rules and the merge settings.
 
 ---
@@ -97,7 +100,7 @@ script is for is in the Module Map of [`CONTEXT.md`](../../CONTEXT.md#module-map
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
-setup.ps1                              # once, after creating the repository; needs .env filled
+setup.ps1                              # once, after creating the repository; needs a .env
 sync.ps1                               # after editing ISSUES.md
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label
 orchestrator.ps1 implement [-Issue N]  # one issue in this terminal; without -Issue, pick one an implement run may start from

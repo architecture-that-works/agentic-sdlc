@@ -1,6 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — where an issue goes from each state label: when it is re-entered
+    Decision tables — the labels setup creates from $StateLabels, each with its colour and
+    description; and where an issue goes from each state label: when it is re-entered
     (Restart-Issue: orchestrator.ps1 retry, an owner's comment on agent:failed, the hourly check), and what
     the hourly check does with an issue that has gone quiet at it (Invoke-Reconciliation).
     One row per label; each row enters through the exported function the real run calls
@@ -180,5 +181,48 @@ Describe 'Decision: the hourly check' {
         Get-FakeStateLabel 48 | Should -Be 'agent:failed' -Because (Get-JourneyStory 48)
         @(Get-FakeCommentHeadings 48)[-1] | Should -Be '🤖❌ Stuck at **agent:implementing** and re-entry is not working — needs you'
         Assert-JourneyClean
+    }
+}
+
+# The labels setup creates: every state label, with the colour and description its row
+# of $StateLabels holds — setup.ps1 writes no state label of its own.
+Describe 'Decision: the state labels setup creates' {
+    BeforeAll {
+        $script:repo = Start-Journey -Name 'Decision: the state labels setup creates' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:setup = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/orchestrator/setup.ps1')).ProviderPath
+        $null = & $script:setup -Root $script:repo.Work *>&1
+        $script:table = @{}
+        foreach ($row in Get-StateLabelTable) { $script:table[$row.Name] = $row }
+    }
+    AfterAll { Stop-Journey $script:repo }
+
+    It 'setup creates <Label> with its colour and description' -ForEach @(
+        @{ Label = 'agent:refining' }
+        @{ Label = 'agent:backlog' }
+        @{ Label = 'agent:implementing' }
+        @{ Label = 'agent:reviewing' }
+        @{ Label = 'agent:paused' }
+        @{ Label = 'agent:shipped' }
+        @{ Label = 'agent:failed' }
+        @{ Label = 'human:decision' }
+        @{ Label = 'human:approval' }
+    ) {
+        $row = $script:table[$Label]
+        $created = $global:FakeGitHub.RepoLabels[$Label]
+        $created | Should -Not -BeNullOrEmpty -Because "$Label is a state label"
+        $created.Color | Should -MatchExactly '^[0-9a-f]{6}$'
+        $created.Color | Should -Be $row.Color
+        $created.Description | Should -Not -BeNullOrEmpty
+        $created.Description | Should -Be $row.Description
+    }
+
+    It 'has a row for every state label' {
+        @($script:table.Keys | Sort-Object) | Should -Be @('agent:backlog', 'agent:failed', 'agent:implementing', 'agent:paused', 'agent:refining', 'agent:reviewing', 'agent:shipped', 'human:approval', 'human:decision')
+    }
+
+    It 'no state label''s name is written in setup.ps1' {
+        $source = Get-Content -LiteralPath $script:setup -Raw
+        @($script:table.Keys | Where-Object { $source.Contains($_) }) | Should -BeNullOrEmpty
+        $source | Should -Not -Match '\b(agent|human):\w'
     }
 }

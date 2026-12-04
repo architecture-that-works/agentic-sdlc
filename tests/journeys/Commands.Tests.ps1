@@ -4,9 +4,9 @@
     .github/orchestrator/: orchestrator.ps1 (its four modes — refine, implement, retry,
     reconcile — each shown reaching the module function it starts, and the implement
     picker offering only the issues an implement run may start from), sync (ISSUES.md
-    blocks to issues on the board), setup (the board's ids to .env and the Actions
-    variables, the base labels, the code owners) and protect (branch rules and merge
-    settings, then their verification).
+    blocks to issues on the board), setup (the board it is given or creates, its lanes,
+    its ids to .env and the Actions variables, the labels, the code owners — asking
+    nothing) and protect (branch rules and merge settings, then their verification).
 
     A project is a repository created from the template on GitHub: the project journeys
     copy this repository's files into the journey's repository, let setup make the copy
@@ -285,7 +285,11 @@ Describe 'Command journey: setup' {
         $written | Should -Contain '# the owner''s settings'
         $written | Should -Contain 'PORT=8000'
         $global:FakeGitHub.Variables['KANBAN_RUNNER_PROFILE'] | Should -Be 'hosted'
-        foreach ($label in $global:FakeGitHub.StateLabels) { $global:FakeGitHub.RepoLabels.Keys | Should -Contain $label }
+        foreach ($label in Get-StateLabelTable) {
+            $global:FakeGitHub.RepoLabels[$label.Name].Color | Should -Be $label.Color
+            $global:FakeGitHub.RepoLabels[$label.Name].Description | Should -Be $label.Description
+        }
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board option * added' }) | Should -BeNullOrEmpty -Because 'the board has every lane'
 
         $owners = Get-Content -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS')
         $paths  = @(Get-OrchestratorSetting -Name GovernancePaths)
@@ -293,6 +297,69 @@ Describe 'Command journey: setup' {
         $owners | Should -Contain "AGENTS.md @$($global:FakeGitHub.Login)"
         $owners | Should -Contain ".github/workflows/ @$($global:FakeGitHub.Login)"
         @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board field * created' }) | Should -BeNullOrEmpty -Because 'the board has every field'
+        Assert-FakeGitHubClean
+    }
+
+    It 'creates a board named after the repository when .env names none, adds the lanes, and asks nothing' {
+        $script:repo = Start-Journey -Name 'Commands: setup without a board' -Files @{ '.env' = "PORT=8000`nKANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n" }
+        $global:FakeGitHub.Project = $null
+        Mock Read-Host { throw 'setup waited for input' }
+        $owner, $name = $global:FakeGitHub.Repo -split '/', 2
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $global:FakeGitHub.Project.Owner | Should -Be $owner
+        $global:FakeGitHub.Project.Title | Should -Be $name
+        @($global:FakeGitHub.Calls)[0] | Should -Be "gh project create --owner $owner --title $name --format json"
+        $board = Get-FakeBoardSettings
+        $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
+        foreach ($key in $board.Keys) {
+            $written | Should -Contain "$key=$($board[$key])"
+            $global:FakeGitHub.Variables[$key] | Should -Be $board[$key]
+        }
+        @($written | Where-Object { $_ -like 'KANBAN_PROJECT_NUMBER=*' }) | Should -Be @("KANBAN_PROJECT_NUMBER=$($global:FakeGitHub.Project.Number)")
+        $written | Should -Contain 'PORT=8000'
+        $status = $global:FakeGitHub.Project.Fields | Where-Object name -eq 'Status'
+        @($status.options.name) | Should -Be (@('Todo', 'In Progress', 'Done') + @((Get-LaneVariables).Keys)) -Because 'GitHub''s own options stay, and the lanes are added after them'
+        @($global:FakeGitHub.Project.Fields.name) | Should -Contain 'Estimate'
+        @($global:FakeGitHub.Project.Fields.name) | Should -Contain 'Priority'
+        Should -Invoke Read-Host -Times 0 -Exactly
+        Assert-FakeGitHubClean
+
+        # A second run reads the board it made from .env and uses it.
+        $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+        $again.Exit | Should -Be 0 -Because $again.Output
+        @($global:FakeGitHub.Changes | Where-Object { $_ -eq "board $name created" }) | Should -HaveCount 1
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 1
+    }
+
+    It 'adds the lanes a board with lane names of its own lacks, keeps its other options as they are, and asks nothing' {
+        $script:repo = Start-Journey -Name 'Commands: setup with other lane names' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $global:FakeGitHub.Project = New-FakeProject -Status @('Todo', 'Doing', 'Done', 'Review')
+        $before = @(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Status').options | ForEach-Object { $_.PSObject.Copy() })
+        Mock Read-Host { throw 'setup waited for input' }
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $after = @(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Status').options)
+        @($after.name) | Should -Be @('Todo', 'Doing', 'Done', 'Review', 'Backlog', 'Implementing', 'Shipped')
+        foreach ($old in $before) {
+            $kept = $after | Where-Object id -eq $old.id
+            $kept.name | Should -Be $old.name -Because "$($old.name) keeps its id"
+            $kept.color | Should -Be $old.color
+            $kept.description | Should -Be $old.description
+        }
+        $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
+        $written | Should -Contain 'KANBAN_OPT_REVIEW=OPT_status_Review' -Because 'the board''s own Review option is the Review lane'
+        $board = Get-FakeBoardSettings
+        foreach ($variable in (Get-LaneVariables).Values) {
+            $written | Should -Contain "$variable=$($board[$variable])"
+            $global:FakeGitHub.Variables[$variable] | Should -Be $board[$variable]
+        }
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board option * added' }) | Should -Be @('board option Backlog added', 'board option Implementing added', 'board option Shipped added')
+        Should -Invoke Read-Host -Times 0 -Exactly
         Assert-FakeGitHubClean
     }
 
@@ -576,12 +643,21 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
                 $out = & pwsh -NoProfile -File $check.FullName 2>&1
                 $results += [pscustomobject]@{ Name = $check.Name; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
             }
+            # The copy's page, served by its own code from its own environment.
+            $serve = 'import threading, urllib.request; from http.server import HTTPServer; from src.main import HelloHandler; ' +
+                     's = HTTPServer(("127.0.0.1", 0), HelloHandler); threading.Thread(target=s.serve_forever, daemon=True).start(); ' +
+                     'print(urllib.request.urlopen(f"http://127.0.0.1:{s.server_address[1]}/").read().decode()); s.shutdown()'
+            Push-Location -LiteralPath $script:repo.Work
+            try { $page = & uv run --project $script:repo.Work python -c $serve 2>&1 | Out-String } finally { Pop-Location }
+            $pageExit = $LASTEXITCODE
         } finally {
             foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
         }
 
         foreach ($result in $results) { $result.Exit | Should -Be 0 -Because "$($result.Name) in the project:`n$($result.Output)" }
         $results[0].Output | Should -Match '(?m)^Pester  passed'
+        $pageExit | Should -Be 0 -Because $page
+        $page | Should -Match '<h1>end-to-end-project v\d' -Because 'the project''s page shows its own name, not the template''s'
     }
 }
 
