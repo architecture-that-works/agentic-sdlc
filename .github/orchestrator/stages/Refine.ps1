@@ -14,7 +14,10 @@
                              questioning: Agent Brief plus open / decided questions
         Request-Decisions    ask the open questions in the issue (human:decision)
         Invoke-AnswerCheck   read the owner's reply back into decided_questions
-        Invoke-Questioning   refine's questioning: the RefineResult for the issue
+        Invoke-Questioning   refine's questioning: the checked answer for the issue
+
+    Both model answers here are checked by the engine against the schemas beside the
+    refine skill: answer.schema.json (the questioning) and answer-check.schema.json.
 
     Every artefact lives in the issue body, the only cross-runtime state; there are no local planning files.
 #>
@@ -266,22 +269,22 @@ RULES:
   two genuine alternatives.
 - Never invent an answer the owner did not give.
 
-Return ONLY JSON, no fences:
-{"answers":[{"id":1,"status":"answered","decision":"..."},{"id":2,"status":"open","follow_up":"..."}],"new_questions":[{"text":"...","recommendation":"...","alternatives":["...","..."]}]}
+Your answer is checked against the refine skill's answer-check.schema.json: one item in
+answers per question, by its number, and the new decisions in new_questions.
 "@
 
-    $run    = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Answer check'
+    $schema = Get-RefineSchema -Name 'answer-check.schema.json'
+    $run    = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Answer check' -Schema $schema
     if ($run.Outcome -eq 'usage_limit') {
         return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = "$($run.Cause)"; Outcome = 'usage_limit'; ResumeAt = $run.ResumeAt }
     }
-    $raw    = if ($run.Outcome -eq 'finished') { $run.Reply } else { "$($run.Cause)`n$($run.Output)" }
-    $parsed = $null
-    if ($run.Outcome -eq 'finished') {
-        try { $parsed = (ConvertFrom-JsonReply -Raw $raw) | ConvertFrom-Json -ErrorAction Stop } catch { $parsed = $null }
+    # No checked answer (no_answer, failed, …) is a check that could not run: the caller
+    # posts "Could not check your reply" and the questions stay open.
+    if ($run.Outcome -ne 'finished' -or $null -eq $run.Answer) {
+        $why = if ($run.Cause) { $run.Cause } else { "the run ended on $($run.Outcome) without a checked answer" }
+        return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = "answer check returned no usable result: $why"; Outcome = 'failed'; ResumeAt = $null }
     }
-    if (-not $parsed -or $null -eq $parsed.answers) {
-        return [pscustomobject]@{ Evaluated = $false; Answered = 0; Open = $open.Count; Error = "answer check returned no usable result: $($raw.Trim())"; Outcome = 'failed'; ResumeAt = $null }
-    }
+    $parsed = $run.Answer
 
     $author    = $comments[-1].login
     $now       = (Get-Date).ToUniversalTime().ToString('o')
@@ -324,9 +327,10 @@ Return ONLY JSON, no fences:
 
 # ── Refine's questioning ──────────────────────────────────────────────────────
 # Reads the codebase, writes the Agent Brief and splits the issue's decisions into
-# decided and open questions, as a RefineResult (src/utils/m_planning.py). It runs the
-# Refine task through the engine adapter's Invoke-EngineTask with the read tools
-# only and the turn budget $OrchestratorConfig.MaxTurns_Refine. Invoke-Refine calls
+# decided and open questions, as an answer the engine checks against the refine skill's
+# answer.schema.json. It runs the Refine task through the engine adapter's
+# Invoke-EngineTask with the read tools only and the turn budget
+# $OrchestratorConfig.MaxTurns_Refine. Invoke-Refine calls
 # it; the refine eval calls it with -Trace from inside the module.
 #
 # Rules 1-5 from refine/SKILL.md are enforced by the system prompt below:
@@ -379,40 +383,23 @@ You MUST obey these rules from .agents/skills/refine/SKILL.md:
            complete one.
 
 Tooling: you may read CONTEXT.md, AGENTS.md, docs/adr/, .agents/skills/, and
-any src/ file. You must not write, edit, or commit anything — your only output
-is a single JSON object printed on stdout. No prose, no Markdown fences.
+any src/ file. You must not write, edit, or commit anything — the orchestrator
+alone writes to the issue.
 
-Output schema (must validate against src/utils/m_planning.py::RefineResult):
-
-{
-  "agent_brief": {
-    "feature_name":      "<short slug>",
-    "problem_statement": "<one paragraph, user perspective>",
-    "interfaces":        ["<contract 1>", "<contract 2>"],
-    "constraints":       ["<ADR-NNN: ...>", "<invariant from CONTEXT.md>"],
-    "out_of_scope":      ["<deferred concept>"],
-    "tracer_bullet":     "<single narrowest vertical slice>"
-  },
-  "open_questions": [
-    {
-      "text":         "<the unresolved alignment question, one sentence>",
-      "raised_by":    "refine",
-      "decision":     "<recommended option> — because <reason>",
-      "alternatives": ["<option B> — <trade-off>", "<option C> — <trade-off>"]
-    }
-  ],
-  "decided_questions": [
-    {
-      "text":      "<question the codebase answered>",
-      "raised_by": "refine",
-      "decided_by":"refine",
-      "decision":  "<answer> — evidence: <symbol/file summary, no line numbers>"
-    }
-  ],
-  "glossary_diffs": [
-    { "term": "<X>", "definition": "<Y>", "disambiguation": "<Z or null>", "action": "add" }
-  ]
-}
+Your answer is checked against the refine skill's answer.schema.json, which says
+what each field holds:
+  - agent_brief        the interface-first specification: feature_name (a short
+                       slug), problem_statement (one paragraph, user perspective),
+                       interfaces (the contracts), constraints (ADRs and
+                       invariants), out_of_scope (the deferred concepts) and
+                       tracer_bullet (the single narrowest vertical slice).
+  - open_questions     the questions only the owner can answer, each with
+                       raised_by "refine", your recommendation in `decision` and
+                       two `alternatives` (Rule 2).
+  - decided_questions  the questions the codebase answered, raised_by and
+                       decided_by "refine", the answer and its evidence in
+                       `decision` — a symbol or file summary, no line numbers.
+  - glossary_diffs     the glossary terms to add, revise or remove; empty when none.
 
 If the issue body is fully specified and the codebase resolves every branch,
 return an empty `open_questions[]` — that is the green light for AFK execution.
@@ -438,25 +425,18 @@ TASK:
    component the issue is about by its role and public interface (a function
    signature, CLI command, schema or event), never by its source path — even
    when the issue itself names the file.
-4. Before printing, scan every agent_brief field for source-code paths
+4. Before answering, scan every agent_brief field for source-code paths
    (src/, tests/, .github/, *.py, *.ps1) and rewrite each one in contract terms.
-5. Print the JSON object and nothing else.
+5. Give your answer.
 "@
 }
 
-# Strips Markdown code fences from a model's reply. The questioning and the answer
-# check ask for raw JSON but a model occasionally wraps it; trim defensively so the
-# pydantic validator never sees fence garbage.
-function ConvertFrom-JsonReply {
-    param([string]$Raw)
-    $text = $Raw.Trim()
-    if ($text -match '(?s)```(?:json)?\s*(\{.+\})\s*```') {
-        return $Matches[1]
-    }
-    # Prose around the object ("Here is the result: {...}") — keep the object.
-    $first = $text.IndexOf('{'); $last = $text.LastIndexOf('}')
-    if ($first -gt 0 -and $last -gt $first) { return $text.Substring($first, $last - $first + 1) }
-    return $text
+# The schema text of one of the refine skill's checked answers, as Invoke-EngineTask
+# takes it: answer.schema.json (the questioning) or answer-check.schema.json.
+function Get-RefineSchema {
+    param([Parameter(Mandatory)][string]$Name)
+    Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "../../../.agents/skills/refine/$Name") |
+        ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
 }
 
 # The end of the questioning's reply, for an error message that lands in the issue's
@@ -467,37 +447,6 @@ function Get-QuestioningOutputTail {
     if (-not $text) { return '(empty output)' }
     if ($text.Length -le $MaxChars) { return $text }
     return '…' + $text.Substring($text.Length - $MaxChars)
-}
-
-function Test-RefineResultSchema {
-    param([string]$Json)
-    # Round-trip through the pydantic model so failures surface as the same
-    # ValidationError messages Python callers would see. Returns the normalised
-    # JSON on success; throws the last error line plus the answer's tail otherwise.
-    $tmpIn  = New-TemporaryFile
-    $tmpOut = New-TemporaryFile
-    try {
-        $Json | Out-File $tmpIn.FullName -Encoding utf8
-        $py = @"
-import json, pathlib, sys
-sys.path.insert(0, str(pathlib.Path('src').resolve().parent))
-from src.utils.m_planning import RefineResult
-
-data = json.loads(pathlib.Path(r'$($tmpIn.FullName)').read_text(encoding='utf-8'))
-result = RefineResult.model_validate(data)
-pathlib.Path(r'$($tmpOut.FullName)').write_text(
-    result.model_dump_json(by_alias=True), encoding='utf-8'
-)
-"@
-        $err = $py | uv run python - 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) {
-            $why = @($err -split '\r?\n' | Where-Object { $_.Trim() })[-1]
-            throw "The questioning's answer is not a valid RefineResult: $why`n$(Get-QuestioningOutputTail -Raw $Json)"
-        }
-        return (Get-Content $tmpOut.FullName -Raw).Trim()
-    } finally {
-        Remove-Item $tmpIn.FullName, $tmpOut.FullName -ErrorAction SilentlyContinue
-    }
 }
 
 function Invoke-Questioning {
@@ -520,19 +469,20 @@ function Invoke-Questioning {
     # the working tree; the orchestrator alone owns mutations. The run's ending says
     # whether there is an answer: a run that stops on its turn budget has none.
     $run = Invoke-EngineTask -Task 'Refine' -Prompt $fullPrompt -Label 'Questioning' `
-        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $MaxTurns
+        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $MaxTurns -Schema (Get-RefineSchema -Name 'answer.schema.json')
 
     # A spent allowance is the orchestrator's to pause on, never a failed questioning.
     Stop-StageOnUsageLimit -Run $run -Label 'Questioning'
     if ($run.Outcome -eq 'max_turns') {
         throw "The questioning stopped with 'error_max_turns' after its turn budget ($MaxTurns turn(s)):`n$(Get-QuestioningOutputTail -Raw $run.Reply)"
     }
-    if ($run.Outcome -ne 'finished') {
-        throw "The questioning gave no result ($($run.Cause)):`n$(Get-QuestioningOutputTail -Raw "$($run.Output)`n$($run.Reply)")"
+    # no_answer (the engine found no checked answer) and failed alike: no result.
+    if ($run.Outcome -ne 'finished' -or $null -eq $run.Answer) {
+        $why = if ($run.Cause) { $run.Cause } else { "the run ended on $($run.Outcome) without a checked answer" }
+        throw "The questioning gave no result ($why):`n$(Get-QuestioningOutputTail -Raw "$($run.Output)`n$($run.Reply)")"
     }
 
-    $validated = Test-RefineResultSchema -Json (ConvertFrom-JsonReply -Raw $run.Reply)
-    $result    = $validated | ConvertFrom-Json
+    $result = $run.Answer
     if ($Trace) { return [pscustomobject]@{ result = $result; tools_called = @($run.ToolsCalled) } }
     return $result
 }

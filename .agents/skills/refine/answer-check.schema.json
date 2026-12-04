@@ -1,0 +1,61 @@
+{
+  "title": "Refine answer-check answer",
+  "description": "The answer check's reading of the owner's reply: for each open question whether the owner answered it, and any new decision the reply raises.",
+  "type": "object",
+  "properties": {
+    "answers": {
+      "type": "array",
+      "description": "One item per open question the reply addresses, by its number.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "description": "The number of the open question, as in Q1, Q2 of the prompt."
+          },
+          "status": {
+            "type": "string",
+            "enum": ["answered", "open"],
+            "description": "\"answered\" only when the owner gave a clear decision an engineer can act on; \"open\" when the reply is ambiguous, defers the choice, contradicts itself or leaves a trade-off unsettled."
+          },
+          "decision": {
+            "type": "string",
+            "description": "For an answered question: the owner's decision restated in one or two sentences, the chosen option's full text adjusted by anything the owner added."
+          },
+          "follow_up": {
+            "type": "string",
+            "description": "For an open question: what is still needed from the owner, offering the concrete options."
+          }
+        },
+        "required": ["id", "status"],
+        "additionalProperties": false
+      }
+    },
+    "new_questions": {
+      "type": "array",
+      "description": "The new decisions the owner's reply raises. Empty when none.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "The new question, in one sentence."
+          },
+          "recommendation": {
+            "type": "string",
+            "description": "The recommended answer, the owner's option A."
+          },
+          "alternatives": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Two genuine alternatives the owner may pick instead, each with its trade-off."
+          }
+        },
+        "required": ["text", "recommendation", "alternatives"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["answers", "new_questions"],
+  "additionalProperties": false
+}

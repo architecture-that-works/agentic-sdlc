@@ -70,6 +70,20 @@ Describe 'Decision: the engine call' {
             $run.Answer | Should -BeNullOrEmpty
         }
 
+        It 'a one-shot call with a schema starts with no tools and no turn budget, and returns the checked answer' {
+            $null = New-FakeCli -Attempts @(@{ Lines = @(New-CliResult @{ subtype = 'success'; result = ''; structured_output = @{ answers = @() } }) })
+            Install-FakeCli
+
+            $run = Invoke-EngineAtSeam @{ Task = 'Refine'; Prompt = 'reply'; Label = 'Answer check'; Schema = '{"type":"object"}' }
+
+            $call = (Get-FakeCliCalls)[0]
+            Get-FakeCliFlag $call '--tools' | Should -Be ''
+            $call.Argv | Should -Not -Contain '--max-turns'
+            Get-FakeCliFlag $call '--json-schema' | Should -Be '{"type":"object"}'
+            $run.Outcome | Should -Be 'finished'
+            $run.Answer | Should -Not -BeNullOrEmpty
+        }
+
         It 'refuses <Case> before the CLI starts' -ForEach @(
             @{ Case = 'tools without a turn budget'; Arguments = @{ Tools = @('Read') };                 Message = '*-Tools and -MaxTurns come together*' }
             @{ Case = 'a turn budget without tools'; Arguments = @{ MaxTurns = 5 };                      Message = '*-Tools and -MaxTurns come together*' }
