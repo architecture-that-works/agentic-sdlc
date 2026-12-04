@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Guards every reference a workflow or an agent document makes: each script,
+    Guards every reference a workflow, an agent document or the README makes: each script,
     path and orchestrator function it names exists.
 
 .DESCRIPTION
@@ -14,13 +14,15 @@
               .github/workflows/*.yml exist on disk.
 
     path      Repo-relative paths cited in a backtick span or a markdown link target in
-              AGENTS.md, CONTEXT.md, the skill documents and the routed docs (docs/TESTING.md,
-              docs/SKILLS.md) exist. A candidate counts only when it starts at a known top-level
-              directory and holds nothing but path characters. That one rule, not an exclusion
-              list (which rots exactly like the thing it guards), rejects prose that merely holds
-              a slash (`Planner/Generator/Evaluator`, `text/event-stream`, `CI/CD`) and template
-              placeholders (`src/<domain>/`, `src/utils/m_*.py`). README.md is not covered: it
-              is the human front door, not agent-load-bearing.
+              AGENTS.md, CONTEXT.md, README.md and the skill documents exist. README.md is
+              covered because it is the human front door and ships unchanged to every generated
+              project: its Repository structure section names every orchestrator file, so it
+              must not name one that is gone, here or there. A candidate counts only when it
+              starts at a known top-level directory and holds nothing but path characters. That
+              one rule, not an exclusion list (which rots exactly like the thing it guards),
+              rejects prose that merely holds a slash (`Planner/Generator/Evaluator`,
+              `text/event-stream`, `CI/CD`), URLs, relative issue-query links and template
+              placeholders (`src/<domain>/`, `src/utils/m_*.py`).
 
     function  Backtick-quoted Verb-Noun names in AGENTS.md, tests/README.md and the skill
               documents are defined somewhere in .github/orchestrator/. Public and private both:
@@ -90,12 +92,13 @@ foreach ($file in $scriptSources) {
     }
 }
 
-# ── Rule 2: repo-relative paths cited in agent documents ──────────────────────
+# ── Rule 2: repo-relative paths cited in agent documents and the README ───────
 
 # Session Initialisation loads AGENTS.md and CONTEXT.md; the Context Protocol navigates by
-# the Module Map; skills are invoked by path; docs/*.md routed from § Conditional Context.
+# the Module Map; skills are invoked by path; README.md is the human front door and ships
+# unchanged to every generated project, so its citations must resolve there too.
 $pathSources = @(
-    Get-Docs @('AGENTS.md', 'CONTEXT.md', 'docs/TESTING.md', 'docs/SKILLS.md')
+    Get-Docs @('AGENTS.md', 'CONTEXT.md', 'README.md')
     $skillDocs
 ) | Where-Object { $_ }
 
