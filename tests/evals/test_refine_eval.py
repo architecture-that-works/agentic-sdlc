@@ -4,8 +4,9 @@ Each stored case is an under-specified issue. The eval calls the questioning
 (`Invoke-Questioning -Trace`) inside the orchestrator module, so it exercises the real
 stage prompt, and gets back its result with the tools it called. The check reads both:
 every tool the case expects was called (Rule 1, codebase first); every open question has
-a recommendation and two alternatives (Rule 2); and the agent brief names no source file
-or line (Rule 4).
+a recommendation and two alternatives (Rule 2); the agent brief names no source file
+or line (Rule 4); and a case with `expected_in_open_question` has an open question that
+names that value (a choice an Architectural Constraint reserves for the owner).
 """
 
 import json
@@ -49,15 +50,26 @@ def _strings(value: object) -> list[str]:
     return []
 
 
-def refine_violations(run: dict, expected_tools: list[str]) -> list[str]:
+def refine_violations(
+    run: dict, expected_tools: list[str], expected_in_open_question: str | None = None
+) -> list[str]:
     """The rules the questioning breaks; empty when it passes."""
     result = run["result"]
+    open_questions = result.get("open_questions") or []
     violations = [
         f"expected tool not called: {tool}"
         for tool in expected_tools
         if tool not in run["tools_called"]
     ]
-    for question in result.get("open_questions") or []:
+    if expected_in_open_question and not any(
+        expected_in_open_question.lower() in text.lower()
+        for question in open_questions
+        for text in _strings(
+            [question.get(k) for k in ("text", "decision", "alternatives")]
+        )
+    ):
+        violations.append(f"no open question names: {expected_in_open_question}")
+    for question in open_questions:
         alternatives = [a for a in question.get("alternatives") or [] if a.strip()]
         if not (question.get("decision") or "").strip() or len(alternatives) != 2:
             violations.append(
@@ -76,7 +88,9 @@ def refine_violations(run: dict, expected_tools: list[str]) -> list[str]:
 @pytest.mark.parametrize("case", GOLDENS, ids=[g["id"] for g in GOLDENS])
 def test_refine_questioning(case) -> None:
     run = question(case["title"], case["input"])
-    violations = refine_violations(run, case["expected_tools"])
+    violations = refine_violations(
+        run, case["expected_tools"], case.get("expected_in_open_question")
+    )
     assert violations == [], f"{violations}\n{json.dumps(run, indent=2)}"
 
 
@@ -95,11 +109,20 @@ def test_refine_violations() -> None:
         "decision": "Per client IP — because one client causes the bursts",
         "alternatives": ["Global — simpler", "Per token — needs auth"],
     }
+    cloud = {
+        "text": "Provision a managed Postgres for the results?",
+        "decision": "A Postgres container from the root compose.yaml — enough locally",
+        "alternatives": [
+            "Azure Database for PostgreSQL, smallest size, West Europe",
+            "SQLite file — no service at all",
+        ],
+    }
     good = {
-        "result": {"agent_brief": brief, "open_questions": [question]},
+        "result": {"agent_brief": brief, "open_questions": [question, cloud]},
         "tools_called": ["Glob", "Read"],
     }
     assert refine_violations(good, ["Read"]) == []
+    assert refine_violations(good, ["Read"], "azure") == []
 
     bad = {
         "result": {
@@ -109,3 +132,6 @@ def test_refine_violations() -> None:
         "tools_called": ["Glob"],
     }
     assert len(refine_violations(bad, ["Read"])) == 3
+    violations = refine_violations(bad, ["Read"], "Azure")
+    assert len(violations) == 4
+    assert "no open question names: Azure" in violations

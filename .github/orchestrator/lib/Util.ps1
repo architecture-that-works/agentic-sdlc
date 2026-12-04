@@ -22,12 +22,10 @@ function Write-Log {
 }
 
 # ── Runtime detection ─────────────────────────────────────────────────────────
-# Records *where* a transition was applied — laptop, GHA runner, or future Cloud
-# Run service — for the issue-carried audit trail. Fixed label set keeps the
-# schema stable across Phase 2/3 runtime additions.
+# Records *where* a transition was applied — laptop or GHA runner — for the
+# issue-carried audit trail. A fixed label set keeps the schema stable.
 function Get-RuntimeName {
     if ($env:GITHUB_ACTIONS -eq 'true') { return 'github-actions' }
-    if ($env:CLOUD_RUN_SERVICE)         { return 'cloud-run' }
     return 'laptop'
 }
 

@@ -25,6 +25,3 @@ docs.pydantic.dev
 copier.readthedocs.io
 learn.microsoft.com
 pester.dev
-
-# Cloud
-cloud.google.com
