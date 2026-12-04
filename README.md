@@ -203,6 +203,7 @@ The checks — the `checks` job of `.github/workflows/ci.yml` runs every file in
 | `.github/checks/check-script-contract.ps1` | A library declares no top-level `param()`, a runnable is never dot-sourced, every script requires PowerShell 7 and resolves paths from `$PSScriptRoot` |
 | `.github/checks/check-no-graphql.ps1` | No `gh repo view` or GraphQL label call where REST or the run context serves |
 | `.github/checks/check-engine-adapter.ps1` | Only the engine adapter knows the model's CLI |
+| `.github/checks/check-source-size.ps1` | No Python module under `src/` is longer than 300 lines |
 | `.github/checks/check-settings-read.ps1` | Every orchestrator setting is read somewhere |
 
 The rest:

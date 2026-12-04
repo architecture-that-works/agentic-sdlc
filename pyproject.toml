@@ -29,6 +29,16 @@ markers = [
     "eval: runs one stage's instructions on a stored case and checks the outcome in code; calls Claude (run with -m eval)",
 ]
 
+[tool.ruff.lint]
+extend-select = ["C90", "PLR0913", "PLR0915"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 5
+max-statements = 50
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
