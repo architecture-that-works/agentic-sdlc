@@ -84,7 +84,7 @@ anything, see [`SECURITY.md` § Human Oversight](../../SECURITY.md#human-oversig
 ### Commands
 
 Nothing needs a command day to day. These are for setup, backfill and local runs; what each
-script is for is in § Files. Run one with
+script is for is in the Module Map of [`CONTEXT.md`](../../CONTEXT.md#module-map). Run one with
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
@@ -120,67 +120,20 @@ start a self-hosted runner. While the repository is public, do not switch to sel
 
 ## Files
 
-How the files relate. Every generated project ships the same six stages, each a skill in
-`.agents/skills/` and a stage file in `.github/orchestrator/stages/`. A person invokes the skills
-interactively in this order, or the orchestrator runs the stage files unattended. Each stage
-prevents a class of agent failure:
+Every generated project ships the same six stages, each a skill in `.agents/skills/` and a
+stage file in `.github/orchestrator/stages/`. A person invokes the skills interactively in this
+order, or the orchestrator runs the stage files unattended. Each stage prevents a class of agent
+failure:
 
-| Stage | Skill | Stage file | Prevents |
-|---|---|---|---|
-| refine | `.agents/skills/refine/SKILL.md` | `.github/orchestrator/stages/Refine.ps1` | Implementing before language and boundaries are agreed |
-| architect | `.agents/skills/architect/SKILL.md` | `.github/orchestrator/stages/Architect.ps1` | Changes with an unknown blast radius |
-| plan | `.agents/skills/plan/SKILL.md` | `.github/orchestrator/stages/Plan.ps1` | Coding without acceptance criteria, or re-proposing rejected ideas |
-| implement | `.agents/skills/implement/SKILL.md` | `.github/orchestrator/stages/Implement.ps1` | Untested code and shallow module design (method: TDD) |
-| review | `.agents/skills/review/SKILL.md` | `.github/orchestrator/stages/Review.ps1` | Regressions and principle violations reaching the merge |
-| ship | `.agents/skills/ship/SKILL.md` | `.github/orchestrator/stages/Ship.ps1` | Security gaps, supply-chain risk, lost architectural decisions |
-
-The orchestrator's other files:
-
-| File | For |
+| Stage | Prevents |
 |---|---|
-| `.github/orchestrator/Orchestrator.psd1` | The module manifest: the explicit list of exported functions, the orchestrator's public surface |
-| `.github/orchestrator/Orchestrator.psm1` | The module loader: loads the library and the engine adapter, and runs the stages through one function, `Invoke-Orchestration` |
-| `.github/orchestrator/Settings.ps1` | The one library beside the module and the one reader of `.env`; every command but `test.ps1` loads it |
-| `.github/orchestrator/engines/Claude.ps1` | The engine adapter: the one place a model is started and its CLI is known; chosen by the `Engine` setting |
-| `.github/orchestrator/lib/Config.ps1` | Settings and tables: the state labels and their transitions, how a stage ends, the model for each task, the governance and writable paths |
-| `.github/orchestrator/lib/GitHub.ps1` | Every GitHub call: labels and state transitions, comments, branches, the board, the issue-body state, and a project's code-owners file |
-| `.github/orchestrator/lib/Util.ps1` | Local utilities: logging, the run lock, the issue template and the pull request template |
-| `.github/orchestrator/lib/Reconcile.ps1` | Re-entry of states nothing is working on, and the hourly check that resumes an issue paused on the usage limit |
+| refine | Implementing before language and boundaries are agreed |
+| architect | Changes with an unknown blast radius |
+| plan | Coding without acceptance criteria, or re-proposing rejected ideas |
+| implement | Untested code and shallow module design (method: TDD) |
+| review | Regressions and principle violations reaching the merge |
+| ship | Security gaps, supply-chain risk, lost architectural decisions |
 
-What starts the orchestrator and the gates — GitHub, on an event, or a person, by hand (usage in
-§ Commands):
-
-| Started by | File | For |
-|---|---|---|
-| GitHub | `.github/workflows/ci.yml` | The CI gates on every pull request and push to main: lint, typecheck, tests, audit, the checks, and the evals when a file they read changes |
-| GitHub | `.github/workflows/orchestrator.yml` | The orchestrator, on issue events (opened, `agent:backlog` added, an owner comment), the hourly reconcile, and the manual stage dispatch |
-| GitHub | `.github/workflows/build.yml` | Builds the container image on a `v*` tag or by hand, and pushes it to GHCR on the tag (or a manual run with `push_image`) — the end of the template's flow; where the image is deployed is the project's choice |
-| A person | `.github/orchestrator/orchestrator.ps1` | Starts the orchestrator by hand: refine, implement, retry or reconcile |
-| A person | `.github/orchestrator/setup.ps1` | One-time setup: the board's field IDs, labels, repository variables, and a code-owners file when none exists |
-| A person | `.github/orchestrator/sync.ps1` | Pushes `ISSUES.md` blocks to GitHub Issues, where each is then refined |
-| A person | `.github/orchestrator/protect.ps1` | Branch protection on main, merge settings (squash only, PR title, branch deleted), secret scanning and push protection |
-| A person | `.github/orchestrator/test.ps1` | The one full test run: pytest, then Pester (pytest alone where no Pester tests exist, as in a generated project); also run by CI, implement and ship |
-
-The checks — the `checks` job of `.github/workflows/ci.yml` runs every file in
-`.github/checks/`, so a new check is a new file:
-
-| Check | Guards |
-|---|---|
-| `.github/checks/check-module-map.ps1` | Every new top-level `src/<domain>/` has a Module Map row in `CONTEXT.md` |
-| `.github/checks/check-references.ps1` | Every script a workflow runs, every path `AGENTS.md`, `CONTEXT.md`, the README, this guide and the skills cite, and every orchestrator function the agent documents name exists |
-| `.github/checks/check-orchestrator-api.ps1` | Code outside the module calls only exported functions, and every export has an outside caller |
-| `.github/checks/check-token-scope.ps1` | No secret in the workflow-level env of the orchestrator workflow, and no installer step after a checkout that kept credentials |
-| `.github/checks/check-script-contract.ps1` | A library declares no top-level `param()`, a runnable is never dot-sourced, every script requires PowerShell 7 and resolves paths from `$PSScriptRoot` |
-| `.github/checks/check-no-graphql.ps1` | No `gh repo view` or GraphQL label call where REST or the run context serves |
-| `.github/checks/check-engine-adapter.ps1` | Only the engine adapter knows the model's CLI |
-| `.github/checks/check-source-size.ps1` | No Python module under `src/` is longer than 300 lines |
-| `.github/checks/check-settings-read.ps1` | Every orchestrator setting is read somewhere |
-
-The cross-cutting skills, loaded on demand beside the stages:
-
-| Path | For |
-|---|---|
-| `.agents/skills/diagnosis/SKILL.md` | Cross-cutting skill: find the root cause when implementation or CI fails and the cause is unclear, before a fix |
-| `.agents/skills/intake/SKILL.md` | Cross-cutting skill: turn raw owner thoughts into a ready-to-refine issue |
-
-The Module Map in [`CONTEXT.md`](../../CONTEXT.md) is the authoritative index for agents.
+Every file of the orchestrator — its stages, library, engine adapter, Commands, workflows,
+checks and skills — is mapped once, with what it is for and its entry points, in the Module Map
+of [`CONTEXT.md`](../../CONTEXT.md#module-map). Read it there; this guide repeats none of it.

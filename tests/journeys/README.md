@@ -5,17 +5,14 @@ The guide to the orchestrator's tests: the journeys in this folder, the decision
 folders test the template and stay in the template (`copier.yml` `_exclude`); the tests
 guide every repository carries is `tests/README.md`.
 
-## The map
+## Where the files are
 
-| Folder of the repository | Tested in | How |
-|---|---|---|
-| `.github/orchestrator/` | `tests/journeys/` | Pester 5: a journey per path through `Invoke-Orchestration`, asserting what the owner sees (§ Journeys and decision tables) |
-| `.github/orchestrator/` — its decisions | `tests/decisions/` | Pester 5: a table per decision, a row per input, asserting the outcome through the module (§ Journeys and decision tables) |
-| `.github/orchestrator/lib/Config.ps1` — `$StateLabels` | `tests/journeys/StateMachine.Tests.ps1` | Pester 5: runs last, checks every label transition the tables and journeys caused, and that each designed transition was caused |
-| `.github/orchestrator/Orchestrator.psd1` — `FunctionsToExport` | `tests/journeys/ExportReach.Tests.ps1` | Pester 5: runs last and fails, naming it, on each exported function no journey or table reached |
-| the orchestrator's outside seams (`gh`, the engine, the repository) | `tests/fakes/` | the fakes the journeys and tables run on — not tests themselves |
-| `.github/orchestrator/` — the scripts beside the module | `tests/journeys/Commands.Tests.ps1` (`orchestrator.ps1` in each mode, reaching the module function it starts, and its implement picker; sync, setup, protect — each run in-process on the fake GitHub); `tests/journeys/` (the stages `orchestrator.ps1` starts) | Pester |
-| `.github/checks/` | `tests/decisions/` (`Check<Name>.Tests.ps1`, one per check) | Pester 5: a table per check, running it on a temporary repository and asserting its exit code and the violation lines it prints |
+Every journey, decision table and fake is mapped once, with its entry points, in the Module
+Map of `CONTEXT.md` (the tests row and the orchestrator journeys and decisions row); the
+Issue-Type → Files Index there names the journey or table to read first for each kind of
+orchestrator work. This guide says how they are written and run. Together they test
+`.github/orchestrator/` — a journey per path through `Invoke-Orchestration`, a table per
+decision — and `.github/checks/`, a table per check.
 
 ## The Pester run
 
@@ -44,21 +41,13 @@ None of them applies in a generated project, where Pester does not run.
 ## Journeys and decision tables
 
 The orchestrator is tested the way an issue travels through it. A **journey** is a Pester 5
-file in `tests/journeys/`, named after the path it follows:
+file in `tests/journeys/`, named after the path it follows, and holds the cases of that path;
+which journey follows which path is in the Module Map and the Issue-Type → Files Index of
+`CONTEXT.md`.
 
-| File | Path |
-|------|------|
-| `Refine.Tests.ps1` | refine → architect → plan: nothing open, a question answered or left open with a follow-up, a body brought into the template's shape, an epic split into child issues, a plan proposing paths outside the writable ones, the questioning's tools and turn budget, an outsider's issue |
-| `Build.Tests.ps1` | a queued issue through implement → review → ship: merged, held, failed verification, red or missing checks, a refused edit, the secrets denylist, a proposal, an issue shipped mid-round, the closing note carried in full and an implement run without a checked answer |
-| `Conflict.Tests.ps1` | a branch that conflicts with the default branch: the post-merge conflict rounds, the agent settling the conflict, markers left behind, the default branch moving during a round |
-| `Held.Tests.ps1` | a pull request held for the owner, or left by a failed issue: a revision started by a comment, the owner's merge or close |
-| `Recovery.Tests.ps1` | a stalled issue moving again: re-entered after the stuck time and handed to the owner after the allowed re-entries (an issue without a carrier too), a state a person holds left alone, a pause on a spent usage allowance and its resume, an owner's comment on a failed issue or on one the agent holds |
-| `RunStart.Tests.ps1` | the orchestrator's door: a run whose issue's label starts no such run stops and changes nothing (an implement run on a shipped issue, one held for the owner's merge, one waiting on a decision, a refine run on a closed issue), and a refine run on a failed issue re-enters it once — its error notes in one code block — then hands it to the owner |
-| `Commands.Tests.ps1` | the Commands a person runs by hand: sync turns an ISSUES.md block into an issue on the board with its estimate and priority, refuses a block without a heading of the issue template or without its fence, and changes nothing in a dry run; setup writes the board's ids to `.env` and the Actions variables, the base labels and the code owners; protect applies the required checks, the branch rules and the merge settings, then verifies them |
-
-A Command journey runs the Command itself, in-process with the call operator and its
-`-Root` pointing at the journey's temporary repository, so it reads and writes that
-repository's `.env`, `ISSUES.md` and code-owners file, never this one's.
+A Command journey runs one of the Commands a person runs by hand, in-process with the call
+operator and its `-Root` pointing at the journey's temporary repository, so it reads and
+writes that repository's `.env`, `ISSUES.md` and code-owners file, never this one's.
 
 A journey enters only through a public entry point the workflow calls — the orchestrator,
 `Invoke-Orchestration -IssueNumber <n> -From refine|implement|comment`, or the function a
@@ -79,35 +68,45 @@ any other setting: those are written once, in `lib/Config.ps1`, and a second cop
 not guarded by a test. A table dot-sources `tests/journeys/Journey.ps1` and runs on the same
 fakes.
 
-| File | Decision |
-|------|----------|
-| `OwnerComment.Tests.ps1` | what an owner's comment leads to in each state label |
-| `StateLabel.Tests.ps1` | where an issue goes from each label: re-entered (Restart-Issue) or left alone, and what the hourly check does with a quiet issue (Invoke-Reconciliation) |
-| `Paths.Tests.ps1` | a changed path: merged, held as a governance file or a proposal, or never staged (the secrets denylist) |
-| `CheckVerdict.Tests.ps1` | ship's verdict on the pushed commit's checks: green, failed, or not passed at the ceiling |
-| `UsageLimit.Tests.ps1` | how long a spent allowance pauses the issue (the engine's resume time, one hour when it names none, never more than the longest pause), a stage's call that meets it pausing the run alone, and when a paused issue resumes |
-| `ModelTier.Tests.ps1` | task → tier → model, the missing value that stops a run, the engine the setting names, and the estimate that chooses the implement task |
-| `IssueHeadings.Tests.ps1` | the issue template's headings and the style of each section |
-| `CommentKinds.Tests.ps1` | orchestrator history, owner comment or neither; the secrets an orchestrator comment never shows |
-| `ErrorBlock.Tests.ps1` | the comment a failing verification run posts: the run's full output, verbatim, in one fenced block |
-| `EngineCall.Tests.ps1` | the engine call against a stand-in CLI: its flags (an agentic call's web tool, one rule per approved site), retries, turn budget, checked answer (`no_answer` without one), which words are a spent allowance (`usage_limit`) and the resume time they name, tool calls and refused edits |
-| `AllowedWebDomains.Tests.ps1` | the approved documentation sites: the hosts the project-owned list file approves, in order, and the missing file that stops the import |
-| `CommitMessage.Tests.ps1` | the commit message against a stand-in CLI: a reply used, its trailers removed, asked once more naming the broken rule, or the fallback cut to fit |
-| `Check<Name>.Tests.ps1` | one per check in `.github/checks/`: its exit code and the violation lines it prints, on a temporary repository |
-
 The engine call's table and the commit message's are the ones that enter below the public
 surface: every journey replaces Invoke-EngineTask with the fake engine, so their tables call
 the engine adapter at that seam, against the stand-in CLI.
 
-The orchestrator has three outside seams, and each has one fake in `tests/fakes/`; a fourth
-file stands in for the engine's CLI, below the fake engine, for the engine adapter's own tables:
+The orchestrator has three outside seams — the `gh` command, the engine and the repository —
+and each has one fake in `tests/fakes/`; a fourth file stands in for the engine's CLI, below
+the fake engine, for the engine adapter's own tables only.
 
-| Fake | Stands in for | What a test does with it |
-|------|---------------|--------------------------|
-| `tests/fakes/GitHub.ps1` | the `gh` command | Seeds issues and comments, reads labels, comments and pull requests back. It holds issues, labels, comments, pull requests, the jobs of each commit's workflow runs and job logs in memory, records what changed, and records every label change as a transition. It serves a commit's checks as the Actions API does: the workflow runs of the commit, then the jobs of each run. Set-FakeChecks sets what every pushed commit's required checks conclude (failed, still running, missing) and each failed job's log, and a `-Runs` entry with `Workflow` puts a job in a second workflow run of the commit; Complete-FakePullRequest is the owner merging or closing a PR by hand and returns the arguments `Complete-HeldPR` gets; Get-FakePrTimeline reads what happened to a PR (opened as draft, marked ready, back to draft, merged). Each issue has a last-activity time every change moves forward, served in the open-issues listing the hourly check reads; Set-FakeIssueIdle ages it. `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields; `issue create` opens an issue (an epic's children); Get-FakeDispatches reads the workflow dispatches as { Stage; Issue }; the orchestrator runs listing answers no live run unless `LiveRuns` (a count) is set. A `gh` call it does not know fails the test and names the call. |
-| `tests/fakes/Engine.ps1` | `Invoke-EngineTask`, the one function that starts a model | Scripts what each Task returns, in order: an outcome, a reply, a checked answer (the implement tasks' closing note, the review's verdict — a call with a schema that finishes without one ends on `no_answer`, as the adapter's does; a spent allowance is the outcome `usage_limit` of the call that met it, with the engine's `-ResumeAt`), refused edits, and for an implement task the files it edits; `-During` is what someone else does while that call runs (the owner merging the PR, a change reaching the default branch). Each call is recorded with its Task, Label, Prompt, Tools and turn budget (MaxTurns). A Task with nothing scripted fails the test and names it. |
-| `tests/fakes/Repo.ps1` | the repository | Gives the journey a temporary git repository with a bare remote; git runs for real, so the test asks the remote what was pushed. The stand-in full test command reports one exit code per run (`Start-Journey -TestExit 1, 0`); Push-RemoteCommit pushes someone else's commit; Sync-FakeRepo fetches every branch, as a workflow's full checkout does. New-CheckRepo and Invoke-CheckScript give a check's table a repository of its own. |
-| `tests/fakes/Cli.ps1` | the Claude CLI | Only for the engine adapter's own tables: stands in for `claude`, records each start's arguments and piped prompt, and replays the lines and exit code each attempt prints; a retry's back-off is recorded, not waited. Get-CliUsageLimitText is the CLI's spent-allowance message, taken from the adapter's wording, with a reset time when asked. |
+- **The fake GitHub** holds issues, labels, comments, pull requests, the jobs of each commit's
+  workflow runs and their logs in memory, records what changed, and records every label change
+  as a transition. It serves a commit's checks as the Actions API does — the workflow runs of
+  the commit, then the jobs of each run. Each issue has a last-activity time every change moves
+  forward, served in the open-issues listing the hourly check reads; Set-FakeIssueIdle ages it.
+  Set-FakeChecks sets what every pushed commit's required checks conclude (failed, still
+  running, missing) and each failed job's log, and a `-Runs` entry with `Workflow` puts a job in
+  a second workflow run of the commit. Complete-FakePullRequest is the owner merging or closing
+  a PR by hand and returns the arguments `Complete-HeldPR` gets; Get-FakePrTimeline reads what
+  happened to a PR (opened as draft, marked ready, back to draft, merged).
+  `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields; `issue
+  create` opens an issue (an epic's children); Get-FakeDispatches reads the workflow dispatches
+  as { Stage; Issue }. The orchestrator runs listing answers no live run unless `LiveRuns` (a
+  count) is set. A `gh` call it does not know fails the test and names the call.
+- **The fake engine** replaces `Invoke-EngineTask` and replays what each Task is scripted to
+  return, in order: an outcome, a reply, a checked answer (a call with a schema that finishes
+  without one ends on `no_answer`, as the adapter's does; a spent allowance is the outcome
+  `usage_limit`, with the engine's `-ResumeAt`), refused edits, and for an implement task the
+  files it edits; `-During` is what someone else does while that call runs (the owner merging
+  the PR, a change reaching the default branch). Each call is recorded with its Task, Label,
+  Prompt, Tools and turn budget (MaxTurns). A Task with nothing scripted fails the test and
+  names it.
+- **The fake repository** is a temporary git repository with a bare remote; git runs for real,
+  so the test asks the remote what was pushed. The stand-in full test command reports one exit
+  code per run (`Start-Journey -TestExit 1, 0`); Push-RemoteCommit pushes someone else's
+  commit; Sync-FakeRepo fetches every branch, as a workflow's full checkout does. New-CheckRepo
+  and Invoke-CheckScript give a check's table a repository of its own.
+- **The stand-in CLI** replaces `claude` for the engine adapter's own tables: it records each
+  start's arguments and piped prompt and replays the lines and exit code each attempt prints; a
+  retry's back-off is recorded, not waited. Get-CliUsageLimitText is the CLI's spent-allowance
+  message, taken from the adapter's wording, with a reset time when asked.
 
 No journey writes its own stand-in for `gh`: every one uses the fake GitHub. The fakes replace
 `gh` and `Invoke-EngineTask` inside the module's scope with Pester mocks — and `gh` in the

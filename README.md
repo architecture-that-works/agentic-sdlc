@@ -29,9 +29,10 @@ Replace `HelloHandler` in `src/main.py` with your first feature.
 
 ## How it works
 
-The orchestrator — how to set it up, how it works, its Commands, its runner profile and the map
-of its stages, files, workflows, checks and skills — is described in
-[the orchestrator guide](.github/orchestrator/README.md), which every generated project carries.
+The orchestrator — how to set it up, how it works, its Commands and its runner profile — is
+described in [the orchestrator guide](.github/orchestrator/README.md), which every generated
+project carries. Its files — stages, library, Commands, workflows, checks and skills — are
+mapped once, in the Module Map of [`CONTEXT.md`](CONTEXT.md).
 
 | Document | Holds |
 |---|---|

@@ -1,13 +1,9 @@
 # The template
 
 The guide to the Copier smoke tests. This folder stays in the template (`copier.yml`
-`_exclude`); the tests guide every repository carries is `tests/README.md`.
-
-| Folder of the repository | Tested in | How |
-|---|---|---|
-| `.github/orchestrator/` — the scripts beside the module | `tests/template/` (`test.ps1` in a generated project) | pytest |
-| `copier.yml`, the `.jinja2` twins, what travels | `tests/template/` | pytest: generates real projects and runs their tests and checks |
-| `.devcontainer/` | `tests/template/` | pytest: the generated project's container definition |
+`_exclude`); the tests guide every repository carries is `tests/README.md`. What these
+tests cover, and their files, are mapped once, in the Module Map of `CONTEXT.md` (the tests
+row).
 
 ```bash
 uv run pytest tests/template               # generates projects; needs pwsh

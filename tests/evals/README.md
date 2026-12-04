@@ -2,11 +2,10 @@
 
 The guide to the stage evals. This folder tests the template's skills and stays in the
 template (`copier.yml` `_exclude`); the tests guide every repository carries is
-`tests/README.md`.
-
-| Folder of the repository | Tested in | How |
-|---|---|---|
-| `.agents/skills/` | `tests/evals/` | pytest `-m eval`: a stage's instructions on a stored case, on the stage's model |
+`tests/README.md`. Every file of this folder — each eval, its stored cases and the shared
+helpers — is mapped once, in the Module Map of `CONTEXT.md` (the tests row); the Issue-Type →
+Files Index there names what to read first for an eval change. This guide says what an eval
+checks and how one is added and run.
 
 An **eval** is a pytest test marked `eval` that runs one stage's instructions on a stored
 case, on the model that stage uses, and checks the outcome in code. There is no second
@@ -15,22 +14,33 @@ reads, so a red eval means the stage's instructions produced an outcome the orch
 mishandle. The review stage judges a *change* against its issue; an eval checks a *stage*
 against fixed cases. Neither repeats the other.
 
-**The four evals** — one file each in `tests/evals/`, with their stored cases in
-`goldens/<target>.jsonl`:
+**What each eval checks** — there is one per stage that has a checked outcome, each with
+its stored cases:
 
-| Eval | Runs | Checks in code |
-|------|------|----------------|
-| `test_review_eval.py` | the review skill on an issue plus a change, three times per case | The verdict, read the way `stages/Review.ps1` reads it (the checked `verdict` field of the engine function's `Answer`, under `.agents/skills/review/answer.schema.json`), is right in all three runs: approve `clean`, reject `planted-bug` |
-| `test_refine_eval.py` | refine's questioning (`Invoke-Questioning -Trace` in `.github/orchestrator/stages/Refine.ps1`) on an under-specified issue, in one `pwsh` call through the module | Every tool the case expects was called; every open question has a recommendation and two alternatives; the agent brief names no source file (no `.py` or `.ps1` name, no `:<line>` reference); a case with `expected_in_open_question` has an open question that names that value |
-| `test_implement_eval.py` | the implement skill on a finished mini-task | The closing note, read the way `stages/Implement.ps1` reads it (the checked lists of the engine function's `Answer`, under `.agents/skills/implement/answer.schema.json`), holds all three lists, with `left_undone` filled when the case is flagged `skipped` and `issues_discovered` filled when it is flagged `noticed` |
-| `test_commit_eval.py` | the orchestrator's commit-message generator (`Get-CommitMessage` in `.github/orchestrator/engines/Claude.ps1`) on a staged diff, in one `pwsh` call through the module | The engine wrote the message (`FromEngine` is true), not the fallback: the generator checks every reply against the commit-message rules written beside it, so the eval writes none |
+- **Review** runs the review skill on an issue plus a change, three times per case. The
+  verdict, read the way the review stage reads it (the checked `verdict` field of the engine
+  function's `Answer`, under `.agents/skills/review/answer.schema.json`), is right in all
+  three runs: approve `clean`, reject `planted-bug`.
+- **Refine** runs refine's questioning (`Invoke-Questioning -Trace`) on an under-specified
+  issue, in one `pwsh` call through the module. Every tool the case expects was called; every
+  open question has a recommendation and two alternatives; the agent brief names no source
+  file (no `.py` or `.ps1` name, no `:<line>` reference); a case with
+  `expected_in_open_question` has an open question that names that value.
+- **Implement** runs the implement skill on a finished mini-task. The closing note, read the
+  way the implement stage reads it (the checked lists of the engine function's `Answer`, under
+  `.agents/skills/implement/answer.schema.json`), holds all three lists, with `left_undone`
+  filled when the case is flagged `skipped` and `issues_discovered` filled when it is flagged
+  `noticed`.
+- **Commit** runs the orchestrator's commit-message generator (`Get-CommitMessage`) on a
+  staged diff, in one `pwsh` call through the module. The engine wrote the message
+  (`FromEngine` is true), not the fallback: the generator checks every reply against the
+  commit-message rules written beside it, so the eval writes none.
 
 An eval starts its model the way its stage does, through the orchestrator module.
-`run_in_orchestrator` in `tests/evals/orchestrator_call.py` is the one `pwsh` call that
+`run_in_orchestrator` is the one `pwsh` call that
 imports the module and runs a body in its scope; values such as a prompt, a schema or a
 diff reach the body through `env`, never quoted into it. The review and implement evals
-call `engine_task`, which runs `Invoke-EngineTask` (`.github/orchestrator/engines/Claude.ps1`)
-one-shot on the `Review` and `ImplementLarge` tasks with the skill's text at the head of
+call `engine_task`, which runs `Invoke-EngineTask` one-shot on the `Review` and `ImplementLarge` tasks with the skill's text at the head of
 the prompt and the skill's schema, and read `Answer` from the `{Outcome, Answer, Cause}`
 it returns — a result whose `Outcome` is not `finished` fails the case. The engine
 function picks the model from the task on the engine the `Engine` setting names. The
