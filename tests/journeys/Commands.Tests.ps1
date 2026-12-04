@@ -326,6 +326,21 @@ Describe 'Command journey: setup' {
         Get-Content -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') -Raw | Should -Be "* @someone`n"
     }
 
+    It 'stops with gh''s own message when it cannot list the board''s fields, and writes nothing' {
+        $script:repo = Start-Journey -Name 'Commands: setup without board access' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $ghSays = "your authentication token is missing required scopes [project]`nTo request it, run:  gh auth refresh -s project"
+        $global:FakeGitHub.FieldListError = $ghSays
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Error | Should -Match ('^Failed to list project fields: ' + [regex]::Escape($ghSays))
+        @($global:FakeGitHub.Variables.Keys | Where-Object { $_ -like 'KANBAN_*' }) | Should -BeNullOrEmpty
+        Test-Path -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -BeFalse
+        # The field list is setup's first gh call: it reads no token and checks no scopes.
+        @($global:FakeGitHub.Calls)[0] | Should -BeLike 'gh project field-list *'
+    }
+
     It 'stops and says where .env should be when the repository has none, and writes nothing' {
         $script:repo = Start-Journey -Name 'Commands: setup without .env'
 

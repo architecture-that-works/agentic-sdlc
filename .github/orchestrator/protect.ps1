@@ -31,7 +31,7 @@
     These are one-time settings. The owner runs this once from a terminal
     with their own `gh` login, which needs repository admin rights. No workflow applies
     them, and no admin-capable token is stored as an Actions secret for it (SECURITY.md:
-    GH_TOKEN never carries admin:* scope).
+    the orchestrator's GH_TOKEN holds no Administration permission and no admin:* scope).
 
     Run via:  pwsh -NoProfile -File .github/orchestrator/protect.ps1
     Verify:   gh api repos/{owner}/{repo}/branches/main/protection

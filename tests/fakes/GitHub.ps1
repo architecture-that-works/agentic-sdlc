@@ -46,7 +46,7 @@ if ($null -eq $global:OrchestratorJourneyTransitions) {
 }
 
 # Flags of the gh calls the orchestrator makes that take no value.
-$global:FakeGhSwitches = @('--paginate', '--draft', '--undo', '--name-only', '--comment', '--squash', '--delete-branch', '--checkout', '--force', '--show-token')
+$global:FakeGhSwitches = @('--paginate', '--draft', '--undo', '--name-only', '--comment', '--squash', '--delete-branch', '--checkout', '--force')
 
 # The jq filters the orchestrator passes, by the call that passes them. A different
 # filter is a different call: the fake refuses it rather than guess its output.
@@ -99,6 +99,7 @@ function New-FakeGitHub {
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
+        FieldListError = ''           # gh's text when `gh project field-list` fails (a login without the project scope)
         RepoSettings   = [ordered]@{
             visibility = 'public'; allow_squash_merge = $true; allow_merge_commit = $true; allow_rebase_merge = $true
             squash_merge_commit_title = 'COMMIT_OR_PR_TITLE'; squash_merge_commit_message = 'COMMIT_MESSAGES'
@@ -661,7 +662,7 @@ function Invoke-FakeGhRoute {
     $cmd  = "$($Pos[0]) $(if ($Pos.Count -gt 1) { $Pos[1] })".Trim()
 
     switch -Regex ($cmd) {
-        '^auth status$' { return "github.com`n  ✓ Logged in to github.com account $($fake.Login) (fake)`n  - Token scopes: 'project', 'read:org', 'repo', 'user', 'workflow'" }
+        '^auth status$' { return "github.com`n  ✓ Logged in to github.com account $($fake.Login) (fake)" }
 
         '^api ' {
             $path   = $Pos[1]
@@ -961,6 +962,7 @@ function Invoke-FakeGhRoute {
             return $fake.Project.Title
         }
         '^project field-list$' {
+            if ($fake.FieldListError) { Stop-FakeGh -Exit 1 -Message $fake.FieldListError }
             return (@{ fields = @($fake.Project.Fields); totalCount = $fake.Project.Fields.Count } | ConvertTo-Json -Depth 6 -Compress)
         }
         '^project field-create$' {

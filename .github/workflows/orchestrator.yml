@@ -2,7 +2,8 @@ name: Orchestrator
 
 # The orchestrator (.github/orchestrator/), run unattended in AFK mode:
 # Refine → Architect → Plan → Implement → Review → Ship.
-# Requires secrets: GH_TOKEN (classic PAT, project scope), CLAUDE_CODE_OAUTH_TOKEN.
+# Requires secrets: GH_TOKEN (fine-grained PAT for an organization-owned board, or classic
+# PAT for a board owned by a user account — see SECURITY.md § Secrets), CLAUDE_CODE_OAUTH_TOKEN.
 #
 # The issue is the interface. Every trigger is an issue event — or any feature-branch
 # PR closing; the dispatch inputs are for backfill and manual overrides.

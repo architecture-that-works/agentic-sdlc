@@ -38,14 +38,22 @@ Replace `HelloHandler` in `src/main.py` with your first feature.
 ## Set up the orchestrator
 
 1. **Create a GitHub Project (v2)** with a single-select **Status** field: `Backlog`,
-   `Implementing`, `Review`, `Shipped`. Optionally add **Estimate** (number) and **Priority**
-   (single-select `P0`–`P4`).
-2. **Fill `.env`** (copy `.env.example`): `GH_TOKEN`, `KANBAN_PROJECT_NUMBER`,
-   `KANBAN_PROJECT_OWNER`.
+   `Implementing`, `Review`, `Shipped`. Setup creates the **Estimate** and **Priority** fields
+   when the board lacks them. Who owns the board decides the token: an organization-owned board
+   takes a fine-grained token, a board on a user account a classic one
+   ([`SECURITY.md` § Secrets](SECURITY.md#secrets)).
+2. **Fill `.env`** (copy `.env.example`): `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`
+   only. The hand-run Commands below run on your own `gh` login.
 3. **Add two repository secrets** (Settings → Secrets and variables → Actions): `GH_TOKEN` and
-   `CLAUDE_CODE_OAUTH_TOKEN`. What each needs and how to rotate it: [`SECURITY.md`](SECURITY.md).
-4. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** — discovers the board's field IDs, writes them to `.env` and to repository
-   variables, provisions the `agent:*` / `human:*` labels, and sets `KANBAN_RUNNER_PROFILE=hosted`.
+   `CLAUDE_CODE_OAUTH_TOKEN`. Which token, what it needs and how to rotate it:
+   [`SECURITY.md`](SECURITY.md).
+4. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login —
+   discovers the board's field IDs, creates any missing Estimate and Priority fields, writes the
+   IDs to `.env` and to repository variables, provisions the `agent:*` / `human:*` labels, and
+   sets `KANBAN_RUNNER_PROFILE=hosted`. A login without the `project` scope stops it with gh's
+   own message, which names the fix: `gh auth refresh -s project`.
+5. **Run `pwsh -NoProfile -File .github/orchestrator/protect.ps1`** on your own `gh` login
+   (repository admin rights) — sets the branch rules and the merge settings.
 
 ---
 
