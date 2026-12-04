@@ -3,7 +3,7 @@ Issue-carried planning-state schema.
 
 Defines the pydantic contract for the orchestrator's per-issue state. The state
 lives in the GitHub issue body inside a fenced JSON block, so any runtime
-(developer laptop, GHA runner, a deployed container) can resume work without
+(a developer's machine — ``laptop`` — or a GitHub Actions runner — ``github-actions``) can resume work without
 needing local files.
 
 Fields
