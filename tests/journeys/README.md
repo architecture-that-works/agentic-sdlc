@@ -172,7 +172,7 @@ the reports last.
 `Invoke-Pester tests/journeys` runs the files in file-name order, so a journey whose name sorts
 after a report runs after it, and the report misses it. `$env:JOURNEY_LOG = 1` shows the orchestrator's own
 log lines while a journey runs. The Python tests the journeys and tables replaced stay
-readable in git at commit `b7ba709` (`tests/orchestrator/`, `tests/checks/`); a static rule they
+readable in git at commit `b7ba709` (the folders tests/orchestrator and tests/checks); a static rule they
 held that still matters is a check in `.github/checks/`, and one that no longer matters is
 listed under [Not covered yet](#not-covered-yet).
 
@@ -183,7 +183,7 @@ uncalled or a private function is called from outside.
 ### Not covered yet
 
 This section lists the static rules that the deleted Python tests (commit `b7ba709`,
-`tests/orchestrator/` and `tests/checks/`) held and that no longer matter, each with the
+in the folders tests/orchestrator and tests/checks) held and that no longer matter, each with the
 reason it was dropped.
 
 | Static rule (deleted test file) | Why it is dropped |
