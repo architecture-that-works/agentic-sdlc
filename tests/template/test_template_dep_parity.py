@@ -61,11 +61,15 @@ def _collect_test_imports() -> set[str]:
     return modules
 
 
-def _parse_dev_deps(path: Path) -> set[str]:
+def _load_toml(path: Path) -> dict:
     text = path.read_text(encoding="utf-8")
     # Strip Jinja2 block tags; expression tags inside TOML strings are already valid TOML
     text = re.sub(r"\{%-?.*?-?%\}", "", text, flags=re.DOTALL)
-    data = tomllib.loads(text)
+    return tomllib.loads(text)
+
+
+def _parse_dev_deps(path: Path) -> set[str]:
+    data = _load_toml(path)
     raw = data.get("dependency-groups", {}).get("dev", [])
     result: set[str] = set()
     for dep in raw:
@@ -104,3 +108,15 @@ def test_test_imports_declared_in_both_pyprojects() -> None:
             "Third-party test imports not declared in all pyproject.toml files:\n"
             + "\n".join(failures)
         )
+
+
+def test_ruff_section_identical_in_both_pyprojects() -> None:
+    # #457: the size and complexity limits reach generated projects unchanged.
+    template_ruff = _load_toml(PYPROJECT).get("tool", {}).get("ruff")
+    project_ruff = _load_toml(PYPROJECT_JINJA).get("tool", {}).get("ruff")
+    assert template_ruff, "pyproject.toml has no [tool.ruff] section"
+    assert template_ruff == project_ruff, (
+        "The Ruff section of pyproject.toml.jinja2 differs from pyproject.toml:\n"
+        f"pyproject.toml:        {template_ruff}\n"
+        f"pyproject.toml.jinja2: {project_ruff}"
+    )

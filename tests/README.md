@@ -27,6 +27,7 @@ One folder per kind of test. Each folder of the repository, and where it is test
 | `.devcontainer/` | `tests/template/` | pytest: the generated project's container definition |
 | `docs/adr/`, `AGENTS.md`, `CONTEXT.md` and the other documents | `.github/checks/` (`check-references.ps1`, `check-module-map.ps1`) | the checks job, not a test |
 | the PowerShell scripts as source: the Library/Runnable contract, the GraphQL budget, the engine boundary, the settings table | `.github/checks/` (`check-script-contract.ps1`, `check-no-graphql.ps1`, `check-engine-adapter.ps1`, `check-settings-read.ps1`) | the checks job, not a test |
+| the size of the Python code: a module under `src/`, and every function's complexity, arguments and statements | `.github/checks/check-source-size.ps1`; the `[tool.ruff.lint]` section of `pyproject.toml` | the checks job and the lint job, not a test |
 
 `tests/conftest.py` holds the fixtures every pytest test shares (§ conftest.py).
 
