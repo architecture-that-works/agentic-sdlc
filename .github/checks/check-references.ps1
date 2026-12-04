@@ -15,12 +15,12 @@
 
     path      Repo-relative paths cited in a backtick span or a markdown link target in
               AGENTS.md, CONTEXT.md, README.md, the orchestrator guide
-              (.github/orchestrator/README.md) and the skill documents exist. The orchestrator
-              guide holds the map of the orchestrator's stages, files, workflows, Commands,
-              checks and skills, and every project carries it, so it must not name a file
-              that is gone. README.md is the human front door of whichever repository it is
-              in: the template's own here, the project's own README in a project. A candidate
-              counts only when it
+              (.github/orchestrator/README.md) and the skill documents exist. The Module Map
+              in CONTEXT.md is the one map of the orchestrator's stages, files, workflows,
+              Commands, checks and skills; it and the orchestrator guide travel to every
+              project, so neither may name a file that is gone. README.md is the human front
+              door of whichever repository it is in: the template's own here, the project's
+              own README in a project. A candidate counts only when it
               starts at a known top-level directory and holds nothing but path characters. That
               one rule, not an exclusion list (which rots exactly like the thing it guards),
               rejects prose that merely holds a slash (`Planner/Generator/Evaluator`,
@@ -100,8 +100,9 @@ foreach ($file in $scriptSources) {
 # ── Rule 2: repo-relative paths cited in agent documents, the README and the guide ─
 
 # Session Initialisation loads AGENTS.md and CONTEXT.md; the Context Protocol navigates by
-# the Module Map; skills are invoked by path; README.md is the human front door of the
-# repository it is in; the orchestrator guide holds the map of the orchestrator's files.
+# the Module Map, the one map of the orchestrator's files; skills are invoked by path;
+# README.md is the human front door of the repository it is in; the orchestrator guide, like
+# CONTEXT.md, travels to every project.
 $pathSources = @(
     Get-Docs @('AGENTS.md', 'CONTEXT.md', 'README.md', '.github/orchestrator/README.md')
     $skillDocs

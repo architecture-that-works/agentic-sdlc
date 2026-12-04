@@ -513,14 +513,14 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Read-ProjectFile 'LICENSE' | Should -Match "(?m)^Copyright \(c\) $((Get-Date).Year) crlf-app contributors\r$"
     }
 
-    It 'the update recipe of the orchestrator guide renews a template-owned file and keeps the project''s own' -Skip:(-not (Get-Command bash -ErrorAction SilentlyContinue)) {
+    It 'the update recipe of the orchestrator guide renews a template-owned file, keeps the project''s own and shows the template''s Module Map changes' -Skip:(-not (Get-Command bash -ErrorAction SilentlyContinue)) {
         $script:repo = Start-ProjectCopy -Name 'Projects: the update recipe'
         Set-CreatedFromTemplate -Name 'acme' -Description 'Acme'
         $null = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
         Add-Content -LiteralPath (Join-Path $script:repo.Work '.github/allowed-web-domains.txt') -Value 'docs.acme.example'
         $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: the project is its own'
         $kept = @{}
-        foreach ($path in @('README.md', '.github/allowed-web-domains.txt', '.github/CODEOWNERS', 'pyproject.toml')) { $kept[$path] = Read-ProjectFile $path }
+        foreach ($path in @('README.md', 'CONTEXT.md', '.github/allowed-web-domains.txt', '.github/CODEOWNERS', 'pyproject.toml')) { $kept[$path] = Read-ProjectFile $path }
         # The template moves on: its remote is the journey's bare repository, which still
         # holds the copy as GitHub made it.
         $null = Push-RemoteCommit -Repo $script:repo -Message 'docs: the template moves on' -Files @{
@@ -528,6 +528,8 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             'README.md' = "# The template's front door, renewed`n"
             '.github/allowed-web-domains.txt' = "docs.github.com`n"
             '.github/CODEOWNERS' = "* @template-owner`n"
+            # The template maps a new file of its own in its Module Map.
+            'CONTEXT.md' = (Read-ProjectFile 'CONTEXT.md') + "| renewed | ``.github/checks/check-renewed.ps1`` | ``.github/checks/`` | a newer template's check |`n"
         }
         # The recipe reads the template's address from GitHub with `gh api`; a stand-in
         # answers with the bare repository and its branch.
@@ -550,6 +552,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
 
         $exit | Should -Be 0 -Because ($out | Out-String)
         Read-ProjectFile '.github/orchestrator/README.md' | Should -Match 'A newer template\.'
+        ($out | Out-String) | Should -Match ([regex]::Escape('+| renewed | `.github/checks/check-renewed.ps1`')) -Because 'the recipe shows the template''s Module Map changes to bring across'
         foreach ($path in $kept.Keys) { Read-ProjectFile $path | Should -Be $kept[$path] -Because "$path is the project's own" }
     }
 

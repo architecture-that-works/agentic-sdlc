@@ -14,11 +14,14 @@ One folder per kind of test. Each folder of the repository, and where it is test
 | Folder of the repository | Tested in | How |
 |---|---|---|
 | `src/` (`main.py`, `config.py`), `src/utils/` | `tests/app/` | pytest, by what the code does: the HTTP server answers requests, the schema accepts and rejects states. Counted by the 80% coverage gate for `src/` |
-| `docs/adr/`, `AGENTS.md`, `CONTEXT.md` and the other documents | `.github/checks/` (`check-references.ps1`, `check-module-map.ps1`, `check-context-budget.ps1`) | the checks job, not a test |
-| the PowerShell scripts as source: the Library/Runnable contract, the GraphQL budget, the engine boundary, the settings table | `.github/checks/` (`check-script-contract.ps1`, `check-no-graphql.ps1`, `check-engine-adapter.ps1`, `check-settings-read.ps1`) | the checks job, not a test |
-| the size of the Python code: a module under `src/`, and every function's complexity, arguments and statements | `.github/checks/check-source-size.ps1`; the `[tool.ruff.lint]` section of `pyproject.toml` | the checks job and the lint job, not a test |
-| `.github/orchestrator/` — the scripts beside the module, and the whole repository as a project: a copy set up by `setup.ps1`, its full test command and every check, and the update recipe | `tests/journeys/Commands.Tests.ps1` | Pester, on the fake GitHub |
+| `docs/adr/`, `AGENTS.md`, `CONTEXT.md` and the other documents | `.github/checks/` | the checks job, not a test |
+| the PowerShell scripts as source: the Library/Runnable contract, the GraphQL budget, the engine boundary, the settings table | `.github/checks/` | the checks job, not a test |
+| the size of the Python code: a module under `src/`, and every function's complexity, arguments and statements | `.github/checks/`; the `[tool.ruff.lint]` section of `pyproject.toml` | the checks job and the lint job, not a test |
+| `.github/orchestrator/` — the scripts beside the module, and the whole repository as a project: a copy set up by `setup.ps1`, its full test command and every check, and the update recipe | `tests/journeys/` | Pester, on the fake GitHub |
 | the orchestrator, its checks, workflows and skills | `tests/journeys/`, `tests/decisions/`, `tests/fakes/`, `tests/repository/`, `tests/evals/` | each folder's guide beside it: `tests/journeys/README.md`, `tests/repository/README.md`, `tests/evals/README.md` |
+
+Each check, and what it guards, and each file of those last folders are mapped once, in the
+Module Map of `CONTEXT.md` (the checks, tests and orchestrator journeys and decisions rows).
 
 The template owns those last folders: every project carries and runs them, and takes them
 anew with the orchestrator (`.github/orchestrator/README.md` § Take a newer template).

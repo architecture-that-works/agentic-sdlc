@@ -1,7 +1,8 @@
 #Requires -Version 7.0
 <#
     Decision table — check-references.ps1: every script a workflow runs,
-    every path an agent document, the READMEs and the orchestrator guide cite and every
+    every path an agent document — CONTEXT.md, whose Module Map is the one map of the
+    orchestrator's files, among them — the READMEs and the orchestrator guide cite and every
     orchestrator function an agent document or a tests guide (tests/README.md, and the
     README beside each of the template's own test folders) names exists.
     Each row writes one reference into a minimal repository and asserts the exit code and
@@ -41,6 +42,8 @@ Describe 'Decision: check-references' {
            Files = @{ '.github/workflows/ci.yml' = "jobs:`n  checks:`n    steps:`n      - run: Get-ChildItem .github/checks -Filter 'check-*.ps1'`n" } }
         @{ Case = 'a document cites a path that is gone'; Exit = 1; Line = 'AGENTS.md: path does not exist — .github/scripts/kanban/'
            Files = @{ 'AGENTS.md' = "The library lives in ``.github/scripts/kanban/``.`n" } }
+        @{ Case = 'the Module Map in CONTEXT.md cites a path that is gone'; Exit = 1; Line = 'CONTEXT.md: path does not exist — .github/checks/check-gone.ps1'
+           Files = @{ 'CONTEXT.md' = "| checks | ``.github/checks/`` | ``.github/checks/`` | ``.github/checks/check-gone.ps1`` (guards nothing) |`n" } }
         @{ Case = 'a document links a file that is gone'; Exit = 1; Line = 'AGENTS.md: path does not exist — .agents/skills/gone/REFERENCE.md'
            Files = @{ 'AGENTS.md' = "[reference](.agents/skills/gone/REFERENCE.md)`n" } }
         @{ Case = 'the README cites a path that is gone'; Exit = 1; Line = 'README.md: path does not exist — .github/orchestrator/gone.ps1'
