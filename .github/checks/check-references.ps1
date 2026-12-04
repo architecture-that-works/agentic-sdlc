@@ -27,8 +27,10 @@
               `text/event-stream`, `CI/CD`), URLs, relative issue-query links and template
               placeholders (`src/<domain>/`, `src/utils/m_*.py`).
 
-    function  Backtick-quoted Verb-Noun names in AGENTS.md, tests/README.md and the skill
-              documents are defined somewhere in .github/orchestrator/. Public and private both:
+    function  Backtick-quoted Verb-Noun names in AGENTS.md, every README.md under tests/ (the
+              tests guide every repository carries, and the guide beside each of the
+              template's own test folders, read where it exists) and the skill documents are
+              defined somewhere in .github/orchestrator/. Public and private both:
               documents cite private stage functions (Invoke-Refine) that are real. CONTEXT.md is
               excluded: it cites core cmdlets such as Import-Module in prose, and the Module Map
               exception in AGENTS.md already governs function accuracy there.
@@ -160,8 +162,11 @@ foreach ($file in $orchestratorFiles) {
     }
 }
 
+# Every tests guide: tests/README.md, and the README beside each of the template's own test
+# folders where it exists (a generated project carries only the first).
 $functionSources = @(
-    Get-Docs @('AGENTS.md', 'tests/README.md')
+    Get-Docs @('AGENTS.md')
+    Get-ChildItem -Path (Join-Path $RepoRoot 'tests') -Filter 'README.md' -File -Recurse -ErrorAction SilentlyContinue
     $skillDocs
 ) | Where-Object { $_ }
 

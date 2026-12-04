@@ -1,6 +1,6 @@
 """Stored cases for evals: JSONL beside the tests, one case per line.
 
-A case holds an `id` and only the fields its eval's check reads (tests/README.md § Evals).
+A case holds an `id` and only the fields its eval's check reads (tests/evals/README.md).
 """
 
 import json

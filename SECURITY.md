@@ -124,7 +124,7 @@ made every orchestrator-improvement issue hands-on while adding no merge-time pr
   change outside `WritablePaths` is held as a proposal with a boundary file flagged, a change
   inside it merges only once every required check passed, and the secrets denylist leaves its
   files out of the commit and names them. What the deleted Python tests (readable in git at
-  commit `b7ba709`) guarded and no journey covers yet is listed in `tests/README.md` § Not
+  commit `b7ba709`) guarded and no journey covers yet is listed in tests/journeys/README.md § Not
   covered yet.
 
 ### Protected paths

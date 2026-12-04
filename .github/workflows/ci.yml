@@ -86,7 +86,7 @@ jobs:
           }
           if ($failed) { Write-Host "Failed checks: $($failed -join ', ')"; exit 1 }
 
-  # ── Evals (tests/README.md § Evals) ──────────────────────────────────────────
+  # ── Evals (tests/evals/README.md) ────────────────────────────────────────────
   # Evals call Claude, so they run only on a PR that changes a file an eval reads.
   # The skip is a job-level `if:` rather than a `paths:` filter: a job skipped by
   # `if:` reports success, so `eval` can be a required check without blocking
