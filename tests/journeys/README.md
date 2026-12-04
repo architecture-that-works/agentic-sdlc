@@ -89,6 +89,7 @@ fakes.
 | `ModelTier.Tests.ps1` | task → tier → model, the missing value that stops a run, the engine the setting names, and the estimate that chooses the implement task |
 | `IssueHeadings.Tests.ps1` | the issue template's headings and the style of each section |
 | `CommentKinds.Tests.ps1` | orchestrator history, owner comment or neither; the secrets an orchestrator comment never shows |
+| `ErrorBlock.Tests.ps1` | the comment a failing verification run posts: the run's full output, verbatim, in one fenced block |
 | `EngineCall.Tests.ps1` | the engine call against a stand-in CLI: its flags (an agentic call's web tool, one rule per approved site), retries, turn budget, checked answer (`no_answer` without one), which words are a spent allowance (`usage_limit`) and the resume time they name, tool calls and refused edits |
 | `AllowedWebDomains.Tests.ps1` | the approved documentation sites: the hosts the project-owned list file approves, in order, and the missing file that stops the import |
 | `CommitMessage.Tests.ps1` | the commit message against a stand-in CLI: a reply used, its trailers removed, asked once more naming the broken rule, or the fallback cut to fit |
