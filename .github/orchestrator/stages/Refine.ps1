@@ -424,9 +424,12 @@ TASK:
 3. Write the Agent Brief in contract terms only — no file paths. Name the
    component the issue is about by its role and public interface (a function
    signature, CLI command, schema or event), never by its source path — even
-   when the issue itself names the file.
+   when the issue itself names the file. A command run from a script is named
+   by what it does ("the hand-run implement command", "the full test run"),
+   never by the script's file name.
 4. Before answering, scan every agent_brief field for source-code paths
-   (src/, tests/, .github/, *.py, *.ps1) and rewrite each one in contract terms.
+   (src/, tests/, .github/, *.py, *.ps1) — a bare script name such as
+   orchestrator.ps1 or test.ps1 included — and rewrite each one in contract terms.
 5. Give your answer.
 "@
 }
