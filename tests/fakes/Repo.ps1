@@ -16,6 +16,9 @@
     the last one repeating: @(1, 0) fails the first verification and passes the next)
     instead of running this repository's whole suite inside its own test.
 
+    Copy-RepositoryFiles puts this repository's own files in the working tree, as GitHub
+    does for a repository created from the template; Save-FakeRepoWork commits the tree.
+
     Someone else's work reaches the remote with Push-RemoteCommit (a commit on the
     default branch, or on a feature branch), from a clone of its own; Sync-FakeRepo
     fetches every branch into the working tree, as a workflow's full checkout does.
@@ -156,6 +159,34 @@ function Push-RemoteCommit {
     } finally {
         Remove-Item -LiteralPath $clone -Recurse -Force -ErrorAction SilentlyContinue
     }
+}
+
+# Copies this repository's files — the ones git tracks or would add, as they are on
+# disk — into the journey's working tree over what it holds (the stand-in test command
+# included), and commits them: the files GitHub copies into a repository created from
+# the template. Returns the commit's sha.
+function Copy-RepositoryFiles {
+    param([Parameter(Mandatory)]$Repo, [string]$Message = 'chore: created from the template')
+    $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
+    $files = @(git -C $projectRoot ls-files --cached --others --exclude-standard)
+    if ($LASTEXITCODE -ne 0) { throw "git ls-files failed in $projectRoot" }
+    foreach ($file in $files) {
+        $from = Join-Path $projectRoot $file
+        if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { continue }   # deleted, not yet staged
+        $to = Join-Path $Repo.Work $file
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $to)
+        Copy-Item -LiteralPath $from -Destination $to -Force
+    }
+    return Save-FakeRepoWork -Repo $Repo -Message $Message
+}
+
+# Commits everything in the journey's working tree; returns the commit's sha.
+function Save-FakeRepoWork {
+    param([Parameter(Mandatory)]$Repo, [string]$Message = 'chore: change')
+    $null = & git -C $Repo.Work add -A 2>&1
+    $out = & git -C $Repo.Work commit --quiet --allow-empty -m $Message 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "git commit in the working tree failed: $($out | Out-String)" }
+    return "$(& git -C $Repo.Work rev-parse HEAD)".Trim()
 }
 
 # Fetches every branch of the remote into the working tree (pruning deleted ones), as

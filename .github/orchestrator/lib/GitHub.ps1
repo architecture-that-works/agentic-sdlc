@@ -5,8 +5,8 @@
     Labels and agent:* state transitions, issue comments, feature branches, the
     Projects v2 board (items, lanes, fields), and the issue-body carriers: the
     AGENT-STATE planning JSON, the AGENT-BRIEF section, and
-    HITL child issues, and the project's .github/CODEOWNERS (Write-CodeOwners,
-    once from setup.ps1). Label reads/writes use REST (issues/{n}/labels); board ops
+    HITL child issues, the project's .github/CODEOWNERS (Write-CodeOwners, once from
+    setup.ps1) and the project's own files in a copy of the template (Initialize-Project). Label reads/writes use REST (issues/{n}/labels); board ops
     are GraphQL-only (no REST API) and cache the item list per process.
     Loaded after Config.ps1 + Util.ps1.
 #>
@@ -1279,12 +1279,13 @@ function Set-ProjectPriority {
 # owned by the GitHub login of whoever runs setup. A GovernancePaths entry ending in
 # `/*` is written as its folder: in CODEOWNERS `dir/*` covers only the files directly
 # in dir, `dir/` covers everything below it. An existing file is never touched — the
-# project owns it once it exists. Returns the path written, or $null when it wrote
-# nothing.
+# project owns it once it exists — except with -Force, which Initialize-Project uses
+# to replace the template's own file in a copy it claims. Returns the path written,
+# or $null when it wrote nothing.
 function Write-CodeOwners {
-    param([string]$Root = $_Root)
+    param([string]$Root = $_Root, [switch]$Force)
     $path = Join-Path $Root '.github/CODEOWNERS'
-    if (Test-Path -LiteralPath $path) {
+    if (-not $Force -and (Test-Path -LiteralPath $path)) {
         Write-Log "  .github/CODEOWNERS exists — left as it is." -Color DarkGray
         return $null
     }
@@ -1295,7 +1296,7 @@ function Write-CodeOwners {
     }
     $lines = @(
         '# Written by .github/orchestrator/setup.ps1 from GovernancePaths in .github/orchestrator/lib/Config.ps1.'
-        '# Edit freely — setup never overwrites this file.'
+        '# Edit freely — setup never overwrites this file once the project is its own.'
     )
     foreach ($entry in @($OrchestratorConfig.GovernancePaths)) {
         $pattern = if ($entry.EndsWith('/*')) { $entry.Substring(0, $entry.Length - 1) } else { $entry }
@@ -1305,4 +1306,114 @@ function Write-CodeOwners {
     Set-Content -LiteralPath $path -Value $lines -Encoding utf8NoBOM
     Write-Log "  ✅ Wrote .github/CODEOWNERS ($(@($OrchestratorConfig.GovernancePaths).Count) paths, owner @$login)" -Color Green
     return $path
+}
+
+# ── The project's own files (once, by setup.ps1, #472) ───────────────────────
+# A project is a repository created from the template on GitHub. Setup makes the copy
+# the project's own, with the name and description read from the repository over REST
+# (never `gh repo view`), so it asks nothing. It writes only while the copy is still
+# the template's: GitHub sets template_repository on a repository created from a
+# template (the template itself has none), and the project name in pyproject.toml
+# still equals the template's name until the first claim. Then, in one pass, it
+# writes the code owners, the name and description in pyproject.toml, the lock file's
+# root package, the licence line and the project's README. Once claimed, a second run
+# writes nothing. Returns $true when it claimed the copy.
+function Initialize-Project {
+    param([Parameter(Mandatory)][string]$Root)
+    $slug = (Get-OrchestratorContext).Repo
+    $json = gh api "repos/$slug" 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        Write-Log "  ⚠️ Could not read repos/$slug — no project file written: $($json.Trim())" -Color Yellow
+        return $false
+    }
+    $repo = $json | ConvertFrom-Json
+    if (-not $repo.template_repository) {
+        Write-Log "  $slug was not created from a template — no project file written." -Color DarkGray
+        return $false
+    }
+    $pyprojectPath = Join-Path $Root 'pyproject.toml'
+    $pyproject = if (Test-Path -LiteralPath $pyprojectPath) { [IO.File]::ReadAllText($pyprojectPath) } else { '' }
+    $template = $repo.template_repository.name
+    if ($pyproject -notmatch '(?m)^name = "([^"]*)"' -or $Matches[1] -ne $template) {
+        Write-Log "  The project is already its own — no project file written." -Color DarkGray
+        return $false
+    }
+
+    # The code owners first: without a login nothing is claimed, so a re-run does it all.
+    if (-not (Write-CodeOwners -Root $Root -Force)) { return $false }
+
+    $name = $repo.name
+    $description = if ("$($repo.description)".Trim()) { "$($repo.description)".Trim() } else { 'Add your description here' }
+    $tomlDescription = $description.Replace('\', '\\').Replace('"', '\"')
+    $pyproject = ([regex]'(?m)^name = "[^"]*"').Replace($pyproject, "name = `"$name`"", 1)
+    $pyproject = ([regex]'(?m)^description = ".*"$').Replace($pyproject, "description = `"$tomlDescription`"", 1)
+    Set-ProjectFile -Path $pyprojectPath -Content $pyproject
+
+    # uv writes the root package under its normalised name (PEP 503).
+    $lockPath = Join-Path $Root 'uv.lock'
+    if (Test-Path -LiteralPath $lockPath) {
+        $normal = { param($n) ($n.ToLowerInvariant() -replace '[-_.]+', '-') }
+        $rootPackage = '(?m)^name = "' + [regex]::Escape((& $normal $template)) + '"(?=\r?\nversion = "[^"]*"\r?\nsource = \{ editable = "\." \})'
+        Set-ProjectFile -Path $lockPath -Content ([regex]::Replace([IO.File]::ReadAllText($lockPath), $rootPackage, "name = `"$(& $normal $name)`""))
+    }
+
+    $licencePath = Join-Path $Root 'LICENSE'
+    if (Test-Path -LiteralPath $licencePath) {
+        $licence = [regex]::Replace([IO.File]::ReadAllText($licencePath), '(?m)^Copyright \(c\) .*$', "Copyright (c) $((Get-Date).Year) $name contributors")
+        Set-ProjectFile -Path $licencePath -Content $licence
+    }
+
+    Set-ProjectFile -Path (Join-Path $Root 'README.md') -Content (Get-ProjectReadme -Name $name -Description $description)
+    Write-Log "  ✅ $name is its own: pyproject.toml, uv.lock, LICENSE, README.md and .github/CODEOWNERS written" -Color Green
+    return $true
+}
+
+function Set-ProjectFile {
+    param([string]$Path, [string]$Content)
+    [IO.File]::WriteAllText($Path, $Content, [Text.UTF8Encoding]::new($false))
+}
+
+# The project's README: the one copy of its text. The template's own README is the
+# template's front door; a project gets this one in its place when setup claims it.
+function Get-ProjectReadme {
+    param([string]$Name, [string]$Description)
+    return @"
+# $Name
+
+## Purpose
+
+$Description
+
+## Run it
+
+Install the dependencies, run every test, then start the server:
+
+``````bash
+uv sync
+pwsh -NoProfile -File .github/orchestrator/test.ps1
+uv run python -m src.main
+``````
+
+With the server running, open ``http://localhost:8000`` (the project page) and
+``curl http://localhost:8000/healthz`` (``ok``).
+
+## How it works
+
+| Path | Holds |
+|---|---|
+| ``src/`` | Application code: ``src/main.py`` (the server), ``src/config.py`` (typed settings from ``.env``), ``src/utils/`` (generic ``m_*.py`` modules) |
+| [``tests/README.md``](tests/README.md) | The map of what is tested where and how |
+| [``docs/adr/``](docs/adr/ADR-000-template-architecture-decision.md) | This project's Architecture Decision Records — ADR-000 is the blank form; add ADR-001 onwards |
+| [``CONTEXT.md``](CONTEXT.md) | Glossary, Module Map, architectural constraints — what the project *is* |
+| [``AGENTS.md``](AGENTS.md) | Standing instructions and skill index for AI agents |
+| [``.agents/skills/README.md``](.agents/skills/README.md) | What a skill is and how one is loaded |
+
+Issues become merged pull requests through the agentic orchestrator. How to set it up, run
+it and take a newer template is in [the orchestrator guide](.github/orchestrator/README.md).
+
+## Status
+
+Just set up: replace ``HelloHandler`` in ``src/main.py`` with the first feature.
+
+"@
 }

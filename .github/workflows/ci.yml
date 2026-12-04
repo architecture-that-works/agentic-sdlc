@@ -49,9 +49,11 @@ jobs:
       # orchestrator's decision tables and journeys in Pester (hosted runners ship pwsh and
       # Pester 5; the command prints the version it ran on).
       # Budget: about twice the run time the command's summary prints. The step-level
-      # timeout guards the suite's own runtime, independent of install/cache cost.
+      # timeout guards the suite's own runtime, independent of install/cache cost. The
+      # Pester run includes the end-to-end project journey, which runs this command once
+      # more in a copy of the repository set up as a project, so it takes about twice as long.
       - run: pwsh -NoProfile -File .github/orchestrator/test.ps1
-        timeout-minutes: 5
+        timeout-minutes: 12
 
   audit:
     runs-on: ubuntu-latest
@@ -131,12 +133,6 @@ jobs:
           if $shared || echo "$changed" | grep -qE "$PATHS_REFINE"; then refine=true; fi
           if $shared || echo "$changed" | grep -qE "$PATHS_REVIEW"; then review=true; fi
           if $shared || echo "$changed" | grep -qE "$PATHS_IMPLEMENT"; then implement=true; fi
-          # A target runs only when its eval exists: a generated project carries no
-          # tests/evals/, so there the eval job skips and reports success (#408).
-          [ -f tests/evals/test_commit_eval.py ] || commit=false
-          [ -f tests/evals/test_refine_eval.py ] || refine=false
-          [ -f tests/evals/test_review_eval.py ] || review=false
-          [ -f tests/evals/test_implement_eval.py ] || implement=false
           if $commit || $refine || $review || $implement; then run=true; else run=false; fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "run_commit=$commit" >> "$GITHUB_OUTPUT"

@@ -4,7 +4,8 @@
 # approves no site; a missing file stops the orchestrator.
 # A new site is one line here. This file is a governance path: a change to it is
 # held at human:approval and approved by the owner's merge (SECURITY.md § Web access).
-# Copier writes it once when it generates a project; from then on the project owns it.
+# A project gets its copy from the template and owns it from then on: the update recipe
+# (.github/orchestrator/README.md § Take a newer template) never takes it.
 
 # Engine
 docs.claude.com
@@ -22,6 +23,5 @@ docs.pytest.org
 docs.pydantic.dev
 
 # Template stack
-copier.readthedocs.io
 learn.microsoft.com
 pester.dev

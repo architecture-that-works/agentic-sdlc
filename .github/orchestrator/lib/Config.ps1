@@ -111,7 +111,7 @@ $OrchestratorConfig = @{
 
     # The documentation sites an agentic call's web tool may read: bare host names,
     # matched exactly, in order. The one list. The hosts live in the project-owned file
-    # .github/allowed-web-domains.txt (Copier writes it once; the project edits it), so
+    # .github/allowed-web-domains.txt (the update recipe never takes it; the project edits it), so
     # this template-owned table holds no host. Only the engine adapter reads the key and
     # turns it into its CLI's tool and permission syntax (engines/). SECURITY.md § Web access.
     AllowedWebDomains = @(Read-AllowedWebDomains -Path (Join-Path $PSScriptRoot '../../allowed-web-domains.txt'))
