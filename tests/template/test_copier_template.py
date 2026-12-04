@@ -219,6 +219,14 @@ def _assert_template_content_stays_home(root: Path) -> None:
             f"Generated project must not contain tests/{kept_home}/"
         )
 
+    # #468: the project's tests guide describes the tests the project has, so it names
+    # none of the folders that stay home, with or without backticks or a trailing slash.
+    guide = (root / "tests" / "README.md").read_text()
+    for kept_home in TEMPLATE_TEST_FOLDERS:
+        assert not re.search(rf"tests/{kept_home}\b", guide), (
+            f"tests/README.md must not name tests/{kept_home}, which the project lacks"
+        )
+
 
 PROJECT_README_SECTIONS = ["Purpose", "Run it", "How it works", "Status"]
 

@@ -122,7 +122,7 @@ def test_a_result_without_a_checked_answer_fails_either_case() -> None:
 
 
 def test_the_review_cases_are_twins() -> None:
-    # The twin rule (tests/README.md § Evals): only the planted line may differ.
+    # The twin rule (tests/evals/README.md): only the planted line may differ.
     clean, planted = (
         next(g["input"].splitlines() for g in GOLDENS if g["id"] == name)
         for name in ("clean", "planted-bug")
