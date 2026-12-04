@@ -3,6 +3,7 @@
 import re
 import shutil
 import subprocess
+import tomllib
 from datetime import datetime
 from pathlib import Path
 
@@ -104,6 +105,19 @@ def _assert_shipped_files(root: Path) -> None:
     pyproject = (root / "pyproject.toml").read_text()
     assert 'name = "smoke-app"' in pyproject, (
         f"pyproject.toml has wrong project name:\n{pyproject}"
+    )
+
+    # #467: copier is the template's own tool (its smoke test); a project never imports it.
+    declared = tomllib.loads(pyproject)
+    requirements = [
+        *declared["project"].get("dependencies", []),
+        *declared.get("dependency-groups", {}).get("dev", []),
+    ]
+    names = [
+        re.split(r"[\s<>=!~;\[]", req, maxsplit=1)[0].lower() for req in requirements
+    ]
+    assert "copier" not in names, (
+        f"Generated pyproject.toml must not list copier: {names}"
     )
 
     assert (root / "src" / "main.py").exists(), "Generated project missing src/main.py"
