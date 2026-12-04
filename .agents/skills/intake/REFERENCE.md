@@ -103,6 +103,6 @@ The returned output is a URL (`https://github.com/<owner>/<repo>/issues/<n>`). P
 
 | Rule | Relevance to intake |
 |---|---|
-| Skills travel | Skills travel with generated projects — intake ships via Copier; it must be physically present under `.agents/skills/` in every generated project |
+| Skills travel | Skills travel with every project — intake is a template-owned skill; it must be physically present under `.agents/skills/` in every project |
 | Issue body is the carrier | Issue body is the cross-runtime state carrier — intake writes the initial body; never store intake state in local files |
 | Labels are the orchestrator's output | Labels are the orchestrator's exclusive output — intake MUST NOT set any label |

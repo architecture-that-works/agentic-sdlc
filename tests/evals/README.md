@@ -1,11 +1,10 @@
 # Evals
 
-The guide to the stage evals. This folder tests the template's skills and stays in the
-template (`copier.yml` `_exclude`); the tests guide every repository carries is
-`tests/README.md`. Every file of this folder — each eval, its stored cases and the shared
-helpers — is mapped once, in the Module Map of `CONTEXT.md` (the tests row); the Issue-Type →
-Files Index there names what to read first for an eval change. This guide says what an eval
-checks and how one is added and run.
+The guide to the stage evals. This folder tests the template's skills; the template owns it
+and every project carries it. The map of all the tests is `tests/README.md`. Every file of this
+folder — each eval, its stored cases and the shared helpers — is mapped once, in the Module Map
+of `CONTEXT.md` (the tests row); the Issue-Type → Files Index there names what to read first
+for an eval change. This guide says what an eval checks and how one is added and run.
 
 An **eval** is a pytest test marked `eval` that runs one stage's instructions on a stored
 case, on the model that stage uses, and checks the outcome in code. There is no second
@@ -87,6 +86,5 @@ uv run pytest                                    # default run: evals deselected
 The Claude CLI must be installed and signed in (in CI, with `CLAUDE_CODE_OAUTH_TOKEN`).
 
 **In CI** — the `eval` job runs only on a PR that changes a file an eval reads, and then
-only the evals whose files changed and whose eval file exists (a generated project has
-none); skipped, it reports success, so it can be a required
+only the evals whose files changed; skipped, it reports success, so it can be a required
 check (`pwsh -NoProfile -File .github/orchestrator/protect.ps1`). The orchestrator's ship stage never merges a PR with a red check.

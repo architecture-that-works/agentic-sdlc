@@ -2,11 +2,15 @@
 
 The guide to the agentic orchestrator that takes a GitHub issue from idea to merged PR —
 refine → architect → plan → implement → review → ship. It belongs to the template and travels
-with the orchestrator: every `copier update` renews it together with the code it describes.
+with the orchestrator: taking a newer template (§ Take a newer template) renews it together
+with the code it describes.
 
 ---
 
 ## Set up the orchestrator
+
+A project starts on GitHub: **Use this template** on the template repository creates a
+repository of your own with the template's files. Clone it, then:
 
 1. **Create a GitHub Project (v2)** with a single-select **Status** field: `Backlog`,
    `Implementing`, `Review`, `Shipped`. Setup creates the **Estimate** and **Priority** fields
@@ -21,7 +25,12 @@ with the orchestrator: every `copier update` renews it together with the code it
 4. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login —
    discovers the board's field IDs, creates any missing Estimate and Priority fields, writes the
    IDs to `.env` and to repository variables, provisions the `agent:*` / `human:*` labels, and
-   sets `KANBAN_RUNNER_PROFILE=hosted`. A login without the `project` scope stops it with gh's
+   sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the template it also makes
+   the copy the project's own, once, with the repository's name and description read from
+   GitHub: the name and description in `pyproject.toml` and the lock file, an MIT `LICENSE` in
+   `<name> contributors`, a `README.md` of the project's own, and a `.github/CODEOWNERS` written
+   from `GovernancePaths` for your login. A second run, or a run in the template itself, writes
+   none of them. Commit what it wrote. A login without the `project` scope stops it with gh's
    own message, which names the fix: `gh auth refresh -s project`.
 5. **Run `pwsh -NoProfile -File .github/orchestrator/protect.ps1`** on your own `gh` login
    (repository admin rights) — sets the branch rules and the merge settings.
@@ -88,7 +97,7 @@ script is for is in the Module Map of [`CONTEXT.md`](../../CONTEXT.md#module-map
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
-setup.ps1                              # once, after generating; needs .env filled
+setup.ps1                              # once, after creating the repository; needs .env filled
 sync.ps1                               # after editing ISSUES.md
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label
 orchestrator.ps1 implement [-Issue N]  # one issue in this terminal; without -Issue, pick one an implement run may start from
@@ -108,6 +117,29 @@ gh workflow run orchestrator.yml --field stage=refine --field issue_number=0
 Actions → **Orchestrator** → **Run workflow** runs one stage — `refine` (issue `0` = backfill),
 `implement` or `ship` — as a manual override.
 
+### Take a newer template
+
+The template owns the orchestrator, its skills, checks and workflows, `AGENTS.md`, the Dev
+Container and the tests of all of them; a project takes them from a newer template, never
+edits them. Run this in the project's clone, on a branch of its own; it reads the template's
+address from GitHub and checks out only the template-owned paths, listed here and nowhere
+else:
+
+```bash
+read -r url branch < <(gh api 'repos/{owner}/{repo}' --jq '.template_repository | "\(.clone_url) \(.default_branch)"')
+git remote add template "$url" 2>/dev/null || git remote set-url template "$url"
+git fetch --quiet template "$branch"
+git checkout "template/$branch" -- \
+    AGENTS.md .agents/skills/ .devcontainer/ \
+    .github/orchestrator/ .github/checks/ .github/workflows/ \
+    tests/journeys/ tests/decisions/ tests/fakes/ tests/evals/ tests/repository/
+```
+
+Everything else stays the project's own: its `README.md`, `.github/allowed-web-domains.txt`,
+`.github/CODEOWNERS`, `pyproject.toml`, `uv.lock`, `src/`, `tests/app/` and the rest. The
+recipe stages what changed; review it, run the full test command and open a pull request. A
+file the template deleted stays in the project until you remove it.
+
 ### Runner profile
 
 `KANBAN_RUNNER_PROFILE` (a repository variable) selects where the refine and implement jobs run:
@@ -120,10 +152,9 @@ start a self-hosted runner. While the repository is public, do not switch to sel
 
 ## Files
 
-Every generated project ships the same six stages, each a skill in `.agents/skills/` and a
-stage file in `.github/orchestrator/stages/`. A person invokes the skills interactively in this
-order, or the orchestrator runs the stage files unattended. Each stage prevents a class of agent
-failure:
+Every project carries the same six stages, each a skill in `.agents/skills/` and a stage file
+in `.github/orchestrator/stages/`. A person invokes the skills interactively in this order, or
+the orchestrator runs the stage files unattended. Each stage prevents a class of agent failure:
 
 | Stage | Prevents |
 |---|---|
