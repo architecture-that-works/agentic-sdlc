@@ -257,7 +257,8 @@ reverts all of it.
 
 ## Running the GHCR image locally
 
-Pull and run the image `build.yml` pushed to GHCR. Useful for reproducing a production issue
+Pull and run the image `build.yml` pushed to GHCR (it pushes on a `v*` tag, or on a manual
+run with `push_image`). Useful for reproducing a production issue
 or smoke-testing the image before deploying it to the target of your choice.
 
 1. **Authenticate Docker to GHCR** (only required while the package is private), with your
@@ -266,8 +267,8 @@ or smoke-testing the image before deploying it to the target of your choice.
    gh auth refresh -s read:packages
    gh auth token | docker login ghcr.io -u <github-username> --password-stdin
    ```
-2. **Pull the image** — use a pinned SHA tag for reproducibility, or `latest` for the
-   most recent build on `main`:
+2. **Pull the image** — use a pinned tag for reproducibility (`<commit-sha>`, or the `<tag-name>` of a
+   release), or `latest` for the image of the newest version tag or manual push run:
    ```bash
    docker pull ghcr.io/<owner>/<repo>:<image_tag>
    ```
