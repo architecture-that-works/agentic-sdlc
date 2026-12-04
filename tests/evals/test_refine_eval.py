@@ -32,7 +32,7 @@ _QUESTIONING = """
 
 
 def question(title: str, body: str) -> dict:
-    """Run the questioning with -Trace: { result: RefineResult, tools_called: [...] }."""
+    """Run the questioning with -Trace: { result: <the checked answer>, tools_called: [...] }."""
     return run_in_orchestrator(
         _QUESTIONING,
         env={"EVAL_TITLE": title, "EVAL_BODY": body},

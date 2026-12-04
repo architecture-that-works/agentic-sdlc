@@ -222,8 +222,9 @@ function New-TemplateBody {
     return ($lines -join "`n")
 }
 
-# The questioning's answer: an Agent Brief and the questions, as JSON text.
-function New-QuestioningReply {
+# The questioning's checked answer (.agents/skills/refine/answer.schema.json), as the
+# engine hands it back: scripted with Add-EngineResult -Task Refine -Answer.
+function New-QuestioningAnswer {
     param([object[]]$Open = @())
     return ([ordered]@{
         agent_brief       = [ordered]@{
@@ -239,7 +240,16 @@ function New-QuestioningReply {
             text = 'Where is the name read from?'; raised_by = 'refine'
             decided_by = 'refine'; decision = 'The query string — evidence: the handler reads the query.'
         })
-    } | ConvertTo-Json -Depth 6 -Compress)
+        glossary_diffs    = @()
+    } | ConvertTo-Json -Depth 6 -Compress | ConvertFrom-Json)
+}
+
+# The answer check's checked answer (.agents/skills/refine/answer-check.schema.json), as
+# the engine hands it back: scripted with Add-EngineResult -Task Refine -Answer.
+function New-AnswerCheckAnswer {
+    param([object[]]$Answers = @(), [object[]]$NewQuestions = @())
+    return ([ordered]@{ answers = @($Answers); new_questions = @($NewQuestions) } |
+        ConvertTo-Json -Depth 6 -Compress | ConvertFrom-Json)
 }
 
 # The plan's checked answer (.agents/skills/plan/answer.schema.json), as the engine

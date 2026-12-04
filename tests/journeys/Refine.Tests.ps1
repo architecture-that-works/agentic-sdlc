@@ -27,15 +27,18 @@ BeforeAll {
         return New-PlannedIssueBody -Number $Number -Unplanned -State @{ open_questions = $open }
     }
 
-    # The answer check's reply: the first question answered, the second still open.
-    function New-PartialAnswerReply {
-        return ([ordered]@{
-            answers       = @(
-                [ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }
-                [ordered]@{ id = 2; status = 'open'; follow_up = 'Pick A (the greeting of today) or B (an error).' }
-            )
-            new_questions = @()
-        } | ConvertTo-Json -Depth 4 -Compress)
+    # The answer check's checked answer: the first question answered, the second still open.
+    function New-PartialAnswer {
+        return New-AnswerCheckAnswer -Answers @(
+            [ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }
+            [ordered]@{ id = 2; status = 'open'; follow_up = 'Pick A (the greeting of today) or B (an error).' }
+        )
+    }
+
+    # A refine schema's text as the engine receives it.
+    function Get-RefineSchemaText {
+        param([string]$Name)
+        Get-Content -Raw (Join-Path $PSScriptRoot "../../.agents/skills/refine/$Name") | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
     }
 }
 
@@ -45,7 +48,7 @@ Describe 'Refine journey' {
 
     It 'refines, plans and queues an issue with nothing open' {
         Add-FakeIssue -Number 7 -Title 'Greet the visitor by name' -Body (New-IssueBody)
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 7 -From refine
@@ -62,6 +65,17 @@ Describe 'Refine journey' {
         $headings[-1] | Should -BeLike '🤖✅ Ready — refined, architected and planned*'
         @($headings | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty
         Get-RemoteBranches $repo | Should -Be @('main')
+        # The questioning answers in the fields the refine skill's schema defines, and its
+        # brief and decided question reach the issue as written.
+        $questioning = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Questioning')
+        $questioning[0].Schema | Should -Be (Get-RefineSchemaText 'answer.schema.json')
+        $body | Should -Match '\*\*Problem Statement\*\*\s+A visitor wants to be greeted by name\.'
+        $body | Should -Match '\*\*Tracer Bullet\*\*\s+One request with a name gets a greeting with that name\.'
+        $decided = @((Get-CarrierState 7).decided_questions)
+        $decided.Count | Should -Be 1
+        $decided[0].text | Should -Be 'Where is the name read from?'
+        $decided[0].decided_by | Should -Be 'refine'
+        $decided[0].decision | Should -Be 'The query string — evidence: the handler reads the query.'
         Assert-JourneyClean
     }
 
@@ -70,7 +84,7 @@ Describe 'Refine journey' {
         Add-FakeIssue -Number 11 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         # With a board, refine first asks for the estimate and the priority the item lacks.
         Add-EngineResult -Task Refine -Reply (@{ body = (New-IssueBody); estimate = 3; priority = 'P2' } | ConvertTo-Json -Compress)
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 11 -From refine
@@ -91,7 +105,7 @@ Describe 'Refine journey' {
             decision = 'First name — because it reads friendlier'
             alternatives = @('Full name — formal', 'Whatever the visitor typed — no parsing')
         }
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply -Open @($question))
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($question))
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 8 -From refine
@@ -102,12 +116,16 @@ Describe 'Refine journey' {
 
         # The owner answers in a plain comment; the comment entry point takes it from there.
         Add-FakeComment -Issue 8 -Body 'ok'
-        Add-EngineResult -Task Refine -Reply '{"answers":[{"id":1,"status":"answered","decision":"Greet by first name."}],"new_questions":[]}'
+        Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @([ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }))
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 8 -From comment
 
         Get-FakeStateLabel 8 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 8)
+        $check = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Answer check')
+        $check.Count | Should -Be 1
+        $check[0].Schema | Should -Be (Get-RefineSchemaText 'answer-check.schema.json')
+        $check[0].Tools | Should -BeNullOrEmpty
         $body = (Get-FakeIssue 8).Body
         $body | Should -Match '### Decided'
         $body | Should -Match 'Greet by first name or full name\? → Greet by first name\.'
@@ -128,7 +146,7 @@ Describe 'Refine journey' {
             decision = 'The greeting of today — because nothing changes for them'
             alternatives = @('A prompt to give a name — one more step', 'An error — strict')
         }
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply -Open @($first, $second))
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($first, $second))
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
         $null = Invoke-Orchestration -IssueNumber 11 -From refine
         (Get-FakeCommentHeadings 11)[-1] | Should -Be '🤖⏸ Needs your decision — 2 question(s) before this can be built:' -Because (Get-JourneyStory 11)
@@ -136,13 +154,10 @@ Describe 'Refine journey' {
         # The owner settles the first question only; the answer check asks again for the second.
         Add-FakeComment -Issue 11 -Body '1A. Not sure about the second one yet.'
         $followUp = 'Pick B (a prompt to give a name) or C (an error), or keep A.'
-        Add-EngineResult -Task Refine -Reply ([ordered]@{
-            answers       = @(
-                [ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }
-                [ordered]@{ id = 2; status = 'open'; follow_up = $followUp }
-            )
-            new_questions = @()
-        } | ConvertTo-Json -Depth 4 -Compress)
+        Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @(
+            [ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }
+            [ordered]@{ id = 2; status = 'open'; follow_up = $followUp }
+        ))
 
         $null = Invoke-Orchestration -IssueNumber 11 -From comment
 
@@ -170,7 +185,7 @@ Describe 'Refine journey' {
         @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 17 }).Count | Should -Be 1
 
         # The dispatched refine run.
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
         $null = Invoke-Orchestration -IssueNumber 17 -From refine
 
@@ -182,7 +197,7 @@ Describe 'Refine journey' {
 
     It 'refines an issue the owner held for approval from the start, and keeps the hold for ship' {
         Add-FakeIssue -Number 18 -Title 'Greet the visitor by name' -Body (New-IssueBody) -Labels @('human:approval')
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 18 -From refine
@@ -200,7 +215,7 @@ Describe 'Refine journey' {
         @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 19 }).Count | Should -Be 1 -Because (Get-JourneyStory 19)
 
         # The dispatched refine run reads the reply.
-        Add-EngineResult -Task Refine -Reply (New-PartialAnswerReply)
+        Add-EngineResult -Task Refine -Answer (New-PartialAnswer)
         $null = Invoke-Orchestration -IssueNumber 19 -From refine
 
         Get-FakeStateLabel 19 | Should -Be 'human:decision' -Because (Get-JourneyStory 19)
@@ -223,11 +238,24 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'tells the owner their reply could not be checked when the answer check gives no checked answer' {
+        Add-FakeIssue -Number 23 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 23) -Labels @('human:decision')
+        Add-FakeComment -Issue 23 -Body 'ok'
+        Add-EngineResult -Task Refine -Outcome no_answer
+
+        $null = Invoke-Orchestration -IssueNumber 23 -From comment
+
+        @(Get-FakeComments 23 | Where-Object { $_.Body -like '*Could not check your reply*' }).Count | Should -Be 1 -Because (Get-JourneyStory 23)
+        @((Get-CarrierState 23).open_questions).Count | Should -Be 2
+        Get-FakeEngineCalls -Task Plan | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'brings an issue body without the template''s headings into the template''s shape' {
         Add-FakeIssue -Number 12 -Title 'Greet the visitor by name' -Body 'Visitors should be greeted by name on the home page.'
         $shaped = New-TemplateBody -Text 'Visitors are greeted by name on the home page.'
         Add-EngineResult -Task Refine -Reply ([ordered]@{ body = $shaped; estimate = $null; priority = $null } | ConvertTo-Json -Compress)
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 12 -From refine
@@ -250,7 +278,7 @@ Describe 'Refine journey' {
         Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
         # An unrelated open issue: the duplicate search before each child must not match it.
         Add-FakeIssue -Number 20 -Title 'Export the report as a spreadsheet' -Body 'The monthly report can be downloaded.'
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         $children = @('Greet by name on the home page', 'Greet by name on the about page', 'Greet by name on the contact page')
         Add-EngineResult -Task Plan -Reply ([ordered]@{
             problem_statement        = 'Visitors want to be greeted by name on every page.'
@@ -297,7 +325,7 @@ Describe 'Refine journey' {
         $outside = '.github/workflows/orchestrator.yml'
         @(Get-OrchestratorSetting -Name WritablePaths | Where-Object { $outside -like $_ }) | Should -BeNullOrEmpty -Because "the journey needs a path outside WritablePaths"
         Add-FakeIssue -Number 14 -Title 'Run the orchestrator on a schedule' -Body (New-IssueBody)
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         $plan = "1. Add a schedule trigger to the workflow.`n2. Test the trigger."
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer -Plan $plan -Paths @('src/main.py', $outside))
 
@@ -325,7 +353,7 @@ Describe 'Refine journey' {
     It 'fails a plan that ends without a checked answer, and writes no plan to the issue' {
         $retries = Get-OrchestratorSetting -Name MaxRetries
         Add-FakeIssue -Number 22 -Title 'Greet the visitor by name' -Body (New-IssueBody)
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         # The model writes its plan as text: a finished call with a schema and no checked answer.
         foreach ($i in 1..$retries) {
             Add-EngineResult -Task Plan -Reply '{"plan_markdown":"1. Guess.","paths_to_modify":["lib/State.ps1"]}'
@@ -346,7 +374,7 @@ Describe 'Refine journey' {
 
     It 'questions with read-only tools on the refine turn budget' {
         Add-FakeIssue -Number 15 -Title 'Greet the visitor by name' -Body (New-IssueBody)
-        Add-EngineResult -Task Refine -Reply (New-QuestioningReply)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
         $null = Invoke-Orchestration -IssueNumber 15 -From refine

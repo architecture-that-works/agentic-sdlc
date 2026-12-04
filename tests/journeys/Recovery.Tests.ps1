@@ -330,13 +330,10 @@ Describe 'Recovery journey' {
         @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 75 }).Count | Should -Be 1
 
         # The dispatched refine run reads the reply.
-        Add-EngineResult -Task Refine -Reply ([ordered]@{
-            answers       = @(
-                [ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }
-                [ordered]@{ id = 2; status = 'open'; follow_up = 'Pick A (the greeting of today) or B (an error).' }
-            )
-            new_questions = @()
-        } | ConvertTo-Json -Depth 4 -Compress)
+        Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @(
+            [ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }
+            [ordered]@{ id = 2; status = 'open'; follow_up = 'Pick A (the greeting of today) or B (an error).' }
+        ))
         $null = Invoke-Orchestration -IssueNumber 75 -From refine
 
         Get-FakeStateLabel 75 | Should -Be 'human:decision' -Because (Get-JourneyStory 75)

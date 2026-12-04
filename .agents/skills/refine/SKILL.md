@@ -131,9 +131,8 @@ Store ADRs in `docs/adr/`. Reference by number in `CONTEXT.md` Architectural Con
 The interactive questioning has an unattended analog: refine's questioning,
 `Invoke-Questioning` in `.github/orchestrator/stages/Refine.ps1`, which the
 orchestrator's `Invoke-Refine` calls. It enforces Rules 1-5 above without a human
-in the loop and emits a structured `RefineResult`
-(`src/utils/m_planning.py::RefineResult`) bundling the Agent Brief, open and
-decided questions, and proposed glossary diffs.
+in the loop and answers in the shape `answer.schema.json` beside this skill
+defines: the Agent Brief, open and decided questions, and proposed glossary diffs.
 
 **Carrier.** The output is written into the GitHub issue body —
 the single cross-runtime carrier; there are no local planning files such as `.planning/`.
@@ -147,7 +146,8 @@ the single cross-runtime carrier; there are no local planning files such as `.pl
   (option A) and `alternatives` two genuine alternatives (B, C). The orchestrator
   asks them in the issue itself — a `## Decisions` body section plus a comment,
   label `human:decision` — and the owner answers in a plain comment (`ok`, `1B`,
-  `2: own words`). The answer check records each decision or asks a follow-up.
+  `2: own words`). The answer check records each decision or asks a follow-up;
+  its answer has the shape `answer-check.schema.json` beside this skill defines.
 
 **Readiness lanes.** `refine`, `architect`, and `plan` are NOT kanban lanes —
 they are pre-backlog readiness flags in the same JSON state block. The four
@@ -161,9 +161,9 @@ has no script of its own. To run it on stored cases, run the refine eval
 live issue, writing to it, with
 `pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine -Issue <N>`.
 
-The output is validated against `RefineResult` (pydantic) before the orchestrator
-writes anything to the issue. Validation failure raises and aborts the refine
-phase — partial alignment never makes it to the issue body.
+The engine checks each answer against its schema before the orchestrator writes
+anything to the issue. A questioning that ends without a checked answer raises and
+aborts the refine phase — partial alignment never makes it to the issue body.
 
 ## Common Mistakes
 

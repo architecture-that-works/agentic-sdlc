@@ -1,0 +1,113 @@
+{
+  "title": "Refine questioning answer",
+  "description": "The answer of refine's questioning on one issue: the Agent Brief written to the issue body, the questions the codebase answered, the questions only the owner can answer, and the proposed glossary changes.",
+  "type": "object",
+  "definitions": {
+    "question": {
+      "type": "object",
+      "description": "One alignment question the issue raises.",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "The question, in one sentence."
+        },
+        "raised_by": {
+          "type": "string",
+          "description": "Who raised the question: \"refine\" for the questioning."
+        },
+        "decided_by": {
+          "type": ["string", "null"],
+          "description": "Who decided the question: \"refine\" for a question the codebase answered; null or absent for an open question."
+        },
+        "decision": {
+          "type": "string",
+          "description": "For a decided question, the answer with the evidence that settles it, summarised by symbol or file, never by line number (\"<answer> — evidence: <summary>\"). For an open question, the recommended answer, the owner's option A (\"<option> — because <reason>\")."
+        },
+        "alternatives": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "For an open question, the two genuine alternatives the owner may pick instead, options B and C, each \"<option> — <its trade-off>\" and concrete enough to act on. Empty or absent for a decided question."
+        }
+      },
+      "required": ["text", "raised_by", "decision"],
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "agent_brief": {
+      "type": "object",
+      "description": "The interface-first specification the plan stage reads. It names contracts, schemas and event shapes, never file paths, module names or line numbers.",
+      "properties": {
+        "feature_name": {
+          "type": "string",
+          "description": "A short slug naming the feature."
+        },
+        "problem_statement": {
+          "type": "string",
+          "description": "One paragraph, from the user's perspective: the problem and why it matters."
+        },
+        "interfaces": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The contracts the change adds or changes, one per item: a function signature, CLI command, schema or event, named by its role and public interface."
+        },
+        "constraints": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The ADRs and invariants of the project the change must obey, one per item."
+        },
+        "out_of_scope": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Every feature, option or flexibility the issue did not ask for, one line each; it is not built."
+        },
+        "tracer_bullet": {
+          "type": "string",
+          "description": "The single narrowest vertical slice that proves the change end to end."
+        }
+      },
+      "required": ["feature_name", "problem_statement", "interfaces", "constraints", "out_of_scope", "tracer_bullet"],
+      "additionalProperties": false
+    },
+    "open_questions": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/question" },
+      "description": "The questions that need the owner's judgement (taste, policy, strategy, trade-offs) or that the issue or a constraint reserves for the owner. Each carries a recommendation and two alternatives. Empty when the codebase resolves every branch."
+    },
+    "decided_questions": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/question" },
+      "description": "The questions the codebase answered, each with its evidence."
+    },
+    "glossary_diffs": {
+      "type": "array",
+      "description": "The proposed changes to the project's glossary. Empty when none.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "term": {
+            "type": "string",
+            "description": "The glossary term."
+          },
+          "definition": {
+            "type": "string",
+            "description": "What the term means in this project."
+          },
+          "disambiguation": {
+            "type": ["string", "null"],
+            "description": "What the term is not, or the term it is confused with; null when there is none."
+          },
+          "action": {
+            "type": "string",
+            "enum": ["add", "revise", "remove"],
+            "description": "Whether the term is added to, revised in or removed from the glossary."
+          }
+        },
+        "required": ["term", "definition", "disambiguation", "action"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["agent_brief", "open_questions", "decided_questions", "glossary_diffs"],
+  "additionalProperties": false
+}
