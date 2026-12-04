@@ -133,12 +133,18 @@ git checkout "template/$branch" -- \
     AGENTS.md .agents/skills/ .devcontainer/ \
     .github/orchestrator/ .github/checks/ .github/workflows/ \
     tests/journeys/ tests/decisions/ tests/fakes/ tests/evals/ tests/repository/
+git diff HEAD "template/$branch" -- CONTEXT.md
 ```
 
-Everything else stays the project's own: its `README.md`, `.github/allowed-web-domains.txt`,
-`.github/CODEOWNERS`, `pyproject.toml`, `uv.lock`, `src/`, `tests/app/` and the rest. The
-recipe stages what changed; review it, run the full test command and open a pull request. A
-file the template deleted stays in the project until you remove it.
+Everything else stays the project's own: its `README.md`, `CONTEXT.md`,
+`.github/allowed-web-domains.txt`, `.github/CODEOWNERS`, `pyproject.toml`, `uv.lock`, `src/`,
+`tests/app/` and the rest. The recipe stages what changed; review it, run the full test command
+and open a pull request. The one map of the template-owned files is the Module Map of
+`CONTEXT.md`, which the recipe does not overwrite: its last line shows how the template's
+`CONTEXT.md` differs from yours, so bring across the changed rows for the template-owned files
+and leave your own glossary terms and module rows as they are. A file the template deleted
+stays in the project until you remove it, together with the Module Map citation of it, which
+`check-references.ps1` otherwise names.
 
 ### Runner profile
 
@@ -168,3 +174,4 @@ the orchestrator runs the stage files unattended. Each stage prevents a class of
 Every file of the orchestrator — its stages, library, engine adapter, Commands, workflows,
 checks and skills — is mapped once, with what it is for and its entry points, in the Module Map
 of [`CONTEXT.md`](../../CONTEXT.md#module-map). Read it there; this guide repeats none of it.
+In a project, § Take a newer template brings the template's changes to that map across.
