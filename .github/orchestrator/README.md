@@ -207,6 +207,7 @@ The checks — the `checks` job of `.github/workflows/ci.yml` runs every file in
 | `.github/checks/check-engine-adapter.ps1` | Only the engine adapter knows the model's CLI |
 | `.github/checks/check-source-size.ps1` | No Python module under `src/` is longer than 300 lines |
 | `.github/checks/check-settings-read.ps1` | Every orchestrator setting is read somewhere |
+| `.github/checks/check-context-budget.ps1` | `AGENTS.md` and `CONTEXT.md` stay within their word budgets |
 
 The cross-cutting skills, loaded on demand beside the stages:
 
