@@ -13,7 +13,9 @@
       4. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
 
     Run once after creating the GitHub Project and setting KANBAN_PROJECT_NUMBER
-    and KANBAN_PROJECT_OWNER in .env.
+    and KANBAN_PROJECT_OWNER in .env — the only settings it needs before the first run.
+    It runs on your own `gh` login (it writes repository variables); GH_TOKEN is an
+    Actions repository secret only and never belongs in .env (SECURITY.md § Secrets).
 
 .PARAMETER Root
     The repository root whose .env is read and written, and whose .github/CODEOWNERS
@@ -52,37 +54,12 @@ if (-not $ProjectOwner) {
     exit 1
 }
 
-# ── Scope check ───────────────────────────────────────────────────────────────
-# Warn when the active gh auth context is missing any of the required PAT scopes.
-# Required scopes match README.md and SECURITY.md: project, read:org, repo, user, workflow.
-# NOTE: local gh auth scopes do NOT verify the GH_TOKEN repo secret — they are
-# independent tokens. The warning below is a reminder to verify the secret, not
-# a guarantee.
-Write-Host ""
-Write-Host "🔐 Checking gh auth token scopes..." -ForegroundColor Cyan
-$_authStatusOut = gh auth status --show-token 2>&1 | Out-String
-
-$_requiredScopes = @('project', 'read:org', 'repo', 'user', 'workflow')
-$_presentScopes  = @()
-if ($_authStatusOut -match 'Token scopes:\s*(.+)') {
-    $_presentScopes = [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }
-}
-$_missingScopes = @($_requiredScopes | Where-Object { $_ -notin $_presentScopes })
-
-if ($_missingScopes.Count -eq 0) {
-    Write-Host "  ✅ All required PAT scopes detected: $($_requiredScopes -join ', ')" -ForegroundColor Green
-} else {
-    Write-Host "  ⚠️  WARNING: missing PAT scopes in active gh auth context: $($_missingScopes -join ', ')" -ForegroundColor Yellow
-    Write-Host "  ⚠️  Required (classic PAT): $($_requiredScopes -join ', ')" -ForegroundColor Yellow
-    Write-Host "  ⚠️  The GH_TOKEN repo secret must be a classic PAT with ALL the above scopes." -ForegroundColor Yellow
-    Write-Host "  ⚠️  Local gh auth scopes do NOT verify the GH_TOKEN secret — check the PAT settings page directly." -ForegroundColor Yellow
-    Write-Host "  ⚠️  Fine-grained PATs do not support Projects v2 — use a classic PAT." -ForegroundColor Yellow
-}
-
 Write-Host ""
 Write-Host "🔍 Querying project #$ProjectNumber (owner: $ProjectOwner)..." -ForegroundColor Cyan
 
 # ── Fetch field list ──────────────────────────────────────────────────────────
+# Setup's first board call: a login without access to the board stops here, and gh's
+# own message, passed through unchanged, names the missing scope and its fix.
 
 $fieldsJson = gh project field-list $ProjectNumber --owner $ProjectOwner --format json 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {

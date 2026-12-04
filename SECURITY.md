@@ -15,7 +15,7 @@ issue for a suspected vulnerability.
 
 | Secret | Used by | Local dev | CI | Production |
 |---|---|---|---|---|
-| `GH_TOKEN` | every `gh` call in the orchestrator — issues, labels, board, PRs, merges; `task` commands locally | `.env` | Actions secret | Azure Key Vault (corporate) / GCP Secret Manager (personal) |
+| `GH_TOKEN` | every `gh` call the orchestrator makes in the workflow — issues, labels, board, PRs, merges | not used — the hand-run Commands (setup, sync, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | Azure Key Vault (corporate) / GCP Secret Manager (personal) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | every `claude` call in the orchestrator — refine, plan, implement, review, commit messages | your own `claude` login | Actions secret | — (developer credential) |
 | `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the orchestrator | `.env` | Actions secret | Azure Key Vault / GCP Secret Manager |
 
@@ -27,22 +27,50 @@ Give every token an expiry, rotate it before it lapses, and rotate immediately o
 exposure. After rotating, update it everywhere in the table and confirm the next AFK run (or AI
 call) succeeds before revoking the old value.
 
-### GH_TOKEN — classic PAT
+### GH_TOKEN
+
+A personal access token, stored as an Actions repository secret only — never in `.env`. If it
+were in `.env`, every hand-run Command would load it and `gh` would act as that token instead of
+your own login, and setup, which writes repository variables, would fail. Which kind to create
+depends on who owns the board: GitHub's fine-grained tokens cannot access Projects owned by a
+user account, so a board on a user account needs the classic route.
+
+#### Fine-grained PAT — repository and board owned by an organization
+
+- **Resource owner:** the organization.
+- **Repository access:** only the repositories it serves.
+- **Repository permissions**, each read and write:
+  - Contents — it pushes branches.
+  - Pull requests — it opens, comments on and merges them.
+  - Issues — labels, comments, the issue body.
+  - Actions — it dispatches its workflow and reads runs, jobs and logs.
+  - Workflows — a pull request may change a workflow file.
+- **Metadata:** read.
+- **Organization permission** Projects: read and write — the board.
+- Never Administration.
+- **Create/rotate:** GitHub → Settings → Developer settings → Personal access tokens →
+  Fine-grained tokens.
+
+#### Classic PAT — board owned by a user account
 
 - **Scopes:** exactly `project`, `read:org`, `repo`, `user`, `workflow` — `project` for board
   mutations, `repo` for issues/PRs/commits, `workflow` for PRs that touch
   `.github/workflows/`, `read:org` for org-owned boards, `user` for identity calls. Never
   `admin:*`, `delete_repo` or `write:packages`.
-- **Why classic:** fine-grained PATs cannot mutate Projects v2 boards. **Why a PAT at all:**
-  label changes made with the workflow's built-in `GITHUB_TOKEN` do not trigger workflows, and
-  the `implement` job is triggered by the `agent:backlog` label.
-- **Accepted risk:** a classic PAT is broader than a fine-grained one. Generate one per
-  repository and never share it across projects.
+- **Accepted risk:** a classic PAT is broader than a fine-grained one, and reaches every
+  repository its user can. Generate one per repository and never share it across projects.
+- **Create/rotate:** GitHub → Settings → Developer settings → Personal access tokens → Tokens
+  (classic).
+
+#### Both routes
+
+- **Why a PAT at all:** label changes made with the workflow's built-in `GITHUB_TOKEN` do not
+  trigger workflows, and the `implement` job is triggered by the `agent:backlog` label.
 - **Accepted risk:** the cloud orchestrator and your local `gh` authenticate as the same
   user and share one GraphQL budget (5000 points/hour). A separate bot account would isolate it
   but is deferred; the orchestrator's GraphQL use was cut instead.
-- **Create/rotate:** GitHub → Settings → Developer settings → Personal access tokens → Tokens
-  (classic).
+- **Expiry and rotation:** as for every token above — give it an expiry, rotate it before it
+  lapses, and update the Actions secret.
 
 ### CLAUDE_CODE_OAUTH_TOKEN
 
@@ -344,11 +372,12 @@ Secrets live under **Settings → Secrets and variables → Actions → Secrets*
 Pull and run the same image the orchestrator will deploy. Useful for reproducing a
 production issue or smoke-testing before triggering `deploy.yml`.
 
-1. **Authenticate Docker to GHCR** (only required while the package is private):
+1. **Authenticate Docker to GHCR** (only required while the package is private), with your
+   own `gh` login — add the `read:packages` scope to it once, then hand its token to Docker:
    ```bash
-   echo "$GH_TOKEN" | docker login ghcr.io -u <github-username> --password-stdin
+   gh auth refresh -s read:packages
+   gh auth token | docker login ghcr.io -u <github-username> --password-stdin
    ```
-   The `GH_TOKEN` PAT needs `read:packages` scope.
 2. **Pull the image** — use a pinned SHA tag for reproducibility, or `latest` for the
    most recent build on `main`:
    ```bash
