@@ -100,6 +100,9 @@ function New-FakeGitHub {
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
         FieldListError = ''           # gh's text when `gh project field-list` fails (a login without the project scope)
+        # The repository's REST answer (GET repos/<slug>). A journey adds name, description
+        # and template_repository for a repository created from the template; without
+        # template_repository it is the template itself.
         RepoSettings   = [ordered]@{
             visibility = 'public'; allow_squash_merge = $true; allow_merge_commit = $true; allow_rebase_merge = $true
             squash_merge_commit_title = 'COMMIT_OR_PR_TITLE'; squash_merge_commit_message = 'COMMIT_MESSAGES'

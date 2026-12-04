@@ -1,9 +1,9 @@
 # Testing the orchestrator: journeys and decision tables
 
 The guide to the orchestrator's tests: the journeys in this folder, the decision tables in
-`tests/decisions/`, the fakes in `tests/fakes/` and the gates of the Pester run. These
-folders test the template and stay in the template (`copier.yml` `_exclude`); the tests
-guide every repository carries is `tests/README.md`.
+`tests/decisions/`, the fakes in `tests/fakes/` and the gates of the Pester run. The
+template owns these folders and every project carries them; the map of all the tests is
+`tests/README.md`.
 
 ## The map
 
@@ -15,6 +15,7 @@ guide every repository carries is `tests/README.md`.
 | `.github/orchestrator/Orchestrator.psd1` — `FunctionsToExport` | `tests/journeys/ExportReach.Tests.ps1` | Pester 5: runs last and fails, naming it, on each exported function no journey or table reached |
 | the orchestrator's outside seams (`gh`, the engine, the repository) | `tests/fakes/` | the fakes the journeys and tables run on — not tests themselves |
 | `.github/orchestrator/` — the scripts beside the module | `tests/journeys/Commands.Tests.ps1` (`orchestrator.ps1` in each mode, reaching the module function it starts, and its implement picker; sync, setup, protect — each run in-process on the fake GitHub); `tests/journeys/` (the stages `orchestrator.ps1` starts) | Pester |
+| the repository as a project | `tests/journeys/Commands.Tests.ps1` (the project journeys: a copy of the repository's files made the project's own by setup, a second run that changes nothing, the template itself left alone, the update recipe of the orchestrator guide, and the copy's full test command and every check — that run skips its own end-to-end journey, `ORCHESTRATOR_PROJECT_COPY`) | Pester |
 | `.github/checks/` | `tests/decisions/` (`Check<Name>.Tests.ps1`, one per check) | Pester 5: a table per check, running it on a temporary repository and asserting its exit code and the violation lines it prints |
 
 ## The Pester run
@@ -23,8 +24,8 @@ The one test command (`tests/README.md` § Running each kind) runs pytest, then 
 Pester run over every decision table and every journey with the line coverage Pester
 measures for `.github/orchestrator/`, the state-machine report last.
 It prints the Pester version it runs on, before the run and on Pester's summary line, so a
-difference between a machine and the runner shows in the output. When there are Pester tests it
-needs Pester 5; without it, it stops and prints the line that installs it:
+difference between a machine and the runner shows in the output. It needs Pester 5; without it,
+it stops and prints the line that installs it:
 
 ```powershell
 Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force
@@ -38,8 +39,6 @@ unnoticed. The measured values are in the command's output; each limit is set in
 | Coverage floor | the line coverage of the orchestrator module (`Orchestrator.psm1`, `lib/`, `stages/`, `engines/`) is below the floor, even when every test passed | `$CoverageFloor` in `.github/orchestrator/test.ps1` |
 | Complete state machine | a designed transition — an `AllowedFrom` entry of `$StateLabels` — was exercised by no table or journey | `$StateLabels` in `.github/orchestrator/lib/Config.ps1`, checked by `tests/journeys/StateMachine.Tests.ps1` |
 | Time budget | the run takes longer than the step allows | `timeout-minutes` of the step of the `test` job in `.github/workflows/ci.yml` that runs the command |
-
-None of them applies in a generated project, where Pester does not run.
 
 ## Journeys and decision tables
 

@@ -68,8 +68,10 @@
         # issues that carry one
         'Get-RunStartLabels'
 
-        # setup.ps1 writes a project's .github/CODEOWNERS from GovernancePaths (#393)
+        # setup.ps1 writes a project's .github/CODEOWNERS from GovernancePaths (#393),
+        # and makes a repository created from the template the project's own (#472)
         'Write-CodeOwners'
+        'Initialize-Project'
 
         # The issue template's headings — sync.ps1 refuses a block that lacks one
         # (#369). The template reader itself stays private.

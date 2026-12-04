@@ -52,10 +52,9 @@ Mandatory before opening any source file (`.py`, `.ps1`, `.yml`):
 
 ## Ownership
 
-Template-owned paths are not edited in a generated project — `.agents/skills/`,
-`.github/orchestrator/` (the module and the scripts beside it), `.github/checks/`, the
-orchestrator workflows, `AGENTS.md`, `.devcontainer/`. File the improvement as an issue on the
-template repo and take it with `copier update`.
+Template-owned paths are not edited in a project. File the improvement as an issue on the
+template repo and take it with the update recipe, which lists those paths:
+`.github/orchestrator/README.md` § Take a newer template.
 
 ## Skills
 

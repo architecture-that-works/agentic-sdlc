@@ -17,10 +17,10 @@
               AGENTS.md, CONTEXT.md, README.md, the orchestrator guide
               (.github/orchestrator/README.md) and the skill documents exist. The orchestrator
               guide holds the map of the orchestrator's stages, files, workflows, Commands,
-              checks and skills, and ships to every generated project, so it must not name a
-              file that is gone, here or there. README.md is the human front door of whichever
-              repository it is in: the template's own here, the project's own README in a
-              generated project. A candidate counts only when it
+              checks and skills, and every project carries it, so it must not name a file
+              that is gone. README.md is the human front door of whichever repository it is
+              in: the template's own here, the project's own README in a project. A candidate
+              counts only when it
               starts at a known top-level directory and holds nothing but path characters. That
               one rule, not an exclusion list (which rots exactly like the thing it guards),
               rejects prose that merely holds a slash (`Planner/Generator/Evaluator`,
@@ -28,8 +28,8 @@
               placeholders (`src/<domain>/`, `src/utils/m_*.py`).
 
     function  Backtick-quoted Verb-Noun names in AGENTS.md, every README.md under tests/ (the
-              tests guide every repository carries, and the guide beside each of the
-              template's own test folders, read where it exists) and the skill documents are
+              map of the tests, and the guide beside each of the template's own test
+              folders) and the skill documents are
               defined somewhere in .github/orchestrator/. Public and private both:
               documents cite private stage functions (Invoke-Refine) that are real. CONTEXT.md is
               excluded: it cites core cmdlets such as Import-Module in prose, and the Module Map
@@ -101,8 +101,7 @@ foreach ($file in $scriptSources) {
 
 # Session Initialisation loads AGENTS.md and CONTEXT.md; the Context Protocol navigates by
 # the Module Map; skills are invoked by path; README.md is the human front door of the
-# repository it is in; the orchestrator guide holds the map of the orchestrator's files and
-# ships to every generated project, so its citations must resolve there too.
+# repository it is in; the orchestrator guide holds the map of the orchestrator's files.
 $pathSources = @(
     Get-Docs @('AGENTS.md', 'CONTEXT.md', 'README.md', '.github/orchestrator/README.md')
     $skillDocs
@@ -115,11 +114,8 @@ $citationPatterns = @(
 )
 
 # A path starts at a known top-level directory and is built only from path characters.
-# `.claude` is not a listed root by design: copier excludes it, so it is absent from every
-# generated project — and this check runs there too. For the same reason, a document that
-# ships must not cite a template-only path such as copier.yml or
-# a test folder that stays home (tests/journeys/, tests/evals/, …); name those in prose,
-# without backticks, instead.
+# `.claude` is not a listed root by design: it is a machine's local settings folder, not
+# part of the repository.
 $pathShape = '^(src|tests|docs|\.github|\.agents|\.devcontainer)/[\w\-./]*$'
 
 # Naming templates spelled with letters rather than angle brackets, which the path shape
@@ -163,7 +159,7 @@ foreach ($file in $orchestratorFiles) {
 }
 
 # Every tests guide: tests/README.md, and the README beside each of the template's own test
-# folders where it exists (a generated project carries only the first).
+# folders.
 $functionSources = @(
     Get-Docs @('AGENTS.md')
     Get-ChildItem -Path (Join-Path $RepoRoot 'tests') -Filter 'README.md' -File -Recurse -ErrorAction SilentlyContinue

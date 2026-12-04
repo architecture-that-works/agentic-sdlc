@@ -8,6 +8,11 @@
     variables, the base labels, the code owners) and protect (branch rules and merge
     settings, then their verification).
 
+    A project is a repository created from the template on GitHub: the project journeys
+    copy this repository's files into the journey's repository, let setup make the copy
+    the project's own, run the update recipe of the orchestrator guide against the
+    template's stand-in, and run the full test command and every check in the copy.
+
     Each Command runs in-process with the call operator against the fake GitHub, on the
     journey's temporary repository (-Root), and the journey asserts what the owner sees:
     the issues and the board, the files the Command wrote, the repository's settings,
@@ -351,6 +356,229 @@ Describe 'Command journey: setup' {
         Test-Path -LiteralPath (Join-Path $script:repo.Work '.env') | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -BeFalse
         $global:FakeGitHub.Calls | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Project journey: setup makes a copy of the template the project''s own' {
+    BeforeAll {
+        # A repository created from the template: this repository's files, committed and
+        # pushed, with the .env setup needs. -Repository is what GitHub answers for it:
+        # name, description and template_repository (none in the template itself).
+        function Start-ProjectCopy {
+            param([string]$Name, [hashtable]$Repository = @{})
+            $repo = Start-Journey -Name $Name
+            $null = Copy-RepositoryFiles -Repo $repo
+            # The template's licence line names a person. The files copied here may be a
+            # project's already (this suite runs in every project), so give the copy the
+            # template's shape: a licence line that names no project.
+            $licence = Join-Path $repo.Work 'LICENSE'
+            [IO.File]::WriteAllText($licence, ([IO.File]::ReadAllText($licence) -replace '(?m)^Copyright \(c\) [^\r\n]*', 'Copyright (c) 2026 Template Owner'))
+            $null = Save-FakeRepoWork -Repo $repo -Message 'chore: the template''s licence line'
+            $null = & git -C $repo.Work push --quiet origin HEAD 2>&1
+            Set-Content -LiteralPath (Join-Path $repo.Work '.env') -Value "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n"
+            $template = Get-ProjectName -Root $repo.Work
+            $repo | Add-Member -NotePropertyName Template -NotePropertyValue $template
+            foreach ($key in $Repository.Keys) { $global:FakeGitHub.RepoSettings[$key] = $Repository[$key] }
+            return $repo
+        }
+
+        # GitHub's answer for a repository created from the template: its name, its
+        # description and the template it came from (the journey's bare repository).
+        function Set-CreatedFromTemplate {
+            param([string]$Name, $Description)
+            $global:FakeGitHub.RepoSettings['name'] = $Name
+            $global:FakeGitHub.RepoSettings['description'] = $Description
+            $global:FakeGitHub.RepoSettings['template_repository'] = [ordered]@{
+                name = $script:repo.Template; clone_url = $script:repo.Remote; default_branch = $script:repo.Branch
+            }
+        }
+
+        function Get-ProjectName {
+            param([string]$Root)
+            $found = (Get-Content -LiteralPath (Join-Path $Root 'pyproject.toml') -Raw) -match '(?m)^name = "([^"]*)"'
+            if (-not $found) { throw "pyproject.toml in $Root has no project name" }
+            return $Matches[1]
+        }
+
+        function Read-ProjectFile {
+            param([string]$Path)
+            return Get-Content -LiteralPath (Join-Path $script:repo.Work $Path) -Raw
+        }
+
+        function Get-ChangedFiles {
+            return @(git -C $script:repo.Work status --porcelain)
+        }
+    }
+
+    AfterEach { Stop-Journey $script:repo }
+
+    It 'writes the name and description into pyproject.toml, the lock file, the licence and the README, replaces the code owners, and a second run changes nothing' {
+        $script:repo = Start-ProjectCopy -Name 'Projects: setup claims a copy'
+        Set-CreatedFromTemplate -Name 'Acme_Widget' -Description 'Widgets for "everyone"'
+        # The template's own code owners, as GitHub copies them.
+        Set-Content -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') -Value "* @template-owner`n" -NoNewline
+        $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: the template''s code owners'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Get-ProjectName -Root $script:repo.Work | Should -Be 'Acme_Widget'
+        Read-ProjectFile 'pyproject.toml' | Should -Match '(?m)^description = "Widgets for \\"everyone\\""$'
+        $lock = Read-ProjectFile 'uv.lock'
+        $lock | Should -Match '(?m)^name = "acme-widget"\r?\nversion = "[^"]*"\r?\nsource = \{ editable = "\." \}'
+        $lock | Should -Not -Match ('(?m)^name = "' + [regex]::Escape($script:repo.Template) + '"\r?\nversion = "[^"]*"\r?\nsource = \{ editable')
+        $licence = Read-ProjectFile 'LICENSE'
+        $licence | Should -Match '^MIT License'
+        @($licence -split '\r?\n' | Where-Object { $_ -like 'Copyright*' }) | Should -Be @("Copyright (c) $((Get-Date).Year) Acme_Widget contributors")
+        $readme = Read-ProjectFile 'README.md'
+        $readme | Should -Match '^# Acme_Widget\r?\n\r?\n## Purpose\r?\n\r?\nWidgets for "everyone"\r?\n'
+        @([regex]::Matches($readme, '(?m)^## (.+?)\r?$') | ForEach-Object { $_.Groups[1].Value }) | Should -Be @('Purpose', 'Run it', 'How it works', 'Status')
+        $readme | Should -Match ([regex]::Escape('(.github/orchestrator/README.md)'))
+        $owners = Read-ProjectFile '.github/CODEOWNERS'
+        $owners | Should -Not -Match '@template-owner'
+        $owners | Should -Match "(?m)^AGENTS\.md @$($global:FakeGitHub.Login)\r?$"
+
+        $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: set up'
+        $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        Get-ChangedFiles | Should -BeNullOrEmpty -Because 'a second run writes no project file'
+        Assert-FakeGitHubClean
+    }
+
+    It 'changes no project file in the template repository itself' {
+        $script:repo = Start-ProjectCopy -Name 'Projects: setup in the template' -Repository @{ name = 'agentic-sdlc'; description = 'The template' }
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Get-ChangedFiles | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
+    }
+
+    It 'writes the placeholder description when the repository has none' {
+        $script:repo = Start-ProjectCopy -Name 'Projects: setup without a description'
+        Set-CreatedFromTemplate -Name 'quiet-app' -Description $null
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Read-ProjectFile 'pyproject.toml' | Should -Match '(?m)^description = "Add your description here"$'
+        Read-ProjectFile 'README.md' | Should -Match '## Purpose\r?\n\r?\nAdd your description here\r?\n'
+    }
+
+    It 'claims nothing when it cannot read the GitHub login, so a later run claims it all' {
+        $script:repo = Start-ProjectCopy -Name 'Projects: setup without a login'
+        Set-CreatedFromTemplate -Name 'acme' -Description 'x'
+        $global:FakeGitHub.Login = ''
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Get-ChangedFiles | Should -BeNullOrEmpty
+    }
+
+    It 'a project that keeps the template''s name is claimed once: a second run keeps its edited README and code owners' {
+        $script:repo = Start-ProjectCopy -Name 'Projects: setup with the template''s name'
+        Set-CreatedFromTemplate -Name $script:repo.Template -Description 'Same name'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Read-ProjectFile 'README.md' | Should -Match "^# $([regex]::Escape($script:repo.Template))\r?\n\r?\n## Purpose\r?\n\r?\nSame name"
+        Set-Content -LiteralPath (Join-Path $script:repo.Work 'README.md') -Value "# Our own README`n" -NoNewline
+        Add-Content -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') -Value '/docs/ @someone-else'
+        $null = Save-FakeRepoWork -Repo $script:repo -Message 'docs: the project edits its own files'
+
+        $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        Get-ChangedFiles | Should -BeNullOrEmpty -Because 'the licence line already names the project, so it is claimed'
+    }
+
+    It 'writes the description literally on a CRLF checkout, with a $ in it' {
+        $script:repo = Start-ProjectCopy -Name 'Projects: setup on a CRLF checkout'
+        foreach ($file in 'pyproject.toml', 'LICENSE') {
+            $full = Join-Path $script:repo.Work $file
+            [IO.File]::WriteAllText($full, ([IO.File]::ReadAllText($full) -replace '\r?\n', "`r`n"))
+        }
+        Set-CreatedFromTemplate -Name 'crlf-app' -Description 'Costs $$ less, $_ and $& too'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $pyproject = Read-ProjectFile 'pyproject.toml'
+        $pyproject | Should -Match '(?m)^name = "crlf-app"\r$'
+        $pyproject | Should -Match ('(?m)^description = "' + [regex]::Escape('Costs $$ less, $_ and $& too') + '"\r$')
+        Read-ProjectFile 'LICENSE' | Should -Match "(?m)^Copyright \(c\) $((Get-Date).Year) crlf-app contributors\r$"
+    }
+
+    It 'the update recipe of the orchestrator guide renews a template-owned file and keeps the project''s own' -Skip:(-not (Get-Command bash -ErrorAction SilentlyContinue)) {
+        $script:repo = Start-ProjectCopy -Name 'Projects: the update recipe'
+        Set-CreatedFromTemplate -Name 'acme' -Description 'Acme'
+        $null = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+        Add-Content -LiteralPath (Join-Path $script:repo.Work '.github/allowed-web-domains.txt') -Value 'docs.acme.example'
+        $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: the project is its own'
+        $kept = @{}
+        foreach ($path in @('README.md', '.github/allowed-web-domains.txt', '.github/CODEOWNERS', 'pyproject.toml')) { $kept[$path] = Read-ProjectFile $path }
+        # The template moves on: its remote is the journey's bare repository, which still
+        # holds the copy as GitHub made it.
+        $null = Push-RemoteCommit -Repo $script:repo -Message 'docs: the template moves on' -Files @{
+            '.github/orchestrator/README.md' = (Read-ProjectFile '.github/orchestrator/README.md') + "`nA newer template.`n"
+            'README.md' = "# The template's front door, renewed`n"
+            '.github/allowed-web-domains.txt' = "docs.github.com`n"
+            '.github/CODEOWNERS' = "* @template-owner`n"
+        }
+        # The recipe reads the template's address from GitHub with `gh api`; a stand-in
+        # answers with the bare repository and its branch.
+        $guide = Read-ProjectFile '.github/orchestrator/README.md'
+        $recipe = [regex]::Match($guide, '(?s)\n#+ Take a newer template\r?\n.*?```bash\r?\n(.*?)```').Groups[1].Value
+        $recipe | Should -Not -BeNullOrEmpty -Because 'the guide holds the recipe in one bash block'
+        $bin = Join-Path $script:repo.Root 'bin'
+        $null = New-Item -ItemType Directory -Force -Path $bin
+        $ghStandIn = Join-Path $bin 'gh'
+        Set-Content -LiteralPath $ghStandIn -Value "#!/bin/sh`necho '$($script:repo.Remote) $($script:repo.Branch)'`n" -NoNewline
+        $null = & bash -c 'chmod +x "$1"' bash $ghStandIn
+        $path = $env:PATH
+        try {
+            $env:PATH = "$bin$([IO.Path]::PathSeparator)$path"
+            $out = & bash -e -c $recipe 2>&1
+            $exit = $LASTEXITCODE
+        } finally {
+            $env:PATH = $path
+        }
+
+        $exit | Should -Be 0 -Because ($out | Out-String)
+        Read-ProjectFile '.github/orchestrator/README.md' | Should -Match 'A newer template\.'
+        foreach ($path in $kept.Keys) { Read-ProjectFile $path | Should -Be $kept[$path] -Because "$path is the project's own" }
+    }
+
+    It 'a copy set up as a project passes the full test command and every check' -Skip:([bool]$env:ORCHESTRATOR_PROJECT_COPY) {
+        $script:repo = Start-ProjectCopy -Name 'Projects: a project passes its gates'
+        Set-CreatedFromTemplate -Name 'end-to-end-project' -Description 'An end-to-end project'
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: set up'
+        $null = & git -C $script:repo.Work push --quiet origin HEAD 2>&1
+
+        # The copy runs on its own environment, and its own test run skips this journey.
+        $saved = @{ UV_PROJECT = $env:UV_PROJECT; ORCHESTRATOR_PROJECT_COPY = $env:ORCHESTRATOR_PROJECT_COPY }
+        $results = @()
+        try {
+            $env:UV_PROJECT = $null
+            $env:ORCHESTRATOR_PROJECT_COPY = '1'
+            $out = & pwsh -NoProfile -File (Join-Path $script:repo.Work '.github/orchestrator/test.ps1') 2>&1
+            $results += [pscustomobject]@{ Name = 'test.ps1'; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
+            foreach ($check in Get-ChildItem -LiteralPath (Join-Path $script:repo.Work '.github/checks') -Filter 'check-*.ps1' | Sort-Object Name) {
+                $out = & pwsh -NoProfile -File $check.FullName 2>&1
+                $results += [pscustomobject]@{ Name = $check.Name; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
+            }
+        } finally {
+            foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
+        }
+
+        foreach ($result in $results) { $result.Exit | Should -Be 0 -Because "$($result.Name) in the project:`n$($result.Output)" }
+        $results[0].Output | Should -Match '(?m)^Pester  passed'
     }
 }
 

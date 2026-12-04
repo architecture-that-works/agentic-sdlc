@@ -1,6 +1,6 @@
 """Guards for .github/workflows/build.yml — the image is built on a release or by hand.
 
-Static text checks (no YAML library) so they run in every generated project.
+Static text checks (no YAML library) so they run in every project.
 """
 
 from pathlib import Path

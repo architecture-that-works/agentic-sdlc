@@ -3,7 +3,7 @@
 The `checks` job runs every `check-*.ps1` in the folder by pattern, so a new
 check is a new file and no check is named in the workflow. Static text checks
 (no YAML library, no pwsh) so they run on every CI runner and in every
-generated project.
+project.
 """
 
 import re
