@@ -1,7 +1,8 @@
 # Security
 
 Secrets this project uses and why, accepted risks, and how a human halts, overrides or rolls
-back the agent orchestrator. Setup steps live in the [README](README.md).
+back the agent orchestrator. Setup steps live in the
+[orchestrator guide](.github/orchestrator/README.md).
 
 ## Reporting a vulnerability
 

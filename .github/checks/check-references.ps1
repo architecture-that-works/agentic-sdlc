@@ -1,8 +1,8 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Guards every reference a workflow, an agent document or the README makes: each script,
-    path and orchestrator function it names exists.
+    Guards every reference a workflow, an agent document, the README or the orchestrator guide
+    makes: each script, path and orchestrator function it names exists.
 
 .DESCRIPTION
     A stale reference fails silently: a workflow step calls a script that moved, or a document
@@ -14,10 +14,13 @@
               .github/workflows/*.yml exist on disk.
 
     path      Repo-relative paths cited in a backtick span or a markdown link target in
-              AGENTS.md, CONTEXT.md, README.md and the skill documents exist. README.md is
-              covered because it is the human front door and ships unchanged to every generated
-              project: its Repository structure section names every orchestrator file, so it
-              must not name one that is gone, here or there. A candidate counts only when it
+              AGENTS.md, CONTEXT.md, README.md, the orchestrator guide
+              (.github/orchestrator/README.md) and the skill documents exist. The orchestrator
+              guide holds the map of the orchestrator's stages, files, workflows, Commands,
+              checks and skills, and ships to every generated project, so it must not name a
+              file that is gone, here or there. README.md is the human front door of whichever
+              repository it is in: the template's own here, the project's own README in a
+              generated project. A candidate counts only when it
               starts at a known top-level directory and holds nothing but path characters. That
               one rule, not an exclusion list (which rots exactly like the thing it guards),
               rejects prose that merely holds a slash (`Planner/Generator/Evaluator`,
@@ -92,13 +95,14 @@ foreach ($file in $scriptSources) {
     }
 }
 
-# ── Rule 2: repo-relative paths cited in agent documents and the README ───────
+# ── Rule 2: repo-relative paths cited in agent documents, the README and the guide ─
 
 # Session Initialisation loads AGENTS.md and CONTEXT.md; the Context Protocol navigates by
-# the Module Map; skills are invoked by path; README.md is the human front door and ships
-# unchanged to every generated project, so its citations must resolve there too.
+# the Module Map; skills are invoked by path; README.md is the human front door of the
+# repository it is in; the orchestrator guide holds the map of the orchestrator's files and
+# ships to every generated project, so its citations must resolve there too.
 $pathSources = @(
-    Get-Docs @('AGENTS.md', 'CONTEXT.md', 'README.md')
+    Get-Docs @('AGENTS.md', 'CONTEXT.md', 'README.md', '.github/orchestrator/README.md')
     $skillDocs
 ) | Where-Object { $_ }
 
