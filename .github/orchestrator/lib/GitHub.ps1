@@ -1314,7 +1314,8 @@ function Write-CodeOwners {
 # (never `gh repo view`), so it asks nothing. It writes only while the copy is still
 # the template's: GitHub sets template_repository on a repository created from a
 # template (the template itself has none), and the project name in pyproject.toml
-# still equals the template's name until the first claim. Then, in one pass, it
+# still equals the template's name until the first claim (and the licence line does
+# not yet name the project, for a project that keeps the template's name). Then, in one pass, it
 # writes the code owners, the name and description in pyproject.toml, the lock file's
 # root package, the licence line and the project's README. Once claimed, a second run
 # writes nothing. Returns $true when it claimed the copy.
@@ -1334,7 +1335,14 @@ function Initialize-Project {
     $pyprojectPath = Join-Path $Root 'pyproject.toml'
     $pyproject = if (Test-Path -LiteralPath $pyprojectPath) { [IO.File]::ReadAllText($pyprojectPath) } else { '' }
     $template = $repo.template_repository.name
-    if ($pyproject -notmatch '(?m)^name = "([^"]*)"' -or $Matches[1] -ne $template) {
+    $name = $repo.name
+    $licencePath = Join-Path $Root 'LICENSE'
+    $licence = if (Test-Path -LiteralPath $licencePath) { [IO.File]::ReadAllText($licencePath) } else { '' }
+    # A project that keeps the template's name still matches the name marker after its
+    # claim; its licence line then already names it, which the template's line (a
+    # person) never does.
+    $claimed = $licence -match ('(?m)^Copyright \(c\) \d+ ' + [regex]::Escape($name) + ' contributors\r?$')
+    if ($pyproject -notmatch '(?m)^name = "([^"]*)"' -or $Matches[1] -ne $template -or $claimed) {
         Write-Log "  The project is already its own — no project file written." -Color DarkGray
         return $false
     }
@@ -1342,11 +1350,13 @@ function Initialize-Project {
     # The code owners first: without a login nothing is claimed, so a re-run does it all.
     if (-not (Write-CodeOwners -Root $Root -Force)) { return $false }
 
-    $name = $repo.name
     $description = if ("$($repo.description)".Trim()) { "$($repo.description)".Trim() } else { 'Add your description here' }
     $tomlDescription = $description.Replace('\', '\\').Replace('"', '\"')
-    $pyproject = ([regex]'(?m)^name = "[^"]*"').Replace($pyproject, "name = `"$name`"", 1)
-    $pyproject = ([regex]'(?m)^description = ".*"$').Replace($pyproject, "description = `"$tomlDescription`"", 1)
+    # Literal replacements (a `$` in the text is not a substitution) and patterns that
+    # stop before the line ending, so a CRLF checkout is written the same way.
+    $literal = { param($text) [Text.RegularExpressions.MatchEvaluator] { param($m) $text }.GetNewClosure() }
+    $pyproject = ([regex]'(?m)^name = "[^"\r\n]*"').Replace($pyproject, (& $literal "name = `"$name`""), 1)
+    $pyproject = ([regex]'(?m)^description = "(?:[^"\\\r\n]|\\.)*"').Replace($pyproject, (& $literal "description = `"$tomlDescription`""), 1)
     Set-ProjectFile -Path $pyprojectPath -Content $pyproject
 
     # uv writes the root package under its normalised name (PEP 503).
@@ -1357,9 +1367,8 @@ function Initialize-Project {
         Set-ProjectFile -Path $lockPath -Content ([regex]::Replace([IO.File]::ReadAllText($lockPath), $rootPackage, "name = `"$(& $normal $name)`""))
     }
 
-    $licencePath = Join-Path $Root 'LICENSE'
-    if (Test-Path -LiteralPath $licencePath) {
-        $licence = [regex]::Replace([IO.File]::ReadAllText($licencePath), '(?m)^Copyright \(c\) .*$', "Copyright (c) $((Get-Date).Year) $name contributors")
+    if ($licence) {
+        $licence = ([regex]'(?m)^Copyright \(c\) [^\r\n]*').Replace($licence, (& $literal "Copyright (c) $((Get-Date).Year) $name contributors"), 1)
         Set-ProjectFile -Path $licencePath -Content $licence
     }
 

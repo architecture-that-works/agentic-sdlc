@@ -368,6 +368,12 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             param([string]$Name, [hashtable]$Repository = @{})
             $repo = Start-Journey -Name $Name
             $null = Copy-RepositoryFiles -Repo $repo
+            # The template's licence line names a person. The files copied here may be a
+            # project's already (this suite runs in every project), so give the copy the
+            # template's shape: a licence line that names no project.
+            $licence = Join-Path $repo.Work 'LICENSE'
+            [IO.File]::WriteAllText($licence, ([IO.File]::ReadAllText($licence) -replace '(?m)^Copyright \(c\) [^\r\n]*', 'Copyright (c) 2026 Template Owner'))
+            $null = Save-FakeRepoWork -Repo $repo -Message 'chore: the template''s licence line'
             $null = & git -C $repo.Work push --quiet origin HEAD 2>&1
             Set-Content -LiteralPath (Join-Path $repo.Work '.env') -Value "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n"
             $template = Get-ProjectName -Root $repo.Work
@@ -472,7 +478,42 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Get-ChangedFiles | Should -BeNullOrEmpty
     }
 
-    It 'the update recipe of the orchestrator guide renews a template-owned file and keeps the project''s own' {
+    It 'a project that keeps the template''s name is claimed once: a second run keeps its edited README and code owners' {
+        $script:repo = Start-ProjectCopy -Name 'Projects: setup with the template''s name'
+        Set-CreatedFromTemplate -Name $script:repo.Template -Description 'Same name'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Read-ProjectFile 'README.md' | Should -Match "^# $([regex]::Escape($script:repo.Template))\r?\n\r?\n## Purpose\r?\n\r?\nSame name"
+        Set-Content -LiteralPath (Join-Path $script:repo.Work 'README.md') -Value "# Our own README`n" -NoNewline
+        Add-Content -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') -Value '/docs/ @someone-else'
+        $null = Save-FakeRepoWork -Repo $script:repo -Message 'docs: the project edits its own files'
+
+        $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        Get-ChangedFiles | Should -BeNullOrEmpty -Because 'the licence line already names the project, so it is claimed'
+    }
+
+    It 'writes the description literally on a CRLF checkout, with a $ in it' {
+        $script:repo = Start-ProjectCopy -Name 'Projects: setup on a CRLF checkout'
+        foreach ($file in 'pyproject.toml', 'LICENSE') {
+            $full = Join-Path $script:repo.Work $file
+            [IO.File]::WriteAllText($full, ([IO.File]::ReadAllText($full) -replace '\r?\n', "`r`n"))
+        }
+        Set-CreatedFromTemplate -Name 'crlf-app' -Description 'Costs $$ less, $_ and $& too'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $pyproject = Read-ProjectFile 'pyproject.toml'
+        $pyproject | Should -Match '(?m)^name = "crlf-app"\r$'
+        $pyproject | Should -Match ('(?m)^description = "' + [regex]::Escape('Costs $$ less, $_ and $& too') + '"\r$')
+        Read-ProjectFile 'LICENSE' | Should -Match "(?m)^Copyright \(c\) $((Get-Date).Year) crlf-app contributors\r$"
+    }
+
+    It 'the update recipe of the orchestrator guide renews a template-owned file and keeps the project''s own' -Skip:(-not (Get-Command bash -ErrorAction SilentlyContinue)) {
         $script:repo = Start-ProjectCopy -Name 'Projects: the update recipe'
         Set-CreatedFromTemplate -Name 'acme' -Description 'Acme'
         $null = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
@@ -497,7 +538,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $null = New-Item -ItemType Directory -Force -Path $bin
         $ghStandIn = Join-Path $bin 'gh'
         Set-Content -LiteralPath $ghStandIn -Value "#!/bin/sh`necho '$($script:repo.Remote) $($script:repo.Branch)'`n" -NoNewline
-        & chmod +x $ghStandIn
+        $null = & bash -c 'chmod +x "$1"' bash $ghStandIn
         $path = $env:PATH
         try {
             $env:PATH = "$bin$([IO.Path]::PathSeparator)$path"
