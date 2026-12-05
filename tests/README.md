@@ -17,7 +17,7 @@ One folder per kind of test. Each folder of the repository, and where it is test
 | `docs/adr/`, `AGENTS.md`, `CONTEXT.md` and the other documents | `.github/checks/` | the checks job, not a test |
 | the PowerShell scripts as source: the Library/Runnable contract, the GraphQL budget, the engine boundary, the settings table | `.github/checks/` | the checks job, not a test |
 | the size of the Python code: a module under `src/`, and every function's complexity, arguments and statements | `.github/checks/`; the `[tool.ruff.lint]` section of `pyproject.toml` | the checks job and the lint job, not a test |
-| `.github/orchestrator/` — the scripts beside the module, and the whole repository as a project: a copy set up by `setup.ps1`, its full test command and every check, and the update recipe | `tests/journeys/` | Pester, on the fake GitHub |
+| `.github/orchestrator/` — the scripts beside the module, and the whole repository as a project: a copy set up by `setup.ps1`, its full test command and every check, and the template-update Command (`update.ps1`) | `tests/journeys/` | Pester, on the fake GitHub |
 | the orchestrator, its checks, workflows and skills | `tests/journeys/`, `tests/decisions/`, `tests/fakes/`, `tests/repository/`, `tests/evals/` | each folder's guide beside it: `tests/journeys/README.md`, `tests/repository/README.md`, `tests/evals/README.md` |
 
 Each check, and what it guards, and each file of those last folders are mapped once, in the

@@ -107,6 +107,7 @@ function New-FakeGitHub {
         # and template_repository for a repository created from the template; without
         # template_repository it is the template itself.
         RepoSettings   = [ordered]@{
+            default_branch = $facts.DefaultBranch
             visibility = 'public'; allow_squash_merge = $true; allow_merge_commit = $true; allow_rebase_merge = $true
             squash_merge_commit_title = 'COMMIT_OR_PR_TITLE'; squash_merge_commit_message = 'COMMIT_MESSAGES'
             delete_branch_on_merge = $false; allow_update_branch = $false
@@ -953,6 +954,7 @@ function Invoke-FakeGhRoute {
                 'edit' {
                     if (-not $Flags['--body-file']) { throw 'unknown' }
                     $pr.Body = Read-FakeBodyFile -Path $Flags['--body-file']
+                    if ($Flags['--title']) { $pr.Title = $Flags['--title'] }
                     $fake.Changes.Add("PR #$($pr.Number) description rewritten")
                     return Get-FakePrUrl -Number $pr.Number
                 }
