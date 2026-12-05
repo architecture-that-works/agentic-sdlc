@@ -1476,15 +1476,31 @@ function Get-ProjectStart {
     if ("$($target.Repo.template_repository.full_name)" -ne $template) {
         return & $stop "$($result.Slug) was not created from $template — -Resume finishes only a project this Command started"
     }
+    # GitHub may still be generating it: the same bounded wait as a fresh start, so a
+    # resume run too soon stops at step 1 rather than cloning an empty repository.
     $result.Repository = [pscustomobject]@{
-        Slug = $result.Slug; CloneUrl = "$($target.Repo.clone_url)"; DefaultBranch = "$($target.Repo.default_branch)"; Ready = $true
+        Slug = $result.Slug; CloneUrl = "$($target.Repo.clone_url)"; DefaultBranch = "$($target.Repo.default_branch)"
+        Ready = (Wait-ProjectBranch -Slug $result.Slug -Branch "$($target.Repo.default_branch)")
     }
     return $result
 }
 
+# Waits, NewRepositoryTimeoutSeconds at most, until -Branch of -Slug exists (GitHub
+# generates a repository from a template asynchronously). True when it appeared in time.
+function Wait-ProjectBranch {
+    param([Parameter(Mandatory)][string]$Slug, [Parameter(Mandatory)][string]$Branch)
+    $deadline = (Get-Date).AddSeconds($OrchestratorConfig.NewRepositoryTimeoutSeconds)
+    while ($true) {
+        $null = gh api "repos/$Slug/branches/$Branch" 2>&1
+        if ($LASTEXITCODE -eq 0) { return $true }
+        if ((Get-Date) -ge $deadline) { return $false }
+        Start-Sleep -Seconds $OrchestratorConfig.NewRepositoryPollSeconds
+    }
+}
+
 # Creates <Owner>/<Name> from -Template (REST generate: the template's default branch
-# only, as one commit) and waits, NewRepositoryTimeoutSeconds at most, for that branch,
-# since GitHub creates it asynchronously. Throws when GitHub refuses the creation;
+# only, as one commit) and waits for that branch (Wait-ProjectBranch), since GitHub
+# creates it asynchronously. Throws when GitHub refuses the creation;
 # returns { Slug; CloneUrl; DefaultBranch; Ready }, Ready $false when the branch never
 # appeared in time.
 function New-ProjectRepository {
@@ -1505,17 +1521,10 @@ function New-ProjectRepository {
         Remove-Item -LiteralPath $file.FullName -ErrorAction SilentlyContinue
     }
     $created = $out | ConvertFrom-Json
-    $repo = [pscustomobject]@{
-        Slug = "$($created.full_name)"; CloneUrl = "$($created.clone_url)"; DefaultBranch = "$($created.default_branch)"; Ready = $false
+    return [pscustomobject]@{
+        Slug = "$($created.full_name)"; CloneUrl = "$($created.clone_url)"; DefaultBranch = "$($created.default_branch)"
+        Ready = (Wait-ProjectBranch -Slug "$($created.full_name)" -Branch "$($created.default_branch)")
     }
-    $deadline = (Get-Date).AddSeconds($OrchestratorConfig.NewRepositoryTimeoutSeconds)
-    while (-not $repo.Ready) {
-        $null = gh api "repos/$($repo.Slug)/branches/$($repo.DefaultBranch)" 2>&1
-        $repo.Ready = $LASTEXITCODE -eq 0
-        if ($repo.Ready -or (Get-Date) -ge $deadline) { break }
-        Start-Sleep -Seconds $OrchestratorConfig.NewRepositoryPollSeconds
-    }
-    return $repo
 }
 
 # The Actions secrets -Repo can read, by name only: its own and the ones its

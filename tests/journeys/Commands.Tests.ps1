@@ -969,4 +969,31 @@ Describe 'Command journey: start' {
         $again.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_TOKEN to owner/acme'))
         Assert-FakeGitHubClean
     }
+
+    It 'resumed while GitHub is still generating the repository, waits for its branch and stops at the clone, cloning nothing' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start resumed too soon'
+        $folder = Join-Path $script:repo.Root 'acme'
+        # Created from the template, but its default branch is not there yet.
+        $remote = Join-Path $script:repo.Root 'acme-generating.git'
+        $null = & git init --quiet --bare $remote 2>&1
+        $null = Add-FakeRepository -Slug 'owner/acme' -Remote $remote -Settings @{
+            is_template = $false; clone_url = $remote
+            template_repository = [ordered]@{ full_name = $global:FakeGitHub.Repo }
+        }
+        $config = & (Get-Module Orchestrator) { $OrchestratorConfig }
+        $timeout = $config.NewRepositoryTimeoutSeconds
+        $config.NewRepositoryTimeoutSeconds = 0
+        try {
+            $run = Invoke-Command start -Arguments @{ Name = 'acme'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+        } finally {
+            $config.NewRepositoryTimeoutSeconds = $timeout
+        }
+
+        $run.Exit | Should -Be 1
+        $run.Output | Should -Match 'Step 1 \(clone\) failed: the default branch main of owner/acme did not appear in time'
+        $run.Output | Should -Match ([regex]::Escape("start.ps1 -Name acme -Path $folder -Resume"))
+        Test-Path -LiteralPath $folder | Should -BeFalse -Because 'an empty repository is never cloned'
+        @(& git --git-dir $remote for-each-ref 2>$null) | Should -HaveCount 0
+        $global:FakeGitHub.Changes | Should -HaveCount 0
+    }
 }
