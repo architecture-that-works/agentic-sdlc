@@ -78,6 +78,14 @@
         'Write-CodeOwners'
         'Initialize-Project'
 
+        # start.ps1 starts a project from the template (#481): what it starts from and
+        # whether it may (Get-ProjectStart), the creation (New-ProjectRepository), and
+        # the orchestrator's secrets the new repository cannot read yet, by name
+        'Get-ProjectStart'
+        'New-ProjectRepository'
+        'Get-RepositorySecretNames'
+        'Get-OrchestratorSecretNames'
+
         # The issue template's headings — sync.ps1 refuses a block that lacks one
         # (#369). The template reader itself stays private.
         'Get-IssueHeadings'

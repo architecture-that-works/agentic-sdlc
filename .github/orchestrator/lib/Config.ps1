@@ -8,7 +8,8 @@
     task's tier, read through Get-TaskModel; turn budgets; run limits; waits).
     Nothing overrides a key: to change a setting, edit it here. Reads the board's
     settings from the environment when they are used (Get-BoardSettings), resolves
-    the repo slug and default branch WITHOUT GraphQL, and exposes
+    the repo slug and default branch WITHOUT GraphQL when they are read
+    (Resolve-RepoSlug, Resolve-DefaultBranch), and exposes
     Get-OrchestratorContext — the per-run object (issue, repo, branch, runtime)
     hydrated from the KANBAN_* env transport. Loaded first by
     Orchestrator.psm1.
@@ -168,6 +169,17 @@ $OrchestratorConfig = @{
     # backfill, nor an owner comment on their issue. orchestrator.yml's jobs check the same list.
     TrustedAuthors = @('OWNER', 'MEMBER', 'COLLABORATOR')
 
+    # The orchestrator's Actions secrets, by name: the one list (SECURITY.md § Secrets).
+    # Add-Comment hides their values in every comment, check-token-scope keeps them out of
+    # the workflow-level env and installer steps, and start.ps1 names the ones a new
+    # project cannot read yet. Read through Get-OrchestratorSecretNames.
+    Secrets = @('GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')
+
+    # start.ps1: GitHub creates a repository from a template asynchronously, so the
+    # Command waits this long in total, asking this often, for its default branch.
+    NewRepositoryTimeoutSeconds = 60
+    NewRepositoryPollSeconds    = 2
+
     # Orchestrator behaviour
     MaxRetries = 3    # failed attempts per round (implement, review, CI, refine) before agent:failed
 
@@ -196,6 +208,11 @@ $OrchestratorConfig = @{
     # long it waits in total, and how often it asks.
     RequiredChecksTimeoutSeconds = 900
     RequiredChecksPollSeconds    = 10
+}
+
+# The orchestrator's Actions secrets, by name (Secrets): never a value.
+function Get-OrchestratorSecretNames {
+    return @($OrchestratorConfig.Secrets)
 }
 
 # ── The agent write allowlist ─────────────────────────────────────────────────
@@ -572,19 +589,24 @@ function Get-StageOutcome {
 # Resolve the repo slug WITHOUT a GraphQL call. `gh repo view` hits the GraphQL
 # API, which throttles independently of REST (5000 pts/hr each). When GraphQL is
 # exhausted this returned an empty string, silently breaking every downstream
-# `gh ... --repo ''` call. Prefer the GHA env var, then the git remote; fall back
-# to gh repo view only if both are absent, to spare the shared GraphQL budget.
-$KanbanRepo = $env:GITHUB_REPOSITORY
-if (-not $KanbanRepo) {
-    $_originUrl = git remote get-url origin 2>$null
-    if ($_originUrl -match '([^/:]+/[^/]+?)(\.git)?$') {
-        $KanbanRepo = $Matches[1]
-    } else {
-        $KanbanRepo = gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>$null   # last resort — one GraphQL call
+# `gh ... --repo ''` call. Prefer the GHA env var, then the git remote of the current
+# location; fall back to gh repo view only if both are absent, to spare the shared
+# GraphQL budget. Read when called: the run context calls it on every read, so a
+# Command that points GITHUB_REPOSITORY at another repository (start.ps1) is followed.
+function Resolve-RepoSlug {
+    $slug = $env:GITHUB_REPOSITORY
+    if (-not $slug) {
+        $originUrl = git remote get-url origin 2>$null
+        if ($originUrl -match '([^/:]+/[^/]+?)(\.git)?$') {
+            $slug = $Matches[1]
+        } else {
+            $slug = gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>$null   # last resort — one GraphQL call
+        }
     }
-}
-if (-not $KanbanRepo) {
-    throw "Cannot resolve the repository slug — set GITHUB_REPOSITORY, add a git 'origin' remote, or check 'gh auth status'."
+    if (-not $slug) {
+        throw "Cannot resolve the repository slug — set GITHUB_REPOSITORY, add a git 'origin' remote, or check 'gh auth status'."
+    }
+    return "$slug".Trim()
 }
 
 # Resolve the default branch WITHOUT a GraphQL call, cheapest first:
@@ -592,27 +614,35 @@ if (-not $KanbanRepo) {
 #   2. local origin/HEAD symref (written by `git clone`)
 #   3. `git ls-remote --symref` (git protocol, NOT the GraphQL API)
 #   4. `gh repo view` (last resort, one GraphQL call)
-$KanbanDefaultBranch = $env:GITHUB_DEFAULT_BRANCH
-if (-not $KanbanDefaultBranch) {
-    $_symref = git symbolic-ref --short refs/remotes/origin/HEAD 2>$null
-    if ($LASTEXITCODE -eq 0 -and $_symref) {
-        $KanbanDefaultBranch = ($_symref -replace '^origin/', '').Trim()
+# Read when called, like Resolve-RepoSlug.
+function Resolve-DefaultBranch {
+    $branch = $env:GITHUB_DEFAULT_BRANCH
+    if (-not $branch) {
+        $symref = git symbolic-ref --short refs/remotes/origin/HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and $symref) {
+            $branch = ($symref -replace '^origin/', '').Trim()
+        }
     }
-}
-if (-not $KanbanDefaultBranch) {
-    $_lsRemote = git ls-remote --symref origin HEAD 2>$null |
-        Select-String 'ref:\s+refs/heads/(\S+)\s+HEAD'
-    if ($_lsRemote) {
-        $KanbanDefaultBranch = $_lsRemote.Matches[0].Groups[1].Value
+    if (-not $branch) {
+        $lsRemote = git ls-remote --symref origin HEAD 2>$null |
+            Select-String 'ref:\s+refs/heads/(\S+)\s+HEAD'
+        if ($lsRemote) {
+            $branch = $lsRemote.Matches[0].Groups[1].Value
+        }
     }
+    if (-not $branch) {
+        $branch = gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name' 2>$null
+    }
+    if (-not $branch) {
+        throw "Cannot resolve the default branch — set GITHUB_DEFAULT_BRANCH, configure an 'origin' remote, or check 'gh auth status'."
+    }
+    return "$branch".Trim()
 }
-if (-not $KanbanDefaultBranch) {
-    $KanbanDefaultBranch = gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name' 2>$null
-    if ($KanbanDefaultBranch) { $KanbanDefaultBranch = $KanbanDefaultBranch.Trim() }
-}
-if (-not $KanbanDefaultBranch) {
-    throw "Cannot resolve the default branch — set GITHUB_DEFAULT_BRANCH, configure an 'origin' remote, or check 'gh auth status'."
-}
+
+# The repository and default branch of the run that imported the module: the stages
+# work on that one repository for the whole run. A Command reads the run context.
+$KanbanRepo          = Resolve-RepoSlug
+$KanbanDefaultBranch = Resolve-DefaultBranch
 
 # ── Run context — single source of truth for this run's key parameters ───────
 # Hydrated from environment variables: the ONLY transport stable across &-calls,
@@ -638,8 +668,8 @@ function Get-EnvInt {
 function Get-OrchestratorContext {
     return [pscustomobject]@{
         IssueNumber    = Get-EnvInt 'KANBAN_ISSUE' -Default 0
-        Repo           = $KanbanRepo
-        DefaultBranch  = $KanbanDefaultBranch
+        Repo           = Resolve-RepoSlug
+        DefaultBranch  = Resolve-DefaultBranch
         ProjectNumber  = (Get-BoardSettings).ProjectNumber
         Runtime        = Get-RuntimeName
         Engine         = $OrchestratorConfig.Engine

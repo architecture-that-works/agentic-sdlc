@@ -6,8 +6,9 @@
 
 .DESCRIPTION
     Two checks:
-    1. The top-level env: block of orchestrator.yml must not contain GH_TOKEN or
-       CLAUDE_CODE_OAUTH_TOKEN.
+    1. The top-level env: block of orchestrator.yml must not contain an orchestrator
+       secret (GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN — the one list is Secrets in
+       .github/orchestrator/lib/Config.ps1, read through Get-OrchestratorSecretNames).
     2. For each job in orchestrator.yml, every step whose run block contains 'uv' or
        'npm install' must appear before every actions/checkout step that does
        NOT include 'persist-credentials: false' (a credentialed checkout).
@@ -16,6 +17,10 @@
 #>
 
 $ErrorActionPreference = 'Stop'
+
+# The secret names come from the orchestrator module, imported only when it is not loaded yet.
+if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot/../orchestrator/Orchestrator.psd1" }
+$secretNames = @(Get-OrchestratorSecretNames)
 
 # Resolve relative to repo root regardless of CWD
 $repo = git rev-parse --show-toplevel 2>$null
@@ -32,7 +37,6 @@ $lines = Get-Content $workflowPath
 # ── Check 1: no secret in the workflow-level env block ───────────────────────
 # The workflow-level env block starts at a line that is exactly "env:" (no indent)
 # and ends at the first line that starts a top-level key (also no indent, e.g. "jobs:").
-$secretNames = @('GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')
 $inTopEnv = $false
 $failures = [System.Collections.Generic.List[string]]::new()
 
@@ -97,7 +101,7 @@ for ($j = 0; $j -lt $jobBoundaries.Count; $j++) {
         if ($isInstaller) {
             $installerIndices.Add($s)
             # Check 2b: no known secret in an installer step's env block.
-            foreach ($secret in @('GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')) {
+            foreach ($secret in $secretNames) {
                 if ($stepBlock -match "\b${secret}\s*:") {
                     $failures.Add(
                         "job '$jobName': installer step (index $s) has secret '$secret' in its env — remove it; an installer needs no secret"

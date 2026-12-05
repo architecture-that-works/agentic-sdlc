@@ -1,0 +1,61 @@
+#Requires -Version 7.0
+<#
+    Decision table — start.ps1 before it creates anything: a row per stop. The
+    template is the repository the Command runs in when it is a template repository,
+    else the template it was created from; the new repository is <login>/<name>. Each
+    row runs the Command in-process on the fake GitHub and asserts exit 1, the line that
+    says which stop it was, no change on the fake GitHub, no generate call and no folder.
+    The run that goes on is the start journey (tests/journeys/Commands.Tests.ps1).
+#>
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
+    $script:Start = Join-Path $PSScriptRoot '../../.github/orchestrator/start.ps1'
+}
+
+Describe 'Decision: start stops before it creates anything' {
+    AfterEach { Stop-Journey $script:repo }
+
+    It '<Case> — stops with "<Says>"' -ForEach @(
+        @{ Case = 'the name is taken'; Says = 'owner/acme already exists'
+           Template = @{ is_template = $true }; Others = @{ 'owner/acme' = @{} } }
+        @{ Case = 'the repository it runs in is no template and was created from none'; Says = 'octo/sandbox is not a template repository'
+           Template = @{ is_template = $false }; Others = @{} }
+        @{ Case = 'the template it was created from is no longer a template repository'; Says = 'octo/template is not a template repository'
+           Template = @{ is_template = $false; template_repository = [ordered]@{ name = 'template'; full_name = 'octo/template' } }
+           Others = @{ 'octo/template' = @{ is_template = $false } } }
+    ) {
+        $script:repo = Start-Journey -Name "Decision: start — $Case"
+        foreach ($k in $Template.Keys) { $global:FakeGitHub.RepoSettings[$k] = $Template[$k] }
+        foreach ($slug in $Others.Keys) { $null = Add-FakeRepository -Slug $slug -Settings $Others[$slug] }
+        $folder = Join-Path $script:repo.Root 'acme'
+
+        $global:LASTEXITCODE = 0
+        $lines = & $script:Start -Name acme -Description 'Acme' -Path $folder -Root $script:repo.Work *>&1
+        $exit = $LASTEXITCODE
+        $output = @($lines | ForEach-Object { "$_" }) -join "`n"
+
+        $exit | Should -Be 1 -Because $output
+        $output | Should -Match ([regex]::Escape($Says))
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like '*/generate*' }) | Should -BeNullOrEmpty
+        $global:FakeGitHub.Repos.Contains('owner/acme') | Should -Be ($Others.Contains('owner/acme'))
+        Test-Path -LiteralPath $folder | Should -BeFalse
+        Assert-FakeGitHubClean
+    }
+
+    It 'stops when the folder is not empty, before it reads anything' {
+        $script:repo = Start-Journey -Name 'Decision: start — the folder is not empty'
+        $global:FakeGitHub.RepoSettings['is_template'] = $true
+        $folder = Join-Path $script:repo.Root 'acme'
+        $null = New-Item -ItemType File -Force -Path (Join-Path $folder 'notes.txt')
+
+        $global:LASTEXITCODE = 0
+        $lines = & $script:Start -Name acme -Path $folder -Root $script:repo.Work *>&1
+        $exit = $LASTEXITCODE
+
+        $exit | Should -Be 1
+        (@($lines | ForEach-Object { "$_" }) -join "`n") | Should -Match 'is not empty'
+        $global:FakeGitHub.Calls | Should -BeNullOrEmpty
+    }
+}

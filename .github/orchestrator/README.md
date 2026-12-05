@@ -9,8 +9,36 @@ with the code it describes.
 
 ## Set up the orchestrator
 
-A project starts on GitHub: **Use this template** on the template repository creates a
-repository of your own with the template's files. Clone it, then:
+One command starts a project, set up, protected and ready for its first issue. Run it in a
+clone of the template, or of any project created from it, on your own `gh` login (scopes `repo`
+and `project`, admin on the new repository):
+
+```bash
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Description <text>] [-Private] -Path <folder>
+```
+
+- **The template** is the repository it runs in when that is a template repository (the
+  **Template repository** checkbox in its Settings → General); otherwise it is the template that
+  repository was created from, so a project can start the next one.
+- **The new repository** is `<your login>/<name>`. Before it creates anything, it stops and says
+  which when `<folder>` is not empty, when the template is not a template repository, or when
+  the name is taken.
+- **The steps, in order:** create the repository from the template (its default branch, one
+  commit); clone it into `<folder>`; copy `.env.example` to `.env`; run setup (step 3 below);
+  commit what setup wrote and push it to the default branch; run protect (step 4 below). The
+  push comes first because protection then requires a pull request for every change, admins
+  included.
+- **When a step fails** it names the step and prints the command that finishes the job: the same
+  command with `-Resume` and the same `-Path`. Every step is safe to run again, so it changes
+  nothing that is already done. It never deletes the repository it created.
+- **It ends** with one line for each secret the orchestrator needs and the new repository cannot
+  read: `Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md § Secrets`. GitHub never
+  gives a secret's value back, so it cannot copy them; add them as in step 2 below.
+
+### A repository created by hand
+
+**Use this template** on the template repository creates a repository of your own with the
+template's files. Clone it, then:
 
 1. **Copy `.env.example` to `.env`.** Leave `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`
    empty and setup creates the board; set both to use an existing GitHub Project (v2) as it is.
@@ -100,6 +128,7 @@ script is for is in the Module Map of [`CONTEXT.md`](../../CONTEXT.md#module-map
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
+start.ps1 -Name <name> -Path <folder>  # a new project from the template: create, clone, setup, push, protect
 setup.ps1                              # once, after creating the repository; needs a .env
 sync.ps1                               # after editing ISSUES.md
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label

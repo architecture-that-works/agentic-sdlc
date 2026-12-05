@@ -13,8 +13,9 @@
     Then loads the fakes (tests/fakes/): GitHub, the engine, the repo, and the stand-in
     CLI that the engine adapter's own tables run against.
     Start-Journey gives one journey a fresh set of them, with `gh` and
-    Invoke-EngineTask mocked in the module's scope, clears every setting of the
-    machine it runs on (the KANBAN_* variables, the repository owner) and the board
+    Invoke-EngineTask mocked in the module's scope, points the run context at the
+    fake's repository (GITHUB_REPOSITORY, GITHUB_DEFAULT_BRANCH), clears every setting
+    of the machine it runs on (the KANBAN_* variables, the repository owner) and the board
     the module read in an earlier journey, and sets the few settings a journey may
     lower (the required-checks ceiling); Stop-Journey puts them back and removes the
     repo. A journey that needs a board states it: Set-JourneyBoard.
@@ -80,12 +81,15 @@ function Start-Journey {
     # CI runner is in and its job summary: cleared here, put back by Stop-Journey. So
     # is what the module read from an earlier journey's board.
     $machine = @{}
-    $names = @('GITHUB_REPOSITORY_OWNER', 'GITHUB_RUN_ID', 'GITHUB_STEP_SUMMARY') +
+    $names = @('GITHUB_REPOSITORY', 'GITHUB_DEFAULT_BRANCH', 'GITHUB_REPOSITORY_OWNER', 'GITHUB_RUN_ID', 'GITHUB_STEP_SUMMARY') +
              @([System.Environment]::GetEnvironmentVariables('Process').Keys | Where-Object { "$_" -like 'KANBAN_*' })
     foreach ($n in $names) {
         $machine[$n] = [System.Environment]::GetEnvironmentVariable($n)
         [System.Environment]::SetEnvironmentVariable($n, $null)
     }
+    # The run context is read from the environment each time: it names the fake's repository.
+    $env:GITHUB_REPOSITORY     = $global:FakeGitHub.Repo
+    $env:GITHUB_DEFAULT_BRANCH = $global:FakeGitHub.DefaultBranch
     $repo | Add-Member -NotePropertyName Machine -NotePropertyValue $machine
     Reset-JourneyBoardCache
     $repo | Add-Member -NotePropertyName ChecksTimeout -NotePropertyValue (Get-OrchestratorSetting -Name RequiredChecksTimeoutSeconds)
