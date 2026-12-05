@@ -35,8 +35,10 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <user-
   command with `-Resume`, the same `-Path` and the same `-Owner` when you gave one. Every step is safe to run again, so it changes
   nothing that is already done. It never deletes the repository it created.
 - **It ends** with one line for each secret the orchestrator needs and the new repository cannot
-  read: `Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md § Secrets`. GitHub never
-  gives a secret's value back, so it cannot copy them; add them as in step 2 below.
+  read yet: `Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md § Secrets`. A secret
+  the repository can already read, such as one shared with it as an organization secret, gets no
+  line. Where the secrets live, how a new project gets them and how one is replaced:
+  [`SECURITY.md` § Secrets](../../SECURITY.md#secrets).
 
 ### A repository created by hand
 
@@ -48,9 +50,11 @@ template's files. Clone it, then:
    Who owns the board decides the token: an organization-owned board takes a fine-grained token,
    a board on a user account a classic one ([`SECURITY.md` § Secrets](../../SECURITY.md#secrets)).
    The hand-run Commands below run on your own `gh` login.
-2. **Add two repository secrets** (Settings → Secrets and variables → Actions): `GH_TOKEN` and
-   `CLAUDE_CODE_OAUTH_TOKEN`. Which token, what it needs and how to rotate it:
-   [`SECURITY.md`](../../SECURITY.md).
+2. **Add the secrets it cannot read yet.** `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` are needed;
+   add each as a repository secret (Settings → Secrets and variables → Actions) only when the
+   repository cannot already read it as an organization secret. Where they live, how a new
+   repository is included and how one is replaced:
+   [`SECURITY.md` § Secrets](../../SECURITY.md#secrets).
 3. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login. It
    asks nothing. When `.env` names no board it creates one titled with the repository's name
    under the repository's owner, and writes its number and owner to `.env`. On either board it

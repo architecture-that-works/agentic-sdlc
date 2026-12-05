@@ -943,6 +943,17 @@ Describe 'Command journey: start' {
         $run.Output | Should -Not -Match 'secret CLAUDE_CODE_OAUTH_TOKEN'
     }
 
+    It 'names no secret when every one is shared as an organization secret' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start with every secret shared'
+        $global:FakeGitHub.OrgSecrets = @(Get-OrchestratorSecretNames)
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Path = (Join-Path $script:repo.Root 'acme'); Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $run.Output | Should -Not -Match 'Add the Actions secret'
+        Assert-FakeGitHubClean
+    }
+
     It 'names the failed step and the command that finishes the job, which then changes nothing already done' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start resumes'
         $folder = Join-Path $script:repo.Root 'acme'
