@@ -131,7 +131,7 @@ jobs:
     env:
       KANBAN_ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
     steps:
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
         with:
           enable-cache: true
@@ -191,7 +191,7 @@ jobs:
     env:
       KANBAN_ISSUE: ${{ github.event.issue.number }}
     steps:
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
         with:
           enable-cache: true
@@ -233,7 +233,7 @@ jobs:
     env:
       TRIGGERED_ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
     steps:
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
         with:
           enable-cache: true
@@ -335,7 +335,7 @@ jobs:
     env:
       ISSUE_NUMBER: ${{ inputs.issue_number }}
     steps:
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -381,7 +381,7 @@ jobs:
       PR_BRANCH: ${{ github.event.pull_request.head.ref }}
       PR_MERGED: ${{ github.event.pull_request.merged }}
     steps:
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
@@ -475,7 +475,7 @@ jobs:
       group: reconcile
       cancel-in-progress: false
     steps:
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
 
