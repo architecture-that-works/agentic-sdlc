@@ -53,8 +53,8 @@ Mandatory before opening any source file (`.py`, `.ps1`, `.yml`):
 ## Ownership
 
 Template-owned paths are not edited in a project. File the improvement as an issue on the
-template repo and take it with the update recipe, which lists those paths:
-`.github/orchestrator/README.md` § Take a newer template.
+template repo and take it with the template-update Command, which lists those paths:
+`.github/orchestrator/update.ps1` (guide: `.github/orchestrator/README.md` § Take a newer template).
 
 ## Skills
 

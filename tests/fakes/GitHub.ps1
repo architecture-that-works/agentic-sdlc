@@ -115,7 +115,7 @@ function New-FakeGitHub {
         # The repository's REST answer (GET repos/<slug>). A journey adds name, description
         # and template_repository for a repository created from the template; without
         # template_repository it is the template itself (is_template marks it one).
-        RepoSettings   = (New-FakeRepoSettings)
+        RepoSettings   = (New-FakeRepoSettings -Settings @{ default_branch = $facts.DefaultBranch })
         Protection     = $null        # branch protection of the default branch, as PUT
         RefuseSecretScanning = $false # a public repository refuses it too (a private one always does)
         RefuseProtection = $false     # every repository refuses the branch protection PUT
@@ -1063,6 +1063,7 @@ function Invoke-FakeGhRoute {
                 'edit' {
                     if (-not $Flags['--body-file']) { throw 'unknown' }
                     $pr.Body = Read-FakeBodyFile -Path $Flags['--body-file']
+                    if ($Flags['--title']) { $pr.Title = $Flags['--title'] }
                     $fake.Changes.Add("PR #$($pr.Number) description rewritten")
                     return Get-FakePrUrl -Number $pr.Number
                 }

@@ -136,6 +136,7 @@ orchestrator.ps1 implement [-Issue N]  # one issue in this terminal; without -Is
 orchestrator.ps1 retry -Issue N        # same as commenting on a failed issue
 orchestrator.ps1 reconcile [-WhatIf]   # -WhatIf previews
 protect.ps1                            # once, after setup
+update.ps1                             # take a newer template as a pull request (also weekly)
 test.ps1                               # no arguments
 ```
 
@@ -153,30 +154,31 @@ Actions → **Orchestrator** → **Run workflow** runs one stage — `refine` (i
 
 The template owns the orchestrator, its skills, checks and workflows, `AGENTS.md`, the Dev
 Container and the tests of all of them; a project takes them from a newer template, never
-edits them. Run this in the project's clone, on a branch of its own; it reads the template's
-address from GitHub and checks out only the template-owned paths, listed here and nowhere
-else:
+edits them. The list of those paths is written once, in the template-update Command, which
+takes them:
 
 ```bash
-read -r url branch < <(gh api 'repos/{owner}/{repo}' --jq '.template_repository | "\(.clone_url) \(.default_branch)"')
-git remote add template "$url" 2>/dev/null || git remote set-url template "$url"
-git fetch --quiet template "$branch"
-git checkout "template/$branch" -- \
-    AGENTS.md .agents/skills/ .devcontainer/ \
-    .github/orchestrator/ .github/checks/ .github/workflows/ \
-    tests/journeys/ tests/decisions/ tests/fakes/ tests/evals/ tests/repository/
-git diff HEAD "template/$branch" -- CONTEXT.md
+pwsh -NoProfile -File .github/orchestrator/update.ps1
 ```
+
+`.github/workflows/template-update.yml` runs the same Command weekly, and by hand from the
+Actions tab, with `GH_TOKEN`. It reads the template's address from GitHub and builds the
+branch `template-update` from your default branch, with the template-owned paths checked out
+from the template's default branch. When they changed it opens one pull request, or updates
+the open one: a branch that holds only its own commit is rebuilt; a branch you added a commit
+to is left alone, and the pull request gets one line saying a newer template exists. When
+nothing changed, and in a repository not created from a template (the template itself), it
+does nothing. The pull request belongs to no issue and gets no label, so the orchestrator
+leaves it alone; merge it once the required checks are green.
 
 Everything else stays the project's own: its `README.md`, `CONTEXT.md`,
 `.github/allowed-web-domains.txt`, `.github/CODEOWNERS`, `pyproject.toml`, `uv.lock`, `src/`,
-`tests/app/` and the rest. The recipe stages what changed; review it, run the full test command
-and open a pull request. The one map of the template-owned files is the Module Map of
-`CONTEXT.md`, which the recipe does not overwrite: its last line shows how the template's
+`tests/app/` and the rest. The one map of the template-owned files is the Module Map of
+`CONTEXT.md`, which the Command does not overwrite: the pull request shows how the template's
 `CONTEXT.md` differs from yours, so bring across the changed rows for the template-owned files
-and leave your own glossary terms and module rows as they are. A file the template deleted
-stays in the project until you remove it, together with the Module Map citation of it, which
-`check-references.ps1` otherwise names.
+on its branch and leave your own glossary terms and module rows as they are. A file the
+template deleted stays in the project until you remove it, together with the Module Map
+citation of it, which `check-references.ps1` otherwise names.
 
 ### Runner profile
 
