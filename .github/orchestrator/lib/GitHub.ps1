@@ -1444,11 +1444,12 @@ function Read-RestRepository {
 # The template is the repository of the run context when it is a template repository,
 # otherwise the template it was created from (template_repository), so a project can
 # start the next one; either way its is_template must be true. The new repository is
-# <your gh login>/<Name>: a fresh start needs the name free (404). -Resume needs it
+# <Owner>/<Name>, the Owner given (a user or an organization) or else your gh login:
+# a fresh start needs the name free (404). -Resume needs it
 # taken by a repository created from that same template, and returns it as Repository
 # { Slug; CloneUrl; DefaultBranch }, the shape New-ProjectRepository returns.
 function Get-ProjectStart {
-    param([Parameter(Mandatory)][string]$Name, [switch]$Resume)
+    param([Parameter(Mandatory)][string]$Name, [string]$Owner = '', [switch]$Resume)
     $result = [pscustomobject]@{ Stop = ''; Template = ''; Owner = ''; Slug = ''; Repository = $null }
     $stop = { param($Message) $result.Stop = $Message; return $result }
 
@@ -1463,10 +1464,13 @@ function Get-ProjectStart {
     $result.Template = $template
     if (-not $read.Repo.is_template) { return & $stop "$template is not a template repository" }
 
-    $login = "$(gh api user --jq '.login' 2>$null)".Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $login) { return & $stop 'Could not read your GitHub login (gh api user) — run gh auth login' }
-    $result.Owner = $login
-    $result.Slug  = "$login/$Name"
+    $owner = $Owner.Trim()
+    if (-not $owner) {
+        $owner = "$(gh api user --jq '.login' 2>$null)".Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $owner) { return & $stop 'Could not read your GitHub login (gh api user) — run gh auth login' }
+    }
+    $result.Owner = $owner
+    $result.Slug  = "$owner/$Name"
     $target = Read-RestRepository -Slug $result.Slug
     if ($target.Error) { return & $stop "Could not read $($result.Slug): $($target.Error)" }
     if (-not $Resume) {

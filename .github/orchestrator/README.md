@@ -14,13 +14,16 @@ clone of the template, or of any project created from it, on your own `gh` login
 and `project`, admin on the new repository):
 
 ```bash
-pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Description <text>] [-Private] -Path <folder>
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <user-or-org>] [-Description <text>] [-Private] -Path <folder>
 ```
 
 - **The template** is the repository it runs in when that is a template repository (the
   **Template repository** checkbox in its Settings → General); otherwise it is the template that
   repository was created from, so a project can start the next one.
-- **The new repository** is `<your login>/<name>`. Before it creates anything, it stops and says
+- **The new repository** is `<owner>/<name>`. `-Owner` takes a user or an organization and
+  defaults to your login; an organization owner puts the repository and its board on the
+  fine-grained token route (SECURITY.md § GH_TOKEN). When GitHub refuses to create it under that
+  owner, the command stops with GitHub's message before anything is created. Before it creates anything, it stops and says
   which when `<folder>` is not empty, when the template is not a template repository, or when
   the name is taken.
 - **The steps, in order:** create the repository from the template (its default branch, one
@@ -29,7 +32,7 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Description 
   push comes first because protection then requires a pull request for every change, admins
   included.
 - **When a step fails** it names the step and prints the command that finishes the job: the same
-  command with `-Resume` and the same `-Path`. Every step is safe to run again, so it changes
+  command with `-Resume`, the same `-Path` and the same `-Owner` when you gave one. Every step is safe to run again, so it changes
   nothing that is already done. It never deletes the repository it created.
 - **It ends** with one line for each secret the orchestrator needs and the new repository cannot
   read yet: `Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md § Secrets`. A secret
@@ -132,7 +135,7 @@ script is for is in the Module Map of [`CONTEXT.md`](../../CONTEXT.md#module-map
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
-start.ps1 -Name <name> -Path <folder>  # a new project from the template: create, clone, setup, push, protect
+start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect
 setup.ps1                              # once, after creating the repository; needs a .env
 sync.ps1                               # after editing ISSUES.md
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label

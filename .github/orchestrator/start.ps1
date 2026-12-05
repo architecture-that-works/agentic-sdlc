@@ -7,7 +7,7 @@
 .DESCRIPTION
     The template is the repository this is run in when that one is a template repository,
     otherwise the template it was created from (its template_repository), so a project
-    can start the next project. The new repository is <your gh login>/<Name>.
+    can start the next project. The new repository is <Owner>/<Name>.
 
     Before it creates anything it stops, saying which, when the folder is not empty, when
     the template is not a template repository, or when the name is taken. Then:
@@ -27,13 +27,18 @@
     repository); the environment and location are put back when it ends.
 
     When a step after the creation fails it names the step and prints the command that
-    finishes the job: this Command with -Resume and the same -Path. Every step is safe to
+    finishes the job: this Command with -Resume, the same -Path and the same -Owner when given. Every step is safe to
     run again, so that command changes nothing that is already done. It never deletes
     what it created. It asks nothing, and reads and writes no secret value: it runs on
     your own `gh` login (repo, project and admin on the new repository; SECURITY.md § Secrets).
 
 .PARAMETER Name
     The new repository's name.
+
+.PARAMETER Owner
+    A user or an organization to create the repository under. Default: your gh login. An
+    organization owner puts the repository and its board on the fine-grained token route
+    (SECURITY.md § GH_TOKEN). When GitHub refuses that owner, nothing is created.
 
 .PARAMETER Description
     The new repository's description. Empty: setup writes its placeholder.
@@ -49,13 +54,17 @@
 
 .PARAMETER Resume
     Finish a start that failed after the repository was created: skips the name check,
-    requires <login>/<Name> created from the same template, and runs the remaining steps.
+    requires <Owner>/<Name> created from the same template, and runs the remaining steps.
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Description 'Acme widgets' -Path ../acme
+
+.EXAMPLE
+    pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Path ../acme
 #>
 param(
     [Parameter(Mandatory)][string]$Name,
+    [string]$Owner = '',
     [string]$Description = '',
     [switch]$Private,
     [Parameter(Mandatory)][string]$Path,
@@ -73,7 +82,8 @@ if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.
 
 $Folder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
 $Shown  = if ($Folder -match "[\s'`"]") { "'$($Folder.Replace("'", "''"))'" } else { $Folder }
-$Finish = "pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name $Name -Path $Shown -Resume"
+$Given  = if ($Owner) { " -Owner $Owner" } else { '' }
+$Finish = "pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name $Name$Given -Path $Shown -Resume"
 
 function Test-EmptyFolder([string]$Dir) {
     return -not (Test-Path -LiteralPath $Dir) -or -not (Get-ChildItem -LiteralPath $Dir -Force | Select-Object -First 1)
@@ -89,7 +99,7 @@ function Stop-Start([string]$Message) {
 if (-not $Resume -and -not (Test-EmptyFolder $Folder)) {
     Stop-Start "$Folder is not empty — clone into a new or empty folder"
 }
-$start = Get-ProjectStart -Name $Name -Resume:$Resume
+$start = Get-ProjectStart -Name $Name -Owner $Owner -Resume:$Resume
 if ($start.Stop) { Stop-Start $start.Stop }
 
 if ($Resume) {
