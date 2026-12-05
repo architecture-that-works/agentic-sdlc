@@ -10,8 +10,10 @@
 
     A project is a repository created from the template on GitHub: the project journeys
     copy this repository's files into the journey's repository, let setup make the copy
-    the project's own, run the update recipe of the orchestrator guide against the
-    template's stand-in, and run the full test command and every check in the copy.
+    the project's own, run the template-update Command (update.ps1) against the template's
+    stand-in — one pull request for a project behind its template, none when it is up to
+    date or not created from a template — and run the full test command and every check in
+    the copy.
 
     Each Command runs in-process with the call operator against the fake GitHub, on the
     journey's temporary repository (-Root), and the journey asserts what the owner sees:
@@ -450,14 +452,43 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         }
 
         # GitHub's answer for a repository created from the template: its name, its
-        # description and the template it came from (the journey's bare repository).
+        # description and the template it came from (the journey's bare repository, on
+        # -TemplateBranch: the default branch, or a branch of its own standing in for the
+        # template's default branch).
         function Set-CreatedFromTemplate {
-            param([string]$Name, $Description)
+            param([string]$Name, $Description, [string]$TemplateBranch = $script:repo.Branch)
             $global:FakeGitHub.RepoSettings['name'] = $Name
             $global:FakeGitHub.RepoSettings['description'] = $Description
             $global:FakeGitHub.RepoSettings['template_repository'] = [ordered]@{
-                name = $script:repo.Template; clone_url = $script:repo.Remote; default_branch = $script:repo.Branch
+                name = $script:repo.Template; clone_url = $script:repo.Remote; default_branch = $TemplateBranch
             }
+        }
+
+        # A copy set up as a project and pushed, whose template — the branch
+        # template-main of the journey's bare repository, started from the copy as
+        # GitHub made it — moves on by -TemplateFiles. Returns the project's own files
+        # as they are on its default branch.
+        function Start-ProjectBehindTemplate {
+            param([string]$Name, [hashtable]$TemplateFiles)
+            $script:repo = Start-ProjectCopy -Name $Name
+            $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-main' -Message 'docs: the template moves on' -Files $TemplateFiles
+            Set-CreatedFromTemplate -Name 'acme' -Description 'Acme' -TemplateBranch 'template-main'
+            $setup = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+            $setup.Exit | Should -Be 0 -Because $setup.Output
+            Add-Content -LiteralPath (Join-Path $script:repo.Work '.github/allowed-web-domains.txt') -Value 'docs.acme.example'
+            $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: the project is its own'
+            $null = & git -C $script:repo.Work push --quiet origin HEAD 2>&1
+            $kept = @{}
+            foreach ($path in @('README.md', 'CONTEXT.md', '.github/allowed-web-domains.txt', '.github/CODEOWNERS', 'pyproject.toml')) {
+                $kept[$path] = Get-RemoteFileContent -Repo $script:repo -Branch $script:repo.Branch -Path $path
+            }
+            $global:FakeGitHub.Calls.Clear()
+            $global:FakeGitHub.Changes.Clear()
+            return $kept
+        }
+
+        function Get-UpdatePullRequests {
+            return @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -eq 'template-update' })
         }
 
         function Get-ProjectName {
@@ -580,47 +611,124 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Read-ProjectFile 'LICENSE' | Should -Match "(?m)^Copyright \(c\) $((Get-Date).Year) crlf-app contributors\r$"
     }
 
-    It 'the update recipe of the orchestrator guide renews a template-owned file, keeps the project''s own and shows the template''s Module Map changes' -Skip:(-not (Get-Command bash -ErrorAction SilentlyContinue)) {
-        $script:repo = Start-ProjectCopy -Name 'Projects: the update recipe'
-        Set-CreatedFromTemplate -Name 'acme' -Description 'Acme'
-        $null = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
-        Add-Content -LiteralPath (Join-Path $script:repo.Work '.github/allowed-web-domains.txt') -Value 'docs.acme.example'
-        $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: the project is its own'
-        $kept = @{}
-        foreach ($path in @('README.md', 'CONTEXT.md', '.github/allowed-web-domains.txt', '.github/CODEOWNERS', 'pyproject.toml')) { $kept[$path] = Read-ProjectFile $path }
-        # The template moves on: its remote is the journey's bare repository, which still
-        # holds the copy as GitHub made it.
-        $null = Push-RemoteCommit -Repo $script:repo -Message 'docs: the template moves on' -Files @{
-            '.github/orchestrator/README.md' = (Read-ProjectFile '.github/orchestrator/README.md') + "`nA newer template.`n"
+    It 'the template-update Command opens one pull request with the renewed template-owned file, keeps the project''s own and shows the template''s Module Map changes' {
+        $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw) + "`nA newer template.`n"
+        $context = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../CONTEXT.md') -Raw) + "| renewed | ``.github/checks/check-renewed.ps1`` | ``.github/checks/`` | a newer template's check |`n"
+        $kept = Start-ProjectBehindTemplate -Name 'Projects: the template-update Command' -TemplateFiles @{
+            '.github/orchestrator/README.md' = $guide
             'README.md' = "# The template's front door, renewed`n"
             '.github/allowed-web-domains.txt' = "docs.github.com`n"
             '.github/CODEOWNERS' = "* @template-owner`n"
             # The template maps a new file of its own in its Module Map.
-            'CONTEXT.md' = (Read-ProjectFile 'CONTEXT.md') + "| renewed | ``.github/checks/check-renewed.ps1`` | ``.github/checks/`` | a newer template's check |`n"
+            'CONTEXT.md' = $context
         }
-        # The recipe reads the template's address from GitHub with `gh api`; a stand-in
-        # answers with the bare repository and its branch.
-        $guide = Read-ProjectFile '.github/orchestrator/README.md'
-        $recipe = [regex]::Match($guide, '(?s)\n#+ Take a newer template\r?\n.*?```bash\r?\n(.*?)```').Groups[1].Value
-        $recipe | Should -Not -BeNullOrEmpty -Because 'the guide holds the recipe in one bash block'
-        $bin = Join-Path $script:repo.Root 'bin'
-        $null = New-Item -ItemType Directory -Force -Path $bin
-        $ghStandIn = Join-Path $bin 'gh'
-        Set-Content -LiteralPath $ghStandIn -Value "#!/bin/sh`necho '$($script:repo.Remote) $($script:repo.Branch)'`n" -NoNewline
-        $null = & bash -c 'chmod +x "$1"' bash $ghStandIn
-        $path = $env:PATH
-        try {
-            $env:PATH = "$bin$([IO.Path]::PathSeparator)$path"
-            $out = & bash -e -c $recipe 2>&1
-            $exit = $LASTEXITCODE
-        } finally {
-            $env:PATH = $path
-        }
+        $mainBefore = Get-RemoteHead -Repo $script:repo -Branch $script:repo.Branch
 
-        $exit | Should -Be 0 -Because ($out | Out-String)
-        Read-ProjectFile '.github/orchestrator/README.md' | Should -Match 'A newer template\.'
-        ($out | Out-String) | Should -Match ([regex]::Escape('+| renewed | `.github/checks/check-renewed.ps1`')) -Because 'the recipe shows the template''s Module Map changes to bring across'
-        foreach ($path in $kept.Keys) { Read-ProjectFile $path | Should -Be $kept[$path] -Because "$path is the project's own" }
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $prs = Get-UpdatePullRequests
+        $prs | Should -HaveCount 1
+        $pr = $prs[0]
+        $pr.State | Should -Be 'OPEN'
+        $pr.Base | Should -Be $script:repo.Branch
+        $pr.Title | Should -Match '^chore\(template\): take \S+ at [0-9a-f]{7}$'
+        Get-RemoteCommits -Repo $script:repo -Branch 'template-update' | Should -Be @($pr.Title)
+        Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Be @('.github/orchestrator/README.md')
+        Get-RemoteFileContent -Repo $script:repo -Branch 'template-update' -Path '.github/orchestrator/README.md' | Should -Match 'A newer template\.'
+        foreach ($path in $kept.Keys) {
+            Get-RemoteFileContent -Repo $script:repo -Branch 'template-update' -Path $path | Should -Be $kept[$path] -Because "$path is the project's own"
+        }
+        $pr.Body | Should -Match ([regex]::Escape('- `.github/orchestrator/README.md` — modified'))
+        $pr.Body | Should -Match ([regex]::Escape('+| renewed | `.github/checks/check-renewed.ps1`')) -Because 'the pull request shows the template''s Module Map changes to bring across'
+        $pr.Body | Should -Not -Match 'Closes #'
+        # It belongs to no issue: no label, no issue touched; the default branch is not moved.
+        @($global:FakeGitHub.Calls | Where-Object { $_ -match 'label' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Changes) | Should -Be @("PR #$($pr.Number) opened from template-update")
+        Get-RemoteHead -Repo $script:repo -Branch $script:repo.Branch | Should -Be $mainBefore
+        # The caller's checkout is left as it was.
+        @(git -C $script:repo.Work status --porcelain) | Should -BeNullOrEmpty
+        @(git -C $script:repo.Work worktree list) | Should -HaveCount 1
+        Assert-FakeGitHubClean
+
+        # A second run, with nothing newer, opens no second pull request and pushes nothing.
+        $head = Get-RemoteHead -Repo $script:repo -Branch 'template-update'
+        $again = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        Get-UpdatePullRequests | Should -HaveCount 1
+        @($global:FakeGitHub.Changes) | Should -Be @("PR #$($pr.Number) opened from template-update")
+        Get-RemoteHead -Repo $script:repo -Branch 'template-update' | Should -Be $head
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command rebuilds its own branch when the template moves on again, and leaves a branch with a person''s commit alone' {
+        $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw)
+        $null = Start-ProjectBehindTemplate -Name 'Projects: the template moves on again' -TemplateFiles @{ '.github/orchestrator/README.md' = "$guide`nA newer template.`n" }
+        $first = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+        $first.Exit | Should -Be 0 -Because $first.Output
+        $pr = (Get-UpdatePullRequests)[0]
+
+        # The template moves on; the branch holds only the Command's own commit: rebuilt.
+        $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-main' -Message 'feat: a newer check' -Files @{ '.github/checks/check-renewed.ps1' = "#Requires -Version 7.0`nexit 0`n" }
+        $second = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $second.Exit | Should -Be 0 -Because $second.Output
+        Get-UpdatePullRequests | Should -HaveCount 1
+        $short = "$(git --git-dir $script:repo.Remote rev-parse --short=7 refs/heads/template-main)".Trim()
+        $pr.Title | Should -Match "at $short$"
+        Get-RemoteCommits -Repo $script:repo -Branch 'template-update' | Should -Be @($pr.Title) -Because 'the branch is rebuilt as one commit'
+        Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Be @('.github/checks/check-renewed.ps1', '.github/orchestrator/README.md')
+        $pr.Body | Should -Match ([regex]::Escape('- `.github/checks/check-renewed.ps1` — added'))
+
+        # A person brings the CONTEXT.md rows across on the branch; the template moves on again.
+        $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-update' -Message 'docs: bring the Module Map rows across' -Files @{ 'CONTEXT.md' = "# CONTEXT.md, by hand`n" }
+        $handHead = Get-RemoteHead -Repo $script:repo -Branch 'template-update'
+        $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-main' -Message 'feat: newer still' -Files @{ '.github/checks/check-renewed.ps1' = "#Requires -Version 7.0`nexit 0 # newer`n" }
+        $third = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $third.Exit | Should -Be 0 -Because $third.Output
+        Get-RemoteHead -Repo $script:repo -Branch 'template-update' | Should -Be $handHead -Because 'a person''s commit is never rewritten'
+        $short = "$(git --git-dir $script:repo.Remote rev-parse --short=7 refs/heads/template-main)".Trim()
+        @([regex]::Matches($pr.Body, 'A newer template exists:')) | Should -HaveCount 1
+        $pr.Body | Should -Match "A newer template exists: \*\*\S+\*\* at ``$short``"
+
+        # Said once: a fourth run changes nothing.
+        $changes = @($global:FakeGitHub.Changes)
+        $fourth = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+        $fourth.Exit | Should -Be 0 -Because $fourth.Output
+        @($global:FakeGitHub.Changes) | Should -Be $changes
+        Get-UpdatePullRequests | Should -HaveCount 1
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command opens nothing for a project that is up to date, even when the template''s CONTEXT.md differs' {
+        $context = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../CONTEXT.md') -Raw) + "| renewed | ``x`` | ``y`` | z |`n"
+        $null = Start-ProjectBehindTemplate -Name 'Projects: up to date' -TemplateFiles @{ 'CONTEXT.md' = $context; 'README.md' = "# Renewed front door`n" }
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Get-UpdatePullRequests | Should -BeNullOrEmpty
+        Get-RemoteBranches -Repo $script:repo | Should -Not -Contain 'template-update'
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command does nothing in a repository that was not created from a template' {
+        $script:repo = Start-ProjectCopy -Name 'Projects: update in the template' -Repository @{ name = 'agentic-sdlc'; description = 'The template' }
+        $branches = Get-RemoteBranches -Repo $script:repo
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $run.Output | Should -Match 'was not created from a template'
+        @($global:FakeGitHub.Calls) | Should -Be @("gh api repos/$($global:FakeGitHub.Repo)")
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        Get-RemoteBranches -Repo $script:repo | Should -Be $branches
+        @(git -C $script:repo.Work remote) | Should -Be @('origin')
+        @(git -C $script:repo.Work for-each-ref --format='%(refname)' refs/remotes/template) | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
     }
 
     It 'a copy set up as a project passes the full test command and every check' -Skip:([bool]$env:ORCHESTRATOR_PROJECT_COPY) {

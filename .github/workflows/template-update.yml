@@ -1,0 +1,44 @@
+name: Take a newer template
+
+# Runs the template-update Command (.github/orchestrator/update.ps1) weekly and by hand. In
+# a repository created from a template it opens, or updates, one pull request on the branch
+# template-update with the template's newer template-owned files; in the template itself,
+# and when nothing changed, it does nothing. A person merges the pull request once the
+# required checks are green.
+#
+# Requires secrets: GH_TOKEN — the orchestrator's token (SECURITY.md § GH_TOKEN). Its
+# Workflows permission (the `workflow` scope of a classic token) lets it push changes to
+# workflow files, and the pull request it opens starts CI.
+
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  template-update:
+    runs-on: ubuntu-latest
+    steps:
+      # Credential-free checkout: the push goes through gh's credential helper with
+      # GH_TOKEN, set up in the step below.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Take a newer template
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
+          pwsh -NoProfile -File .github/orchestrator/update.ps1
+          exit $LASTEXITCODE
