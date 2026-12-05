@@ -28,8 +28,9 @@ def test_starts_weekly_or_by_hand_only() -> None:
     trigger = _top_level("on")
     events = re.findall(r"^  ([\w-]+):", trigger, re.MULTILINE)
     assert events == ["schedule", "workflow_dispatch"]
-    assert len(re.findall(r"- cron: '([^']+)'", trigger)) == 1
-    cron = re.search(r"- cron: '([^']+)'", trigger).group(1).split()
+    crons = re.findall(r"- cron: '([^']+)'", trigger)
+    assert len(crons) == 1
+    cron = crons[0].split()
     assert cron[2:4] == ["*", "*"] and cron[4] != "*", "one run a week"
     assert "inputs:" not in trigger
 
