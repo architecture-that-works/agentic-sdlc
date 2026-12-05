@@ -864,8 +864,8 @@ Describe 'Command journey: start' {
 
         # git against the new repository's bare remote.
         function Invoke-NewRemoteGit {
-            param([string[]]$GitArgs)
-            return @(& git --git-dir $global:FakeGitHub.Repos['owner/acme'].Remote @GitArgs 2>$null)
+            param([string[]]$GitArgs, [string]$Slug = 'owner/acme')
+            return @(& git --git-dir $global:FakeGitHub.Repos[$Slug].Remote @GitArgs 2>$null)
         }
     }
 
@@ -967,6 +967,36 @@ Describe 'Command journey: start' {
         @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount 1
         $global:FakeGitHub.Repos['owner/acme'].Protection.enforce_admins | Should -BeTrue
         $again.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_TOKEN to owner/acme'))
+        Assert-FakeGitHubClean
+    }
+
+    It 'starts under an organization owner: its repository, board and variables, and -Resume finishes it' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start under an organization'
+        $folder = Join-Path $script:repo.Root 'acme'
+        $global:FakeGitHub.CreatableOwners = @('owner', 'acme-org')
+        $global:FakeGitHub.RefuseProtection = $true
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Output | Should -Match 'Step 5 \(protect\) failed: '
+        $run.Output | Should -Match ([regex]::Escape("start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
+        $new = $global:FakeGitHub.Repos['acme-org/acme']
+        $new.RepoSettings.template_repository.full_name | Should -Be $global:FakeGitHub.Repo
+        $global:FakeGitHub.Repos.Contains('owner/acme') | Should -BeFalse
+        $global:FakeGitHub.Project.Owner | Should -Be 'acme-org'
+        $board = $global:FakeGitHub.Project.Number
+        $new.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be "$board"
+        $global:FakeGitHub.Variables.Contains('KANBAN_PROJECT_NUMBER') | Should -BeFalse -Because 'the template is untouched'
+
+        $global:FakeGitHub.RefuseProtection = $false
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount 1
+        $global:FakeGitHub.Project.Number | Should -Be $board
+        $new.Protection.enforce_admins | Should -BeTrue
+        $again.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_TOKEN to acme-org/acme'))
         Assert-FakeGitHubClean
     }
 

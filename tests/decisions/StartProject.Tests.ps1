@@ -2,9 +2,9 @@
 <#
     Decision table — start.ps1 before it creates anything: a row per stop. The
     template is the repository the Command runs in when it is a template repository,
-    else the template it was created from; the new repository is <login>/<name>. Each
+    else the template it was created from; the new repository is <owner>/<name>, the owner defaulting to the login. Each
     row runs the Command in-process on the fake GitHub and asserts exit 1, the line that
-    says which stop it was, no change on the fake GitHub, no generate call and no folder.
+    says which stop it was, no change on the fake GitHub, no folder, and no generate call (one, refused, when GitHub refuses the owner).
     The run that goes on is the start journey (tests/journeys/Commands.Tests.ps1).
 #>
 
@@ -24,6 +24,8 @@ Describe 'Decision: start stops before it creates anything' {
         @{ Case = 'the template it was created from is no longer a template repository'; Says = 'octo/template is not a template repository'
            Template = @{ is_template = $false; template_repository = [ordered]@{ name = 'template'; full_name = 'octo/template' } }
            Others = @{ 'octo/template' = @{ is_template = $false } } }
+        @{ Case = 'GitHub refuses to create under the owner'; Says = 'Could not create acme-org/acme from'
+           Owner = 'acme-org'; Generates = $true; Template = @{ is_template = $true }; Others = @{} }
     ) {
         $script:repo = Start-Journey -Name "Decision: start — $Case"
         foreach ($k in $Template.Keys) { $global:FakeGitHub.RepoSettings[$k] = $Template[$k] }
@@ -31,14 +33,16 @@ Describe 'Decision: start stops before it creates anything' {
         $folder = Join-Path $script:repo.Root 'acme'
 
         $global:LASTEXITCODE = 0
-        $lines = & $script:Start -Name acme -Description 'Acme' -Path $folder -Root $script:repo.Work *>&1
+        $given = if ($Owner) { @{ Owner = $Owner } } else { @{} }
+        $lines = & $script:Start -Name acme @given -Description 'Acme' -Path $folder -Root $script:repo.Work *>&1
         $exit = $LASTEXITCODE
         $output = @($lines | ForEach-Object { "$_" }) -join "`n"
 
         $exit | Should -Be 1 -Because $output
         $output | Should -Match ([regex]::Escape($Says))
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
-        @($global:FakeGitHub.Calls | Where-Object { $_ -like '*/generate*' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like '*/generate*' }) | Should -HaveCount $(if ($Generates) { 1 } else { 0 })
+        $global:FakeGitHub.Repos.Contains('acme-org/acme') | Should -BeFalse
         $global:FakeGitHub.Repos.Contains('owner/acme') | Should -Be ($Others.Contains('owner/acme'))
         Test-Path -LiteralPath $folder | Should -BeFalse
         Assert-FakeGitHubClean

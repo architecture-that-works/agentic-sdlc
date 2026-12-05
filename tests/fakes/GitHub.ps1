@@ -45,7 +45,10 @@
     the same fields (RepoSettings, Protection, Variables, RepoLabels, Secrets, Remote,
     DefaultBranch): Add-FakeRepository states one, and `POST repos/<template>/generate`
     creates one from a template repository, with a bare remote of its own holding the
-    template's files as one commit (start.ps1). The repository, branch, protection and
+    template's files as one commit (start.ps1), under the login or any owner of
+    CreatableOwners (default: the login) and refused, creating nothing, under another; a
+    board `project create --owner <org>` makes is that owner's (an organization unless it
+    is the login). The repository, branch, protection and
     secret-listing reads answer per slug (404 for an unknown one); `gh variable set`
     takes the repository of the current location's origin, `gh label create` its --repo.
 
@@ -100,6 +103,8 @@ function New-FakeGitHub {
         Remote         = $Remote
         Journey        = $Journey
         Login          = $Login
+        # The owners the login may create repositories under; GitHub refuses any other.
+        CreatableOwners = @($Login)
         Issues         = [ordered]@{}
         Comments       = [System.Collections.Generic.List[object]]::new()
         PullRequests   = [System.Collections.Generic.List[object]]::new()
@@ -813,6 +818,9 @@ function Invoke-FakeGhRoute {
                 if (-not $template.RepoSettings['is_template']) { Stop-FakeGh 1 "gh: $slug is not a template repository (HTTP 422)" }
                 $request = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json
                 if ($request.include_all_branches) { throw 'unknown' }
+                if ("$($request.owner)" -notin @($fake.CreatableOwners)) {
+                    Stop-FakeGh 1 "gh: You do not have permission to create repositories in $($request.owner) (HTTP 403)"
+                }
                 $new = "$($request.owner)/$($request.name)"
                 if (Get-FakeRepoRecord -Slug $new) { Stop-FakeGh 1 'gh: Name already exists on this account (HTTP 422)' }
                 $record = New-FakeGeneratedRepository -Template $template -Slug $new -Request $request
@@ -1119,7 +1127,7 @@ function Invoke-FakeGhRoute {
                 ))
             }
             $fake.Changes.Add("board $($Flags['--title']) created")
-            return (@{ number = $number; id = $fake.Project.Id; title = $Flags['--title']; owner = @{ login = $Flags['--owner']; type = 'User' } } | ConvertTo-Json -Depth 4 -Compress)
+            return (@{ number = $number; id = $fake.Project.Id; title = $Flags['--title']; owner = @{ login = $Flags['--owner']; type = $(if ($Flags['--owner'] -eq $fake.Login) { 'User' } else { 'Organization' }) } } | ConvertTo-Json -Depth 4 -Compress)
         }
         '^project view$' {
             if ($jq -ne '.title') { throw 'unknown' }
