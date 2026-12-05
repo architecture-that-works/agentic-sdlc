@@ -98,6 +98,23 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'moves a board item that has no status yet to Backlog once, and refines the issue' {
+        Set-JourneyBoard
+        Add-FakeIssue -Number 12 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-FakeBoardItem -Issue 12 -NoStatus -Estimate 3 -Priority 'P2'
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 12 -From refine
+
+        Get-FakeStateLabel 12 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 12)
+        @($global:FakeGitHub.Changes | Where-Object { $_ -eq 'board item ITEM_12 Status = Backlog' }).Count | Should -Be 1
+        (Get-FakeBoardItem 12).status | Should -Be 'Backlog'
+        @(Get-FakeCommentHeadings 12 | Where-Object { $_ -like '🤖❌*' }) | Should -BeNullOrEmpty
+        @(Get-FakeCommentHeadings 12)[-1] | Should -BeLike '🤖✅ Ready — refined, architected and planned*'
+        Assert-JourneyClean
+    }
+
     It 'asks the owner, records the answer from a comment, and queues the issue' {
         Add-FakeIssue -Number 8 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         $question = [ordered]@{
@@ -235,6 +252,27 @@ Describe 'Refine journey' {
         Get-FakeStateLabel 21 | Should -Be 'agent:failed' -Because (Get-JourneyStory 21)
         @(Get-FakeCommentHeadings 21)[-1] | Should -Be '🤖❌ Orchestrator Error'
         (Get-FakeComments 21)[-1].Body | Should -Match 'broken pipe'
+        Assert-JourneyClean
+    }
+
+    It 'posts the Orchestrator Error comment even when setting the failed state throws' {
+        Add-FakeIssue -Number 25 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 25) -Labels @('human:decision')
+        Add-FakeComment -Issue 25 -Body 'ok'
+        # A merge lands mid-run: agent:failed is not allowed from agent:shipped, so the failed-state change throws.
+        Add-EngineResult -Task Refine -During {
+            Remove-FakeLabel -Number 25 -Label 'human:decision'
+            Add-FakeLabel -Number 25 -Label 'agent:shipped'
+            throw 'The engine CLI stopped: broken pipe'
+        }
+
+        $null = Invoke-Orchestration -IssueNumber 25 -From comment
+
+        Get-FakeStateLabel 25 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 25)
+        $errors = @(Get-FakeComments 25 | Where-Object { $_.Body -like '🤖❌ Orchestrator Error*' })
+        $errors.Count | Should -Be 1
+        $errors[0].Body | Should -Match 'broken pipe'
+        $log = Get-Content -Raw (& (Get-Module Orchestrator) { $KanbanLogFile })
+        $log | Should -Match 'Could not set agent:failed for issue #25'
         Assert-JourneyClean
     }
 

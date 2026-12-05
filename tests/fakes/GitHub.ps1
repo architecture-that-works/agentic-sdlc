@@ -189,12 +189,15 @@ function Get-FakeBoardSettings {
 }
 
 # Puts an issue on the board as it already stands there: its lane, estimate and priority.
+# -NoStatus leaves the `status` key out, as `gh project item-list` does for an item with no Status yet.
 function Add-FakeBoardItem {
-    param([Parameter(Mandatory)][int]$Issue, [string]$Status = 'Backlog', $Estimate = $null, [string]$Priority = $null)
-    $global:FakeGitHub.Board.Add([pscustomobject]@{
+    param([Parameter(Mandatory)][int]$Issue, [string]$Status = 'Backlog', $Estimate = $null, [string]$Priority = $null, [switch]$NoStatus)
+    $item = [pscustomobject]@{
         id = "ITEM_$Issue"; content = [pscustomobject]@{ number = $Issue; repository = $global:FakeGitHub.Repo }
-        status = $Status; estimate = $Estimate; priority = $Priority
-    })
+        estimate = $Estimate; priority = $Priority
+    }
+    if (-not $NoStatus) { $item | Add-Member -NotePropertyName status -NotePropertyValue $Status }
+    $global:FakeGitHub.Board.Add($item)
 }
 
 # The board item of an issue: { id; status; estimate; priority } ($null when not on the board).
@@ -1042,7 +1045,7 @@ function Invoke-FakeGhRoute {
         '^project item-add$' {
             if ($Flags['--url'] -notmatch '/issues/(\d+)$') { throw 'unknown' }
             $n = [int]$Matches[1]
-            $item = [pscustomobject]@{ id = "ITEM_$n"; content = [pscustomobject]@{ number = $n; repository = $fake.Repo }; status = $null; estimate = $null; priority = $null }
+            $item = [pscustomobject]@{ id = "ITEM_$n"; content = [pscustomobject]@{ number = $n; repository = $fake.Repo }; estimate = $null; priority = $null }
             $fake.Board.Add($item)
             $fake.Changes.Add("#${n}: added to the board")
             return ($item | Select-Object id | ConvertTo-Json -Compress)
@@ -1059,7 +1062,7 @@ function Invoke-FakeGhRoute {
                 $value = $option.name
             }
             $key = switch ($field.name) { 'Status' { 'status' } 'Estimate' { 'estimate' } 'Priority' { 'priority' } default { throw 'unknown' } }
-            $item.$key = $value
+            $item | Add-Member -NotePropertyName $key -NotePropertyValue $value -Force
             $fake.Changes.Add("board item $($item.id) $($field.name) = $value")
             return ''
         }
