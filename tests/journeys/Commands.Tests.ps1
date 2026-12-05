@@ -834,3 +834,166 @@ Describe 'Command journey: protect' {
         Assert-FakeGitHubClean
     }
 }
+
+Describe 'Command journey: start' {
+    BeforeAll {
+        # The template's stand-in: a template repository holding the five files setup makes
+        # the project's own, the settings example and a .gitignore that keeps .env out.
+        function Start-TemplateJourney {
+            param([string]$Name)
+            $repo = Start-Journey -Name $Name -Files @{
+                'pyproject.toml'     = "[project]`nname = `"sandbox`"`nversion = `"0.1.0`"`ndescription = `"The template`"`n"
+                'uv.lock'            = "version = 1`n`n[[package]]`nname = `"sandbox`"`nversion = `"0.1.0`"`nsource = { editable = `".`" }`n"
+                'LICENSE'            = "MIT License`n`nCopyright (c) 2026 Template Owner`n"
+                'README.md'          = "# The template's front door`n"
+                '.github/CODEOWNERS' = "* @template-owner`n"
+                '.env.example'       = "PORT=8000`nKANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n"
+                '.gitignore'         = ".env`n"
+            }
+            $global:FakeGitHub.RepoSettings['name'] = 'sandbox'
+            $global:FakeGitHub.RepoSettings['is_template'] = $true
+            $global:FakeGitHub.Project = $null
+            # A runner may have no git identity of its own for the setup commit.
+            $repo | Add-Member -NotePropertyName Identity -NotePropertyValue @{}
+            foreach ($n in 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL') {
+                $repo.Identity[$n] = [Environment]::GetEnvironmentVariable($n)
+                [Environment]::SetEnvironmentVariable($n, $(if ($n -like '*EMAIL') { 'owner@example.invalid' } else { 'Owner' }))
+            }
+            return $repo
+        }
+
+        # git against the new repository's bare remote.
+        function Invoke-NewRemoteGit {
+            param([string[]]$GitArgs)
+            return @(& git --git-dir $global:FakeGitHub.Repos['owner/acme'].Remote @GitArgs 2>$null)
+        }
+    }
+
+    AfterEach {
+        foreach ($n in $script:repo.Identity.Keys) {
+            if ($null -eq $script:repo.Identity[$n]) { Remove-Item -LiteralPath "Env:$n" -ErrorAction SilentlyContinue }
+            else { [Environment]::SetEnvironmentVariable($n, $script:repo.Identity[$n]) }
+        }
+        Stop-Journey $script:repo
+    }
+
+    It 'creates the project from the template, pushes setup''s one commit before protecting it, and names the secrets it cannot read' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start'
+        $folder = Join-Path $script:repo.Root 'acme'
+        $before = @{ Repo = $env:GITHUB_REPOSITORY; Branch = $env:GITHUB_DEFAULT_BRANCH; Location = (Get-Location).Path }
+        Mock Read-Host { throw 'start waited for input' }
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Description = 'Acme'; Path = $folder; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $new = $global:FakeGitHub.Repos['owner/acme']
+        $new.RepoSettings.template_repository.full_name | Should -Be $global:FakeGitHub.Repo
+        $new.RepoSettings.description | Should -Be 'Acme'
+        $new.RepoSettings.visibility | Should -Be 'public'
+
+        # GitHub's one commit, then setup's: exactly the five files, carrying the name.
+        Invoke-NewRemoteGit @('log', '--format=%s', 'refs/heads/main') | Should -HaveCount 2
+        @(Invoke-NewRemoteGit @('diff', '--name-only', 'refs/heads/main~1', 'refs/heads/main') | Sort-Object) |
+            Should -Be @('.github/CODEOWNERS', 'LICENSE', 'README.md', 'pyproject.toml', 'uv.lock' | Sort-Object)
+        $show = { param($File) (Invoke-NewRemoteGit @('show', "refs/heads/main:$File")) -join "`n" }
+        & $show 'pyproject.toml' | Should -Match '(?m)^name = "acme"$'
+        & $show 'pyproject.toml' | Should -Match '(?m)^description = "Acme"$'
+        & $show 'uv.lock' | Should -Match '(?m)^name = "acme"$'
+        & $show 'LICENSE' | Should -Match "(?m)^Copyright \(c\) \d+ acme contributors$"
+        & $show 'README.md' | Should -Match '^# acme'
+        & $show '.github/CODEOWNERS' | Should -Match "(?m)^AGENTS\.md @$($global:FakeGitHub.Login)$"
+
+        # The board, lanes, labels, variables and protection are the new repository's.
+        $global:FakeGitHub.Project.Title | Should -Be 'acme'
+        $global:FakeGitHub.Project.Owner | Should -Be $global:FakeGitHub.Login
+        @(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Status').options.name) | Should -Contain 'Implementing'
+        foreach ($label in Get-StateLabelTable) { $new.RepoLabels.Contains($label.Name) | Should -BeTrue }
+        $new.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be "$($global:FakeGitHub.Project.Number)"
+        $new.Protection.enforce_admins | Should -BeTrue
+        $new.RepoSettings.allow_merge_commit | Should -BeFalse
+        $global:FakeGitHub.Protection | Should -BeNullOrEmpty -Because 'the template is left as it was'
+        $global:FakeGitHub.Variables.Count | Should -Be 0
+        $global:FakeGitHub.RepoLabels.Count | Should -Be 0
+        # The setup commit reached the default branch before protection did.
+        $changes = @($global:FakeGitHub.Changes)
+        $changes[0] | Should -Be "repository owner/acme created from $($global:FakeGitHub.Repo)"
+        $changes | Should -Contain 'branch protection of main'
+
+        Test-Path -LiteralPath (Join-Path $folder '.env') | Should -BeTrue
+        $lines = @($run.Output -split "`n" | Where-Object { $_.Trim() })
+        $lines[-2..-1] | Should -Be @(
+            'Add the Actions secret GH_TOKEN to owner/acme — SECURITY.md § Secrets'
+            'Add the Actions secret CLAUDE_CODE_OAUTH_TOKEN to owner/acme — SECURITY.md § Secrets')
+        $env:GITHUB_REPOSITORY | Should -Be $before.Repo
+        $env:GITHUB_DEFAULT_BRANCH | Should -Be $before.Branch
+        (Get-Location).Path | Should -Be $before.Location
+        Should -Invoke Read-Host -Times 0 -Exactly
+        Assert-FakeGitHubClean
+    }
+
+    It 'names no secret the new repository can already read' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start with a shared secret'
+        $global:FakeGitHub.OrgSecrets = @('CLAUDE_CODE_OAUTH_TOKEN')
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Path = (Join-Path $script:repo.Root 'acme'); Private = $true; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $global:FakeGitHub.Repos['owner/acme'].RepoSettings.visibility | Should -Be 'private'
+        $run.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_TOKEN to owner/acme'))
+        $run.Output | Should -Not -Match 'secret CLAUDE_CODE_OAUTH_TOKEN'
+    }
+
+    It 'names the failed step and the command that finishes the job, which then changes nothing already done' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start resumes'
+        $folder = Join-Path $script:repo.Root 'acme'
+        $global:FakeGitHub.RefuseProtection = $true
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Description = 'Acme'; Path = $folder; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Output | Should -Match 'Step 5 \(protect\) failed: '
+        $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Path $folder -Resume"))
+        $run.Output | Should -Not -Match 'Add the Actions secret'
+        $env:GITHUB_REPOSITORY | Should -Be $global:FakeGitHub.Repo
+        $head = Invoke-NewRemoteGit @('rev-parse', 'refs/heads/main')
+        $board = $global:FakeGitHub.Project.Number
+
+        $global:FakeGitHub.RefuseProtection = $false
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        Invoke-NewRemoteGit @('rev-parse', 'refs/heads/main') | Should -Be $head -Because 'the setup commit is already pushed'
+        $global:FakeGitHub.Project.Number | Should -Be $board -Because 'the board setup made is reused'
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount 1
+        $global:FakeGitHub.Repos['owner/acme'].Protection.enforce_admins | Should -BeTrue
+        $again.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_TOKEN to owner/acme'))
+        Assert-FakeGitHubClean
+    }
+
+    It 'resumed while GitHub is still generating the repository, waits for its branch and stops at the clone, cloning nothing' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start resumed too soon'
+        $folder = Join-Path $script:repo.Root 'acme'
+        # Created from the template, but its default branch is not there yet.
+        $remote = Join-Path $script:repo.Root 'acme-generating.git'
+        $null = & git init --quiet --bare $remote 2>&1
+        $null = Add-FakeRepository -Slug 'owner/acme' -Remote $remote -Settings @{
+            is_template = $false; clone_url = $remote
+            template_repository = [ordered]@{ full_name = $global:FakeGitHub.Repo }
+        }
+        $config = & (Get-Module Orchestrator) { $OrchestratorConfig }
+        $timeout = $config.NewRepositoryTimeoutSeconds
+        $config.NewRepositoryTimeoutSeconds = 0
+        try {
+            $run = Invoke-Command start -Arguments @{ Name = 'acme'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+        } finally {
+            $config.NewRepositoryTimeoutSeconds = $timeout
+        }
+
+        $run.Exit | Should -Be 1
+        $run.Output | Should -Match 'Step 1 \(clone\) failed: the default branch main of owner/acme did not appear in time'
+        $run.Output | Should -Match ([regex]::Escape("start.ps1 -Name acme -Path $folder -Resume"))
+        Test-Path -LiteralPath $folder | Should -BeFalse -Because 'an empty repository is never cloned'
+        @(& git --git-dir $remote for-each-ref 2>$null) | Should -HaveCount 0
+        $global:FakeGitHub.Changes | Should -HaveCount 0
+    }
+}

@@ -41,6 +41,14 @@
     The pull requests' diffs are read from the bare remote of the fake repo
     (tests/fakes/Repo.ps1), the way GitHub reads them from the repository it hosts.
 
+    The journey's repository is one record; Repos holds the others, by slug, each with
+    the same fields (RepoSettings, Protection, Variables, RepoLabels, Secrets, Remote,
+    DefaultBranch): Add-FakeRepository states one, and `POST repos/<template>/generate`
+    creates one from a template repository, with a bare remote of its own holding the
+    template's files as one commit (start.ps1). The repository, branch, protection and
+    secret-listing reads answer per slug (404 for an unknown one); `gh variable set`
+    takes the repository of the current location's origin, `gh label create` its --repo.
+
     Dot-sourced by the journeys; no top-level param().
 #>
 
@@ -65,6 +73,7 @@ $global:FakeGhJq = @{
     Files       = '.[] | "\(.filename)\t+\(.additions) -\(.deletions)"'
     Login       = '.login'
     Survey      = '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name]} | @json'
+    SecretNames = '.secrets[].name'
     # The live orchestrator runs other than the asking run: a journey runs in no workflow run (id 0).
     LiveRuns    = '[.workflow_runs[] | select((.status == "in_progress" or .status == "queued") and .id != 0)] | length'
 }
@@ -105,18 +114,16 @@ function New-FakeGitHub {
         FieldListError = ''           # gh's text when `gh project field-list` fails (a login without the project scope)
         # The repository's REST answer (GET repos/<slug>). A journey adds name, description
         # and template_repository for a repository created from the template; without
-        # template_repository it is the template itself.
-        RepoSettings   = [ordered]@{
-            default_branch = $facts.DefaultBranch
-            visibility = 'public'; allow_squash_merge = $true; allow_merge_commit = $true; allow_rebase_merge = $true
-            squash_merge_commit_title = 'COMMIT_OR_PR_TITLE'; squash_merge_commit_message = 'COMMIT_MESSAGES'
-            delete_branch_on_merge = $false; allow_update_branch = $false
-            security_and_analysis = [ordered]@{ secret_scanning = @{ status = 'disabled' }; secret_scanning_push_protection = @{ status = 'disabled' } }
-        }
+        # template_repository it is the template itself (is_template marks it one).
+        RepoSettings   = (New-FakeRepoSettings -Settings @{ default_branch = $facts.DefaultBranch })
         Protection     = $null        # branch protection of the default branch, as PUT
         RefuseSecretScanning = $false # a public repository refuses it too (a private one always does)
+        RefuseProtection = $false     # every repository refuses the branch protection PUT
         Variables      = [ordered]@{} # Actions repository variables
         RepoLabels     = [ordered]@{} # label name → @{ Color; Description }
+        Secrets        = @()          # the names of the repository's Actions secrets
+        OrgSecrets     = @()          # the names of the organization secrets every repository can read
+        Repos          = [ordered]@{} # slug → the record of every other repository (Add-FakeRepository)
         Dispatches     = [System.Collections.Generic.List[object]]::new()
         Calls          = [System.Collections.Generic.List[string]]::new()
         Changes        = [System.Collections.Generic.List[string]]::new()
@@ -126,6 +133,33 @@ function New-FakeGitHub {
         Clock          = 0
     }
     return $global:FakeGitHub
+}
+
+# A repository's REST answer as a fresh repository gives it, with -Settings over it.
+function New-FakeRepoSettings {
+    param([hashtable]$Settings = @{})
+    $answer = [ordered]@{
+        visibility = 'public'; allow_squash_merge = $true; allow_merge_commit = $true; allow_rebase_merge = $true
+        squash_merge_commit_title = 'COMMIT_OR_PR_TITLE'; squash_merge_commit_message = 'COMMIT_MESSAGES'
+        delete_branch_on_merge = $false; allow_update_branch = $false
+        security_and_analysis = [ordered]@{ secret_scanning = @{ status = 'disabled' }; secret_scanning_push_protection = @{ status = 'disabled' } }
+    }
+    foreach ($k in $Settings.Keys) { $answer[$k] = $Settings[$k] }
+    return $answer
+}
+
+# Another repository on the fake GitHub, beside the journey's: its REST answer
+# (-Settings over a fresh repository's) and, for one with files, its bare -Remote.
+# Returns its record.
+function Add-FakeRepository {
+    param([Parameter(Mandatory)][string]$Slug, [hashtable]$Settings = @{}, [string]$Remote = '', [string]$DefaultBranch = 'main')
+    $record = @{
+        Repo = $Slug; DefaultBranch = $DefaultBranch; Remote = $Remote
+        RepoSettings = (New-FakeRepoSettings -Settings (@{ name = ($Slug -split '/')[1]; full_name = $Slug; default_branch = $DefaultBranch } + $Settings))
+        Protection = $null; Variables = [ordered]@{}; RepoLabels = [ordered]@{}; Secrets = @()
+    }
+    $global:FakeGitHub.Repos[$Slug] = $record
+    return $record
 }
 
 # Mocks `gh` for the current Pester block: in the Orchestrator module's scope, and in
@@ -482,6 +516,48 @@ function Get-FakeNextNumber {
     return ([int]($numbers | Measure-Object -Maximum).Maximum) + 1
 }
 
+# The record of one repository: the journey's own, another one, or $null.
+function Get-FakeRepoRecord {
+    param([string]$Slug)
+    $fake = $global:FakeGitHub
+    if ($Slug -eq $fake.Repo) { return $fake }
+    if ($fake.Repos.Contains($Slug)) { return $fake.Repos[$Slug] }
+    return $null
+}
+
+# The repository gh resolves without --repo: the one whose remote is the origin of the
+# current location, else the journey's own.
+function Get-FakeLocalRepo {
+    $origin = "$(git remote get-url origin 2>$null)".Trim()
+    $global:LASTEXITCODE = 0
+    $full = { param($p) [IO.Path]::GetFullPath($p).TrimEnd('/', '\') }
+    if ($origin) {
+        foreach ($record in $global:FakeGitHub.Repos.Values) {
+            if ($record.Remote -and (& $full $record.Remote) -eq (& $full $origin)) { return $record }
+        }
+    }
+    return $global:FakeGitHub
+}
+
+# A repository GitHub generates from a template: the template's default branch as one
+# commit, in a bare remote of its own beside the journey's.
+function New-FakeGeneratedRepository {
+    param([Parameter(Mandatory)]$Template, [Parameter(Mandatory)][string]$Slug, [Parameter(Mandatory)]$Request)
+    $fake   = $global:FakeGitHub
+    $branch = $Template.DefaultBranch
+    $remote = New-GeneratedRemote -From $Template.Remote -Branch $branch `
+        -Into (Join-Path (Split-Path $fake.Remote) "generated-$($Slug -replace '/', '-').git")
+    $record = Add-FakeRepository -Slug $Slug -Remote $remote -DefaultBranch $branch -Settings @{
+        description = "$($Request.description)"; is_template = $false; clone_url = $remote
+        visibility  = $(if ($Request.private) { 'private' } else { 'public' })
+        template_repository = [ordered]@{
+            name = ($Template.Repo -split '/')[1]; full_name = $Template.Repo; clone_url = $Template.Remote; default_branch = $branch
+        }
+    }
+    $fake.Changes.Add("repository $Slug created from $($Template.Repo)")
+    return $record
+}
+
 # git against the bare remote; the caller's exit code is set afterwards.
 function Invoke-FakeRemoteGit {
     param([string[]]$GitArgs)
@@ -708,31 +784,64 @@ function Invoke-FakeGhRoute {
                 foreach ($kv in ($Matches[2] -split '&')) { $k, $v = $kv -split '=', 2; $query[$k] = [uri]::UnescapeDataString("$v") }
             }
             if ($path -eq 'user' -and $jq -eq $global:FakeGhJq.Login) { return $fake.Login }
-            if ($path -eq "repos/$($fake.Repo)" -and -not $jq) {
-                if ($method -eq 'GET') { return ($fake.RepoSettings | ConvertTo-Json -Depth 6 -Compress) }
+            if ($path -match '^repos/([^/]+/[^/]+)$' -and -not $jq) {
+                $record = Get-FakeRepoRecord -Slug $Matches[1]
+                if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                if ($method -eq 'GET') { return ($record.RepoSettings | ConvertTo-Json -Depth 6 -Compress) }
                 if ($method -eq 'PATCH' -and $Flags['--input']) {
                     $patch = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json -AsHashtable
-                    if ($patch.Contains('security_and_analysis') -and ($fake.RepoSettings.visibility -ne 'public' -or $fake.RefuseSecretScanning)) {
+                    if ($patch.Contains('security_and_analysis') -and ($record.RepoSettings.visibility -ne 'public' -or $fake.RefuseSecretScanning)) {
                         Stop-FakeGh 1 'gh: Advanced security has not been purchased (HTTP 422)'
                     }
-                    foreach ($k in $patch.Keys) { $fake.RepoSettings[$k] = $patch[$k] }
+                    foreach ($k in $patch.Keys) { $record.RepoSettings[$k] = $patch[$k] }
                     $fake.Changes.Add("repository settings: $(@($patch.Keys) -join ', ')")
-                    return ($fake.RepoSettings | ConvertTo-Json -Depth 6 -Compress)
+                    return ($record.RepoSettings | ConvertTo-Json -Depth 6 -Compress)
                 }
                 throw 'unknown'
             }
-            if ($path -notmatch '^repos/[^/]+/[^/]+/(.+)$') { throw 'unknown' }
-            $rest = $Matches[1]
+            if ($path -notmatch '^repos/([^/]+/[^/]+)/(.+)$') { throw 'unknown' }
+            $slug = $Matches[1]
+            $rest = $Matches[2]
 
-            if ($rest -eq "branches/$($fake.DefaultBranch)/protection" -and -not $jq) {
+            # A new repository from a template repository, refused as GitHub refuses it.
+            if ($rest -eq 'generate' -and $method -eq 'POST' -and $Flags['--input']) {
+                $template = Get-FakeRepoRecord -Slug $slug
+                if (-not $template) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                if (-not $template.RepoSettings['is_template']) { Stop-FakeGh 1 "gh: $slug is not a template repository (HTTP 422)" }
+                $request = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json
+                if ($request.include_all_branches) { throw 'unknown' }
+                $new = "$($request.owner)/$($request.name)"
+                if (Get-FakeRepoRecord -Slug $new) { Stop-FakeGh 1 'gh: Name already exists on this account (HTTP 422)' }
+                $record = New-FakeGeneratedRepository -Template $template -Slug $new -Request $request
+                return ([ordered]@{ full_name = $new; clone_url = $record.Remote; default_branch = $record.DefaultBranch } | ConvertTo-Json -Compress)
+            }
+            # One branch of a repository: 404 until its remote holds it.
+            if ($rest -match '^branches/([^/]+)$' -and $method -eq 'GET' -and -not $jq) {
+                $record = Get-FakeRepoRecord -Slug $slug
+                $name = $Matches[1]
+                $has = $record -and $record.Remote -and @(& git --git-dir $record.Remote for-each-ref --format='%(objectname)' "refs/heads/$name" 2>$null).Count -gt 0
+                $global:LASTEXITCODE = 0
+                if (-not $has) { Stop-FakeGh 1 'gh: Branch not found (HTTP 404)' }
+                return (@{ name = $name } | ConvertTo-Json -Compress)
+            }
+            # The names of the Actions secrets a repository can read: its own, and its organization's.
+            if ($rest -match '^actions/(secrets|organization-secrets)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.SecretNames) {
+                $record = Get-FakeRepoRecord -Slug $slug
+                if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return @(if ($Matches[1] -eq 'secrets') { $record.Secrets } else { $fake.OrgSecrets })
+            }
+
+            $record = Get-FakeRepoRecord -Slug $slug
+            if ($record -and $rest -eq "branches/$($record.DefaultBranch)/protection" -and -not $jq) {
                 if ($method -eq 'PUT' -and $Flags['--input']) {
-                    $fake.Protection = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json -AsHashtable
-                    $fake.Changes.Add("branch protection of $($fake.DefaultBranch)")
+                    if ($fake.RefuseProtection) { Stop-FakeGh 1 'gh: Resource not accessible by integration (HTTP 403)' }
+                    $record.Protection = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json -AsHashtable
+                    $fake.Changes.Add("branch protection of $($record.DefaultBranch)")
                     return '{}'
                 }
                 if ($method -eq 'GET') {
-                    if (-not $fake.Protection) { Stop-FakeGh 1 'gh: Branch not protected (HTTP 404)' }
-                    $put = $fake.Protection
+                    if (-not $record.Protection) { Stop-FakeGh 1 'gh: Branch not protected (HTTP 404)' }
+                    $put = $record.Protection
                     # GitHub answers a read in its own shape: enforce_admins as an object.
                     return ([ordered]@{
                         required_status_checks        = $put.required_status_checks
@@ -1066,12 +1175,16 @@ function Invoke-FakeGhRoute {
 
         '^variable set$' {
             if ($null -eq $Flags['--body']) { throw 'unknown' }
-            $fake.Variables[$Pos[2]] = "$($Flags['--body'])"
+            $record = if ($Flags['--repo']) { Get-FakeRepoRecord -Slug $Flags['--repo'] } else { Get-FakeLocalRepo }
+            if (-not $record) { Stop-FakeGh 1 'HTTP 404: Not Found' }
+            $record.Variables[$Pos[2]] = "$($Flags['--body'])"
             return ''
         }
         '^label create$' {
             if (-not $Flags['--force']) { throw 'unknown' }
-            $fake.RepoLabels[$Pos[2]] = @{ Color = $Flags['--color']; Description = $Flags['--description'] }
+            $record = if ($Flags['--repo']) { Get-FakeRepoRecord -Slug $Flags['--repo'] } else { Get-FakeLocalRepo }
+            if (-not $record) { Stop-FakeGh 1 'HTTP 404: Not Found' }
+            $record.RepoLabels[$Pos[2]] = @{ Color = $Flags['--color']; Description = $Flags['--description'] }
             return ''
         }
 

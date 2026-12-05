@@ -18,6 +18,8 @@
 
     Copy-RepositoryFiles puts this repository's own files in the working tree, as GitHub
     does for a repository created from the template; Save-FakeRepoWork commits the tree.
+    New-GeneratedRemote makes the bare remote of a repository the fake GitHub generates
+    from a template: the template's default branch as one commit.
 
     Someone else's work reaches the remote with Push-RemoteCommit (a commit on the
     default branch, or on a feature branch), from a clone of its own; Sync-FakeRepo
@@ -187,6 +189,27 @@ function Save-FakeRepoWork {
     $out = & git -C $Repo.Work commit --quiet --allow-empty -m $Message 2>&1
     if ($LASTEXITCODE -ne 0) { throw "git commit in the working tree failed: $($out | Out-String)" }
     return "$(& git -C $Repo.Work rev-parse HEAD)".Trim()
+}
+
+# A bare repository at -Into holding -Branch of the bare repository -From as one commit
+# with no parent: what GitHub makes when it creates a repository from a template.
+# Returns its path.
+function New-GeneratedRemote {
+    param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$Branch, [Parameter(Mandatory)][string]$Into)
+    $git = {
+        param([string[]]$GitArgs)
+        $out = & git @GitArgs 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed: $($out | Out-String)" }
+        return @($out | ForEach-Object { "$_" })
+    }
+    $null = & $git @('clone', '--quiet', '--bare', '--single-branch', '-b', $Branch, $From, $Into)
+    foreach ($a in @(@('user.name', 'GitHub'), @('user.email', 'noreply@example.invalid'), @('commit.gpgsign', 'false'))) {
+        $null = & $git (@('--git-dir', $Into, 'config') + $a)
+    }
+    $tree   = @(& $git @('--git-dir', $Into, 'rev-parse', "refs/heads/$Branch^{tree}"))[0]
+    $commit = @(& $git @('--git-dir', $Into, 'commit-tree', $tree, '-m', 'Initial commit'))[0]
+    $null = & $git @('--git-dir', $Into, 'update-ref', "refs/heads/$Branch", $commit)
+    return $Into
 }
 
 # Fetches every branch of the remote into the working tree (pruning deleted ones), as

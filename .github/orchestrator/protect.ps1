@@ -264,3 +264,4 @@ Write-Host ""
 Write-Host "✅ Done. Verify anytime with:" -ForegroundColor Green
 Write-Host "   gh api repos/$Repo/branches/$Branch/protection" -ForegroundColor DarkGray
 Write-Host ""
+exit 0

@@ -14,14 +14,26 @@ Start a project. Prerequisites: [uv](https://docs.astral.sh/uv/),
 PowerShell 7+ with [Pester 5](https://pester.dev) (the orchestrator's tests;
 `Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force`), and the GitHub CLI (`gh`).
 
-On GitHub, **Use this template** → **Create a new repository**, with the project's name and
-description. Clone it, then `uv sync` and `pwsh -NoProfile -File .github/orchestrator/test.ps1`
-(every test: pytest, then Pester). Setup (`pwsh -NoProfile -File .github/orchestrator/setup.ps1`,
-[the orchestrator guide](.github/orchestrator/README.md) § Set up the orchestrator) makes the
-copy the project's own, with the name and description read from GitHub: `pyproject.toml`, an MIT
-`LICENSE` in `<name> contributors`, a `README.md` of its own and a code-owners file written from
-`GovernancePaths` for whoever runs it. Those files are the project's from then on; taking a newer
-template (the guide's § Take a newer template) never overwrites them.
+One command, run in a clone of the template on your own `gh` login, starts the project:
+
+```bash
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Description <text> -Path <folder>
+```
+
+It creates `<your login>/<name>` from the template (`-Private` for a private one), clones it into
+`<folder>`, runs setup, pushes the commit setup wrote and protects the default branch; it ends
+with one line for each Actions secret the new repository still needs
+([`SECURITY.md`](SECURITY.md) § Secrets). It stops before creating anything when the name is taken,
+and when a later step fails it prints the command that finishes the job.
+[The orchestrator guide](.github/orchestrator/README.md) § Set up the orchestrator has the details,
+and the single steps for a repository created with **Use this template** on GitHub.
+
+Setup makes the copy the project's own, with the name and description read from GitHub:
+`pyproject.toml`, an MIT `LICENSE` in `<name> contributors`, a `README.md` of its own and a
+code-owners file written from `GovernancePaths` for whoever runs it. Those files are the
+project's from then on; taking a newer template (the guide's § Take a newer template) never
+overwrites them. In the new clone, `uv sync` and `pwsh -NoProfile -File .github/orchestrator/test.ps1`
+run every test (pytest, then Pester).
 
 To check the hello-world server: `docker build -t app:dev . && docker run --rm -p 8000:8000 app:dev`,
 then open `http://localhost:8000` (project page) and `curl http://localhost:8000/healthz` (`ok`).

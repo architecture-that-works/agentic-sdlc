@@ -864,7 +864,7 @@ function Add-Comment {
     # would make the orchestrator react to its own output.
     $lead = $Body.TrimStart()
     if (-not ($lead.StartsWith('🤖') -or $lead.StartsWith('·'))) { $Body = "· $Body" }
-    foreach ($name in @('GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')) {
+    foreach ($name in Get-OrchestratorSecretNames) {
         $val = [System.Environment]::GetEnvironmentVariable($name)
         if ($val) { $Body = $Body.Replace($val, '***') }
     }
@@ -1421,4 +1421,120 @@ it and take a newer template is in [the orchestrator guide](.github/orchestrator
 Just set up: replace ``HelloHandler`` in ``src/main.py`` with the first feature.
 
 "@
+}
+
+# ── Starting a project from the template (start.ps1, #481) ───────────────────
+# Every read is REST and every result a field: is_template, template_repository, the
+# 200 or 404 of a repository read, the generate answer's full_name, clone_url and
+# default_branch, and secret names (never a value).
+
+# One repository over REST: { Found; Repo; Error }. A 404 is Found = $false with no
+# Error; any other failure keeps gh's message in Error.
+function Read-RestRepository {
+    param([Parameter(Mandatory)][string]$Slug)
+    $out = gh api "repos/$Slug" 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) { return [pscustomobject]@{ Found = $true; Repo = ($out | ConvertFrom-Json); Error = '' } }
+    $missing = $out -match '\(HTTP 404\)'
+    return [pscustomobject]@{ Found = $false; Repo = $null; Error = $(if ($missing) { '' } else { $out.Trim() }) }
+}
+
+# What start.ps1 starts from, read without writing anything: { Stop; Template; Owner;
+# Slug; Repository }. Stop is '' when the start may go on, otherwise why it may not.
+# The template is the repository of the run context when it is a template repository,
+# otherwise the template it was created from (template_repository), so a project can
+# start the next one; either way its is_template must be true. The new repository is
+# <your gh login>/<Name>: a fresh start needs the name free (404). -Resume needs it
+# taken by a repository created from that same template, and returns it as Repository
+# { Slug; CloneUrl; DefaultBranch }, the shape New-ProjectRepository returns.
+function Get-ProjectStart {
+    param([Parameter(Mandatory)][string]$Name, [switch]$Resume)
+    $result = [pscustomobject]@{ Stop = ''; Template = ''; Owner = ''; Slug = ''; Repository = $null }
+    $stop = { param($Message) $result.Stop = $Message; return $result }
+
+    $template = (Get-OrchestratorContext).Repo
+    $read = Read-RestRepository -Slug $template
+    if (-not $read.Found) { return & $stop "Could not read ${template}: $(if ($read.Error) { $read.Error } else { 'not found' })" }
+    if (-not $read.Repo.is_template -and $read.Repo.template_repository) {
+        $template = "$($read.Repo.template_repository.full_name)"
+        $read = Read-RestRepository -Slug $template
+        if (-not $read.Found) { return & $stop "Could not read the template ${template}: $(if ($read.Error) { $read.Error } else { 'not found' })" }
+    }
+    $result.Template = $template
+    if (-not $read.Repo.is_template) { return & $stop "$template is not a template repository" }
+
+    $login = "$(gh api user --jq '.login' 2>$null)".Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $login) { return & $stop 'Could not read your GitHub login (gh api user) — run gh auth login' }
+    $result.Owner = $login
+    $result.Slug  = "$login/$Name"
+    $target = Read-RestRepository -Slug $result.Slug
+    if ($target.Error) { return & $stop "Could not read $($result.Slug): $($target.Error)" }
+    if (-not $Resume) {
+        if ($target.Found) { return & $stop "$($result.Slug) already exists" }
+        return $result
+    }
+    if (-not $target.Found) { return & $stop "$($result.Slug) does not exist — start it without -Resume" }
+    if ("$($target.Repo.template_repository.full_name)" -ne $template) {
+        return & $stop "$($result.Slug) was not created from $template — -Resume finishes only a project this Command started"
+    }
+    # GitHub may still be generating it: the same bounded wait as a fresh start, so a
+    # resume run too soon stops at step 1 rather than cloning an empty repository.
+    $result.Repository = [pscustomobject]@{
+        Slug = $result.Slug; CloneUrl = "$($target.Repo.clone_url)"; DefaultBranch = "$($target.Repo.default_branch)"
+        Ready = (Wait-ProjectBranch -Slug $result.Slug -Branch "$($target.Repo.default_branch)")
+    }
+    return $result
+}
+
+# Waits, NewRepositoryTimeoutSeconds at most, until -Branch of -Slug exists (GitHub
+# generates a repository from a template asynchronously). True when it appeared in time.
+function Wait-ProjectBranch {
+    param([Parameter(Mandatory)][string]$Slug, [Parameter(Mandatory)][string]$Branch)
+    $deadline = (Get-Date).AddSeconds($OrchestratorConfig.NewRepositoryTimeoutSeconds)
+    while ($true) {
+        $null = gh api "repos/$Slug/branches/$Branch" 2>&1
+        if ($LASTEXITCODE -eq 0) { return $true }
+        if ((Get-Date) -ge $deadline) { return $false }
+        Start-Sleep -Seconds $OrchestratorConfig.NewRepositoryPollSeconds
+    }
+}
+
+# Creates <Owner>/<Name> from -Template (REST generate: the template's default branch
+# only, as one commit) and waits for that branch (Wait-ProjectBranch), since GitHub
+# creates it asynchronously. Throws when GitHub refuses the creation;
+# returns { Slug; CloneUrl; DefaultBranch; Ready }, Ready $false when the branch never
+# appeared in time.
+function New-ProjectRepository {
+    param(
+        [Parameter(Mandatory)][string]$Template,
+        [Parameter(Mandatory)][string]$Owner,
+        [Parameter(Mandatory)][string]$Name,
+        [string]$Description = '',
+        [switch]$Private
+    )
+    $body = [ordered]@{ owner = $Owner; name = $Name; description = $Description; private = [bool]$Private; include_all_branches = $false }
+    $file = New-TemporaryFile
+    try {
+        $body | ConvertTo-Json | Set-Content -LiteralPath $file.FullName -Encoding utf8NoBOM
+        $out = gh api --method POST "repos/$Template/generate" --input $file.FullName 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "Could not create $Owner/$Name from ${Template}: $($out.Trim())" }
+    } finally {
+        Remove-Item -LiteralPath $file.FullName -ErrorAction SilentlyContinue
+    }
+    $created = $out | ConvertFrom-Json
+    return [pscustomobject]@{
+        Slug = "$($created.full_name)"; CloneUrl = "$($created.clone_url)"; DefaultBranch = "$($created.default_branch)"
+        Ready = (Wait-ProjectBranch -Slug "$($created.full_name)" -Branch "$($created.default_branch)")
+    }
+}
+
+# The Actions secrets -Repo can read, by name only: its own and the ones its
+# organization shares with it. A listing GitHub refuses (a user's repository has no
+# organization) adds no name.
+function Get-RepositorySecretNames {
+    param([Parameter(Mandatory)][string]$Repo)
+    $names = foreach ($listing in 'secrets', 'organization-secrets') {
+        $out = @(gh api --paginate "repos/$Repo/actions/$listing" --jq '.secrets[].name' 2>$null)
+        if ($LASTEXITCODE -eq 0) { $out }
+    }
+    return @($names | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Sort-Object -Unique)
 }

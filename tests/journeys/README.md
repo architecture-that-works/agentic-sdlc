@@ -116,7 +116,9 @@ reads no file: the one reader of `.env` is `.github/orchestrator/Settings.ps1`, 
 Commands a person runs dot-source; the module loader never loads it. The module reads the board's settings from the process
 environment when it uses them, so Start-Journey clears every `KANBAN_*` variable of the
 machine (and the CI run id and job summary), forgets the board an earlier journey read, and
-Stop-Journey puts them back. A journey or table that needs a board states it:
+Stop-Journey puts them back. The run context is read from the environment each time, so
+Start-Journey also points `GITHUB_REPOSITORY` and `GITHUB_DEFAULT_BRANCH` at the fake
+GitHub's repository. A journey or table that needs a board states it:
 Set-JourneyBoard puts the fake GitHub's board (its project, Status field and lanes, Estimate
 and Priority) into the environment, as setup leaves it in `.env`. No test reads or
 writes this repository's own `.env`.
