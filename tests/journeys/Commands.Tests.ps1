@@ -970,6 +970,36 @@ Describe 'Command journey: start' {
         Assert-FakeGitHubClean
     }
 
+    It 'starts under an organization owner: its repository, board and variables, and -Resume finishes it' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start under an organization'
+        $folder = Join-Path $script:repo.Root 'acme'
+        $global:FakeGitHub.CreatableOwners = @('owner', 'acme-org')
+        $global:FakeGitHub.RefuseProtection = $true
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Output | Should -Match 'Step 5 \(protect\) failed: '
+        $run.Output | Should -Match ([regex]::Escape("start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
+        $new = $global:FakeGitHub.Repos['acme-org/acme']
+        $new.RepoSettings.template_repository.full_name | Should -Be $global:FakeGitHub.Repo
+        $global:FakeGitHub.Repos.Contains('owner/acme') | Should -BeFalse
+        $global:FakeGitHub.Project.Owner | Should -Be 'acme-org'
+        $board = $global:FakeGitHub.Project.Number
+        $new.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be "$board"
+        $global:FakeGitHub.Variables.Contains('KANBAN_PROJECT_NUMBER') | Should -BeFalse -Because 'the template is untouched'
+
+        $global:FakeGitHub.RefuseProtection = $false
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount 1
+        $global:FakeGitHub.Project.Number | Should -Be $board
+        $new.Protection.enforce_admins | Should -BeTrue
+        $again.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_TOKEN to acme-org/acme'))
+        Assert-FakeGitHubClean
+    }
+
     It 'resumed while GitHub is still generating the repository, waits for its branch and stops at the clone, cloning nothing' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start resumed too soon'
         $folder = Join-Path $script:repo.Root 'acme'
