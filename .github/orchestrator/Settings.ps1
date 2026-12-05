@@ -23,7 +23,7 @@ function Import-Settings {
     if (-not $Root) { $Root = Join-Path $PSScriptRoot '../..' }
     $path = Join-Path $Root '.env'
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        if ($Required) { throw ".env not found at $([System.IO.Path]::GetFullPath($path)) — copy .env.example to .env and fill in KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER." }
+        if ($Required) { throw ".env not found at $([System.IO.Path]::GetFullPath($path)) — copy .env.example to .env and run setup again." }
         return
     }
     foreach ($line in (Get-Content -LiteralPath $path)) {

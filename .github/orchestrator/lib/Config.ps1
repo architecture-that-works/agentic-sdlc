@@ -292,6 +292,9 @@ $KanbanStopWords = @(
 #                                  through Restart-Issue, once (Restart-FailedIssue)
 #                      ''        — no run starts; a run that finds it stops, changing nothing
 #                    An issue with no state label starts $UnlabelledStartsRun.
+#   Color            the label's colour on GitHub, six hex digits without '#'
+#   Description      the label's description on GitHub. setup.ps1 creates every state
+#                    label from these two (Get-StateLabelTable) and writes none itself.
 #
 # Adding a state means adding one row. Nothing else in the module may switch on a
 # label; a second mapping is how #252, #266 and #275 each shipped the same bug.
@@ -303,6 +306,8 @@ $StateLabels = [ordered]@{
         AllowedFrom = @($null, 'human:decision', 'human:approval')
         OnComment   = 'refine'
         StartsRun   = 'refine'
+        Color       = 'bfd4f2'
+        Description = 'Refine, architect and plan are running'
     }
     'agent:backlog' = @{
         LaneName    = 'Backlog'
@@ -311,6 +316,8 @@ $StateLabels = [ordered]@{
         AllowedFrom = @($null, 'human:approval', 'human:decision', 'agent:failed', 'agent:implementing', 'agent:reviewing', 'agent:paused', 'agent:refining')
         OnComment   = 'ack'
         StartsRun   = 'implement'
+        Color       = '0075ca'
+        Description = 'Refined, architected, planned — implementation starts automatically'
     }
     'agent:implementing' = @{
         LaneName    = 'Implementing'
@@ -319,6 +326,8 @@ $StateLabels = [ordered]@{
         AllowedFrom = @('agent:backlog', 'agent:reviewing', 'human:approval')
         OnComment   = 'ack'
         StartsRun   = 'implement'
+        Color       = 'e4e669'
+        Description = 'Implement stage in progress'
     }
     'agent:reviewing' = @{
         LaneName    = 'Review'
@@ -327,6 +336,8 @@ $StateLabels = [ordered]@{
         AllowedFrom = @('agent:implementing')
         OnComment   = 'ack'
         StartsRun   = ''
+        Color       = '969696'
+        Description = 'Review stage in progress'
     }
     'agent:paused' = @{
         LaneName    = 'Backlog'
@@ -335,6 +346,8 @@ $StateLabels = [ordered]@{
         AllowedFrom = @($null, 'agent:backlog', 'agent:implementing', 'agent:reviewing', 'human:decision', 'human:approval', 'agent:failed', 'agent:refining')
         OnComment   = 'ack'
         StartsRun   = ''
+        Color       = 'fbca04'
+        Description = 'Paused on the Claude usage limit — resumes automatically (max 5 h)'
     }
     # The owner may merge or close a feature-branch PR whatever label its issue carries
     # (Complete-HeldPR, #429): agent:shipped is reached from every label and from none,
@@ -346,6 +359,8 @@ $StateLabels = [ordered]@{
         AllowedFrom = @($null, 'agent:backlog', 'agent:refining', 'agent:implementing', 'agent:reviewing', 'human:decision', 'human:approval', 'agent:paused', 'agent:failed')
         OnComment   = ''
         StartsRun   = ''
+        Color       = '0e8a16'
+        Description = 'Shipped — PR merged and issue closed'
     }
     'agent:failed' = @{
         LaneName    = 'Backlog'
@@ -354,6 +369,8 @@ $StateLabels = [ordered]@{
         AllowedFrom = @($null, 'human:decision', 'agent:backlog', 'agent:implementing', 'agent:reviewing', 'human:approval', 'agent:refining', 'agent:paused')
         OnComment   = 'retry'
         StartsRun   = 'restart'
+        Color       = 'd73a4a'
+        Description = 'A stage errored unrecoverably — see failed_at in the issue body'
     }
     'human:decision' = @{
         LaneName    = 'Backlog'
@@ -362,6 +379,8 @@ $StateLabels = [ordered]@{
         AllowedFrom = @($null, 'agent:failed', 'agent:refining')
         OnComment   = 'refine'
         StartsRun   = 'refine'
+        Color       = 'd4c5f9'
+        Description = 'Waiting on your answers — reply to the questions in a comment'
     }
     'human:approval' = @{
         LaneName    = 'Review'
@@ -370,11 +389,45 @@ $StateLabels = [ordered]@{
         AllowedFrom = @('agent:implementing', 'agent:reviewing')
         OnComment   = 'revise'
         StartsRun   = 'refine'
+        Color       = 'd4c5f9'
+        Description = 'Green PR waiting for your merge — set when a change touches governance files'
     }
 }
 
 # The run an issue with no state label starts: a new issue is refined first.
 $UnlabelledStartsRun = 'refine'
+
+# ── The lanes — one variable per board column ──────────────────────────────
+# Each LaneName of $StateLabels, in board order, and the KANBAN_* variable that holds
+# its Status option id (the names are deliberately retained: KANBAN_OPT_MERGED is the
+# Shipped lane). setup.ps1 maps the board's Status options by these names and writes
+# the ids under these variables; Get-LaneOptionId (lib/GitHub.ps1) reads them back.
+$LaneVariables = [ordered]@{
+    Backlog      = 'KANBAN_OPT_BACKLOG'
+    Implementing = 'KANBAN_OPT_IMPLEMENTING'
+    Review       = 'KANBAN_OPT_REVIEW'
+    Shipped      = 'KANBAN_OPT_MERGED'
+}
+$_laneNames = @($StateLabels.Values.LaneName | Sort-Object -Unique)
+if (Compare-Object $_laneNames @($LaneVariables.Keys | Sort-Object)) {
+    throw "`$LaneVariables (lib/Config.ps1) names the lanes $(@($LaneVariables.Keys) -join ', '), and the LaneName values of `$StateLabels are $($_laneNames -join ', ') — give every lane one variable."
+}
+Remove-Variable _laneNames
+
+# The lanes and their variables, read by setup.ps1: a copy, so a caller cannot change them.
+function Get-LaneVariables {
+    $copy = [ordered]@{}
+    foreach ($lane in $LaneVariables.Keys) { $copy[$lane] = $LaneVariables[$lane] }
+    return $copy
+}
+
+# Every state label with its colour and description, in table order — what setup.ps1
+# creates on GitHub. Only these three fields leave the module; the transitions stay in it.
+function Get-StateLabelTable {
+    return @(foreach ($name in $StateLabels.Keys) {
+        [pscustomobject]@{ Name = $name; Color = $StateLabels[$name].Color; Description = $StateLabels[$name].Description }
+    })
+}
 
 # May this run start on the issue? Asked by the orchestrator at its door. Reads the
 # issue's state label over REST and answers from StartsRun in $StateLabels

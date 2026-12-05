@@ -68,6 +68,11 @@
         # issues that carry one
         'Get-RunStartLabels'
 
+        # setup.ps1 creates the state labels from $StateLabels (their colour and
+        # description) and maps the board's lanes by $LaneVariables (#477)
+        'Get-StateLabelTable'
+        'Get-LaneVariables'
+
         # setup.ps1 writes a project's .github/CODEOWNERS from GovernancePaths (#393),
         # and makes a repository created from the template the project's own (#472)
         'Write-CodeOwners'

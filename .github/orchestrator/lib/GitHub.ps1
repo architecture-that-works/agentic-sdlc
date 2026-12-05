@@ -1121,13 +1121,9 @@ function Get-ProjectItemId {
 # the import (and any re-setup mid-session).
 function Get-LaneOptionId {
     param([string]$LaneName)
-    switch ($LaneName) {
-        'Backlog'      { "$env:KANBAN_OPT_BACKLOG" }
-        'Implementing' { "$env:KANBAN_OPT_IMPLEMENTING" }
-        'Review'       { "$env:KANBAN_OPT_REVIEW" }
-        'Shipped'      { "$env:KANBAN_OPT_MERGED" }
-        default        { '' }
-    }
+    # The lane's variable comes from $LaneVariables (lib/Config.ps1); an unknown lane has none.
+    if (-not $LaneName -or -not $LaneVariables.Contains($LaneName)) { return '' }
+    return "$([Environment]::GetEnvironmentVariable($LaneVariables[$LaneName]))"
 }
 
 function Move-ToLane {

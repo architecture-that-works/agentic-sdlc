@@ -17,7 +17,10 @@
     check reads answers no live run unless the journey sets LiveRuns (a count).
 
     It also holds one project board (its fields, options and items: Get-FakeBoardItem;
-    Get-FakeBoardSettings gives the KANBAN_* settings a journey states for it), the
+    Get-FakeBoardSettings gives the KANBAN_* settings a journey states for it), or none
+    (Project = $null) until setup creates one (`gh project create`); its Status options
+    carry a colour and description that only the GraphQL read of the field returns,
+    and the GraphQL update of the field replaces them (setup adding a lane). The
     repository's settings, branch protection, Actions variables and labels — what the
     Commands a person runs (setup, sync, protect) read and write.
 
@@ -137,15 +140,17 @@ function Install-FakeGitHub {
 }
 
 # The board a fresh GitHub holds: project 5 of 'octo' with a Status field holding the
-# four lanes, a number field Estimate and a single-select Priority (P0–P4). -Fields
-# replaces the field list (setup creates a missing Estimate or Priority).
+# four lanes (the lanes of Get-LaneVariables), a number field Estimate and a
+# single-select Priority (P0–P4). -Status replaces the Status options' names (a board
+# with lanes of its own); -Fields replaces the field list (setup creates a missing
+# Estimate or Priority).
 function New-FakeProject {
-    param([object[]]$Fields = $null)
-    $option = { param($Field, $Name) [pscustomobject]@{ id = "OPT_${Field}_$Name"; name = $Name } }
+    param([object[]]$Fields = $null, [string[]]$Status = @((Get-LaneVariables).Keys))
+    $option = { param($Field, $Name) [pscustomobject]@{ id = "OPT_${Field}_$Name"; name = $Name; color = 'BLUE'; description = "The $Name option" } }
     if ($null -eq $Fields) {
         $Fields = @(
             [pscustomobject]@{ id = 'FIELD_status'; name = 'Status'; type = 'ProjectV2SingleSelectField'
-                options = @('Backlog', 'Implementing', 'Review', 'Shipped' | ForEach-Object { & $option 'status' $_ }) }
+                options = @($Status | ForEach-Object { & $option 'status' $_ }) }
             [pscustomobject]@{ id = 'FIELD_estimate'; name = 'Estimate'; type = 'ProjectV2Field' }
             [pscustomobject]@{ id = 'FIELD_priority'; name = 'Priority'; type = 'ProjectV2SingleSelectField'
                 options = @('P0', 'P1', 'P2', 'P3', 'P4' | ForEach-Object { & $option 'priority' $_ }) }
@@ -169,11 +174,9 @@ function Get-FakeBoardSettings {
         KANBAN_PROJECT_OWNER    = $p.Owner
         KANBAN_PROJECT_ID       = $p.Id
         KANBAN_STATUS_FIELD_ID  = (& $field 'Status').id
-        KANBAN_OPT_BACKLOG      = & $lane 'Backlog'
-        KANBAN_OPT_IMPLEMENTING = & $lane 'Implementing'
-        KANBAN_OPT_REVIEW       = & $lane 'Review'
-        KANBAN_OPT_MERGED       = & $lane 'Shipped'
     }
+    $lanes = Get-LaneVariables
+    foreach ($name in $lanes.Keys) { $settings[$lanes[$name]] = & $lane $name }
     $estimate = & $field 'Estimate'
     if ($estimate) { $settings['KANBAN_ESTIMATE_FIELD_ID'] = $estimate.id }
     $priority = & $field 'Priority'
@@ -667,6 +670,34 @@ function Invoke-FakeGhRoute {
     switch -Regex ($cmd) {
         '^auth status$' { return "github.com`n  ✓ Logged in to github.com account $($fake.Login) (fake)" }
 
+        '^api graphql$' {
+            # Only the Status field's two Projects v2 calls setup makes: read its options
+            # with their colour and description, and replace them (options sent with an id
+            # keep it, a new one gets a fresh id).
+            if (-not $Flags['--input']) { throw 'unknown' }
+            $request = Read-FakeBodyFile -Path $Flags['--input'] | ConvertFrom-Json
+            $field   = @($fake.Project.Fields | Where-Object id -eq $request.variables.field) | Select-Object -First 1
+            if (-not $field) { Stop-FakeGh 1 "gh: Could not resolve to a node with the global id of '$($request.variables.field)'" }
+            if ($request.query -match '^\s*query\b' -and $request.query -match 'options \{ id name color description \}') {
+                return (@{ data = @{ node = @{ options = @($field.options) } } } | ConvertTo-Json -Depth 6 -Compress)
+            }
+            if ($request.query -match '^\s*mutation\b' -and $request.query -match 'updateProjectV2Field') {
+                $field.options = @(foreach ($o in @($request.variables.options)) {
+                    if (-not $o.name -or -not $o.color -or $null -eq $o.description) { Stop-FakeGh 1 'gh: an option needs a name, a color and a description' }
+                    if ($o.id) {
+                        if ($o.id -notin @($field.options.id)) { Stop-FakeGh 1 "gh: '$($o.id)' is not an option of $($field.name)" }
+                        [pscustomobject]@{ id = $o.id; name = $o.name; color = $o.color; description = $o.description }
+                    } else {
+                        $fake.Changes.Add("board option $($o.name) added")
+                        [pscustomobject]@{ id = "OPT_status_$($o.name)_new"; name = $o.name; color = $o.color; description = $o.description }
+                    }
+                })
+                $options = @($field.options | Select-Object id, name)
+                return (@{ data = @{ updateProjectV2Field = @{ projectV2Field = @{ options = $options } } } } | ConvertTo-Json -Depth 8 -Compress)
+            }
+            throw 'unknown'
+        }
+
         '^api ' {
             $path   = $Pos[1]
             $method = if ($Flags['--method']) { $Flags['--method'] } else { 'GET' }
@@ -957,8 +988,24 @@ function Invoke-FakeGhRoute {
 
         '^project list$' {
             $p = $fake.Project
-            if ($jq) { return $p.Id }
-            return (@{ projects = @(@{ number = $p.Number; id = $p.Id; title = $p.Title }); totalCount = 1 } | ConvertTo-Json -Depth 4 -Compress)
+            if ($jq) { return "$($p.Id)" }
+            $projects = @(if ($p) { @{ number = $p.Number; id = $p.Id; title = $p.Title } })
+            return (@{ projects = $projects; totalCount = $projects.Count } | ConvertTo-Json -Depth 4 -Compress)
+        }
+        '^project create$' {
+            # A new board as GitHub makes it: its Status field holds GitHub's own options.
+            if ($Flags['--format'] -ne 'json' -or -not $Flags['--owner'] -or -not $Flags['--title']) { throw 'unknown' }
+            $number = if ($fake.Project) { $fake.Project.Number + 1 } else { 1 }
+            $fake.Project = [pscustomobject]@{
+                Number = $number; Owner = $Flags['--owner']; Id = "PROJECT_NEW_$number"; Title = $Flags['--title']
+                Fields = [System.Collections.Generic.List[object]]::new([object[]]@(
+                    [pscustomobject]@{ id = 'FIELD_status'; name = 'Status'; type = 'ProjectV2SingleSelectField'
+                        options = @('Todo', 'In Progress', 'Done' | ForEach-Object {
+                            [pscustomobject]@{ id = "OPT_status_$($_ -replace ' ', '')"; name = $_; color = 'GREEN'; description = "GitHub's $_" } }) }
+                ))
+            }
+            $fake.Changes.Add("board $($Flags['--title']) created")
+            return (@{ number = $number; id = $fake.Project.Id; title = $Flags['--title']; owner = @{ login = $Flags['--owner']; type = 'User' } } | ConvertTo-Json -Depth 4 -Compress)
         }
         '^project view$' {
             if ($jq -ne '.title') { throw 'unknown' }
@@ -966,7 +1013,14 @@ function Invoke-FakeGhRoute {
         }
         '^project field-list$' {
             if ($fake.FieldListError) { Stop-FakeGh -Exit 1 -Message $fake.FieldListError }
-            return (@{ fields = @($fake.Project.Fields); totalCount = $fake.Project.Fields.Count } | ConvertTo-Json -Depth 6 -Compress)
+            if (-not $fake.Project -or "$($fake.Project.Number)" -ne "$($Pos[2])") {
+                Stop-FakeGh -Exit 1 -Message "Could not resolve to a ProjectV2 with the number $($Pos[2])."
+            }
+            # gh lists an option's id and name only; its colour and description come from GraphQL.
+            $fields = @($fake.Project.Fields | ForEach-Object {
+                    if ($_.PSObject.Properties['options']) { $_ | Select-Object id, name, type, @{ n = 'options'; e = { @($_.options | Select-Object id, name) } } } else { $_ }
+                })
+            return (@{ fields = $fields; totalCount = $fields.Count } | ConvertTo-Json -Depth 6 -Compress)
         }
         '^project field-create$' {
             $name = $Flags['--name']

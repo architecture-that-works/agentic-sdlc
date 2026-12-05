@@ -1,28 +1,37 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Bootstrap — discover GitHub Project field/option IDs and write to .env + GitHub Actions variables.
+    Bootstrap — make or read the GitHub Project board, map its lanes, and write the ids
+    to .env + GitHub Actions variables.
 
 .DESCRIPTION
-    Reads KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER from .env, queries the
-    GitHub Project for the Status field and all its option IDs, then:
-      1. Writes the discovered IDs back to .env for local use.
-      2. Sets matching GitHub Actions repository variables for orchestrator.yml (the
-         Orchestrator library's Move-ToLane reads them via env to move board lanes).
-      3. Provisions the base labels.
-      4. Makes a repository created from the template the project's own, once: reads
+    Uses the board KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER in .env name, as it is.
+    When .env names no board, it creates one titled with the repository's name under the
+    repository's owner (both from the run context) and writes its number and owner to
+    .env first, so a second run uses it. Then:
+      1. Finds the board's Status field and maps each lane (the LaneName values of
+         $StateLabels, Get-LaneVariables) to the option with exactly that name. A lane
+         the board lacks is added to Status; every other option keeps its id, colour
+         and description. It asks nothing.
+      2. Creates a missing Estimate or Priority field.
+      3. Writes the discovered IDs back to .env for local use, and sets the matching
+         GitHub Actions repository variables for orchestrator.yml (the Orchestrator
+         library's Move-ToLane reads them via env to move board lanes).
+      4. Provisions the labels: the state labels from $StateLabels (their colour and
+         description), and planning, enhancement and bug.
+      5. Makes a repository created from the template the project's own, once: reads
          its name and description from GitHub (REST) and writes them into
          pyproject.toml, the lock file's root package, the licence line and the
          project's README, and replaces the template's .github/CODEOWNERS. In the
          template repository itself, and once the project is its own, it writes none
          of these.
-      5. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
+      6. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
 
-    Run once after creating the repository from the template on GitHub, creating the
-    GitHub Project and setting KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER in .env —
-    the only settings it needs before the first run. Running it again is safe.
-    It runs on your own `gh` login (it writes repository variables); GH_TOKEN is an
-    Actions repository secret only and never belongs in .env (SECURITY.md § Secrets).
+    Run once after creating the repository from the template on GitHub; it needs a .env
+    (copy .env.example) and nothing typed into it. Running it again is safe.
+    It runs on your own `gh` login (it writes repository variables and may create a
+    board, so the login needs the project scope); GH_TOKEN is an Actions repository
+    secret only and never belongs in .env (SECURITY.md § Secrets).
 
 .PARAMETER Root
     The repository root whose .env is read and written, and whose project files and
@@ -49,24 +58,85 @@ Import-Settings -Root $_Root -Required
 # give the code owners.
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
+# ── .env ──────────────────────────────────────────────────────────────────────
+
+function Set-EnvVar([string]$Path, [string]$Key, [string]$Value) {
+    $lines  = if (Test-Path $Path) { @(Get-Content $Path) } else { @() }
+    $found  = $false
+    $result = @(foreach ($line in $lines) {
+        if ($line -match "^\s*$([regex]::Escape($Key))\s*=") {
+            "$Key=$Value"
+            $found = $true
+        } else {
+            $line
+        }
+    })
+    if (-not $found) { $result += "$Key=$Value" }
+    $result | Out-File $Path -Encoding utf8
+}
+
+# One Projects v2 GraphQL call (no REST equivalent): the request body goes through a
+# file, so the options travel as JSON. Stops with gh's own message when it fails.
+function Invoke-BoardGraphQL([string]$Query, [hashtable]$Variables) {
+    $file = [IO.Path]::GetTempFileName()
+    try {
+        @{ query = $Query; variables = $Variables } | ConvertTo-Json -Depth 8 -Compress |
+            Set-Content -LiteralPath $file -Encoding utf8NoBOM -NoNewline
+        $out = gh api graphql --input $file 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { Write-Error "Failed to add the missing lanes to the board's Status field: $($out.Trim())" }
+        return ($out | ConvertFrom-Json).data
+    } finally {
+        Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+    }
+}
+
+# ── The board ─────────────────────────────────────────────────────────────────
+
 $ProjectNumber = if ($env:KANBAN_PROJECT_NUMBER) { [int]$env:KANBAN_PROJECT_NUMBER } else { 0 }
 $ProjectOwner  = if ($env:KANBAN_PROJECT_OWNER)  { $env:KANBAN_PROJECT_OWNER }       else { '' }
+$ProjectNodeId = $null
 
-if ($ProjectNumber -eq 0) {
-    Write-Error "KANBAN_PROJECT_NUMBER is not set in .env. Add it and re-run pwsh -NoProfile -File .github/orchestrator/setup.ps1."
+if ($ProjectNumber -eq 0 -and $ProjectOwner) {
+    Write-Error "KANBAN_PROJECT_OWNER is set in .env but KANBAN_PROJECT_NUMBER is not. Set both to use that board, or remove both and setup creates one."
     exit 1
 }
-if (-not $ProjectOwner) {
-    Write-Error "KANBAN_PROJECT_OWNER is not set in .env. Add it and re-run pwsh -NoProfile -File .github/orchestrator/setup.ps1."
+if ($ProjectNumber -ne 0 -and -not $ProjectOwner) {
+    Write-Error "KANBAN_PROJECT_NUMBER is set in .env but KANBAN_PROJECT_OWNER is not. Set both to use that board, or remove both and setup creates one."
     exit 1
+}
+
+if ($ProjectNumber -eq 0) {
+    # No board named: create one titled with the repository's name under its owner, both
+    # from the run context, and record it in .env before anything else can fail, so a
+    # second run uses it instead of creating another.
+    $_slug = "$((Get-OrchestratorContext).Repo)"
+    if ($_slug -notmatch '^([^/]+)/([^/]+)$') {
+        Write-Error "No board is named in .env and the repository could not be resolved from the run context to create one."
+        exit 1
+    }
+    $ProjectOwner = $Matches[1]
+    $_title       = $Matches[2]
+    Write-Host ""
+    Write-Host "🗂️  No board named in .env — creating '$_title' under $ProjectOwner..." -ForegroundColor Cyan
+    $createdJson = gh project create --owner $ProjectOwner --title $_title --format json 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Failed to create the board: $createdJson"
+        exit 1
+    }
+    $created       = $createdJson | ConvertFrom-Json
+    $ProjectNumber = [int]$created.number
+    $ProjectNodeId = $created.id
+    Set-EnvVar $_EnvPath 'KANBAN_PROJECT_NUMBER' "$ProjectNumber"
+    Set-EnvVar $_EnvPath 'KANBAN_PROJECT_OWNER'  $ProjectOwner
+    Write-Host "  ✅ Created board #$ProjectNumber" -ForegroundColor Green
 }
 
 Write-Host ""
 Write-Host "🔍 Querying project #$ProjectNumber (owner: $ProjectOwner)..." -ForegroundColor Cyan
 
 # ── Fetch field list ──────────────────────────────────────────────────────────
-# Setup's first board call: a login without access to the board stops here, and gh's
-# own message, passed through unchanged, names the missing scope and its fix.
+# The first call on a board named in .env: a login without access to the board stops
+# here, and gh's own message, passed through unchanged, names the missing scope and its fix.
 
 $fieldsJson = gh project field-list $ProjectNumber --owner $ProjectOwner --format json 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) {
@@ -75,34 +145,25 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $fields      = ($fieldsJson | ConvertFrom-Json).fields
-$statusField = $fields | Where-Object { $_.type -eq 'ProjectV2SingleSelectField' -and $_.name -match 'status|state' } | Select-Object -First 1
-
+$statusField = $fields | Where-Object { $_.type -eq 'ProjectV2SingleSelectField' -and $_.name -eq 'Status' } | Select-Object -First 1
 if (-not $statusField) {
-    $statusField = $fields | Where-Object { $_.type -eq 'ProjectV2SingleSelectField' } | Select-Object -First 1
-}
-if (-not $statusField) {
-    Write-Error "No SINGLE_SELECT field found in project #$ProjectNumber. Add a Status field to the project first."
+    Write-Error "Project #$ProjectNumber has no single-select field named Status. Every GitHub Project has one; restore it and re-run."
     exit 1
 }
-
 Write-Host "  Found field: '$($statusField.name)' (ID: $($statusField.id))" -ForegroundColor Green
-$options = $statusField.options
-
-Write-Host ""
-Write-Host "  Options:" -ForegroundColor Cyan
-$options | ForEach-Object { Write-Host ("    [{0}] {1}" -f $_.id, $_.name) -ForegroundColor White }
 
 # ── Resolve project node ID ───────────────────────────────────────────────────
-Write-Host ""
-Write-Host "  Resolving project node ID (KANBAN_PROJECT_ID)..." -ForegroundColor Cyan
-$_projectListJson = gh project list --owner $ProjectOwner --format json 2>&1 | Out-String
-$ProjectNodeId = $null
-if ($LASTEXITCODE -eq 0) {
-    try {
-        $ProjectNodeId = ($_projectListJson | ConvertFrom-Json).projects |
-            Where-Object { $_.number -eq $ProjectNumber } |
-            Select-Object -ExpandProperty id -First 1
-    } catch {}
+if (-not $ProjectNodeId) {
+    Write-Host ""
+    Write-Host "  Resolving project node ID (KANBAN_PROJECT_ID)..." -ForegroundColor Cyan
+    $_projectListJson = gh project list --owner $ProjectOwner --format json 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) {
+        try {
+            $ProjectNodeId = ($_projectListJson | ConvertFrom-Json).projects |
+                Where-Object { $_.number -eq $ProjectNumber } |
+                Select-Object -ExpandProperty id -First 1
+        } catch {}
+    }
 }
 if ($ProjectNodeId) {
     Write-Host "  KANBAN_PROJECT_ID: $ProjectNodeId" -ForegroundColor Green
@@ -162,71 +223,57 @@ if ($priorityField) {
     Write-Host "  ⚠️  No 'Priority' field found — Priority sync will be skipped." -ForegroundColor Yellow
 }
 
-# ── Auto-detect lane options ──────────────────────────────────────────────────
+# ── Lanes ─────────────────────────────────────────────────────────────────────
+# Each lane is the Status option with exactly its name. A lane the board lacks is added;
+# the board's other options are sent back as they are, with their ids, so issues on the
+# board keep their status.
 
-function Find-Option([string[]]$Patterns) {
-    foreach ($p in $Patterns) {
-        $match = $options | Where-Object { $_.name -match $p } | Select-Object -First 1
-        if ($match) { return $match }
-    }
-    return $null
+$Lanes   = Get-LaneVariables
+$options = @($statusField.options)
+$missing = @($Lanes.Keys | Where-Object { $_ -notin @($options.name) })
+
+if ($missing) {
+    Write-Host ""
+    Write-Host "  Adding the lanes the board lacks to Status: $($missing -join ', ')..." -ForegroundColor Yellow
+    $current = Invoke-BoardGraphQL -Variables @{ field = $statusField.id } -Query @'
+query($field: ID!) {
+  node(id: $field) { ... on ProjectV2SingleSelectField { options { id name color description } } }
+}
+'@
+    $sent = @(@($current.node.options) | ForEach-Object {
+            @{ id = $_.id; name = $_.name; color = $_.color; description = "$($_.description)" }
+        }) + @($missing | ForEach-Object { @{ name = $_; color = 'GRAY'; description = '' } })
+    $updated = Invoke-BoardGraphQL -Variables @{ field = $statusField.id; options = $sent } -Query @'
+mutation($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]!) {
+  updateProjectV2Field(input: { fieldId: $field, singleSelectOptions: $options }) {
+    projectV2Field { ... on ProjectV2SingleSelectField { options { id name } } }
+  }
+}
+'@
+    $options = @($updated.updateProjectV2Field.projectV2Field.options)
 }
 
-$laneBacklog      = Find-Option @('backlog', 'todo', 'to.do', 'new')
-$laneImplementing = Find-Option @('implement', 'progress', 'doing', 'in.progress')
-$laneReview       = Find-Option @('review', 'testing', 'qa')
-$laneMerged       = Find-Option @('shipped', 'merged?', 'done', 'complete', 'closed')
-
-# ── Interactive fallback for unmatched lanes ──────────────────────────────────
-
-function Select-Option([string]$LaneName, $Current) {
-    if ($Current) {
-        Write-Host "  Auto-detected '$LaneName' → '$($Current.name)'" -ForegroundColor DarkGray
-        return $Current
+$laneIds = [ordered]@{}
+foreach ($lane in $Lanes.Keys) {
+    $option = $options | Where-Object { $_.name -eq $lane } | Select-Object -First 1
+    if (-not $option) {
+        Write-Error "The Status field of project #$ProjectNumber has no '$lane' option after setup added it."
+        exit 1
     }
-    Write-Host ""
-    Write-Host "  Could not auto-detect '$LaneName'. Select the matching option:" -ForegroundColor Yellow
-    for ($i = 0; $i -lt $options.Count; $i++) {
-        Write-Host ("    {0}. {1}" -f ($i + 1), $options[$i].name) -ForegroundColor White
-    }
-    $raw = Read-Host "  Pick a number (1-$($options.Count))"
-    $idx = [int]$raw - 1
-    if ($idx -lt 0 -or $idx -ge $options.Count) { throw "Invalid selection for '$LaneName'." }
-    return $options[$idx]
+    $laneIds[$Lanes[$lane]] = $option.id
 }
 
 Write-Host ""
-Write-Host "  Mapping lanes..." -ForegroundColor Cyan
-$laneBacklog      = Select-Option 'Backlog'      $laneBacklog
-$laneImplementing = Select-Option 'Implementing' $laneImplementing
-$laneReview       = Select-Option 'Review'       $laneReview
-$laneMerged       = Select-Option 'Shipped'      $laneMerged
+Write-Host "  Lanes:" -ForegroundColor Cyan
+foreach ($lane in $Lanes.Keys) { Write-Host ("    {0} [{1}]" -f $lane, $laneIds[$Lanes[$lane]]) -ForegroundColor White }
 
 # ── Write .env ────────────────────────────────────────────────────────────────
-
-function Set-EnvVar([string]$Path, [string]$Key, [string]$Value) {
-    $lines  = if (Test-Path $Path) { @(Get-Content $Path) } else { @() }
-    $found  = $false
-    $result = @(foreach ($line in $lines) {
-        if ($line -match "^\s*$([regex]::Escape($Key))\s*=") {
-            "$Key=$Value"
-            $found = $true
-        } else {
-            $line
-        }
-    })
-    if (-not $found) { $result += "$Key=$Value" }
-    $result | Out-File $Path -Encoding utf8
-}
 
 Write-Host ""
 Write-Host "  Writing IDs to .env..." -ForegroundColor Cyan
 
 Set-EnvVar $_EnvPath 'KANBAN_STATUS_FIELD_ID'  $statusField.id
-Set-EnvVar $_EnvPath 'KANBAN_OPT_BACKLOG'      $laneBacklog.id
-Set-EnvVar $_EnvPath 'KANBAN_OPT_IMPLEMENTING' $laneImplementing.id
-Set-EnvVar $_EnvPath 'KANBAN_OPT_REVIEW'       $laneReview.id
-Set-EnvVar $_EnvPath 'KANBAN_OPT_MERGED'       $laneMerged.id
+foreach ($kv in $laneIds.GetEnumerator()) { Set-EnvVar $_EnvPath $kv.Key $kv.Value }
 if ($ProjectNodeId) { Set-EnvVar $_EnvPath 'KANBAN_PROJECT_ID' $ProjectNodeId }
 
 if ($estimateField) { Set-EnvVar $_EnvPath 'KANBAN_ESTIMATE_FIELD_ID' $estimateField.id }
@@ -245,12 +292,9 @@ $ghVars = @{
     KANBAN_PROJECT_NUMBER   = "$ProjectNumber"
     KANBAN_PROJECT_OWNER    = $ProjectOwner
     KANBAN_STATUS_FIELD_ID  = $statusField.id
-    KANBAN_OPT_BACKLOG      = $laneBacklog.id
-    KANBAN_OPT_IMPLEMENTING = $laneImplementing.id
-    KANBAN_OPT_REVIEW       = $laneReview.id
-    KANBAN_OPT_MERGED       = $laneMerged.id
     KANBAN_RUNNER_PROFILE   = 'hosted'
 }
+foreach ($kv in $laneIds.GetEnumerator()) { $ghVars[$kv.Key] = $kv.Value }
 if ($ProjectNodeId)  { $ghVars['KANBAN_PROJECT_ID']      = $ProjectNodeId }
 if ($estimateField) { $ghVars['KANBAN_ESTIMATE_FIELD_ID'] = $estimateField.id }
 if ($priorityField) {
@@ -267,32 +311,23 @@ foreach ($kv in $ghVars.GetEnumerator()) {
     }
 }
 
-# ── Provision base labels ─────────────────────────────────────────────────────
+# ── Provision labels ──────────────────────────────────────────────────────────
 
 Write-Host ""
-Write-Host "🏷️  Provisioning base labels..." -ForegroundColor Cyan
+Write-Host "🏷️  Provisioning labels..." -ForegroundColor Cyan
 
 $_LabelRepo = (Get-OrchestratorContext).Repo
 
 if (-not $_LabelRepo) {
     Write-Host "  ⚠️  Could not resolve repo — skipping label provisioning." -ForegroundColor Yellow
 } else {
+    # The state labels come from $StateLabels (lib/Config.ps1), with their colour and
+    # description; only the three labels that are no state are listed here.
     $BaseLabels = @(
-        @{ Name = 'planning';           Color = 'c5def5'; Description = 'Planning artifact — PRD or Agent Brief' }
-        @{ Name = 'enhancement';        Color = 'a2eeef'; Description = 'New feature or request' }
-        @{ Name = 'bug';                Color = 'd73a4a'; Description = 'Something is not working' }
-        # agent:* — the agent holds the ball. Exactly one at a time.
-        @{ Name = 'agent:backlog';      Color = '0075ca'; Description = 'Refined, architected, planned — implementation starts automatically' }
-        @{ Name = 'agent:implementing'; Color = 'e4e669'; Description = 'Implement stage in progress' }
-        @{ Name = 'agent:reviewing';    Color = '969696'; Description = 'Review stage in progress' }
-        @{ Name = 'agent:shipped';      Color = '0e8a16'; Description = 'Shipped — PR merged and issue closed' }
-        @{ Name = 'agent:failed';       Color = 'd73a4a'; Description = 'A stage errored unrecoverably — see failed_at in the issue body' }
-        @{ Name = 'agent:paused';       Color = 'fbca04'; Description = 'Paused on the Claude usage limit — resumes automatically (max 5 h)' }
-        @{ Name = 'agent:refining';     Color = 'bfd4f2'; Description = 'Refine, architect and plan are running' }
-        # human:* — a human holds the ball; nothing advances until they act.
-        @{ Name = 'human:approval';     Color = 'd4c5f9'; Description = 'Green PR waiting for your merge — set when a change touches governance files' }
-        @{ Name = 'human:decision';     Color = 'd4c5f9'; Description = 'Waiting on your answers — reply to the questions in a comment' }
-    )
+        @{ Name = 'planning';    Color = 'c5def5'; Description = 'Planning artifact — PRD or Agent Brief' }
+        @{ Name = 'enhancement'; Color = 'a2eeef'; Description = 'New feature or request' }
+        @{ Name = 'bug';         Color = 'd73a4a'; Description = 'Something is not working' }
+    ) + @(Get-StateLabelTable | ForEach-Object { @{ Name = $_.Name; Color = $_.Color; Description = $_.Description } })
     foreach ($lbl in $BaseLabels) {
         $out = gh label create $lbl.Name `
             --color $lbl.Color `
