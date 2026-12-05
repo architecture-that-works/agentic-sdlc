@@ -22,8 +22,8 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Description <
 
 It creates `<your login>/<name>` from the template (`-Private` for a private one), clones it into
 `<folder>`, runs setup, pushes the commit setup wrote and protects the default branch; it ends
-with one line for each Actions secret the new repository still needs
-([`SECURITY.md`](SECURITY.md) § Secrets). It stops before creating anything when the name is taken,
+with one line for each Actions secret the new repository cannot read yet, for example one not
+shared with it as an organization secret ([`SECURITY.md`](SECURITY.md) § Secrets). It stops before creating anything when the name is taken,
 and when a later step fails it prints the command that finishes the job.
 [The orchestrator guide](.github/orchestrator/README.md) § Set up the orchestrator has the details,
 and the single steps for a repository created with **Use this template** on GitHub.

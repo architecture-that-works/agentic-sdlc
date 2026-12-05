@@ -25,9 +25,48 @@ stops there: where it is deployed is the project's choice. In production, read s
 through the deployment target's own identity — no secret value is stored in the repository or in
 host environment variables.
 
+This section is the one place that says where the orchestrator's two secrets, `GH_TOKEN` and
+`CLAUDE_CODE_OAUTH_TOKEN` (the `Secrets` setting in `.github/orchestrator/lib/Config.ps1`), live,
+how a new project gets them and how one is replaced.
+
+#### Where the two live
+
+A template and its projects do not share one `GH_TOKEN`:
+
+- **The template repository** keeps its own `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` as
+  repository secrets.
+- **The projects** use a second, fine-grained `GH_TOKEN` and the `CLAUDE_CODE_OAUTH_TOKEN`, kept
+  once as organization secrets whose repository access is limited to selected repositories: the
+  project repositories only, never the template. With `gh`, pass the repositories:
+  `gh secret set <NAME> --org <org> --repos <repo>,<repo>` — without `--repos` (or
+  `--visibility`) the secret is available to private repositories only.
+- **The plan limit**, in GitHub's words: "Organization-level secrets and variables are not
+  accessible by private repositories for GitHub Free."
+
+Organization secrets never reach a repository on a user account — the project-start Command
+creates `<your login>/<name>` — nor a private repository on GitHub Free. Such a repository gets
+the two as repository secrets, added by a person (Settings → Secrets and variables → Actions). Its
+board is on a user account, so its `GH_TOKEN` takes the classic route of § GH_TOKEN below.
+
+#### How a new project gets them
+
+For a new project repository in the organization, a person takes two steps:
+
+1. Add the repository to each organization secret's selected repositories.
+2. Add it to the projects' fine-grained token's **Only select repositories** list (GitHub →
+   Settings → Developer settings → Personal access tokens → Fine-grained tokens → the token).
+
+The project-start Command then prints no `Add the Actions secret` line: it names only the secrets
+the repository cannot read yet, repository and organization secrets both counted. For each name it
+does print, add that name as a repository secret. A classic PAT reaches every repository its user
+can, so a new repository needs nothing added to it — which is why it stays one per repository.
+
+#### How a secret is replaced
+
 Give every token an expiry, rotate it before it lapses, and rotate immediately on any suspected
-exposure. After rotating, update it everywhere in the table and confirm the next AFK run (or AI
-call) succeeds before revoking the old value.
+exposure. An organization secret is one change, in the organization's settings; a repository
+secret is changed in each repository that holds it. Confirm the next AFK run (or AI call)
+succeeds before revoking the old value.
 
 ### GH_TOKEN
 
@@ -40,7 +79,8 @@ user account, so a board on a user account needs the classic route.
 #### Fine-grained PAT — repository and board owned by an organization
 
 - **Resource owner:** the organization.
-- **Repository access:** only the repositories it serves.
+- **Repository access:** only the repositories it serves; a new project is added as in
+  § Secrets › How a new project gets them.
 - **Repository permissions**, each read and write:
   - Contents — it pushes branches.
   - Pull requests — it opens, comments on and merges them.
@@ -71,8 +111,7 @@ user account, so a board on a user account needs the classic route.
 - **Accepted risk:** the cloud orchestrator and your local `gh` authenticate as the same
   user and share one GraphQL budget (5000 points/hour). A separate bot account would isolate it
   but is deferred; the orchestrator's GraphQL use was cut instead.
-- **Expiry and rotation:** as for every token above — give it an expiry, rotate it before it
-  lapses, and update the Actions secret.
+- **Expiry and rotation:** as in § Secrets › How a secret is replaced.
 
 ### CLAUDE_CODE_OAUTH_TOKEN
 
