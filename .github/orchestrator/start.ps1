@@ -27,7 +27,7 @@
     repository); the environment and location are put back when it ends.
 
     When a step after the creation fails it names the step and prints the command that
-    finishes the job: this Command with -Resume and the same -Path. Every step is safe to
+    finishes the job: this Command with -Resume, the same -Path and the same -Owner when given. Every step is safe to
     run again, so that command changes nothing that is already done. It never deletes
     what it created. It asks nothing, and reads and writes no secret value: it runs on
     your own `gh` login (repo, project and admin on the new repository; SECURITY.md § Secrets).

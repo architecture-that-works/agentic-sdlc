@@ -864,8 +864,8 @@ Describe 'Command journey: start' {
 
         # git against the new repository's bare remote.
         function Invoke-NewRemoteGit {
-            param([string[]]$GitArgs, [string]$Slug = 'owner/acme')
-            return @(& git --git-dir $global:FakeGitHub.Repos[$Slug].Remote @GitArgs 2>$null)
+            param([string[]]$GitArgs)
+            return @(& git --git-dir $global:FakeGitHub.Repos['owner/acme'].Remote @GitArgs 2>$null)
         }
     }
 
