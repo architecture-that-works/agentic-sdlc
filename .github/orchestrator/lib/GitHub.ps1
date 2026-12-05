@@ -1164,7 +1164,8 @@ function Move-ToLane {
             $cached = $script:_CachedItems | Where-Object {
                 $_.content.number -eq $IssueNumber -and $_.content.repository -eq $KanbanRepo
             } | Select-Object -First 1
-            if ($cached) { $cached.status = $LaneName }
+            # gh leaves `status` out of an item that has no Status yet, so add the key when missing.
+            if ($cached) { $cached | Add-Member -NotePropertyName status -NotePropertyValue $LaneName -Force }
         }
     }
 }

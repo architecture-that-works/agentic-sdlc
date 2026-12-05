@@ -434,10 +434,16 @@ function Invoke-Orchestration {
 
     } catch {
         # ── any error → failed ────────────────────────────────────────────────
-        Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $_.Exception.Message
+        $failReason = $_.Exception.Message
         $errBlock = Format-ErrorBlock -Raw "$_"
         Add-Comment -Number $IssueNumber -Body "🤖❌ Orchestrator Error`n`n$errBlock"
         Write-Log "❌ Orchestrator error for issue #$IssueNumber : $_" -Color Red
+        # The single owner-approved try/catch (decision on #480): the error comment above is always posted.
+        try {
+            Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $failReason
+        } catch {
+            Write-Log "  ⚠️ Could not set agent:failed for issue #$IssueNumber : $_" -Color Yellow
+        }
     } finally {
         Release-OrchestratorLock
         if ($stashed) { git stash pop 2>&1 | Out-Null }
