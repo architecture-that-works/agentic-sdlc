@@ -31,35 +31,33 @@ how a new project gets them and how one is replaced.
 
 #### Where the two live
 
-A template and its projects do not share one `GH_TOKEN`:
+In an organization, the template and its projects share both secrets, kept once:
 
-- **The template repository** keeps its own `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` as
-  repository secrets.
-- **The projects** use a second, fine-grained `GH_TOKEN` and the `CLAUDE_CODE_OAUTH_TOKEN`, kept
-  once as organization secrets whose repository access is limited to selected repositories: the
-  project repositories only, never the template. With `gh`, pass the repositories:
-  `gh secret set <NAME> --org <org> --repos <repo>,<repo>` — without `--repos` (or
-  `--visibility`) the secret is available to private repositories only.
+- **`GH_TOKEN`** is one fine-grained token (§ GH_TOKEN) whose repository access covers all of the
+  organization's repositories, the template and every project, including those created later.
+- **Both** are organization secrets shared with all of the organization's repositories:
+  `gh secret set <NAME> --org <org> --visibility all`. Without `--visibility`, `gh` shares an
+  organization secret with private repositories only.
 - **The plan limit**, in GitHub's words: "Organization-level secrets and variables are not
   accessible by private repositories for GitHub Free."
+- **Accepted risk:** a run in any project holds a token that also reaches the template, and every
+  other repository of the organization. A compromised project workflow can therefore change the
+  template; that is the price of one token, kept once, with no step per project.
 
 Organization secrets never reach a repository on a user account — the project-start Command
-creates `<your login>/<name>` — nor a private repository on GitHub Free. Such a repository gets
-the two as repository secrets, added by a person (Settings → Secrets and variables → Actions). Its
-board is on a user account, so its `GH_TOKEN` takes the classic route of § GH_TOKEN below.
+creates `<your login>/<name>` unless `-Owner` names an organization — nor a private repository on
+GitHub Free. Such a repository gets the two as repository secrets, added by a person (Settings →
+Secrets and variables → Actions). A repository on a user account has its board there, so its
+`GH_TOKEN` takes the classic route of § GH_TOKEN; a classic PAT reaches every repository its
+user can, a new one included, with nothing to add.
 
 #### How a new project gets them
 
-For a new project repository in the organization, a person takes two steps:
-
-1. Add the repository to each organization secret's selected repositories.
-2. Add it to the projects' fine-grained token's **Only select repositories** list (GitHub →
-   Settings → Developer settings → Personal access tokens → Fine-grained tokens → the token).
-
-The project-start Command then prints no `Add the Actions secret` line: it names only the secrets
-the repository cannot read yet, repository and organization secrets both counted. For each name it
-does print, add that name as a repository secret. A classic PAT reaches every repository its user
-can, so a new repository needs nothing added to it — which is why it stays one per repository.
+A new repository in the organization needs no step: it can read both organization secrets, and
+the token already reaches it. The project-start Command names only the secrets the repository
+cannot read yet, repository and organization secrets both counted, so it prints no
+`Add the Actions secret` line for it. For each name it does print, add that name as a repository
+secret.
 
 #### How a secret is replaced
 
@@ -70,17 +68,18 @@ succeeds before revoking the old value.
 
 ### GH_TOKEN
 
-A personal access token, stored as an Actions repository secret only — never in `.env`. If it
-were in `.env`, every hand-run Command would load it and `gh` would act as that token instead of
-your own login, and setup, which writes repository variables, would fail. Which kind to create
+A personal access token, stored as an Actions secret (repository or organization, see
+§ Secrets) only — never in `.env`. If it were in `.env`, every hand-run Command would load it and
+`gh` would act as that token instead of your own login, and setup, which writes repository
+variables, would fail. Which kind to create
 depends on who owns the board: GitHub's fine-grained tokens cannot access Projects owned by a
 user account, so a board on a user account needs the classic route.
 
 #### Fine-grained PAT — repository and board owned by an organization
 
 - **Resource owner:** the organization.
-- **Repository access:** only the repositories it serves; a new project is added as in
-  § Secrets › How a new project gets them.
+- **Repository access:** all of the organization's repositories, so a new project needs no
+  step; what that accepts is in § Secrets › Where the two live.
 - **Repository permissions**, each read and write:
   - Contents — it pushes branches.
   - Pull requests — it opens, comments on and merges them.
