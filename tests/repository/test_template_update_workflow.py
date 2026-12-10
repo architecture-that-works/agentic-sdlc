@@ -35,14 +35,31 @@ def test_starts_weekly_or_by_hand_only() -> None:
     assert "inputs:" not in trigger
 
 
-def test_gh_token_is_the_only_secret_and_only_in_a_step() -> None:
+def test_signs_in_as_the_app_and_holds_no_stored_token() -> None:
+    """The job makes its own App token, limited to this repository, from GitHub's own
+    action pinned to a commit; the private key is in that step only, and the step that
+    runs the Command takes the token's output, never a stored GH_TOKEN."""
     code = _code()
-    assert set(re.findall(r"secrets\.(\w+)", code)) == {"GH_TOKEN"}
+    assert set(re.findall(r"secrets\.(\w+)", code)) == {"ORCHESTRATOR_APP_PRIVATE_KEY"}
     assert not re.search(r"^env:", code, re.MULTILINE), "no workflow-level env"
-    steps = code.split("    steps:", 1)[1]
-    assert "GH_TOKEN: ${{ secrets.GH_TOKEN }}" in steps
-    assert "token:" not in steps, "the checkout keeps no token"
-    assert "persist-credentials: false" in steps
+    steps = re.split(
+        r"(?=^      - )", code.split("    steps:", 1)[1], flags=re.MULTILINE
+    )[1:]
+    assert "id: app-route" in steps[0]
+    assert "github.event.repository.owner.type" in steps[0]
+    assert "id: app-token" in steps[1]
+    assert re.search(
+        r"uses: actions/create-github-app-token@[0-9a-f]{40} # v\d+\.\d+\.\d+$",
+        steps[1],
+        re.MULTILINE,
+    )
+    assert "owner:" not in steps[1] and "repositories:" not in steps[1]
+    assert [s for s in steps if "ORCHESTRATOR_APP_PRIVATE_KEY" in s] == [steps[1]]
+    checkout = [s for s in steps if "actions/checkout@" in s]
+    assert len(checkout) == 1
+    assert "persist-credentials: false" in checkout[0]
+    assert "token:" not in checkout[0], "the checkout keeps no token"
+    assert "GH_TOKEN: ${{ steps.app-token.outputs.token }}" in code
 
 
 def test_runs_the_template_update_command() -> None:

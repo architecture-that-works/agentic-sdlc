@@ -6,9 +6,11 @@ name: Take a newer template
 # and when nothing changed, it does nothing. A person merges the pull request once the
 # required checks are green.
 #
-# Requires secrets: GH_TOKEN — the orchestrator's token (SECURITY.md § GH_TOKEN). Its
-# Workflows permission (the `workflow` scope of a classic token) lets it push changes to
-# workflow files, and the pull request it opens starts CI.
+# Signs in as the orchestrator's GitHub App, like orchestrator.yml (SECURITY.md § GitHub App):
+# the Actions variable ORCHESTRATOR_APP_CLIENT_ID and the secret ORCHESTRATOR_APP_PRIVATE_KEY.
+# The token is limited to this repository, so the template is fetched without it and must be
+# public. The App's Workflows permission lets the token push changes to workflow files, and
+# the pull request it opens starts CI.
 
 on:
   schedule:
@@ -23,6 +25,26 @@ jobs:
   template-update:
     runs-on: ubuntu-latest
     steps:
+      # The sign-in (SECURITY.md § GitHub App): a repository owned by a user account stops
+      # here naming the cause; the token step is the one step that holds the private key.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.ORCHESTRATOR_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}
+
       # Credential-free checkout: the push goes through gh's credential helper with
       # GH_TOKEN, set up in the step below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -34,7 +56,7 @@ jobs:
       - name: Take a newer template
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           git config --global user.name "github-actions[bot]"

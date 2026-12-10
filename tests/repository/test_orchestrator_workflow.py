@@ -6,7 +6,22 @@ Static checks (no gh/pwsh needed) so they run on every CI runner.
 import re
 from pathlib import Path
 
-WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "orchestrator.yml"
+ROOT = Path(__file__).parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "orchestrator.yml"
+CONFIG = ROOT / ".github" / "orchestrator" / "lib" / "Config.ps1"
+JOBS = (
+    "refine",
+    "comment",
+    "implement",
+    "ship",
+    "pr-closed",
+    "conflict-rounds",
+    "reconcile",
+)
+TOKEN_ACTION = re.compile(
+    r"uses: actions/create-github-app-token@[0-9a-f]{40} # v\d+\.\d+\.\d+$",
+    re.MULTILINE,
+)
 
 
 def _job(name: str) -> str:
@@ -61,11 +76,20 @@ def test_every_new_issue_is_refined():
 
 
 def test_a_strangers_issue_never_starts_refine():
-    """On a public repo anyone can open an issue, and refine runs with the owner's
-    tokens — so the opened trigger checks the author like the comment job does (#312)."""
+    """On a public repo anyone can open an issue, so the opened trigger checks the author
+    like the comment job does (#312). It lets a bot through, because the orchestrator's
+    App opens an epic's child issues; the module's door turns away any other bot."""
     refine = _job("refine")
     assert '["OWNER","MEMBER","COLLABORATOR"]' in refine
     assert "github.event.issue.author_association" in refine
+    assert "github.event.issue.user.type == 'Bot'" in refine
+
+
+def test_no_bot_comment_starts_a_run():
+    """The App writes every orchestrator comment in a workflow, as a bot: the comment
+    router never runs on a bot's comment, so the orchestrator never starts itself."""
+    comment = _job("comment")
+    assert "github.event.comment.user.type != 'Bot'" in comment
 
 
 def test_owner_comment_re_refines_or_retries():
@@ -310,3 +334,62 @@ def test_installer_steps_precede_credentialed_checkouts():
                     f"job '{job_name}': installer step (index {inst_idx}) appears "
                     f"after credentialed checkout (index {co_idx})"
                 )
+
+
+def _code(text: str) -> str:
+    """Text without its comment lines."""
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+
+
+def _steps(job: str) -> list[str]:
+    """The steps of one job, in order, without comment lines."""
+    body = _code(job).split("    steps:\n", 1)[1]
+    return [step for step in re.split(r"(?=^      - )", body, flags=re.MULTILINE)[1:]]
+
+
+def test_every_job_signs_in_as_the_app_first():
+    """Every job calls GitHub, so each starts with the route check and the token step:
+    a user-owned repository stops before any token, and the token is made from the App's
+    client id and key by GitHub's own action, pinned to a commit."""
+    client_id = re.search(r"AppClientIdVariable = '(\w+)'", CONFIG.read_text("utf-8"))
+    assert client_id, "AppClientIdVariable not found in Config.ps1"
+    for name in JOBS:
+        steps = _steps(_job(name))
+        assert "id: app-route" in steps[0], name
+        assert "github.event.repository.owner.type" in steps[0], name
+        assert "secrets." not in steps[0], name
+        assert "id: app-token" in steps[1], name
+        assert TOKEN_ACTION.search(steps[1]), name
+        assert f"client-id: ${{{{ vars.{client_id.group(1)} }}}}" in steps[1], name
+        assert "private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}" in steps[1]
+        # No owner or repositories input: the token reaches this repository only.
+        assert "owner:" not in steps[1] and "repositories:" not in steps[1], name
+
+
+def test_the_private_key_is_named_in_the_token_step_only():
+    """The App's private key reaches one step per job, the one that makes the token."""
+    for name in JOBS:
+        for step in _steps(_job(name)):
+            if "ORCHESTRATOR_APP_PRIVATE_KEY" in step:
+                assert TOKEN_ACTION.search(step), f"{name}: {step.splitlines()[0]}"
+    code = _code(WORKFLOW.read_text(encoding="utf-8"))
+    assert code.count("ORCHESTRATOR_APP_PRIVATE_KEY") == len(JOBS)
+
+
+def test_no_step_reads_a_stored_github_token():
+    """Every call to GitHub takes the job's App token: no step reads GH_TOKEN from the
+    secrets, and every GH_TOKEN and credentialed checkout reads the token step's output."""
+    code = _code(WORKFLOW.read_text(encoding="utf-8"))
+    assert "secrets.GH_TOKEN" not in code
+    tokens = re.findall(r"^\s+(?:GH_TOKEN|token): (.+)$", code, re.MULTILINE)
+    assert tokens
+    assert set(tokens) == {"${{ steps.app-token.outputs.token }}"}
+    for name in JOBS:
+        for step in _steps(_job(name)):
+            if "Orchestrator.psd1" in step or "orchestrator.ps1" in step:
+                assert (
+                    "ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}"
+                    in step
+                ), f"{name}: {step.splitlines()[0]}"

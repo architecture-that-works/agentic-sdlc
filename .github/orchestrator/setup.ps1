@@ -32,7 +32,7 @@
     Run once after creating the repository from the template on GitHub; it needs a .env
     (copy .env.example) and nothing typed into it. Running it again is safe.
     It runs on your own `gh` login (it writes repository variables and may create a
-    board, so the login needs the project scope); GH_TOKEN is an Actions repository
+    board, so the login needs the project scope); the App's private key is an Actions
     secret only and never belongs in .env (SECURITY.md § Secrets).
 
 .PARAMETER Root

@@ -162,16 +162,29 @@ $OrchestratorConfig = @{
     )
 
     # Trusted authors: the orchestrator acts only on issues opened by these GitHub author
-    # associations (#312). It runs with the owner's tokens, so a public repo's stranger
-    # must never reach refine or implement — not through the workflow trigger, the
-    # backfill, nor an owner comment on their issue. orchestrator.yml's jobs check the same list.
+    # associations, or by its own GitHub App (#312, Test-TrustedAuthor). A public repo's
+    # stranger must never reach refine or implement — not through the workflow trigger,
+    # the backfill, nor an owner comment on their issue. orchestrator.yml's jobs check the same list.
     TrustedAuthors = @('OWNER', 'MEMBER', 'COLLABORATOR')
 
-    # The orchestrator's Actions secrets, by name: the one list (SECURITY.md § Secrets).
-    # Add-Comment hides their values in every comment, check-token-scope keeps them out of
-    # the workflow-level env and installer steps, and start.ps1 names the ones a new
-    # project cannot read yet. Read through Get-OrchestratorSecretNames.
-    Secrets = @('GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN')
+    # The orchestrator's secrets, by name: the one list (SECURITY.md § Secrets). Add-Comment
+    # hides the value of every one in every comment, and check-token-scope keeps every one
+    # out of the workflow-level env and installer steps. Stored: an Actions secret the
+    # project must hold, named by start.ps1 when the new repository cannot read it; GH_TOKEN
+    # is not stored — each job fills it from the App's token step, and check-token-scope
+    # fails a workflow that reads it from the secrets. Step: the one action a stored secret
+    # may reach (check-token-scope fails it anywhere else). Read through
+    # Get-OrchestratorSecretNames.
+    Secrets = @(
+        @{ Name = 'GH_TOKEN';                     Stored = $false; Step = '' }
+        @{ Name = 'CLAUDE_CODE_OAUTH_TOKEN';      Stored = $true;  Step = '' }
+        @{ Name = 'ORCHESTRATOR_APP_PRIVATE_KEY'; Stored = $true;  Step = 'actions/create-github-app-token' }
+    )
+
+    # The Actions variable that holds the orchestrator's GitHub App client id (SECURITY.md
+    # § GitHub App): the token step reads it, and start.ps1 names it when a new repository
+    # cannot read it. Read through Get-OrchestratorVariableNames.
+    AppClientIdVariable = 'ORCHESTRATOR_APP_CLIENT_ID'
 
     # start.ps1: GitHub creates a repository from a template asynchronously, so the
     # Command waits this long in total, asking this often, for its default branch.
@@ -208,9 +221,18 @@ $OrchestratorConfig = @{
     RequiredChecksPollSeconds    = 10
 }
 
-# The orchestrator's Actions secrets, by name (Secrets): never a value.
+# The orchestrator's secrets, by name (Secrets): never a value. -Stored: only the ones a
+# project holds as Actions secrets. -Rows: the rows themselves, { Name; Stored; Step }.
 function Get-OrchestratorSecretNames {
-    return @($OrchestratorConfig.Secrets)
+    param([switch]$Stored, [switch]$Rows)
+    $secrets = @($OrchestratorConfig.Secrets | ForEach-Object { [pscustomobject]$_ } | Where-Object { -not $Stored -or $_.Stored })
+    if ($Rows) { return $secrets }
+    return @($secrets | ForEach-Object { $_.Name })
+}
+
+# The Actions variables a project must hold that setup does not write: the App's client id.
+function Get-OrchestratorVariableNames {
+    return @($OrchestratorConfig.AppClientIdVariable)
 }
 
 # ── The agent write allowlist ─────────────────────────────────────────────────

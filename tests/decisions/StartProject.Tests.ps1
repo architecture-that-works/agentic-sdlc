@@ -2,7 +2,8 @@
 <#
     Decision table — start.ps1 before it creates anything: a row per stop. The
     template is the repository the Command runs in when it is a template repository,
-    else the template it was created from; the new repository is <owner>/<name>, the owner defaulting to the login. Each
+    else the template it was created from; the new repository is <owner>/<name>, the owner defaulting to the login, and
+    that owner must be an organization (the orchestrator signs in as a GitHub App). Each
     row runs the Command in-process on the fake GitHub and asserts exit 1, the line that
     says which stop it was, no change on the fake GitHub, no folder, and no generate call (one, refused, when GitHub refuses the owner).
     The run that goes on is the start journey (tests/journeys/Commands.Tests.ps1).
@@ -17,8 +18,12 @@ Describe 'Decision: start stops before it creates anything' {
     AfterEach { Stop-Journey $script:repo }
 
     It '<Case> — stops with "<Says>"' -ForEach @(
-        @{ Case = 'the name is taken'; Says = 'owner/acme already exists'
-           Template = @{ is_template = $true }; Others = @{ 'owner/acme' = @{} } }
+        @{ Case = 'the name is taken'; Says = 'acme-org/acme already exists'
+           Owner = 'acme-org'; Template = @{ is_template = $true }; Others = @{ 'acme-org/acme' = @{} } }
+        @{ Case = 'the owner defaults to the login, a user account'; Says = 'owner is a user account — the orchestrator signs in as a GitHub App'
+           Template = @{ is_template = $true }; Others = @{} }
+        @{ Case = 'the owner given is a user account'; Says = 'someone is a user account'
+           Owner = 'someone'; Users = @('someone'); Template = @{ is_template = $true }; Others = @{} }
         @{ Case = 'the repository it runs in is no template and was created from none'; Says = 'octo/sandbox is not a template repository'
            Template = @{ is_template = $false }; Others = @{} }
         @{ Case = 'the template it was created from is no longer a template repository'; Says = 'octo/template is not a template repository'
@@ -30,6 +35,7 @@ Describe 'Decision: start stops before it creates anything' {
         $script:repo = Start-Journey -Name "Decision: start — $Case"
         foreach ($k in $Template.Keys) { $global:FakeGitHub.RepoSettings[$k] = $Template[$k] }
         foreach ($slug in $Others.Keys) { $null = Add-FakeRepository -Slug $slug -Settings $Others[$slug] }
+        foreach ($user in @($Users)) { if ($user) { $global:FakeGitHub.OwnerTypes[$user] = 'User' } }
         $folder = Join-Path $script:repo.Root 'acme'
 
         $global:LASTEXITCODE = 0
@@ -42,8 +48,8 @@ Describe 'Decision: start stops before it creates anything' {
         $output | Should -Match ([regex]::Escape($Says))
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
         @($global:FakeGitHub.Calls | Where-Object { $_ -like '*/generate*' }) | Should -HaveCount $(if ($Generates) { 1 } else { 0 })
-        $global:FakeGitHub.Repos.Contains('acme-org/acme') | Should -BeFalse
-        $global:FakeGitHub.Repos.Contains('owner/acme') | Should -Be ($Others.Contains('owner/acme'))
+        $global:FakeGitHub.Repos.Contains('acme-org/acme') | Should -Be ($Others.Contains('acme-org/acme'))
+        $global:FakeGitHub.Repos.Contains('owner/acme') | Should -BeFalse
         Test-Path -LiteralPath $folder | Should -BeFalse
         Assert-FakeGitHubClean
     }

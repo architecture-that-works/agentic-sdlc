@@ -440,10 +440,31 @@ function Set-DecisionSection {
         -Markdown $sb.ToString().TrimEnd()
 }
 
+# The one answer to "did the orchestrator write this?", for a comment or an issue, in
+# either author shape: REST gives a bot's login as '<slug>[bot]' with type Bot, GraphQL
+# gives the bare slug and no type. The orchestrator is
+#   - its GitHub App: the login of the App whose slug the token step passed in
+#     ORCHESTRATOR_APP_SLUG (a person running it by hand may set it in .env), or
+#   - a person with write access running it by hand on their own gh login, who posts
+#     with the 🤖 / · prefix Add-Comment enforces: a trusted author, not a bot, whose
+#     -Body starts with that prefix.
+# Anyone else — any other bot, any author outside TrustedAuthors — never is, whatever the
+# text starts with: identity is read from the author's fields, never from the text alone.
+function Test-OrchestratorAuthor {
+    param([string]$Login = '', [string]$Type = '', [string]$Association = '', [string]$Body = '')
+    $slug = "$env:ORCHESTRATOR_APP_SLUG".Trim()
+    if ($slug -and $Login) {
+        if ($Login -eq "$slug[bot]" -and $Type -in @('', 'Bot')) { return $true }
+        if ($Login -eq $slug -and $Type -in @('', 'Bot')) { return $true }
+    }
+    if ($Type -eq 'Bot' -or $Association -notin $OrchestratorConfig.TrustedAuthors) { return $false }
+    $lead = "$Body".TrimStart()
+    return $lead.StartsWith('🤖') -or $lead.StartsWith('·')
+}
+
 # Comments written by a person with write access — the owner's answers and
-# guidance. Excluded: orchestrator comments (it posts as the owner's PAT, so it is
-# recognised by the 🤖 / · prefix Add-Comment enforces) and anyone without write
-# access, whose text must never reach an agent prompt. -Since limits to comments
+# guidance. Excluded: the orchestrator's own comments (Test-OrchestratorAuthor), any
+# bot, and anyone without write access, whose text must never reach an agent prompt. -Since limits to comments
 # created or edited after that moment; it takes a string or a [datetime], because
 # ConvertFrom-Json turns the carrier's ISO timestamps into [datetime], which
 # interpolates as "09/23/2026 23:05:54" — a format the API rejects (HTTP 422).
@@ -461,9 +482,7 @@ function Get-OwnerComments {
     # One JSON object per line (@json), across every page — an issue that went
     # through the orchestrator carries many noise comments, so the newest owner comment
     # can sit beyond the first page.
-    $jq = '.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR")' +
-          ' | select((.body | startswith("🤖") or startswith("·")) | not)' +
-          ' | {login: .user.login, created_at: .created_at, body: .body} | @json'
+    $jq = '.[] | {login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body} | @json'
     $out = gh api --paginate $path --jq $jq 2>&1
     if ($LASTEXITCODE -ne 0) {
         $msg = "Could not read comments on #${IssueNumber}: $(($out | Out-String).Trim())"
@@ -473,7 +492,10 @@ function Get-OwnerComments {
     }
     return @($out | Where-Object { "$_".Trim() } | ForEach-Object {
         try { "$_" | ConvertFrom-Json } catch { $null }
-    } | Where-Object { $_ })
+    } | Where-Object {
+        $_ -and $_.type -ne 'Bot' -and $_.association -in $OrchestratorConfig.TrustedAuthors -and
+            -not (Test-OrchestratorAuthor -Login $_.login -Type $_.type -Association $_.association -Body $_.body)
+    } | ForEach-Object { [pscustomobject]@{ login = $_.login; created_at = $_.created_at; body = $_.body } })
 }
 
 # The owner's comments as a prompt block ('' when there are none). Every stage
@@ -489,9 +511,10 @@ function Format-OwnerComments {
 }
 
 # The orchestrator's own signal comments on an issue, oldest first: comments that start with
-# -Prefix AND were written by a trusted author ($OrchestratorConfig.TrustedAuthors). The
-# prefix alone is not proof of origin — anyone who can comment can type it — so a comment
-# from any other author is never orchestrator history, whatever it starts with.
+# -Prefix AND were written by the orchestrator (Test-OrchestratorAuthor). The prefix alone
+# is not proof of origin — anyone who can comment can type it — so a comment from any
+# other author is never orchestrator history, whatever it starts with. GraphQL's author
+# shape: the bare login and no type.
 function Get-SignalComments {
     param([Parameter(Mandatory)][int]$IssueNumber, [string]$Prefix = '🤖')
 
@@ -499,7 +522,10 @@ function Get-SignalComments {
     if ($LASTEXITCODE -ne 0 -or -not $raw.Trim()) { return @() }
     try { $comments = @(($raw | ConvertFrom-Json).comments) } catch { return @() }
     return @($comments |
-        Where-Object { $_.authorAssociation -in $OrchestratorConfig.TrustedAuthors -and "$($_.body)".StartsWith($Prefix) } |
+        Where-Object {
+            "$($_.body)".StartsWith($Prefix) -and
+                (Test-OrchestratorAuthor -Login "$($_.author.login)" -Association "$($_.authorAssociation)" -Body "$($_.body)")
+        } |
         ForEach-Object { "$($_.body)" })
 }
 
@@ -763,15 +789,19 @@ function Set-AgentState {
     }
 }
 
-# True when the issue was opened by an author in TrustedAuthors (#312). The orchestrator
-# runs with the owner's tokens, so an outsider's issue on a public repo is never
-# processed. One REST call — never GraphQL: it runs on every Invoke-Orchestration.
-# Fail-closed: an unreadable association is untrusted.
+# True when the issue was opened by a person in TrustedAuthors or by the orchestrator's
+# own GitHub App (an epic's child issue, Test-OrchestratorAuthor), whatever association
+# GitHub reports for the App (#312). An outsider's issue on a public repo, and any other
+# bot's, is never processed: the workflow's refine gate admits every bot, so this door
+# is what turns a foreign one away. One REST call — never GraphQL: it runs on every
+# Invoke-Orchestration. Fail-closed: an unreadable author is untrusted.
 function Test-TrustedAuthor {
     param([Parameter(Mandatory)][int]$IssueNumber)
-    $association = "$(gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq '.author_association' 2>$null)".Trim()
-    if ($LASTEXITCODE -ne 0) { $association = '' }
-    return $association -in $OrchestratorConfig.TrustedAuthors
+    $raw = "$(gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq '{association: .author_association, login: .user.login, type: .user.type}' 2>$null)".Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $raw) { return $false }
+    try { $author = $raw | ConvertFrom-Json } catch { return $false }
+    if (Test-OrchestratorAuthor -Login "$($author.login)" -Type "$($author.type)") { return $true }
+    return "$($author.type)" -ne 'Bot' -and "$($author.association)" -in $OrchestratorConfig.TrustedAuthors
 }
 
 function Get-IssueLabel {
@@ -858,10 +888,12 @@ function Set-PRReady {
 
 function Add-Comment {
     param([int]$Number, [string]$Body)
-    # Every orchestrator comment starts with 🤖 (signal) or · (noise). The orchestrator posts
-    # with the owner's PAT, so this prefix is the only thing that tells its comments
-    # apart from the owner's — orchestrator.yml ignores prefixed comments, and a missing prefix
-    # would make the orchestrator react to its own output.
+    # Every orchestrator comment starts with 🤖 (signal) or · (noise). In a workflow the
+    # orchestrator posts as its GitHub App and is recognised by that author; run by hand it
+    # posts on the person's own gh login, and then this prefix is what tells its comments
+    # apart from that person's (Test-OrchestratorAuthor) — orchestrator.yml ignores a
+    # trusted author's prefixed comment, and a missing prefix would make the orchestrator
+    # react to its own output.
     $lead = $Body.TrimStart()
     if (-not ($lead.StartsWith('🤖') -or $lead.StartsWith('·'))) { $Body = "· $Body" }
     foreach ($name in Get-OrchestratorSecretNames) {
@@ -1450,7 +1482,8 @@ function Read-RestRepository {
 # The template is the repository of the run context when it is a template repository,
 # otherwise the template it was created from (template_repository), so a project can
 # start the next one; either way its is_template must be true. The new repository is
-# <Owner>/<Name>, the Owner given (a user or an organization) or else your gh login:
+# <Owner>/<Name>, the Owner given or else your gh login, and that owner must be an
+# organization (the orchestrator's GitHub App reaches no board on a user account):
 # a fresh start needs the name free (404). -Resume needs it
 # taken by a repository created from that same template, and returns it as Repository
 # { Slug; CloneUrl; DefaultBranch }, the shape New-ProjectRepository returns.
@@ -1477,6 +1510,13 @@ function Get-ProjectStart {
     }
     $result.Owner = $owner
     $result.Slug  = "$owner/$Name"
+    # The orchestrator signs in as a GitHub App, which reaches only an organization's board.
+    $type = Get-OwnerType -Owner $owner
+    if ($type -ne 'Organization') {
+        $what = if ($type) { "a $($type.ToLowerInvariant()) account" } else { 'not readable (gh api users/' + $owner + ')' }
+        return & $stop ("$owner is $what — the orchestrator signs in as a GitHub App, which needs a repository " +
+            "owned by an organization: pass -Owner <organization> (SECURITY.md § GitHub App)")
+    }
     $target = Read-RestRepository -Slug $result.Slug
     if ($target.Error) { return & $stop "Could not read $($result.Slug): $($target.Error)" }
     if (-not $Resume) {
@@ -1548,4 +1588,23 @@ function Get-RepositorySecretNames {
         if ($LASTEXITCODE -eq 0) { $out }
     }
     return @($names | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Sort-Object -Unique)
+}
+
+# The Actions variables -Repo can read, by name only: its own and the ones its
+# organization shares with it. A listing GitHub refuses adds no name.
+function Get-RepositoryVariableNames {
+    param([Parameter(Mandatory)][string]$Repo)
+    $names = foreach ($listing in 'variables', 'organization-variables') {
+        $out = @(gh api --paginate "repos/$Repo/actions/$listing" --jq '.variables[].name' 2>$null)
+        if ($LASTEXITCODE -eq 0) { $out }
+    }
+    return @($names | ForEach-Object { "$_".Trim() } | Where-Object { $_ } | Sort-Object -Unique)
+}
+
+# What kind of account -Owner is, as REST says it: 'Organization' or 'User' ('' when unreadable).
+function Get-OwnerType {
+    param([Parameter(Mandatory)][string]$Owner)
+    $type = "$(gh api "users/$Owner" --jq '.type' 2>$null)".Trim()
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return $type
 }

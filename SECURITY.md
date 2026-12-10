@@ -16,7 +16,7 @@ issue for a suspected vulnerability.
 
 | Secret | Used by | Local dev | CI | Production |
 |---|---|---|---|---|
-| `GH_TOKEN` | every `gh` call the orchestrator makes in the workflow — issues, labels, board, PRs, merges | not used — the hand-run Commands (start, setup, sync, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | the deployment target's secret store (project's choice) |
+| `ORCHESTRATOR_APP_PRIVATE_KEY` | the token step of every orchestrator and template-update job, which makes that job's GitHub App token (§ GitHub App) for every `gh` call — issues, labels, board, PRs, merges | not used — the hand-run Commands (start, setup, sync, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | — (orchestrator credential) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | every `claude` call in the orchestrator — refine, plan, implement, review, commit messages | your own `claude` login | Actions secret | — (developer credential) |
 | `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the orchestrator | `.env` | Actions secret | the deployment target's secret store (project's choice) |
 
@@ -25,58 +25,55 @@ stops there: where it is deployed is the project's choice. In production, read s
 through the deployment target's own identity — no secret value is stored in the repository or in
 host environment variables.
 
-This section is the one place that says where the orchestrator's two secrets, `GH_TOKEN` and
-`CLAUDE_CODE_OAUTH_TOKEN` (the `Secrets` setting in `.github/orchestrator/lib/Config.ps1`), live,
-how a new project gets them and how one is replaced.
+This section is the one place that says where the orchestrator's two secrets,
+`ORCHESTRATOR_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and its one variable, the App's
+client id `ORCHESTRATOR_APP_CLIENT_ID`, live, how a new project gets them and how one is replaced.
+The names are kept once, in `.github/orchestrator/lib/Config.ps1`: the `Secrets` setting (with
+`GH_TOKEN`, which no project stores — each job's token step fills it) and `AppClientIdVariable`.
 
-#### Where the two live
+#### Where they live
 
-In an organization, the template and its projects share both secrets, kept once:
+The template and its projects belong to one organization (§ GitHub App), which keeps all three
+once:
 
-- **`GH_TOKEN`** is one fine-grained token (§ GH_TOKEN) whose repository access covers all of the
-  organization's repositories, the template and every project, including those created later.
-- **Both** are organization secrets shared with all of the organization's repositories:
+- **Both secrets** are organization secrets shared with all of the organization's repositories:
   `gh secret set <NAME> --org <org> --visibility all`. Without `--visibility`, `gh` shares an
   organization secret with private repositories only.
+- **The client id** is an organization variable, shared the same way:
+  `gh variable set ORCHESTRATOR_APP_CLIENT_ID --org <org> --visibility all`. It is no secret.
 - **The plan limit**, in GitHub's words: "Organization-level secrets and variables are not
-  accessible by private repositories for GitHub Free."
-- **Accepted risk:** a run in any project holds a token that also reaches the template, and every
-  other repository of the organization. A compromised project workflow can therefore change the
-  template; that is the price of one token, kept once, with no step per project.
-
-Organization secrets never reach a repository on a user account — the project-start Command
-creates `<your login>/<name>` unless `-Owner` names an organization — nor a private repository on
-GitHub Free. Such a repository gets the two as repository secrets, added by a person (Settings →
-Secrets and variables → Actions). A repository on a user account has its board there, so its
-`GH_TOKEN` takes the classic route of § GH_TOKEN; a classic PAT reaches every repository its
-user can, a new one included, with nothing to add.
+  accessible by private repositories for GitHub Free." Such a repository gets the three as
+  repository secrets and a repository variable, added by a person (Settings → Secrets and
+  variables → Actions).
+- **Accepted risk:** every project's token step holds the one private key, and the key can make a
+  token for every repository the App is installed on, the template included. A workflow changed
+  to misuse the key in any project can therefore change the template; that is the price of one
+  App, kept once, with no step per project. `check-token-scope.ps1` keeps the key in the token
+  step, and a workflow change is held for the owner's merge (§ Protected paths).
 
 #### How a new project gets them
 
-A new repository in the organization needs no step: it can read both organization secrets, and
-the token already reaches it. The project-start Command names only the secrets the repository
-cannot read yet, repository and organization secrets both counted, so it prints no
-`Add the Actions secret` line for it. For each name it does print, add that name as a repository
-secret.
+A new repository in the organization can read the organization's secrets and variable with no
+step. The project-start Command names only what the repository cannot read yet, repository and
+organization levels both counted: an `Add the Actions secret` or `Add the Actions variable` line
+per name. For each name it does print, add it to the repository. The App must also be installed
+on the repository (§ GitHub App › Install it).
 
 #### How a secret is replaced
 
-Give every token an expiry, rotate it before it lapses, and rotate immediately on any suspected
-exposure. An organization secret is one change, in the organization's settings; a repository
-secret is changed in each repository that holds it. Confirm the next AFK run (or AI call)
-succeeds before revoking the old value.
+Give every credential an expiry or a rotation date, rotate it before it lapses, and rotate
+immediately on any suspected exposure. An organization secret is one change, in the
+organization's settings; a repository secret is changed in each repository that holds it.
+Confirm the next AFK run (or AI call) succeeds before revoking the old value.
 
 To register a new value, run `gh secret set <NAME> --org <org> --visibility all` or
 `gh secret set <NAME> --repo <owner>/<name>` without `--body`: `gh` asks for the value, so it
-never reaches the command line or the shell history. The organization command needs a scope
-of the [orchestrator guide § The `gh` login](.github/orchestrator/README.md#the-gh-login). To see
-which secrets a repository can read, list both its own and the organization's shared with it —
-names only, GitHub never shows a value:
-
-```bash
-gh api --paginate repos/<owner>/<name>/actions/secrets --jq '.secrets[].name'
-gh api --paginate repos/<owner>/<name>/actions/organization-secrets --jq '.secrets[].name'
-```
+never reaches the command line or the shell history. A file such as the private key is read from
+standard input instead: `gh secret set <NAME> --org <org> --visibility all < <file>`. The
+organization commands need a scope of the
+[orchestrator guide § The `gh` login](.github/orchestrator/README.md#the-gh-login). Which
+secrets and variables a repository can read, its own and the organization's, is listed with the
+commands of the [README](README.md) § Step 5 — names only; GitHub never shows a secret's value.
 
 #### How a secret moves from a repository to an organization
 
@@ -85,29 +82,42 @@ words: "If a secret with the same name exists at multiple levels, the secret at 
 level takes precedence." So a move takes five steps:
 
 1. **Make a new value.** GitHub never shows a stored secret, so the old one cannot be copied:
-   generate a new `GH_TOKEN` (§ GH_TOKEN), or run `claude setup-token` again.
+   generate a new private key (§ GitHub App › Its key), or run `claude setup-token` again.
 2. **Register it in the organization:** `gh secret set <NAME> --org <org> --visibility all`,
-   typing the value at the prompt.
+   typing the value at the prompt (the key: from its file).
 3. **Delete the repository's copy:** `gh secret delete <NAME> --repo <owner>/<name>`. Left in
    place, it goes on overriding the organization secret.
 4. **Confirm** that the next AFK run succeeds, and that the listing above shows the name only
    among the organization secrets.
-5. **Revoke the old value** (the old token in GitHub's settings).
+5. **Revoke the old value** (the old key in the App's settings).
 
-### GH_TOKEN
+### GitHub App
 
-A personal access token, stored as an Actions secret (repository or organization, see
-§ Secrets) only — never in `.env`. If it were in `.env`, every hand-run Command would load it and
-`gh` would act as that token instead of your own login, and setup, which writes repository
-variables, would fail. Which kind to create
-depends on who owns the board: GitHub's fine-grained tokens cannot access Projects owned by a
-user account, so a board on a user account needs the classic route.
+The orchestrator's workflows sign in as a GitHub App of the organization's, not as a person.
+In GitHub's words: "Personal access tokens are intended to access GitHub resources on behalf of
+yourself. To access resources on behalf of an organization, or for long-lived integrations, you
+should use a GitHub App." No agent creates or installs the App: the organization's owner does,
+once, for the template and every project. Its private key and client id are Actions settings
+only (§ Secrets) — never in `.env`. The hand-run Commands keep running on your own `gh` login.
 
-#### Fine-grained PAT — repository and board owned by an organization
+#### Organizations only
 
-- **Resource owner:** the organization.
-- **Repository access:** all of the organization's repositories, so a new project needs no
-  step; what that accepts is in § Secrets › Where the two live.
+The App is the only sign-in, and it needs a repository owned by an organization: for a board,
+GitHub's documentation recommends "a GitHub App (recommended for organization projects) or a
+personal access token (recommended for user projects)". A repository on a user account is not
+supported: every orchestrator and template-update job stops at its first step with an error
+that names the cause, and the project-start Command refuses a user-account owner before it
+creates anything. **To move such a repository:** transfer it to an organization (Settings →
+General → Transfer ownership), install the App there (below), and give it the key and the
+client id (§ Secrets).
+
+#### Create it
+
+In the organization: Settings → Developer settings → GitHub Apps → **New GitHub App**.
+
+- **Webhook:** none — clear **Active**. The App subscribes to no event; the workflows are
+  started by GitHub's own events.
+- **Where can this GitHub App be installed:** only on this account.
 - **Repository permissions**, each read and write:
   - Contents — it pushes branches.
   - Pull requests — it opens, comments on and merges them.
@@ -117,31 +127,64 @@ user account, so a board on a user account needs the classic route.
 - **Metadata:** read.
 - **Organization permission** Projects: read and write — the board.
 - Never Administration.
-- **Create/rotate:** GitHub → Settings → Developer settings → Personal access tokens →
-  Fine-grained tokens.
-- **Approval:** an organization that requires approval for fine-grained tokens holds the
-  request until an owner approves it; in GitHub's words, "If you are an owner of the
-  organization, your request is automatically approved."
 
-#### Classic PAT — board owned by a user account
+Its **Client ID**, on the App's General page, is the value of `ORCHESTRATOR_APP_CLIENT_ID`.
 
-- **Scopes:** exactly `project`, `read:org`, `repo`, `user`, `workflow` — `project` for board
-  mutations, `repo` for issues/PRs/commits, `workflow` for PRs that touch
-  `.github/workflows/`, `read:org` for org-owned boards, `user` for identity calls. Never
-  `admin:*`, `delete_repo` or `write:packages`.
-- **Accepted risk:** a classic PAT is broader than a fine-grained one, and reaches every
-  repository its user can. Generate one per repository and never share it across projects.
-- **Create/rotate:** GitHub → Settings → Developer settings → Personal access tokens → Tokens
-  (classic).
+#### Install it
 
-#### Both routes
+The App's page → **Install App** → the organization → **All repositories** or **Only select
+repositories**. GitHub's documentation does not say whether an installation on all repositories
+covers a repository created later. After a project is created, check that the installation
+lists it (the organization's Settings → GitHub Apps → the App → **Configure**), and add it there
+when it does not.
 
-- **Why a PAT at all:** label changes made with the workflow's built-in `GITHUB_TOKEN` do not
-  trigger workflows, and the `implement` job is triggered by the `agent:backlog` label.
-- **Accepted risk:** the cloud orchestrator and your local `gh` authenticate as the same
-  user and share one GraphQL budget (5000 points/hour). A separate bot account would isolate it
-  but is deferred; the orchestrator's GraphQL use was cut instead.
-- **Expiry and rotation:** as in § Secrets › How a secret is replaced.
+#### Its key
+
+The App's General page → **Private keys** → **Generate a private key** downloads a `.pem` file.
+Register it as `ORCHESTRATOR_APP_PRIVATE_KEY` from that file (§ Secrets › How a secret is
+replaced), then delete the file. **To replace it:** generate a second key, register it, confirm
+that the next AFK run succeeds, then delete the old key on the same page. An App may hold
+several keys at once, so the old one keeps working until it is deleted.
+
+#### What each run does
+
+- **Its token:** the first two steps of every job check the route (an organization, the client
+  id set) and make the job's installation token with GitHub's own action
+  `actions/create-github-app-token`, pinned to a commit. The token step is the one step that
+  holds the private key, and it limits the token to the repository the run is in. Every later
+  step takes the token as `GH_TOKEN`; no step reads a stored token, and a workflow never falls
+  back to another sign-in.
+- **Its lifetime:** in GitHub's words, "The installation access token will expire after 1
+  hour." It is never renewed: a run that outlasts it fails on its next GitHub call (HTTP 401),
+  as on a revoked token, and takes the usual failure path (the hourly check re-enters it).
+- **Its identity:** everything a workflow writes — comments, issues, pull requests, merges — is
+  the App's bot account, `<slug>[bot]`, whatever author association GitHub reports for it. The
+  token step passes the slug to the orchestrator, which recognises its own comments by that
+  author: they never start a run, and they are read back as its history. An issue the App opens
+  (an epic's child issue) is refined. A comment by anyone else is never the orchestrator's,
+  whatever its first character, except a 🤖 or · comment by a person with write access, which is
+  the orchestrator run by hand on that person's login. Run by hand, it reads the App's comments
+  as history only when `.env` sets `ORCHESTRATOR_APP_SLUG` to the App's slug. Commits stay
+  authored as `github-actions[bot]`.
+- **Why not the workflow's own token:** label changes made with the built-in `GITHUB_TOKEN` do
+  not trigger workflows, and the `implement` job is triggered by the `agent:backlog` label. An
+  App's token does trigger them.
+- **Merging:** the App merges under the same branch protection as a person: `protect.ps1`
+  grants no bypass to any user, team or app, and enforces the rules for admins too.
+
+#### What the App route accepts
+
+- **The board:** GitHub's documentation does not say whether an installation token limited to
+  one repository reaches the organization's board. The token is limited to the run's repository
+  and the App keeps its organization Projects permission (#496).
+- **The template must be public:** the template-update job's token reaches only the project, so
+  the template is fetched without a token.
+- **One GraphQL budget per organization:** in GitHub's words, an installation's primary limit is
+  "5,000 points per hour per installation" — the App's own, no longer shared with a person's
+  login, but shared by every project the App is installed on. The orchestrator's GraphQL use is
+  kept low for that reason.
+- **The private key** is the one long-lived credential of the route: see the accepted risk in
+  § Secrets › Where they live.
 
 ### CLAUDE_CODE_OAUTH_TOKEN
 
@@ -245,7 +288,7 @@ free. Apply these one-time repository settings before you change the visibility:
 - **Fork-PR approval gate:** Settings → Actions → General → "Approval for running fork pull request workflows from contributors" is set to "Require approval for all external contributors" — prevents untrusted code from running in the orchestrator without review.
 - **Hosted-only runner profile:** `KANBAN_RUNNER_PROFILE` is not `self-hosted` (`gh variable set KANBAN_RUNNER_PROFILE --body hosted`) — a self-hosted runner on a public repo lets fork pull requests execute code on the owner's machine.
 - **No registered self-hosted runner:** no runner is registered under Settings → Actions → Runners — reinforces the hosted-only constraint even if the variable is misconfigured.
-- **Merge settings:** `pwsh -NoProfile -File .github/orchestrator/protect.ps1` also sets them with the owner's own `gh` login, in a call of its own after the branch rules: squash merging only (no merge commits, no rebase merging), the pull request's title as the squash commit's title with the commits' messages as its body, merged branches deleted, and the "Update branch" button always offered. A merge by hand then lands like the orchestrator's. No workflow or `GH_TOKEN` applies them.
+- **Merge settings:** `pwsh -NoProfile -File .github/orchestrator/protect.ps1` also sets them with the owner's own `gh` login, in a call of its own after the branch rules: squash merging only (no merge commits, no rebase merging), the pull request's title as the squash commit's title with the commits' messages as its body, merged branches deleted, and the "Update branch" button always offered. A merge by hand then lands like the orchestrator's. No workflow or App token applies them.
 - **Secret scanning and push protection:** `pwsh -NoProfile -File .github/orchestrator/protect.ps1` switches both on with the owner's own `gh` login, next to the branch rules. Secret scanning finds secrets already in the repository and its history; push protection refuses a push that holds a secret, so the secret never reaches GitHub. Both are free on a public repository; a private repository has no secret scan unless its owner buys GitHub Secret Protection.
 - **Commit email privacy:** in your GitHub account, Settings → Emails → "Keep my email addresses private" and "Block command line pushes that expose my email" are on, and local commits use your `noreply` address — every commit's author email becomes public with the history.
 
@@ -258,8 +301,8 @@ steps works from the GitHub mobile app or web UI. The orchestrator acts on its o
 fixed bounds: it refines new issues, implements what carries `agent:backlog`, and retries a
 failure at most `MaxRetries` (3, in `lib/Config.ps1`) times per round before stopping on `agent:failed`. It
 acts only on issues opened by, and comments from, the owner and collaborators (`TrustedAuthors`
-in `lib/Config.ps1`, matched by `orchestrator.yml`): it runs with the owner's tokens, so on a public
-repository a stranger's issue is never processed (#312). When the Claude usage allowance is spent
+in `lib/Config.ps1`, matched by `orchestrator.yml`), and on issues its own GitHub App opened (§ GitHub
+App): on a public repository a stranger's issue, or another bot's, is never processed (#312). When the Claude usage allowance is spent
 it stops work on `agent:paused`, and the next orchestrator run (or the hourly job) resumes it once the
 allowance resets (at most 5 hours later).
 
