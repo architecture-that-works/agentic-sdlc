@@ -58,8 +58,10 @@ implement. **Waits:** never.
 Waits for CI on the pull request, then squash-merges it and closes the issue as
 `agent:shipped`. **Waits:** when the change touches a governance file or a path outside what the
 agent may merge alone, ship holds the green pull request, labels the issue `human:approval`
-and posts a 🤖⏸ comment naming the files. You merge the pull request, and the issue ships; or
-you close it and comment what should change, and a new round starts.
+and posts a 🤖⏸ comment naming the files. You then do one of three things: merge the pull request,
+and the issue ships; comment on the issue, and a revision round changes that same pull request;
+or close the pull request to reject it, and the issue goes to `agent:failed`, where your next
+comment starts a new round.
 
 ## Set it up
 
