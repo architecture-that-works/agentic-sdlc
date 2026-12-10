@@ -66,6 +66,34 @@ exposure. An organization secret is one change, in the organization's settings; 
 secret is changed in each repository that holds it. Confirm the next AFK run (or AI call)
 succeeds before revoking the old value.
 
+To register a new value, run `gh secret set <NAME> --org <org> --visibility all` or
+`gh secret set <NAME> --repo <owner>/<name>` without `--body`: `gh` asks for the value, so it
+never reaches the command line or the shell history. The organization command needs a scope
+of the [orchestrator guide § The `gh` login](.github/orchestrator/README.md#the-gh-login). To see
+which secrets a repository can read, list both its own and the organization's shared with it —
+names only, GitHub never shows a value:
+
+```bash
+gh api --paginate repos/<owner>/<name>/actions/secrets --jq '.secrets[].name'
+gh api --paginate repos/<owner>/<name>/actions/organization-secrets --jq '.secrets[].name'
+```
+
+#### How a secret moves from a repository to an organization
+
+A repository's own secret wins over an organization secret of the same name. In GitHub's
+words: "If a secret with the same name exists at multiple levels, the secret at the lowest
+level takes precedence." So a move takes five steps:
+
+1. **Make a new value.** GitHub never shows a stored secret, so the old one cannot be copied:
+   generate a new `GH_TOKEN` (§ GH_TOKEN), or run `claude setup-token` again.
+2. **Register it in the organization:** `gh secret set <NAME> --org <org> --visibility all`,
+   typing the value at the prompt.
+3. **Delete the repository's copy:** `gh secret delete <NAME> --repo <owner>/<name>`. Left in
+   place, it goes on overriding the organization secret.
+4. **Confirm** that the next AFK run succeeds, and that the listing above shows the name only
+   among the organization secrets.
+5. **Revoke the old value** (the old token in GitHub's settings).
+
 ### GH_TOKEN
 
 A personal access token, stored as an Actions secret (repository or organization, see
@@ -91,6 +119,9 @@ user account, so a board on a user account needs the classic route.
 - Never Administration.
 - **Create/rotate:** GitHub → Settings → Developer settings → Personal access tokens →
   Fine-grained tokens.
+- **Approval:** an organization that requires approval for fine-grained tokens holds the
+  request until an owner approves it; in GitHub's words, "If you are an owner of the
+  organization, your request is automatically approved."
 
 #### Classic PAT — board owned by a user account
 
@@ -115,7 +146,8 @@ user account, so a board on a user account needs the classic route.
 ### CLAUDE_CODE_OAUTH_TOKEN
 
 - **Create/rotate:** run `claude setup-token` (requires a Claude subscription) and copy the
-  long-lived token it prints — it is shown once.
+  token it prints — it is shown once and saved nowhere. In Claude Code's words, it generates "a
+  one-year OAuth token", so it expires and is rotated as in § Secrets › How a secret is replaced.
 - **Accepted risk:** it grants full Claude Code access under your account. Store it only as an
   Actions secret — never in `.env` or a committed file.
 
@@ -301,7 +333,9 @@ run with `push_image`). Useful for reproducing a production issue
 or smoke-testing the image before deploying it to the target of your choice.
 
 1. **Authenticate Docker to GHCR** (only required while the package is private), with your
-   own `gh` login — add the `read:packages` scope to it once, then hand its token to Docker:
+   own `gh` login — add its scope for GHCR once
+   ([orchestrator guide § The `gh` login](.github/orchestrator/README.md#the-gh-login)), then
+   hand its token to Docker:
    ```bash
    gh auth refresh -s read:packages
    gh auth token | docker login ghcr.io -u <github-username> --password-stdin

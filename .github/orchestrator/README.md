@@ -10,8 +10,8 @@ with the code it describes.
 ## Set up the orchestrator
 
 One command starts a project, set up, protected and ready for its first issue. Run it in a
-clone of the template, or of any project created from it, on your own `gh` login (scopes `repo`
-and `project`, admin on the new repository):
+clone of the template, or of any project created from it, on your own `gh` login (the scopes of
+§ The `gh` login, admin on the new repository):
 
 ```bash
 pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <user-or-org>] [-Description <text>] [-Private] -Path <folder>
@@ -39,6 +39,22 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <user-
   the repository can already read, such as one shared with it as an organization secret, gets no
   line. Where the secrets live, how a new project gets them and how one is replaced:
   [`SECURITY.md` § Secrets](../../SECURITY.md#secrets).
+
+### The `gh` login
+
+Every hand-run Command, and every `gh secret set` you run, uses your own `gh` login, not
+`GH_TOKEN`. This is the one list of the scopes it needs; add a missing one with
+`gh auth refresh -s <scope>`.
+
+| Scope | Needed for |
+|---|---|
+| `repo` | start, setup and protect: creating the repository, its variables, labels and branch rules |
+| `project` | start and setup: creating the board and its fields |
+| `admin:org` | registering or deleting an organization secret (`gh secret set <NAME> --org <org>`); without it GitHub answers 403 |
+| `read:packages` | pulling a private image from GHCR ([`SECURITY.md` § Running the GHCR image locally](../../SECURITY.md#running-the-ghcr-image-locally)) |
+
+What `GH_TOKEN` itself may do is a separate list, in
+[`SECURITY.md` § GH_TOKEN](../../SECURITY.md#gh_token).
 
 ### A repository created by hand
 
@@ -68,8 +84,8 @@ template's files. Clone it, then:
    (so the page at `/` shows the project's name and version), an MIT `LICENSE` in
    `<name> contributors`, a `README.md` of the project's own, and a `.github/CODEOWNERS` written
    from `GovernancePaths` for your login. A second run, or a run in the template itself, writes
-   none of them. Commit what it wrote. A login without the `project` scope stops it with gh's
-   own message, which names the fix: `gh auth refresh -s project`.
+   none of them. Commit what it wrote. A login without a scope of § The `gh` login stops it
+   with gh's own message, which names the fix.
 4. **Run `pwsh -NoProfile -File .github/orchestrator/protect.ps1`** on your own `gh` login
    (repository admin rights) — sets the branch rules and the merge settings.
 
@@ -102,7 +118,7 @@ flowchart LR
 | no label | refining it (starts when the issue is opened) | nothing |
 | `human:decision` | waiting on questions listed in the issue, each with a recommended answer (A), two alternatives (B, C) and "other" | reply in a comment: `ok` accepts every recommendation; `1B`, `2C` or `2: your own words` answer one question |
 | `agent:backlog` → `agent:implementing` → `agent:reviewing` | building, reviewing and shipping it — `agent:backlog` starts it | nothing; comments you add are passed to the agent |
-| `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) — set by ship, replacing `agent:reviewing`; comments here do not restart the orchestrator | review and merge the PR — the issue then ships on its own; or close the PR and comment what should change |
+| `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) — set by ship, replacing `agent:reviewing` | merge the PR — the issue then ships on its own; or comment on the issue — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
 | `agent:failed` | stopped after 3 failed attempts, each listed in the issue's **Attempts** section | fix it hands-on or explain what to change, then comment — any comment (e.g. `retry`) starts a new round of 3 attempts |
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
 | `agent:shipped` | done: merged and closed | nothing |
@@ -110,17 +126,11 @@ flowchart LR
 - **Your comment is the trigger.** Only comments from people with write access count, and
   never the orchestrator's own (they start with 🤖 or ·). No @-mention or keyword is needed. Edits to
   the issue body do not trigger anything — add a short comment after editing.
-- **Refine** writes an Agent Brief, Architecture Impact and Implementation Plan into the body,
-  adds the issue to the board (in Backlog until it starts), and grants `agent:backlog` only
-  when no question is open.
 - **Failures retry themselves.** Test failures, review rejections, red CI (with its log) and
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.
 - **Labels are the orchestrator's, not yours.** Write issues without labels. Refine sets
   `agent:backlog` or `human:decision`; ship sets `human:approval`.
-- **Ship** waits for CI, then squash-merges and updates `CONTEXT.md` — unless the PR touches a
-  governance file (the list is `GovernancePaths` in `lib/Config.ps1`), in which case it holds
-  the PR for you and labels the issue `human:approval`. Adding that label yourself forces a hold.
 
 **What needs you:**
 [`human:decision`](../../../../issues?q=is%3Aopen+label%3Ahuman%3Adecision) ·
