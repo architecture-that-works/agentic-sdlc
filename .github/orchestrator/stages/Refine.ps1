@@ -64,8 +64,9 @@ function Invoke-Refine {
         $needsEstimate = $false
         $needsPriority = $false
     } else {
-        $needsEstimate = -not ($null -ne $projectFields.estimate -and "$($projectFields.estimate)" -ne '')
-        $needsPriority = -not $projectFields.priority
+        # A value off its scale (an old P0, an estimate of 4) counts as unset.
+        $needsEstimate = "$($projectFields.estimate)" -notin @($EstimateScale | ForEach-Object { "$_" })
+        $needsPriority = "$($projectFields.priority)" -cnotin $PriorityScale
     }
 
     # If body/estimate/priority are all set, skip the structured-output Claude
@@ -73,7 +74,9 @@ function Invoke-Refine {
     # populated. The questioning runs at the bottom of this function — fall
     # through to it.
     $needsClaudeStructureCall = $needsBodyRefine -or $needsEstimate -or $needsPriority
-    $parsed = $null
+    $parsed      = $null
+    $newEstimate = $null
+    $newPriority = $null
 
     if ($needsClaudeStructureCall) {
         $bodyInstruction = if ($needsBodyRefine) {
@@ -83,20 +86,14 @@ function Invoke-Refine {
         }
 
         $estimateInstruction = if ($needsEstimate) {
-            'ASSIGN estimate: Fibonacci SP — 1=trivial single-file, 2=small bounded, 3=moderate multi-file, 5=clear multi-component, 8=complex architectural, 13=large multi-area, 21=epic requiring human collaboration.'
+            "ASSIGN estimate using exactly one of: $($EstimateScale -join ', ') (Fibonacci story points — the smallest is a trivial single-file change, the largest an epic requiring human collaboration)."
         } else {
             'Estimate already set — output null.'
         }
 
-        # Discover the actual priority option names configured in this project.
-        $priorityOpts = @([System.Environment]::GetEnvironmentVariables('Process').Keys) |
-            Where-Object { $_ -match '^KANBAN_PRIORITY_OPT_' } |
-            ForEach-Object { $_ -replace '^KANBAN_PRIORITY_OPT_', '' } |
-            Sort-Object
-        $priorityOptsStr = if ($priorityOpts) { $priorityOpts -join ', ' } else { 'P0, P1, P2, P3, P4' }
-
+        # The scale, never the board's options: a board that kept an old P0 never offers it.
         $priorityInstruction = if ($needsPriority) {
-            "ASSIGN priority using exactly one of the project's configured values: $priorityOptsStr"
+            "ASSIGN priority using exactly one of: $($PriorityScale -join ', ') ($($PriorityScale[0]) is the highest)."
         } else {
             'Priority already set — output null.'
         }
@@ -139,19 +136,26 @@ Return ONLY valid JSON — no markdown fences, no explanation:
             }
         }
 
-        if ($parsed -and $needsEstimate -and $null -ne $parsed.estimate -and $parsed.estimate -ne 'null') {
-            Set-ProjectEstimate -IssueNumber $Number -Estimate ([int]$parsed.estimate)
+        # Only a value on its scale is set; anything else the engine replies is dropped.
+        if ($parsed -and $needsEstimate -and $null -ne $parsed.estimate) {
+            $value = "$($parsed.estimate)"
+            if ($value -in @($EstimateScale | ForEach-Object { "$_" })) { $newEstimate = [int]$value }
+            elseif ($value -ne 'null') { Write-Log "  ⚠️ Refine: estimate '$value' is not on the scale ($($EstimateScale -join ', ')) — not set." -Color Yellow }
         }
+        if ($null -ne $newEstimate) { Set-ProjectEstimate -IssueNumber $Number -Estimate $newEstimate }
 
-        if ($parsed -and $needsPriority -and $parsed.priority -and $parsed.priority -ne 'null') {
-            Set-ProjectPriority -IssueNumber $Number -Priority $parsed.priority
+        if ($parsed -and $needsPriority -and $parsed.priority) {
+            $value = "$($parsed.priority)"
+            if ($value -cin $PriorityScale) { $newPriority = $value }
+            elseif ($value -ne 'null') { Write-Log "  ⚠️ Refine: priority '$value' is not on the scale ($($PriorityScale -join ', ')) — not set." -Color Yellow }
         }
+        if ($newPriority) { Set-ProjectPriority -IssueNumber $Number -Priority $newPriority }
     }
 
     $changes = @()
-    if ($needsBodyRefine -and $parsed -and $parsed.body)                                                  { $changes += 'body structured' }
-    if ($needsEstimate -and $parsed -and $null -ne $parsed.estimate -and $parsed.estimate -ne 'null')     { $changes += "estimate=$($parsed.estimate)" }
-    if ($needsPriority -and $parsed -and $parsed.priority -and $parsed.priority -ne 'null')               { $changes += "priority=$($parsed.priority)" }
+    if ($needsBodyRefine -and $parsed -and $parsed.body) { $changes += 'body structured' }
+    if ($null -ne $newEstimate)                          { $changes += "estimate=$newEstimate" }
+    if ($newPriority)                                    { $changes += "priority=$newPriority" }
 
     # ── Refine's questioning — AFK alignment phase (issue #85) ────────────────
     # The questioning reads the codebase, writes the Agent Brief and splits the issue's

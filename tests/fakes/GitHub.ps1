@@ -181,11 +181,12 @@ function Install-FakeGitHub {
 
 # The board a fresh GitHub holds: project 5 of 'octo' with a Status field holding the
 # four lanes (the lanes of Get-LaneVariables), a number field Estimate and a
-# single-select Priority (P0–P4). -Status replaces the Status options' names (a board
-# with lanes of its own); -Fields replaces the field list (setup creates a missing
-# Estimate or Priority).
+# single-select Priority (the options of Get-PriorityScale). -Status replaces the Status
+# options' names (a board with lanes of its own); -Priority replaces the Priority options'
+# names (a board that kept an old P0); -Fields replaces the field list (setup creates a
+# missing Estimate or Priority).
 function New-FakeProject {
-    param([object[]]$Fields = $null, [string[]]$Status = @((Get-LaneVariables).Keys))
+    param([object[]]$Fields = $null, [string[]]$Status = @((Get-LaneVariables).Keys), [string[]]$Priority = @(Get-PriorityScale))
     $option = { param($Field, $Name) [pscustomobject]@{ id = "OPT_${Field}_$Name"; name = $Name; color = 'BLUE'; description = "The $Name option" } }
     if ($null -eq $Fields) {
         $Fields = @(
@@ -193,7 +194,7 @@ function New-FakeProject {
                 options = @($Status | ForEach-Object { & $option 'status' $_ }) }
             [pscustomobject]@{ id = 'FIELD_estimate'; name = 'Estimate'; type = 'ProjectV2Field' }
             [pscustomobject]@{ id = 'FIELD_priority'; name = 'Priority'; type = 'ProjectV2SingleSelectField'
-                options = @('P0', 'P1', 'P2', 'P3', 'P4' | ForEach-Object { & $option 'priority' $_ }) }
+                options = @($Priority | ForEach-Object { & $option 'priority' $_ }) }
         )
     }
     return [pscustomobject]@{
@@ -222,7 +223,8 @@ function Get-FakeBoardSettings {
     $priority = & $field 'Priority'
     if ($priority) {
         $settings['KANBAN_PRIORITY_FIELD_ID'] = $priority.id
-        foreach ($o in $priority.options) { $settings["KANBAN_PRIORITY_OPT_$($o.name)"] = $o.id }
+        # As setup writes them: only the options on the scale.
+        foreach ($o in @($priority.options | Where-Object { $_.name -cin @(Get-PriorityScale) })) { $settings["KANBAN_PRIORITY_OPT_$($o.name)"] = $o.id }
     }
     return $settings
 }

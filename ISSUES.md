@@ -28,7 +28,7 @@ Header fields — all optional, must appear before the body, in any order:
   - `human:decision` — set by refine, never by hand: the issue waits on questions listed in it
   - `agent:refining` `agent:backlog` `agent:implementing` `agent:reviewing` `agent:shipped` `agent:failed` `agent:paused` — orchestrator state machine; set by the orchestrator, never by humans or agents writing issues
 - `ESTIMATE:` — Fibonacci story point integer (see scale below). Synced to the **Estimate** field on the GitHub Project board. **Do not use the project board's Size field** (XS/S/M/L/XL) — it is not populated by any script and conflicts with Estimate as the single sizing signal.
-- `PRIORITY:` — one of `P0 | P1 | P2 | P3 | P4` (see definitions below). Synced to the **Priority** field on the GitHub Project board.
+- `PRIORITY:` — one of `P1 | P2 | P3 | P4` (`P1` is the highest) (see definitions below). Synced to the **Priority** field on the GitHub Project board.
 
 After `pwsh -NoProfile -File .github/orchestrator/sync.ps1`, each processed block is removed from this file and lives as a GitHub Issue on the project board.
 
@@ -77,7 +77,6 @@ Priority expresses urgency and impact. Independent of size — a 1-point issue c
 | P3 | Normal — new work | New functionality. Application works without it, but planned and expected. |
 | P2 | Priority — broken | Application not working correctly. Pick up in current or next sprint. Requires documented broken behaviour and reproduction path. |
 | P1 | Application down | Completely unavailable or critically degraded. Immediate implementation. Extremely rare. |
-| P0 | Multi-repo outage | Multiple repositories impacted. Incident-level response. |
 
 Default new issues to **P3** (new work) or **P4** (improvement). Escalation to P2 or above requires the issue description to document the broken behaviour and a reproduction path or observable symptom.
 

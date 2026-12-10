@@ -13,7 +13,9 @@
          $StateLabels, Get-LaneVariables) to the option with exactly that name. A lane
          the board lacks is added to Status; every other option keeps its id, colour
          and description. It asks nothing.
-      2. Creates a missing Estimate or Priority field.
+      2. Creates a missing Estimate or Priority field — Priority with the options of
+         Get-PriorityScale. An existing field keeps its options; only those on the
+         scale are mapped.
       3. Writes the discovered IDs back to .env for local use, and sets the matching
          GitHub Actions repository variables for orchestrator.yml (the Orchestrator
          library's Move-ToLane reads them via env to move board lanes).
@@ -176,10 +178,14 @@ $priorityField = $fields | Where-Object { $_.type -eq 'ProjectV2SingleSelectFiel
 
 # ── Auto-provision missing custom fields ──────────────────────────────────────
 
+# The one definition of each scale (lib/Config.ps1).
+$_priorityScale = @(Get-PriorityScale)
+$_estimateScale = @(Get-EstimateScale)
+
 $_needsRefetch = $false
 
 if (-not $estimateField) {
-    Write-Host "  'Estimate' field not found — creating Number field..." -ForegroundColor Yellow
+    Write-Host "  'Estimate' field not found — creating Number field (values $($_estimateScale -join ','))..." -ForegroundColor Yellow
     $createOut = gh project field-create $ProjectNumber --owner $ProjectOwner --name "Estimate" --data-type NUMBER 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  ⚠️  Could not create 'Estimate' field: $($createOut.Trim())" -ForegroundColor Yellow
@@ -190,12 +196,12 @@ if (-not $estimateField) {
 }
 
 if (-not $priorityField) {
-    Write-Host "  'Priority' field not found — creating Single Select field with P0,P1,P2,P3,P4..." -ForegroundColor Yellow
-    $createOut = gh project field-create $ProjectNumber --owner $ProjectOwner --name "Priority" --data-type SINGLE_SELECT --single-select-options "P0,P1,P2,P3,P4" 2>&1 | Out-String
+    Write-Host "  'Priority' field not found — creating Single Select field with $($_priorityScale -join ',')..." -ForegroundColor Yellow
+    $createOut = gh project field-create $ProjectNumber --owner $ProjectOwner --name "Priority" --data-type SINGLE_SELECT --single-select-options ($_priorityScale -join ',') 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  ⚠️  Could not create 'Priority' field: $($createOut.Trim())" -ForegroundColor Yellow
     } else {
-        Write-Host "  ✅ Created 'Priority' Single Select field with options P0,P1,P2,P3,P4." -ForegroundColor Green
+        Write-Host "  ✅ Created 'Priority' Single Select field with options $($_priorityScale -join ',')." -ForegroundColor Green
         $_needsRefetch = $true
     }
 }
@@ -211,7 +217,7 @@ if ($_needsRefetch) {
 }
 
 if ($estimateField) {
-    Write-Host "  Found field: '$($estimateField.name)' (ID: $($estimateField.id))" -ForegroundColor Green
+    Write-Host "  Found field: '$($estimateField.name)' (ID: $($estimateField.id)) — values $($_estimateScale -join ',')" -ForegroundColor Green
 } else {
     Write-Host "  ⚠️  No 'Estimate' field found — Estimate sync will be skipped." -ForegroundColor Yellow
 }
@@ -219,6 +225,7 @@ if ($priorityField) {
     Write-Host "  Found field: '$($priorityField.name)' (ID: $($priorityField.id))" -ForegroundColor Green
     Write-Host "  Priority options:" -ForegroundColor Cyan
     $priorityField.options | ForEach-Object { Write-Host ("    [{0}] {1}" -f $_.id, $_.name) -ForegroundColor White }
+    Write-Host "  Mapped: only the options on the scale, $($_priorityScale -join ',')." -ForegroundColor DarkGray
 } else {
     Write-Host "  ⚠️  No 'Priority' field found — Priority sync will be skipped." -ForegroundColor Yellow
 }
@@ -276,10 +283,14 @@ Set-EnvVar $_EnvPath 'KANBAN_STATUS_FIELD_ID'  $statusField.id
 foreach ($kv in $laneIds.GetEnumerator()) { Set-EnvVar $_EnvPath $kv.Key $kv.Value }
 if ($ProjectNodeId) { Set-EnvVar $_EnvPath 'KANBAN_PROJECT_ID' $ProjectNodeId }
 
+# Only the board's options on the priority scale get a variable; any other (an old
+# P0) stays on the board and is never offered, set or read.
+$_scaleOptions = @(if ($priorityField) { $priorityField.options | Where-Object { $_.name -cin $_priorityScale } })
+
 if ($estimateField) { Set-EnvVar $_EnvPath 'KANBAN_ESTIMATE_FIELD_ID' $estimateField.id }
 if ($priorityField) {
     Set-EnvVar $_EnvPath 'KANBAN_PRIORITY_FIELD_ID' $priorityField.id
-    foreach ($opt in $priorityField.options) {
+    foreach ($opt in $_scaleOptions) {
         Set-EnvVar $_EnvPath "KANBAN_PRIORITY_OPT_$($opt.name)" $opt.id
     }
 }
@@ -299,7 +310,7 @@ if ($ProjectNodeId)  { $ghVars['KANBAN_PROJECT_ID']      = $ProjectNodeId }
 if ($estimateField) { $ghVars['KANBAN_ESTIMATE_FIELD_ID'] = $estimateField.id }
 if ($priorityField) {
     $ghVars['KANBAN_PRIORITY_FIELD_ID'] = $priorityField.id
-    foreach ($opt in $priorityField.options) { $ghVars["KANBAN_PRIORITY_OPT_$($opt.name)"] = $opt.id }
+    foreach ($opt in $_scaleOptions) { $ghVars["KANBAN_PRIORITY_OPT_$($opt.name)"] = $opt.id }
 }
 
 foreach ($kv in $ghVars.GetEnumerator()) {

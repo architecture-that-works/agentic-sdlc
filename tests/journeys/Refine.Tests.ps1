@@ -98,6 +98,49 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'offers only P1 to P4 on a board that still has a P0 option, and gives an item at P0 a priority from the scale' {
+        $global:FakeGitHub.Project = New-FakeProject -Priority @('P0', 'P1', 'P2', 'P3', 'P4')
+        Set-JourneyBoard
+        # An earlier setup wrote the P0 option's variable; nothing reads it any more.
+        [System.Environment]::SetEnvironmentVariable('KANBAN_PRIORITY_OPT_P0', 'OPT_priority_P0')
+        Add-FakeIssue -Number 14 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-FakeBoardItem -Issue 14 -Estimate 3 -Priority 'P0'
+        Add-EngineResult -Task Refine -Reply (@{ body = (New-IssueBody); estimate = $null; priority = 'P2' } | ConvertTo-Json -Compress)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 14 -From refine
+
+        Get-FakeStateLabel 14 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 14)
+        $prompt = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Refine body')[0].Prompt
+        $prompt | Should -Match 'ASSIGN priority using exactly one of: P1, P2, P3, P4 '
+        $prompt | Should -Not -Match 'P0'
+        $prompt | Should -Match 'Estimate already set'
+        $item = Get-FakeBoardItem 14
+        $item.priority | Should -Be 'P2'
+        $item.estimate | Should -Be 3
+        Assert-JourneyClean
+    }
+
+    It 'sets nothing when the engine gives a priority or an estimate off the scale' {
+        Set-JourneyBoard
+        Add-FakeIssue -Number 15 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Reply (@{ body = (New-IssueBody); estimate = 4; priority = 'P0' } | ConvertTo-Json -Compress)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 15 -From refine
+
+        Get-FakeStateLabel 15 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 15)
+        $prompt = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Refine body')[0].Prompt
+        $prompt | Should -Match 'ASSIGN estimate using exactly one of: 1, 2, 3, 5, 8, 13, 21 '
+        $item = Get-FakeBoardItem 15
+        $item.priority | Should -BeNullOrEmpty
+        $item.estimate | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like '*Priority*' -or $_ -like '*Estimate*' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'moves a board item that has no status yet to Backlog once, and refines the issue' {
         Set-JourneyBoard
         Add-FakeIssue -Number 12 -Title 'Greet the visitor by name' -Body (New-IssueBody)

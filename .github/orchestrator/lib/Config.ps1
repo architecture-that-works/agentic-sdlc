@@ -438,6 +438,28 @@ function Get-LaneVariables {
     return $copy
 }
 
+# ── The issue attribute scales — the one definition of each ────────────────
+# Priority, highest first: the Priority field setup creates, the PRIORITY: values
+# sync accepts, the list refine offers and the rule plan's child issues follow. A
+# board option off this scale (an old P0) is never offered, set or read; its
+# KANBAN_PRIORITY_OPT_<value> variable holds the board's option id.
+$PriorityScale = @('P1', 'P2', 'P3', 'P4')
+
+# Estimate, in story points (Fibonacci): the ESTIMATE: values sync accepts, the
+# values refine may assign and the rule plan's child issues follow.
+$EstimateScale = @(1, 2, 3, 5, 8, 13, 21)
+
+# MaxTurns_Implement is the turn budget per estimate (0 = none): its keys follow the scale.
+$_budgetKeys = @($OrchestratorConfig.MaxTurns_Implement.Keys | Where-Object { $_ -ne 0 } | Sort-Object)
+if (Compare-Object $_budgetKeys @($EstimateScale | Sort-Object)) {
+    throw "MaxTurns_Implement (lib/Config.ps1) budgets the estimates $($_budgetKeys -join ', '), and `$EstimateScale is $($EstimateScale -join ', ') — give every estimate one budget."
+}
+Remove-Variable _budgetKeys
+
+# The scales, read by setup.ps1 and sync.ps1: a copy each call, so a caller cannot change them.
+function Get-PriorityScale { return @($PriorityScale) }
+function Get-EstimateScale { return @($EstimateScale) }
+
 # Every state label with its colour and description, in table order — what setup.ps1
 # creates on GitHub. Only these three fields leave the module; the transitions stay in it.
 function Get-StateLabelTable {
