@@ -98,6 +98,26 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'gives the estimate call every value of the scale with its meaning' {
+        Set-JourneyBoard
+        Add-FakeIssue -Number 16 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Reply (@{ body = (New-IssueBody); estimate = 3; priority = 'P2' } | ConvertTo-Json -Compress)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 16 -From refine
+
+        Get-FakeStateLabel 16 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 16)
+        # The call has no tools and cannot read ISSUES.md: the prompt itself says what each value means.
+        $prompt = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Refine body')[0].Prompt
+        foreach ($meaning in '1=trivial single-file', '2=small bounded', '3=moderate multi-file',
+                             '5=clear multi-component', '8=complex architectural', '13=large multi-area',
+                             '21=epic requiring human collaboration') {
+            $prompt | Should -Match ([regex]::Escape($meaning))
+        }
+        Assert-JourneyClean
+    }
+
     It 'offers only P1 to P4 on a board that still has a P0 option, and gives an item at P0 a priority from the scale' {
         $global:FakeGitHub.Project = New-FakeProject -Priority @('P0', 'P1', 'P2', 'P3', 'P4')
         Set-JourneyBoard

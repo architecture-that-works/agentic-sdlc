@@ -98,11 +98,9 @@ $OrchestratorConfig = @{
     # area", 21 = "epic requiring human collaboration" on the refine Fibonacci scale.
     DecomposeThreshold = 13
 
-    # Turn budgets — implement (scales with SP); key 0 = unknown-estimate fallback.
-    MaxTurns_Implement = @{
-        0  = 60; 1  = 60; 2  = 70; 3  = 80
-        5  = 100; 8  = 130; 13 = 160; 21 = 200
-    }
+    # Turn budget — implement with no estimate. The budget for each estimate is a
+    # column of $EstimatePoints, the one estimate table (Get-ImplementMaxTurns).
+    MaxTurns_Implement_Unknown = 60
 
     # Turn budgets — other phases (flat)
     MaxTurns_Refine        = 40   # refine's questioning: reading CONTEXT, AGENTS, the skill, ADRs and sources takes turns
@@ -445,16 +443,21 @@ function Get-LaneVariables {
 # KANBAN_PRIORITY_OPT_<value> variable holds the board's option id.
 $PriorityScale = @('P1', 'P2', 'P3', 'P4')
 
-# Estimate, in story points (Fibonacci): the ESTIMATE: values sync accepts, the
-# values refine may assign and the rule plan's child issues follow.
-$EstimateScale = @(1, 2, 3, 5, 8, 13, 21)
-
-# MaxTurns_Implement is the turn budget per estimate (0 = none): its keys follow the scale.
-$_budgetKeys = @($OrchestratorConfig.MaxTurns_Implement.Keys | Where-Object { $_ -ne 0 } | Sort-Object)
-if (Compare-Object $_budgetKeys @($EstimateScale | Sort-Object)) {
-    throw "MaxTurns_Implement (lib/Config.ps1) budgets the estimates $($_budgetKeys -join ', '), and `$EstimateScale is $($EstimateScale -join ', ') — give every estimate one budget."
-}
-Remove-Variable _budgetKeys
+# Estimate, in story points (Fibonacci), smallest first — the one estimate table. One
+# row per value: what it means (the guide refine's call gives the model, which cannot
+# read ISSUES.md) and implement's turn budget for it (Get-ImplementMaxTurns).
+# $EstimateScale, the values alone, is read from it: the ESTIMATE: values sync
+# accepts, the values refine may assign and the rule plan's child issues follow.
+$EstimatePoints = @(
+    [pscustomobject]@{ Points = 1;  Meaning = 'trivial single-file';                MaxTurns = 60 }
+    [pscustomobject]@{ Points = 2;  Meaning = 'small bounded';                      MaxTurns = 70 }
+    [pscustomobject]@{ Points = 3;  Meaning = 'moderate multi-file';                MaxTurns = 80 }
+    [pscustomobject]@{ Points = 5;  Meaning = 'clear multi-component';              MaxTurns = 100 }
+    [pscustomobject]@{ Points = 8;  Meaning = 'complex architectural';              MaxTurns = 130 }
+    [pscustomobject]@{ Points = 13; Meaning = 'large multi-area';                   MaxTurns = 160 }
+    [pscustomobject]@{ Points = 21; Meaning = 'epic requiring human collaboration'; MaxTurns = 200 }
+)
+$EstimateScale = @($EstimatePoints | ForEach-Object { $_.Points })
 
 # The scales, read by setup.ps1 and sync.ps1: a copy each call, so a caller cannot change them.
 function Get-PriorityScale { return @($PriorityScale) }
@@ -743,12 +746,13 @@ function Get-ImplementTask {
     return 'ImplementSmall'
 }
 
+# The turn budget of the estimate's row in $EstimatePoints; an estimate between two
+# rows takes the next one up. No estimate, or one past the largest, takes the unknown budget.
 function Get-ImplementMaxTurns {
     param([int]$Estimate)
-    $table  = $OrchestratorConfig.MaxTurns_Implement
-    if ($table.ContainsKey($Estimate)) { return $table[$Estimate] }
-    $sorted = $table.Keys | Sort-Object
-    $next   = $sorted | Where-Object { $_ -ge $Estimate } | Select-Object -First 1
-    if ($next) { return $table[$next] }
-    return $table[0]
+    if ($Estimate -gt 0) {
+        $row = $EstimatePoints | Where-Object { $_.Points -ge $Estimate } | Select-Object -First 1
+        if ($row) { return $row.MaxTurns }
+    }
+    return $OrchestratorConfig.MaxTurns_Implement_Unknown
 }

@@ -86,7 +86,7 @@ function Invoke-Refine {
         }
 
         $estimateInstruction = if ($needsEstimate) {
-            "ASSIGN estimate using exactly one of: $($EstimateScale -join ', ') (Fibonacci story points — the smallest is a trivial single-file change, the largest an epic requiring human collaboration)."
+            "ASSIGN estimate using exactly one of: $($EstimateScale -join ', ') (Fibonacci story points — $(($EstimatePoints | ForEach-Object { "$($_.Points)=$($_.Meaning)" }) -join ', '))."
         } else {
             'Estimate already set — output null.'
         }
