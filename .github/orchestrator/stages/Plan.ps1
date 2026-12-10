@@ -379,9 +379,9 @@ Rules:
   (UX, credentials, business call). Otherwise leave the label empty.
   The orchestrator may upgrade to human:decision based on the blast-radius heuristic;
   it never downgrades.
-- Estimates use Fibonacci 1/2/3/5/8/13. Use 13 only when the child needs
-  decomposition itself — prefer breaking it further.
-- Priorities are P0..P4. Use P3 unless the child is explicitly higher.
+- Estimates are one of $($EstimateScale -join '/') (Fibonacci). Use $($OrchestratorConfig.DecomposeThreshold) or more only when
+  the child needs decomposition itself — prefer breaking it further.
+- Priorities are $($PriorityScale -join ', '), $($PriorityScale[0]) the highest. Use P3 unless the child is explicitly higher.
 "@
 
     $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'PRD synthesis'

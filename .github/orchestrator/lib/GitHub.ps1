@@ -1220,17 +1220,23 @@ function Get-ProjectFieldValues {
     return [pscustomobject]@{ estimate = $match.estimate; priority = $match.priority }
 }
 
+# The board option id of a priority on $PriorityScale; $null for any other value
+# (an old P0 included), so nothing off the scale is ever set.
 function Get-PriorityOptionId {
     param([string]$Priority)
-    $vars = [System.Environment]::GetEnvironmentVariables('Process')
-    foreach ($key in @($vars.Keys | Where-Object { $_ -match '^KANBAN_PRIORITY_OPT_' })) {
-        if (($key -replace '^KANBAN_PRIORITY_OPT_', '') -ieq $Priority) { return $vars[$key] }
-    }
+    $value = $PriorityScale | Where-Object { $_ -ieq $Priority } | Select-Object -First 1
+    if (-not $value) { return $null }
+    $id = [System.Environment]::GetEnvironmentVariable("KANBAN_PRIORITY_OPT_$value")
+    if ($id) { return $id }
     return $null
 }
 
 function Set-ProjectEstimate {
     param([int]$IssueNumber, [int]$Estimate)
+    if ($Estimate -notin $EstimateScale) {
+        Write-Log "  ⚠️ Estimate $Estimate is not on the scale ($($EstimateScale -join ', ')) — not set." -Color Yellow
+        return
+    }
     $fieldId = (Get-BoardSettings).EstimateFieldId
     if (-not $fieldId) {
         Write-Log "  ⚠️ KANBAN_ESTIMATE_FIELD_ID not configured — run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow

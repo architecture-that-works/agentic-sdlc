@@ -73,6 +73,12 @@
         'Get-StateLabelTable'
         'Get-LaneVariables'
 
+        # The one definition of each issue attribute scale (#492): setup.ps1 creates the
+        # Priority field from it and maps only its options; sync.ps1 refuses a block whose
+        # PRIORITY: or ESTIMATE: is off it
+        'Get-PriorityScale'
+        'Get-EstimateScale'
+
         # setup.ps1 writes a project's .github/CODEOWNERS from GovernancePaths (#393),
         # and makes a repository created from the template the project's own (#472)
         'Write-CodeOwners'

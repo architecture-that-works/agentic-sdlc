@@ -99,22 +99,43 @@ if ($Found.Count -eq 0) {
     exit 0
 }
 
-# Every block body carries every heading of the issue template (#369). Refuse the
-# whole run — dry run included — before any issue is created.
+# The header lines are read with one pattern each. PRIORITY and ESTIMATE take any
+# value here; the pre-pass below refuses one that is not on its scale (#492).
+$PriorityScale   = @(Get-PriorityScale)
+$EstimateScale   = @(Get-EstimateScale | ForEach-Object { "$_" })
+$LabelsLine      = '^LABELS:\s*(.+)'
+$EstimateLine    = '^ESTIMATE:[ \t]*(\S+)'
+$PriorityLine    = '^PRIORITY:[ \t]*(\S+)'
+function Remove-HeaderLines([string]$Text) {
+    foreach ($line in $LabelsLine, $EstimateLine, $PriorityLine) {
+        $Text = $Text -replace "(?m)$line(\r?\n|$)", ''
+    }
+    return $Text
+}
+
+# Every block body carries every heading of the issue template (#369), and its
+# PRIORITY and ESTIMATE, when given, are on their scales (#492). Refuse the whole
+# run — dry run included — before any issue is created.
 $Headings   = @(@(Get-IssueHeadings -Root $_Root).Name)
 $MissingAny = [System.Collections.Generic.List[string]]::new()
 foreach ($match in $Found) {
     $blockTitle = $match.Groups[1].Value.Trim()
     $blockBody  = $match.Groups[2].Value
-    $blockBody  = $blockBody -replace '(?m)^LABELS:\s*.+(\r?\n|$)', ''
-    $blockBody  = $blockBody -replace '(?m)^ESTIMATE:\s*\d+(\r?\n|$)', ''
-    $blockBody  = $blockBody -replace '(?m)^PRIORITY:\s*P[0-4](\r?\n|$)', ''
+    foreach ($m in [regex]::Matches($blockBody, "(?m)$PriorityLine")) {
+        $value = $m.Groups[1].Value
+        if ($value -cnotin $PriorityScale) { $MissingAny.Add("'$blockTitle' has PRIORITY '$value' — allowed: $($PriorityScale -join ', ')") }
+    }
+    foreach ($m in [regex]::Matches($blockBody, "(?m)$EstimateLine")) {
+        $value = $m.Groups[1].Value
+        if ($value -cnotin $EstimateScale) { $MissingAny.Add("'$blockTitle' has ESTIMATE '$value' — allowed: $($EstimateScale -join ', ')") }
+    }
+    $blockBody = Remove-HeaderLines $blockBody
     foreach ($h in $Headings) {
         if ($blockBody -notmatch [regex]::Escape("**$h**")) { $MissingAny.Add("'$blockTitle' lacks **$h**") }
     }
 }
 if ($MissingAny.Count -gt 0) {
-    Write-Host "❌ ISSUE block(s) missing a heading of .github/ISSUE_TEMPLATE/issue.md — nothing was synced:" -ForegroundColor Red
+    Write-Host "❌ ISSUE block(s) missing a heading of .github/ISSUE_TEMPLATE/issue.md or with a value off its scale — nothing was synced:" -ForegroundColor Red
     foreach ($m in $MissingAny) { Write-Host "   • $m" -ForegroundColor Red }
     exit 1
 }
@@ -136,15 +157,12 @@ foreach ($match in $Found) {
     $Estimate    = $null
     $Priority    = $null
     foreach ($line in ($Body -split '\r?\n')) {
-        if     ($line -match '^LABELS:\s*(.+)')       { $ExtraLabels = ($Matches[1] -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ } }
-        elseif ($line -match '^ESTIMATE:\s*(\d+)')    { $Estimate = [int]$Matches[1] }
-        elseif ($line -match '^PRIORITY:\s*(P[0-4])') { $Priority = $Matches[1] }
+        if     ($line -match $LabelsLine)   { $ExtraLabels = ($Matches[1] -split ',') | ForEach-Object { $_.Trim() } | Where-Object { $_ } }
+        elseif ($line -match $EstimateLine) { $Estimate = [int]$Matches[1] }
+        elseif ($line -match $PriorityLine) { $Priority = $Matches[1] }
         else   { break }
     }
-    $Body = $Body -replace '(?m)^LABELS:\s*.+(\r?\n|$)', ''
-    $Body = $Body -replace '(?m)^ESTIMATE:\s*\d+(\r?\n|$)', ''
-    $Body = $Body -replace '(?m)^PRIORITY:\s*P[0-4](\r?\n|$)', ''
-    $Body = $Body.TrimStart()
+    $Body = (Remove-HeaderLines $Body).TrimStart()
 
     # Labels are the orchestrator's output: refine sets agent:* and human:decision when the
     # issue is opened (orchestrator.yml), so sync never applies them. Only human:approval — the
@@ -227,13 +245,8 @@ foreach ($match in $Found) {
             }
             if ($Priority) {
                 $fid   = $env:KANBAN_PRIORITY_FIELD_ID
-                $optId = switch ($Priority) {
-                    'P0' { $env:KANBAN_PRIORITY_OPT_P0 }
-                    'P1' { $env:KANBAN_PRIORITY_OPT_P1 }
-                    'P2' { $env:KANBAN_PRIORITY_OPT_P2 }
-                    'P3' { $env:KANBAN_PRIORITY_OPT_P3 }
-                    'P4' { $env:KANBAN_PRIORITY_OPT_P4 }
-                }
+                # $Priority is on the scale (the pre-pass refused any other value).
+                $optId = [Environment]::GetEnvironmentVariable("KANBAN_PRIORITY_OPT_$Priority")
                 if ($fid -and $optId) {
                     gh project item-edit --id $itemId --project-id $ProjectId --field-id $fid --single-select-option-id $optId 2>&1 | Out-Null
                     Write-Host "  🎯 Priority → $Priority" -ForegroundColor DarkGray

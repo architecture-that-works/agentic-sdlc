@@ -250,6 +250,32 @@ Describe 'Command journey: sync' {
         Assert-FakeGitHubClean
     }
 
+    It 'refuses every block in <Mode> when one gives <Header>, naming the block, the value and the allowed values, and creates nothing' -ForEach @(
+        @{ Mode = 'a run';     DryRun = $false; Header = 'PRIORITY: P0'; Line = "'Say goodbye' has PRIORITY 'P0' — allowed: P1, P2, P3, P4" }
+        @{ Mode = 'a dry run'; DryRun = $true;  Header = 'PRIORITY: P0'; Line = "'Say goodbye' has PRIORITY 'P0' — allowed: P1, P2, P3, P4" }
+        @{ Mode = 'a run';     DryRun = $false; Header = 'ESTIMATE: 4';  Line = "'Say goodbye' has ESTIMATE '4' — allowed: 1, 2, 3, 5, 8, 13, 21" }
+        @{ Mode = 'a dry run'; DryRun = $true;  Header = 'ESTIMATE: 4';  Line = "'Say goodbye' has ESTIMATE '4' — allowed: 1, 2, 3, 5, 8, 13, 21" }
+    ) {
+        $good   = New-IssueBlock -Title 'Greet the visitor by name' -Header "ESTIMATE: 3`nPRIORITY: P1"
+        $bad    = New-IssueBlock -Title 'Say goodbye' -Header $Header
+        $issues = New-IssuesFile -Blocks $good, $bad
+        $script:repo = Start-Journey -Name "Commands: sync refuses $Header ($Mode)" -Files @{
+            'ISSUES.md' = $issues; '.github/ISSUE_TEMPLATE/issue.md' = $script:Template
+        }
+        Set-JourneyBoard
+
+        $run = Invoke-Command sync -Arguments @{ Root = $script:repo.Work; DryRun = $DryRun }
+
+        $run.Exit | Should -Be 1 -Because $run.Output
+        @($run.Output -split '\r?\n' | Where-Object { $_ -like "*$Line*" }) | Should -HaveCount 1
+        $run.Output | Should -Not -Match "'Greet the visitor by name' has"
+        $run.Output | Should -Not -Match 'DRY RUN'
+        $global:FakeGitHub.Issues.Count | Should -Be 0
+        $global:FakeGitHub.Board.Count | Should -Be 0
+        Get-Content -LiteralPath (Join-Path $script:repo.Work 'ISSUES.md') -Raw | Should -Be $issues
+        Assert-FakeGitHubClean
+    }
+
     It 'changes nothing in a dry run' {
         $issues = New-IssuesFile -Blocks (New-IssueBlock -Title 'Greet the visitor by name' -Header "ESTIMATE: 2`nPRIORITY: P3")
         $script:repo = Start-Journey -Name 'Commands: sync dry run' -Files @{
@@ -375,7 +401,7 @@ Describe 'Command journey: setup' {
         Test-Path -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -BeFalse
     }
 
-    It 'creates the Estimate and Priority fields a board lacks, and writes their ids' {
+    It 'creates the Estimate and Priority fields a board lacks, Priority with the four values P1 to P4, and writes their ids' {
         $script:repo = Start-Journey -Name 'Commands: setup creates fields' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
         $global:FakeGitHub.Project = New-FakeProject -Fields @($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Status')
 
@@ -383,9 +409,30 @@ Describe 'Command journey: setup' {
 
         $run.Exit | Should -Be 0 -Because $run.Output
         @($global:FakeGitHub.Project.Fields.name) | Should -Be @('Status', 'Estimate', 'Priority')
+        @(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Priority').options.name) | Should -Be @('P1', 'P2', 'P3', 'P4')
         $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
         $written | Should -Contain 'KANBAN_ESTIMATE_FIELD_ID=FIELD_estimate'
-        $written | Should -Contain 'KANBAN_PRIORITY_OPT_P0=OPT_priority_P0'
+        foreach ($p in 'P1', 'P2', 'P3', 'P4') {
+            $written | Should -Contain "KANBAN_PRIORITY_OPT_$p=OPT_priority_$p"
+            $global:FakeGitHub.Variables["KANBAN_PRIORITY_OPT_$p"] | Should -Be "OPT_priority_$p"
+        }
+        @($written | Where-Object { $_ -like 'KANBAN_PRIORITY_OPT_P0=*' }) | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
+    }
+
+    It 'keeps the P0 option of a board''s existing Priority field, and writes no variable for it' {
+        $script:repo = Start-Journey -Name 'Commands: setup keeps a P0 option' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $global:FakeGitHub.Project = New-FakeProject -Priority @('P0', 'P1', 'P2', 'P3', 'P4')
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        @(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Priority').options.name) | Should -Be @('P0', 'P1', 'P2', 'P3', 'P4')
+        $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
+        $written | Should -Contain 'KANBAN_PRIORITY_OPT_P1=OPT_priority_P1'
+        @($written | Where-Object { $_ -like 'KANBAN_PRIORITY_OPT_P0=*' }) | Should -BeNullOrEmpty
+        $global:FakeGitHub.Variables.Contains('KANBAN_PRIORITY_OPT_P0') | Should -BeFalse
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board field * created' }) | Should -BeNullOrEmpty
         Assert-FakeGitHubClean
     }
 
