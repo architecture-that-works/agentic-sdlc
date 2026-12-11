@@ -141,6 +141,11 @@ $OrchestratorConfig = @{
     # name of its own here.
     RequiredChecks = @('lint', 'typecheck', 'test', 'audit', 'checks', 'eval')
 
+    # The required source of every RequiredChecks name: GitHub Actions' app id on
+    # github.com. Branch protection (protect.ps1) counts a required check only when this
+    # app reports it, so no other app or commit status can satisfy it (#507).
+    RequiredChecksAppId = 15368
+
     # Writable paths: what the agent may change *and have merged automatically*. This
     # is a classifier, not a bar on writing (#285) — a change outside it is committed
     # like any other, and ship then holds the PR at human:approval with the files and
@@ -721,6 +726,7 @@ function Get-OrchestratorContext {
         Runtime        = Get-RuntimeName
         Engine         = $OrchestratorConfig.Engine
         RequiredChecks = @($OrchestratorConfig.RequiredChecks)
+        RequiredChecksAppId = $OrchestratorConfig.RequiredChecksAppId
     }
 }
 

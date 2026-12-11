@@ -844,7 +844,10 @@ Describe 'Command journey: protect' {
         $run.Exit | Should -Be 0 -Because $run.Output
         $required = @(Get-OrchestratorSetting -Name RequiredChecks)
         $rules = $global:FakeGitHub.Protection
-        @($rules.required_status_checks.contexts) | Should -Be $required
+        @($rules.required_status_checks.checks.context) | Should -Be $required
+        $appId = Get-OrchestratorSetting -Name RequiredChecksAppId
+        foreach ($check in $rules.required_status_checks.checks) { $check.app_id | Should -Be $appId -Because "$($check.context) counts only from GitHub Actions" }
+        $rules.required_status_checks.Contains('contexts') | Should -BeFalse -Because 'bare names leave a check open to any source'
         $rules.required_status_checks.strict | Should -BeFalse
         $rules.enforce_admins | Should -BeTrue
         $rules.required_pull_request_reviews.required_approving_review_count | Should -Be 0
@@ -867,6 +870,42 @@ Describe 'Command journey: protect' {
         $run.Output | Should -Match '✅ Merge setting allow_merge_commit: false\.'
         $run.Output | Should -Match '✅ Push protection enabled'
         $run.Output | Should -Not -Match '⚠️'
+        Assert-FakeGitHubClean
+    }
+
+    It 'pins a required check left open to any source, and verifies all of them pinned' {
+        $script:repo = Start-Journey -Name 'Commands: protect unpinned'
+        $required = @(Get-OrchestratorSetting -Name RequiredChecks)
+        $appId = Get-OrchestratorSetting -Name RequiredChecksAppId
+        $global:FakeGitHub.Protection = @{
+            required_status_checks = @{
+                strict = $false
+                checks = @($required | ForEach-Object { @{ context = $_; app_id = $(if ($_ -eq 'test') { $null } else { $appId }) } })
+            }
+            enforce_admins = $true
+        }
+
+        $run = Invoke-Command protect -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $checks = @($global:FakeGitHub.Protection.required_status_checks.checks)
+        @($checks.context) | Should -Be $required
+        foreach ($check in $checks) { $check.app_id | Should -Be $appId -Because "$($check.context) is pinned to GitHub Actions" }
+        $run.Output | Should -Match "✅ All $($required.Count) required status checks configured\."
+        $run.Output | Should -Not -Match 'not pinned'
+        Assert-FakeGitHubClean
+    }
+
+    It 'names a required check that is not pinned to GitHub Actions' {
+        $script:repo = Start-Journey -Name 'Commands: protect not pinned'
+        $global:FakeGitHub.UnpinnedChecks = @('test')
+
+        $run = Invoke-Command protect -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because 'verification warns, it does not fail the Command'
+        $run.Output | Should -Match '⚠️  Required checks not pinned to GitHub Actions: test(\r?\n|$)'
+        $run.Output | Should -Not -Match 'Missing required checks'
+        $run.Output | Should -Not -Match '✅ All \d+ required status checks configured'
         Assert-FakeGitHubClean
     }
 
@@ -990,6 +1029,10 @@ Describe 'Command journey: start' {
         foreach ($label in Get-StateLabelTable) { $new.RepoLabels.Contains($label.Name) | Should -BeTrue }
         $new.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be "$($global:FakeGitHub.Project.Number)"
         $new.Protection.enforce_admins | Should -BeTrue
+        # Every required check counts only from GitHub Actions, though none had reported yet.
+        $newChecks = @($new.Protection.required_status_checks.checks)
+        @($newChecks.context) | Should -Be @(Get-OrchestratorSetting -Name RequiredChecks)
+        foreach ($check in $newChecks) { $check.app_id | Should -Be (Get-OrchestratorSetting -Name RequiredChecksAppId) -Because "$($check.context) is pinned to GitHub Actions" }
         $new.RepoSettings.allow_merge_commit | Should -BeFalse
         $global:FakeGitHub.Protection | Should -BeNullOrEmpty -Because 'the template is left as it was'
         $global:FakeGitHub.Variables.Count | Should -Be 0

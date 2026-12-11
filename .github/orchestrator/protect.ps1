@@ -8,7 +8,9 @@
     Configures branch protection on 'main' with:
       - Required status checks: RequiredChecks in .github/orchestrator/lib/Config.ps1
         (today lint, typecheck, test, audit, checks, eval; eval is skipped — reported as
-        success — on PRs that touch no model-facing path)
+        success — on PRs that touch no model-facing path), each pinned to GitHub Actions
+        (RequiredChecksAppId), so no other app or commit status can satisfy it. The PUT
+        replaces the whole set, so a re-run pins a check left open to any source
       - A branch need not be up to date before merging (strict off), so a pull request held
         for the owner stays mergeable after another one merges. GitHub still blocks a merge
         with a conflict or with a failed or missing required check, and ci.yml runs on
@@ -91,17 +93,25 @@ if ($Required.Count -eq 0) {
     Write-Error "RequiredChecks in .github/orchestrator/lib/Config.ps1 is empty."
     exit 1
 }
+# The one source every required check counts from: GitHub Actions (RequiredChecksAppId).
+$AppId = (Get-OrchestratorContext).RequiredChecksAppId
+if (-not $AppId) {
+    Write-Error "RequiredChecksAppId in .github/orchestrator/lib/Config.ps1 is empty."
+    exit 1
+}
 
 Write-Host ""
 Write-Host "🔒 Applying branch protection to '$Branch' in '$Repo'..." -ForegroundColor Cyan
-Write-Host "   Required checks: $($Required -join ', ')" -ForegroundColor DarkGray
+Write-Host "   Required checks: $($Required -join ', ') — pinned to GitHub Actions (app $AppId)" -ForegroundColor DarkGray
 
 # ── Build protection body ──────────────────────────────────────────────────────
 
 $BodyObject = [ordered]@{
     required_status_checks           = [ordered]@{
-        strict   = $false
-        contexts = $Required
+        strict = $false
+        # Each check with its source: bare names (contexts) leave a check that has not yet
+        # reported open to any source (#507).
+        checks = @($Required | ForEach-Object { [ordered]@{ context = $_; app_id = $AppId } })
     }
     enforce_admins                   = $true
     required_pull_request_reviews    = [ordered]@{
@@ -200,12 +210,21 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $Protection = $VerifyJson | ConvertFrom-Json
-$Contexts   = @($Protection.required_status_checks.contexts)
-$Missing    = $Required | Where-Object { $_ -notin $Contexts }
+$Checks     = @($Protection.required_status_checks.checks | Where-Object { $_ })
+$Missing    = @($Required | Where-Object { $_ -notin $Checks.context })
+# A check present but open to any source (app_id null) or pinned to another app.
+$Unpinned   = @($Required | Where-Object { $_ -notin $Missing } | Where-Object {
+        $name = $_
+        @($Checks | Where-Object { $_.context -eq $name -and $null -ne $_.app_id -and $_.app_id -eq $AppId }).Count -eq 0
+    })
 
 if ($Missing.Count -gt 0) {
     Write-Host "  ⚠️  Missing required checks: $($Missing -join ', ')" -ForegroundColor Yellow
-} else {
+}
+if ($Unpinned.Count -gt 0) {
+    Write-Host "  ⚠️  Required checks not pinned to GitHub Actions: $($Unpinned -join ', ')" -ForegroundColor Yellow
+}
+if ($Missing.Count -eq 0 -and $Unpinned.Count -eq 0) {
     Write-Host "  ✅ All $($Required.Count) required status checks configured." -ForegroundColor Green
 }
 
