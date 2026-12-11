@@ -132,7 +132,11 @@ function New-FakeGitHub {
         # and template_repository for a repository created from the template; without
         # template_repository it is the template itself (is_template marks it one).
         RepoSettings   = (New-FakeRepoSettings -Settings @{ default_branch = $facts.DefaultBranch })
-        Protection     = $null        # branch protection of the default branch, as PUT
+        # Branch protection of the default branch, as PUT, its required checks kept as
+        # required_status_checks.checks — { context; app_id } each, app_id $null for a check
+        # open to any source. A journey may seed it so, to start from such a check.
+        Protection     = $null
+        UnpinnedChecks = @()          # check names a protection PUT leaves open to any source (app_id $null)
         RefuseSecretScanning = $false # a public repository refuses it too (a private one always does)
         RefuseProtection = $false     # every repository refuses the branch protection PUT
         Variables      = [ordered]@{} # Actions repository variables
@@ -898,16 +902,36 @@ function Invoke-FakeGhRoute {
             if ($record -and $rest -eq "branches/$($record.DefaultBranch)/protection" -and -not $jq) {
                 if ($method -eq 'PUT' -and $Flags['--input']) {
                     if ($fake.RefuseProtection) { Stop-FakeGh 1 'gh: Resource not accessible by integration (HTTP 403)' }
-                    $record.Protection = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json -AsHashtable
+                    $body = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json -AsHashtable
+                    # GitHub keeps each required check's source: the app_id a `checks` entry
+                    # names, or none ($null) for a bare `contexts` name when no check has
+                    # reported yet — and none for a name UnpinnedChecks lists.
+                    $sent = $body.required_status_checks
+                    if ($sent) {
+                        $checks = if ($sent.Contains('checks')) {
+                            @($sent.checks | ForEach-Object { [ordered]@{ context = $_.context; app_id = $_.app_id } })
+                        } else {
+                            @($sent.contexts | ForEach-Object { [ordered]@{ context = $_; app_id = $null } })
+                        }
+                        foreach ($check in $checks) { if ($check.context -in $fake.UnpinnedChecks) { $check.app_id = $null } }
+                        $body.required_status_checks = [ordered]@{ strict = $sent.strict; checks = $checks }
+                    }
+                    $record.Protection = $body
                     $fake.Changes.Add("branch protection of $($record.DefaultBranch)")
                     return '{}'
                 }
                 if ($method -eq 'GET') {
                     if (-not $record.Protection) { Stop-FakeGh 1 'gh: Branch not protected (HTTP 404)' }
                     $put = $record.Protection
-                    # GitHub answers a read in its own shape: enforce_admins as an object.
+                    # GitHub answers a read in its own shape: enforce_admins as an object, the
+                    # required checks with their source and their names as contexts beside them.
+                    $checks = @($put.required_status_checks.checks)
                     return ([ordered]@{
-                        required_status_checks        = $put.required_status_checks
+                        required_status_checks        = [ordered]@{
+                            strict   = $put.required_status_checks.strict
+                            checks   = $checks
+                            contexts = @($checks | ForEach-Object { $_.context })
+                        }
                         enforce_admins                = @{ enabled = [bool]$put.enforce_admins }
                         required_pull_request_reviews = $put.required_pull_request_reviews
                         allow_force_pushes            = @{ enabled = [bool]$put.allow_force_pushes }
