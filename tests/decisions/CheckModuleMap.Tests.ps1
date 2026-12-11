@@ -1,7 +1,8 @@
 #Requires -Version 7.0
 <#
     Decision table — check-module-map.ps1: a new top-level src/<domain>/ in the change
-    needs a Module Map row in CONTEXT.md. Each row commits a base and a change
+    needs a Module Map row in CONTEXT.md, the project's own map; a row in TEMPLATE.md
+    does not count. Each row commits a base and a change
     in a temporary repository, runs the check against the base, and asserts its exit code
     and the violation it prints.
 #>
@@ -23,7 +24,9 @@ Describe 'Decision: check-module-map' {
         @{ Case = 'a change outside src/';              Base = @{}; Change = @{ 'README.md' = '# readme' }; Exit = 0; Names = @() }
         @{ Case = 'a new domain without a row';         Base = @{}; Change = @{ 'src/newdomain/__init__.py' = '' }; Exit = 1; Names = @('src/newdomain/') }
         @{ Case = 'a new domain with its row';          Base = @{}; Change = @{ 'src/newdomain/__init__.py' = ''; Rows = @('newdomain') }; Exit = 0; Names = @() }
-        @{ Case = 'a domain renamed with its row';      Base = @{ 'src/olddomain/__init__.py' = '# old'; Rows = @('olddomain') }
+        @{ Case = 'a new domain whose row is only in TEMPLATE.md'; Base = @{}
+           Change = @{ 'src/newdomain/__init__.py' = ''; 'TEMPLATE.md' = "| newdomain | ``src/newdomain/`` | ``src/newdomain/`` | TBD |`n" }; Exit = 1; Names = @('src/newdomain/') }
+        @{ Case = 'a domain renamed with its row';     Base = @{ 'src/olddomain/__init__.py' = '# old'; Rows = @('olddomain') }
            Change = @{ 'src/olddomain/__init__.py' = $null; 'src/newdomain/__init__.py' = ''; Rows = @('newdomain') }; Exit = 0; Names = @() }
         @{ Case = 'two new domains, one without a row'; Base = @{}; Change = @{ 'src/domain_a/__init__.py' = ''; 'src/domain_b/__init__.py' = ''; Rows = @('domain_a') }
            Exit = 1; Names = @('src/domain_b/') }

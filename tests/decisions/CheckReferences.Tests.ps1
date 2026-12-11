@@ -2,7 +2,8 @@
 <#
     Decision table — check-references.ps1: every script a workflow runs,
     every path an agent document — CONTEXT.md, whose Module Map is the one map of the
-    orchestrator's files, among them — the READMEs and the orchestrator guide cite and every
+    orchestrator's files, and TEMPLATE.md among them — the READMEs and the orchestrator guide
+    cite and every
     orchestrator function an agent document or a tests guide (tests/README.md, and the
     README beside each of the template's own test folders) names exists.
     Each row writes one reference into a minimal repository and asserts the exit code and
@@ -13,7 +14,7 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
     $script:Check = 'check-references.ps1'
-    # The tree the check walks: a workflow, AGENTS.md, CONTEXT.md, the tests
+    # The tree the check walks: a workflow, AGENTS.md, CONTEXT.md, TEMPLATE.md, the tests
     # README, a skill and one orchestrator function.
     $script:Scaffold = @{
         '.github/orchestrator/lib/Fake.ps1' = "function Get-FakeContext { }`n"
@@ -21,6 +22,7 @@ BeforeAll {
         '.github/workflows/ci.yml'          = "jobs:`n  demo:`n    steps:`n      - run: pwsh .github/orchestrator/demo.ps1`n"
         'AGENTS.md'                         = "# Agents`n"
         'CONTEXT.md'                        = "# CONTEXT`n"
+        'TEMPLATE.md'                       = "# TEMPLATE`n"
         'tests/README.md'                   = "# Tests`n"
         '.agents/skills/demo/SKILL.md'      = "# Demo`n"
         'docs/adr/.keep'                    = ''
@@ -44,6 +46,8 @@ Describe 'Decision: check-references' {
            Files = @{ 'AGENTS.md' = "The library lives in ``.github/scripts/kanban/``.`n" } }
         @{ Case = 'the Module Map in CONTEXT.md cites a path that is gone'; Exit = 1; Line = 'CONTEXT.md: path does not exist — .github/checks/check-gone.ps1'
            Files = @{ 'CONTEXT.md' = "| checks | ``.github/checks/`` | ``.github/checks/`` | ``.github/checks/check-gone.ps1`` (guards nothing) |`n" } }
+        @{ Case = 'TEMPLATE.md cites a path that is gone'; Exit = 1; Line = 'TEMPLATE.md: path does not exist — .github/orchestrator/gone.ps1'
+           Files = @{ 'TEMPLATE.md' = "The template ships ``.github/orchestrator/gone.ps1``.`n" } }
         @{ Case = 'a document links a file that is gone'; Exit = 1; Line = 'AGENTS.md: path does not exist — .agents/skills/gone/REFERENCE.md'
            Files = @{ 'AGENTS.md' = "[reference](.agents/skills/gone/REFERENCE.md)`n" } }
         @{ Case = 'the README cites a path that is gone'; Exit = 1; Line = 'README.md: path does not exist — .github/orchestrator/gone.ps1'
@@ -67,6 +71,7 @@ Describe 'Decision: check-references' {
         @{ Case = 'a command with flags and a media type'; Exit = 0
            Files = @{ 'AGENTS.md' = "Conducted via ``Invoke-Orchestration -From refine``; media type ``text/event-stream``.`n" } }
         @{ Case = 'CONTEXT.md names a core cmdlet'; Exit = 0; Files = @{ 'CONTEXT.md' = "Each task runnable calls ``Import-Module``.`n" } }
+        @{ Case = 'TEMPLATE.md names a core cmdlet'; Exit = 0; Files = @{ 'TEMPLATE.md' = "Each task runnable calls ``Import-Module``.`n" } }
         @{ Case = 'a worked example names fictional files and functions'; Exit = 0
            Files = @{ '.agents/skills/demo/EXAMPLES.md' = "The agent creates ``src/payments/__init__.py`` and calls ``Invoke-FictionalStage``.`n" } }
     ) {
