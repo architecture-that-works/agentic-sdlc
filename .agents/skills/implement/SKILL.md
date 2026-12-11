@@ -7,7 +7,7 @@ description: Use when implementing a feature, fixing a bug, or refactoring — a
 
 ## Overview
 
-Prevents implementation drift, untested code and bloat by enforcing a strict Red-Green-Refactor loop with the smallest complete change at every step. Every behaviour is proven by a failing test before implementation begins; every implementation stays minimal until the test passes; every refactor deletes before it adds. TDD is the method of this stage (`CONTEXT.md` glossary).
+Prevents implementation drift, untested code and bloat by enforcing a strict Red-Green-Refactor loop with the smallest complete change at every step. Every behaviour is proven by a failing test before implementation begins; every implementation stays minimal until the test passes; every refactor deletes before it adds. TDD is the method of this stage (`TEMPLATE.md` glossary).
 
 The rules below are the team's one coding standard: `review` judges a change against them, not against its own taste. Simpler code or a declared `Left undone:` chosen by these rules is a decision, not a finding.
 
@@ -88,7 +88,7 @@ Write only enough code to make the current test pass. Take the first option in t
 |---|---|
 | Does it need to exist? | If nobody asked for it, skip it and name it under `Left undone:`. A vague request gets the smallest version that does the core job |
 | Already in this codebase — a helper, pattern, module? | Use it the way the surrounding code does |
-| In the standard library? | Use it — unless the project has its own (`CONTEXT.md`: Standard library first) |
+| In the standard library? | Use it — unless the project has its own (`TEMPLATE.md`: Standard library first) |
 | An installed dependency? | Use it. Never add a dependency for a few lines |
 | One line a reader gets at a glance? | One line. A one-liner that needs decoding is not short |
 | Otherwise | The minimum code that passes the test |

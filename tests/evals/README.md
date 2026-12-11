@@ -3,7 +3,7 @@
 The guide to the stage evals. This folder tests the template's skills; the template owns it
 and every project carries it. The map of all the tests is `tests/README.md`. Every file of this
 folder — each eval, its stored cases and the shared helpers — is mapped once, in the Module Map
-of `CONTEXT.md` (the tests row); the Issue-Type → Files Index there names what to read first
+of `TEMPLATE.md` (the template tests row); the Issue-Type → Files Index there names what to read first
 for an eval change. This guide says what an eval checks and how one is added and run.
 
 An **eval** is a pytest test marked `eval` that runs one stage's instructions on a stored

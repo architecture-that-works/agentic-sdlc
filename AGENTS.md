@@ -2,16 +2,19 @@
 
 Python + UV application: entry point `src/main.py`, config `src/config.py` (pydantic-settings,
 loads `.env`). What the project *is* — glossary, Module Map, constraints — lives in `CONTEXT.md`;
+the template's map of itself and the constraints every project inherits live in `TEMPLATE.md`;
 this file says how to *work* in it.
 
 ## Session Initialisation
 
 Load in this order before any task:
 
-1. `CONTEXT.md` — glossary, Module Map, Issue-Type Index, Architectural Constraints.
-2. `AGENTS.md` — this file.
-3. List `docs/adr/` and read the ADRs whose titles match the task.
-4. The task — issue body, PR diff, or prompt. If steps 1–4 would exceed ~100k tokens, keep it on
+1. `CONTEXT.md` — the project's glossary, Module Map, Issue-Type Index, Architectural Constraints.
+2. `TEMPLATE.md` § Architectural Constraints — its first section, up to the next heading. Read
+   the rest of `TEMPLATE.md` only when the task touches a template-owned path.
+3. `AGENTS.md` — this file.
+4. List `docs/adr/` and read the ADRs whose titles match the task.
+5. The task — issue body, PR diff, or prompt. If steps 1–5 would exceed ~100k tokens, keep it on
    disk and read it on demand.
 
 **Context health.** Past ~150k tokens, finish the current stage, write large tool output (logs,
@@ -23,7 +26,8 @@ file), then start a fresh session from step 1 and re-run the suite before contin
 
 Mandatory before opening any source file (`.py`, `.ps1`, `.yml`):
 
-1. From the Module Map and Issue-Type Index in `CONTEXT.md`, pick the 3–5 files the task needs
+1. From the Module Map and Issue-Type Index of the document that owns the paths (`CONTEXT.md`
+   for the project's, `TEMPLATE.md` for the template's), pick the 3–5 files the task needs
    and name them in your first message.
 2. Read only those files.
 3. If the work needs a file the Map does not list, read it and add it to the Map in the same PR.
@@ -32,9 +36,9 @@ Mandatory before opening any source file (`.py`, `.ps1`, `.yml`):
 
 ## Rules
 
-1. **Architectural Constraints are invariants.** Everything under that heading in `CONTEXT.md`
-   (UV only, no hardcoded secrets, tests follow behaviour, lint gate, …) applies to every change.
-2. **Never modify `AGENTS.md` or `CONTEXT.md` during implementation** — those changes go through
+1. **Architectural Constraints are invariants.** Everything under that heading in `TEMPLATE.md`
+   and `CONTEXT.md` (UV only, no hardcoded secrets, tests follow behaviour, lint gate, …) applies to every change.
+2. **Never modify `AGENTS.md`, `TEMPLATE.md` or `CONTEXT.md` during implementation** — those changes go through
    a `refine` session. The Module Map and Issue-Type Index are the exception (Context Protocol
    step 3).
 3. **A new top-level `src/<domain>/` needs a Module Map row in the same PR** — `ship` rejects it

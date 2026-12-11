@@ -42,6 +42,8 @@ Describe 'Build journey' {
         Get-RemoteBranches $repo | Should -Contain $branch
         Get-RemoteCommits $repo -Branch $branch | Should -Be @('docs(#12): name the journeys in the glossary')
         Get-RemoteFiles $repo -Branch $branch | Should -Be @('CONTEXT.md')
+        # The implementing agent is told to read both context documents.
+        (Get-FakeEngineCalls -Task ImplementSmall)[0].Prompt | Should -Match 'Read AGENTS\.md, CONTEXT\.md and TEMPLATE\.md first'
 
         $headings = Get-FakeCommentHeadings 12
         $headings | Should -Contain '🤖✅ Tests Passing'

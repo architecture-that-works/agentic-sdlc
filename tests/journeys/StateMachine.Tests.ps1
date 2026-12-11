@@ -7,7 +7,7 @@
     It fails, naming the transition, when a journey moved an issue into a state from a
     label that state's AllowedFrom in $StateLabels (lib/Config.ps1) does not list.
     The table is never widened to make it pass: a refused transition means the journey
-    left the designed path somewhere (CONTEXT.md, "The state machine is rigid").
+    left the designed path somewhere (TEMPLATE.md, "The state machine is rigid").
 
     It then checks that every designed transition — every AllowedFrom entry — was
     exercised: it fails, naming each one no table or journey caused. An entry nothing in

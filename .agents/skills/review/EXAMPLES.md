@@ -39,7 +39,7 @@ a tax rate. checkout.py calls it to show the price before confirmation.
 
 2. **Test proves nothing** (`tests/test_orders.py:L8-12`)
    - **Defect:** test_order_total_with_no_items patches src.orders.TaxCalculator, an internal
-     collaborator (implement mocking rule, CONTEXT.md).
+     collaborator (implement mocking rule, TEMPLATE.md).
    - **Case:** With the mock in place the test passes whether or not total() handles an empty
      order, so finding 1 ships green.
    - **Fix:** Drop the patch; call Order(items=[], tax_rate=0.1).total() and assert 0.0.
@@ -97,7 +97,7 @@ fixed. The orchestrator proceeds to `ship`.
 ## Example 3: Escalation After Three Rejections
 
 **Context:** PR #61 moves response formatting into `src/utils/m_response.py`, which now
-imports from `src/domain/` — a bounded-context bleed (`src/utils/` is generic, CONTEXT.md).
+imports from `src/domain/` — a bounded-context bleed (`src/utils/` is generic, TEMPLATE.md).
 
 | Round | Finding 1 | Why it stands |
 |---|---|---|

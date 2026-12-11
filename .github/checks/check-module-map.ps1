@@ -2,16 +2,16 @@
 <#
 .SYNOPSIS
     Guards the Module Map: every new top-level src/<domain>/ in the pull request has a row in
-    the CONTEXT.md Module Map. A row in TEMPLATE.md does not count.
+    the CONTEXT.md Module Map — the project's own map; a row only in TEMPLATE.md does not count.
 
 .DESCRIPTION
     A new top-level domain needs its Module Map row in the same change. Detects new
     top-level src/<domain>/ directories added in this PR
     (present in HEAD, absent in BaseRef) and verifies CONTEXT.md contains a matching
     Module Map row. CONTEXT.md is the project's own map and the only document read:
-    TEMPLATE.md describes the template, so a row placed there does not count.
-    Exits 0 if all rows are present; exits 1 with a precise message naming the missing
-    modules and CONTEXT.md as where their rows go.
+    TEMPLATE.md maps the template-owned paths, and an application domain is project content,
+    so a row placed there does not count. Exits 0 if all rows are present; exits 1 with a
+    precise message naming the missing modules and CONTEXT.md as where their rows go.
 
 .PARAMETER BaseRef
     Git ref to diff against. Defaults to 'origin/main'.

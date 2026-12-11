@@ -111,7 +111,8 @@ has no exception for it, the orchestrator's included. Knowledge reaches the defa
 inside the reviewed PR, before `gh pr merge`:
 
 - **`CONTEXT.md`** — Module Map rows and Issue-Type Index entries the change needs (Context
-  Protocol step 3). Glossary, Bounded Contexts and Architectural Constraints change only in a
+  Protocol step 3); in the template repository, rows for template-owned paths go in
+  `TEMPLATE.md` instead (a project never edits it). Glossary, Bounded Contexts and Architectural Constraints change only in a
   `refine` session (AGENTS.md Rule 2) — raise those as a follow-up issue.
 - **`.out-of-scope.md`** — a new `## ` section for every improvement deferred during `review`
   or `plan` that this PR does not include:
@@ -132,7 +133,7 @@ git commit -m "docs: record Module Map rows and deferrals for #<issue>"
 git push   # to the feature branch — the PR carries it
 ```
 
-Both files are governance paths, so a PR that touches them is held at `human:approval` for
+These files are governance paths, so a PR that touches them is held at `human:approval` for
 the owner's merge.
 
 ## Quick Reference

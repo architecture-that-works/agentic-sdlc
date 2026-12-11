@@ -17,7 +17,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 
 ## Scope
 
-**Owns:** PR review execution, the finding method (understand → look for → check → report), the fix loop and its rejection budget, Senior Architect standard enforcement against `CONTEXT.md` principles, escalation to a human when the budget is spent.
+**Owns:** PR review execution, the finding method (understand → look for → check → report), the fix loop and its rejection budget, Senior Architect standard enforcement against the principles in `TEMPLATE.md` and `CONTEXT.md`, escalation to a human when the budget is spent.
 
 **Does not own:** Code implementation and fixing findings (→ `implement`), static topology analysis and the repo-wide audit (→ `architect`), merge and security governance (→ `ship`), lint and format (the `ruff` gate in CI).
 
@@ -35,7 +35,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 
 - Open PR number
 - The linked issue — acceptance criteria, owner comments, signal history (test output, the implementation's `Left undone:` / `Issues discovered:` lines, prior rejections)
-- `CONTEXT.md` (architectural constraints for Senior Architect enforcement)
+- `TEMPLATE.md` § Architectural Constraints (inherited) and `CONTEXT.md` (the project's own) — the constraints for Senior Architect enforcement
 - Blast-radius report from `architect` (if available)
 
 ## Primary Outputs
@@ -63,7 +63,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 5. **Speed** — big slowdowns are problems; small wins are suggestions.
 6. **Lean** — code that breaks the shared coding principles (`.agents/skills/implement/REFERENCE.md` § Coding Principles): dead code, a helper the repo already has (name the path), stdlib doing the same, an abstraction with one implementation, near-copies that must change together, a function doing several unrelated jobs. Simpler code chosen by those rules is not lean debt.
 
-Plus the governance checks — `CONTEXT.md` constraints, internal mocks, Module Map rows, secrets, test traceability. The severity of each is in REFERENCE § Finding categories.
+Plus the governance checks — the constraints in `TEMPLATE.md` and `CONTEXT.md`, internal mocks, Module Map rows, secrets, test traceability. The severity of each is in REFERENCE § Finding categories.
 
 ### Step 3 — Check before you report
 
@@ -98,7 +98,7 @@ Nothing found: `verdict` `approved`; the report is `What this change does:`, `Lo
 
 **Verdict rule.** A finding's severity (REFERENCE § Finding categories) is the reviewer's rule, never printed: `rejected`, with the report naming every BLOCK and every WARN that is not waived. A WARN is waived only when the fix would be larger than the problem; the waiver is one line inside the finding. INFO never changes the verdict.
 
-**Do not reject for what the issue did not ask for.** A finding built on an input the acceptance criteria rule out (an empty list when the criterion says the list is never empty), or one asking for a test the criteria do not require, never changes the verdict: keep it as a numbered finding the opening line does not name, or propose it in the report as a follow-up issue — never file one yourself. Two kinds still block: a breach of a `CONTEXT.md` Architectural Constraint, and a Risk finding (security or data loss) on input that comes from users, because criteria cannot rule out what an attacker sends.
+**Do not reject for what the issue did not ask for.** A finding built on an input the acceptance criteria rule out (an empty list when the criterion says the list is never empty), or one asking for a test the criteria do not require, never changes the verdict: keep it as a numbered finding the opening line does not name, or propose it in the report as a follow-up issue — never file one yourself. Two kinds still block: a breach of an Architectural Constraint in `TEMPLATE.md` or `CONTEXT.md`, and a Risk finding (security or data loss) on input that comes from users, because criteria cannot rule out what an attacker sends.
 
 ### Step 5 — Fix loop and escalation
 
@@ -108,7 +108,7 @@ HITL: the same loop by hand on the feature branch (an isolated worktree if the m
 
 ### Senior Architect Standard Enforcement
 
-If a finding maps to a principle from `CONTEXT.md` or a constraint established in `refine` (encapsulation leak, tracer-bullet violation, mocking rule breach), it is automatically elevated to BLOCK regardless of initial severity. These are not negotiable.
+If a finding maps to a principle from `TEMPLATE.md` or `CONTEXT.md` or a constraint established in `refine` (encapsulation leak, tracer-bullet violation, mocking rule breach), it is automatically elevated to BLOCK regardless of initial severity. These are not negotiable.
 
 ## Quick Reference
 
@@ -116,7 +116,7 @@ Severity is the reviewer's internal rule for the verdict and the findings it nam
 
 | Severity | Holds | Gate | Resolution |
 |---|---|---|---|
-| BLOCK | bug, security, data loss, breaks at the expected load, a `CONTEXT.md` constraint, an unmet criterion | Merge prohibited | `implement` fixes it, or escalate |
+| BLOCK | bug, security, data loss, breaks at the expected load, a `TEMPLATE.md` or `CONTEXT.md` constraint, an unmet criterion | Merge prohibited | `implement` fixes it, or escalate |
 | WARN | risky code without a test, real slowness, duplication, mixed jobs, code that should not exist | Fix, or waive with a one-line reason | Fix, or waiver inside the finding |
 | INFO | small speed-ups, shorter forms, naming | No gate | Noted |
 | Budget spent (3 rejections) | — | Merge prohibited | `agent:failed`; a human takes over |

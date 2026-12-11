@@ -29,7 +29,7 @@ Load `SKILL.md` first. If the task is non-trivial, also load `REFERENCE.md` and 
 
 `EXAMPLES.md` contains worked patterns — concrete before-and-after code or prompt snippets. Read it when you are mid-stage and unsure which of several options to pick. Examples are vetted; prefer them over re-deriving a pattern from first principles.
 
-Both files are scoped to their skill — they never repeat content from `SKILL.md`, `AGENTS.md`, or `CONTEXT.md`. If the same constraint appears in both, the `AGENTS.md` or `CONTEXT.md` version is authoritative.
+Both files are scoped to their skill — they never repeat content from `SKILL.md`, `AGENTS.md`, `TEMPLATE.md` or `CONTEXT.md`. If the same constraint appears in both, the `AGENTS.md`, `TEMPLATE.md` or `CONTEXT.md` version is authoritative.
 
 ## Invocation Protocol
 

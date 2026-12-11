@@ -15,12 +15,12 @@
               .github/workflows/*.yml exist on disk.
 
     path      Repo-relative paths cited in a backtick span or a markdown link target in
-              AGENTS.md, CONTEXT.md, TEMPLATE.md, README.md, the orchestrator guide
-              (.github/orchestrator/README.md) and the skill documents exist. A listed
-              document that is absent is skipped. CONTEXT.md and TEMPLATE.md together map the
-              orchestrator's stages, files, workflows, Commands, checks and skills; they and
-              the orchestrator guide travel to every project, so none may name a file that is
-              gone. README.md is the human front
+              AGENTS.md, TEMPLATE.md, CONTEXT.md, README.md, the orchestrator guide
+              (.github/orchestrator/README.md) and the skill documents exist. The Module Map
+              in TEMPLATE.md is the one map of the orchestrator's stages, files, workflows,
+              Commands, checks and skills; it and the orchestrator guide travel to every
+              project, so neither may name a file that is gone. CONTEXT.md maps the
+              project's own files. README.md is the human front
               door of whichever repository it is in: the template's own here, the project's
               own README in a project. A candidate counts only when it
               starts at a known top-level directory and holds nothing but path characters. That
@@ -33,10 +33,9 @@
               map of the tests, and the guide beside each of the template's own test
               folders) and the skill documents are
               defined somewhere in .github/orchestrator/. Public and private both:
-              documents cite private stage functions (Invoke-Refine) that are real. CONTEXT.md
-              and TEMPLATE.md are excluded, by being left off this list: both cite core
-              cmdlets such as Import-Module in prose, and the Module Map exception in AGENTS.md
-              already governs function accuracy there.
+              documents cite private stage functions (Invoke-Refine) that are real. TEMPLATE.md
+              and CONTEXT.md are excluded: they cite core cmdlets such as Import-Module in prose,
+              and the Module Map exception in AGENTS.md already governs function accuracy there.
 
     EXAMPLES.md is excluded from the document rules: a worked example describes a fictional
     feature, so its paths and functions are illustrative. ADR bodies are excluded: they are
@@ -102,13 +101,12 @@ foreach ($file in $scriptSources) {
 
 # ── Rule 2: repo-relative paths cited in agent documents, the README and the guide ─
 
-# Session Initialisation loads AGENTS.md and CONTEXT.md; the Context Protocol navigates by
-# the Module Map, the one map of the orchestrator's files; skills are invoked by path;
-# README.md is the human front door of the repository it is in; TEMPLATE.md, which describes
-# the template, and the orchestrator guide travel, like CONTEXT.md, to every project. A
-# document that is absent (TEMPLATE.md before the split, say) is skipped.
+# Session Initialisation loads AGENTS.md, CONTEXT.md and TEMPLATE.md; the Context Protocol
+# navigates by their Module Maps — TEMPLATE.md's is the one map of the orchestrator's files;
+# skills are invoked by path; README.md is the human front door of the repository it is in;
+# the orchestrator guide, like TEMPLATE.md, travels to every project.
 $pathSources = @(
-    Get-Docs @('AGENTS.md', 'CONTEXT.md', 'TEMPLATE.md', 'README.md', '.github/orchestrator/README.md')
+    Get-Docs @('AGENTS.md', 'TEMPLATE.md', 'CONTEXT.md', 'README.md', '.github/orchestrator/README.md')
     $skillDocs
 ) | Where-Object { $_ }
 
