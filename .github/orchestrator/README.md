@@ -201,8 +201,9 @@ Everything else stays the project's own: its `README.md`, `CONTEXT.md`,
 arrives with the update like any template-owned file; `CONTEXT.md` is your own map, and the
 Command never writes it. When your `CONTEXT.md` still holds template rows (from before
 `TEMPLATE.md` held them), the pull request lists each under its heading for removal: remove
-them with a commit on its branch — the context-budget check fails until you do, and a branch
-that carries your commit is not rebuilt. A file the
+them with a commit on its branch; a branch that carries your commit is not rebuilt. When your
+`CONTEXT.md` is over its word budget, the pull request also says the context-budget check fails
+until you do. A file the
 template deleted stays in the project until you remove it, together with the Module Map
 citation of it, which `check-references.ps1` otherwise names.
 

@@ -32,7 +32,9 @@
     project's CONTEXT.md (from before TEMPLATE.md held them): under each '## ' heading, a
     table row whose first cell, or a bullet whose bold lead, also appears under the same
     heading of the template's TEMPLATE.md. Each is listed for a person to remove with a
-    commit on the branch; the Command never writes CONTEXT.md. It belongs to no issue and gets no label, and its
+    commit on the branch; the Command never writes CONTEXT.md. When the branch's own
+    context-budget check finds CONTEXT.md over its budget, the pull request says that check
+    fails until the rows are removed. It belongs to no issue and gets no label, and its
     branch is not a feature/ branch, so the orchestrator leaves it alone; a person
     merges it once the required checks are green. A file the template deleted stays in
     the project until a person removes it.
@@ -209,10 +211,20 @@ try {
         $heading, $key = $_ -split "`t", 2
         "- $heading — $key"
     })
+    # Whether CONTEXT.md is over its budget is the branch's own context-budget check's
+    # verdict — the budgets are declared there, once.
+    $BudgetCheck = Join-Path $Work '.github/checks/check-context-budget.ps1'
+    $OverBudget  = $false
+    if (Test-Path -LiteralPath $BudgetCheck -PathType Leaf) {
+        $verdict = @(& pwsh -NoProfile -File $BudgetCheck 2>&1 | ForEach-Object { "$_" })
+        $OverBudget = $LASTEXITCODE -ne 0 -and [bool]($verdict | Where-Object { $_ -match 'CONTEXT\.md: \d+ words' })
+        $global:LASTEXITCODE = 0
+    }
+    $Failing = if ($OverBudget) { ': the context-budget check fails until they are removed, and' } else { ';' }
     $ContextPart = if ($Leftover.Count -gt 0) {
         @(
             "``CONTEXT.md`` is the project's own, and this pull request leaves it as it is. It still holds the template rows below, which ``TEMPLATE.md`` now carries. " +
-            "Remove each from ``CONTEXT.md`` with a commit on the ``$UpdateBranch`` branch: the context-budget check fails until they are removed, and a branch that carries your commit is never rebuilt."
+            "Remove each from ``CONTEXT.md`` with a commit on the ``$UpdateBranch`` branch$Failing a branch that carries your commit is never rebuilt."
             ''
             $Leftover
             ''
