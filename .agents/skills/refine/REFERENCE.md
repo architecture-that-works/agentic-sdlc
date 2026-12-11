@@ -46,7 +46,8 @@ No interface design or code discussion until glossary terms are agreed.
 
 For every bounded context that the feature touches:
 
-1. Read the `Owns` / `Does Not Own` columns in `CONTEXT.md`.
+1. Read the `Owns` / `Does Not Own` columns in `CONTEXT.md` (`TEMPLATE.md` for a
+   template-owned path).
 2. Ask: does the feature add logic to a context that does not own it? Flag as boundary
    violation risk.
 3. Ask: does the feature require a new bounded context? If yes, draft its `Owns` / `Does Not
@@ -76,64 +77,17 @@ After every questioning round:
 2. Any constraint that changed → update Architectural Constraints in the document that holds it
    (a project's own in `CONTEXT.md`; an inherited one in `TEMPLATE.md`, only in the template
    repository).
-3. Any new glossary term → update the `CONTEXT.md` Glossary. The one exception is a term whose
-   subject is a template-owned path: it lands in `TEMPLATE.md`, which only happens in the
-   template repository — a project never edits `TEMPLATE.md`, which every template update
-   replaces.
+3. Any new glossary term → the Glossary that
+   [SKILL.md § Glossary Destination Rule](SKILL.md#glossary-destination-rule) names.
 4. Any rejected concept → add a dated `## ` entry to `.out-of-scope.md`.
 
 ---
 
-## CONTEXT.md — Full Schema Reference
+## TEMPLATE.md and CONTEXT.md — Schemas
 
-`TEMPLATE.md` (template-owned: the template's map of itself and the inherited constraints) has
-the same headings, with Architectural Constraints first so it can be read alone; it has no Out
-of Scope section. A fresh project's `CONTEXT.md` holds no template rows.
-
-```markdown
-# CONTEXT.md — <project-name>
-
-<project-description>
-
----
-
-## Glossary
-
-| Term | Definition | Disambiguation |
-|------|------------|----------------|
-
-## Bounded Contexts
-
-| Context | Owns | Does Not Own |
-|---------|------|--------------|
-
-## Module Map
-
-Navigation index for agents. Read CONTEXT.md (TEMPLATE.md for a template-owned path),
-identify the target bounded context, then open only the files in that row.
-
-| Module | Path | Bounded Context | Entry points |
-|--------|------|-----------------|--------------|
-
-## Issue-Type → Files Index
-
-For each kind of work, read these files before opening anything else.
-
-| Working on... | Read first |
-|---------------|------------|
-
-## Architectural Constraints
-
-Invariants that must not be violated in any implementation.
-(bullet list)
-
-## Out of Scope
-
-Concepts explicitly deferred or rejected. Prevents re-proposal in planning sessions.
-
-| Concept | Reason deferred | Date |
-|---------|-----------------|------|
-```
+Both documents' headings are defined once, in
+[SKILL.md § TEMPLATE.md and CONTEXT.md Schemas](SKILL.md#templatemd-and-contextmd-schemas). A
+fresh project's `CONTEXT.md` holds no template rows.
 
 ---
 

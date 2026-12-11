@@ -1,6 +1,6 @@
 ---
 name: ship
-description: Use when merging a reviewed PR, running pre-merge security checks, closing the linked GitHub Issue, or adding CONTEXT.md Module Map rows and out-of-scope records to the PR before merge
+description: Use when merging a reviewed PR, running pre-merge security checks, closing the linked GitHub Issue, or adding Module Map rows (CONTEXT.md; TEMPLATE.md for template-owned paths) and out-of-scope records to the PR before merge
 ---
 
 # Ship
@@ -17,11 +17,11 @@ for a standard patch release walkthrough and a rollback scenario.
 
 ## Scope
 
-**Owns:** Pre-merge security gates (sandboxing verification, supply chain review), `gh pr merge --squash` execution, auto-close enforcement (`Closes #N`), `.out-of-scope.md` and `CONTEXT.md` Module Map entries carried in the PR.
+**Owns:** Pre-merge security gates (sandboxing verification, supply chain review), `gh pr merge --squash` execution, auto-close enforcement (`Closes #N`), `.out-of-scope.md` and Module Map entries carried in the PR (`CONTEXT.md`; `TEMPLATE.md` for template-owned paths).
 
 **Does not own:** Code review findings (→ `review`), branch and commit operations (the orchestrator), container and environment teardown (`.devcontainer/`).
 
-**Interfaces with:** `review` — a passing review is the prerequisite for ship. `refine` — `CONTEXT.md` updates feed back into the next session's initialisation.
+**Interfaces with:** `review` — a passing review is the prerequisite for ship. `refine` — `CONTEXT.md` and `TEMPLATE.md` updates feed back into the next session's initialisation.
 
 ## When to Use
 
@@ -41,7 +41,7 @@ for a standard patch release walkthrough and a rollback scenario.
 
 - Squash-merged PR with deleted branch
 - Closed GitHub Issue (via `Closes #N` auto-close)
-- `CONTEXT.md` Module Map / Index rows and `.out-of-scope.md` deferrals, merged as part of the PR
+- Module Map / Index rows (`CONTEXT.md`; `TEMPLATE.md` for template-owned paths, in the template repository only) and `.out-of-scope.md` deferrals, merged as part of the PR
 
 ## Core Pattern
 
@@ -110,9 +110,10 @@ Nothing is committed or pushed to the default branch after the merge — branch 
 has no exception for it, the orchestrator's included. Knowledge reaches the default branch
 inside the reviewed PR, before `gh pr merge`:
 
-- **`CONTEXT.md`** — Module Map rows and Issue-Type Index entries the change needs (Context
-  Protocol step 3); in the template repository, rows for template-owned paths go in
-  `TEMPLATE.md` instead (a project never edits it). Glossary, Bounded Contexts and Architectural Constraints change only in a
+- **`CONTEXT.md` / `TEMPLATE.md`** — Module Map rows and Issue-Type Index entries the change
+  needs (Context Protocol step 3): `src/` and project rows in `CONTEXT.md`; rows for
+  template-owned paths in `TEMPLATE.md`, in the template repository only (a project never
+  edits it). Glossary, Bounded Contexts and Architectural Constraints change only in a
   `refine` session (AGENTS.md Rule 2) — raise those as a follow-up issue.
 - **`.out-of-scope.md`** — a new `## ` section for every improvement deferred during `review`
   or `plan` that this PR does not include:
@@ -128,7 +129,7 @@ cat >> .out-of-scope.md << EOF
 
 ---
 EOF
-git add CONTEXT.md .out-of-scope.md
+git add CONTEXT.md TEMPLATE.md .out-of-scope.md
 git commit -m "docs: record Module Map rows and deferrals for #<issue>"
 git push   # to the feature branch — the PR carries it
 ```
@@ -144,7 +145,7 @@ the owner's merge.
 | Sandboxing verification | BLOCK | Investigate, do not merge |
 | Supply chain review | BLOCK | Pin or remove package, do not merge |
 | Auto-close `Closes #N` | BLOCK | Add to PR body |
-| `CONTEXT.md` Module Map / Index | Required | Commit to the feature branch before merge |
+| Module Map / Index rows (`CONTEXT.md`; `TEMPLATE.md` for template-owned paths) | Required | Commit to the feature branch before merge |
 | `.out-of-scope.md` deferrals | Required | Commit to the feature branch before merge |
 
 **Context sensitivity:** Low. Merge and knowledge persistence operations are stateless and safe at any context fill level.

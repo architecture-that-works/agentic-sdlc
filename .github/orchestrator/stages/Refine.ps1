@@ -407,8 +407,8 @@ what each field holds:
                        decided_by "refine", the answer and its evidence in
                        `decision` — a symbol or file summary, no line numbers.
   - glossary_diffs     the glossary terms to add, revise or remove; empty when none.
-                       They land in CONTEXT.md's glossary, unless the term's
-                       subject is a template-owned path (TEMPLATE.md's).
+                       Where each lands is the refine skill's § Glossary
+                       Destination Rule.
 
 If the issue body is fully specified and the codebase resolves every branch,
 return an empty `open_questions[]` — that is the green light for AFK execution.
