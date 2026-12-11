@@ -209,11 +209,13 @@ test (pytest, then Pester). To check the hello-world server:
 
 ## Documents
 
-The orchestrator's files are mapped once, in the Module Map of [`CONTEXT.md`](CONTEXT.md).
+The orchestrator's files are mapped once, in the Module Map of [`TEMPLATE.md`](TEMPLATE.md); a
+project's own files, in [`CONTEXT.md`](CONTEXT.md).
 
 | Document | Holds |
 |---|---|
-| [`CONTEXT.md`](CONTEXT.md) | Glossary, Module Map, architectural constraints — what the project *is* |
+| [`TEMPLATE.md`](TEMPLATE.md) | The template's map of itself — glossary, Module Map, Issue-Type Index — and the constraints every project inherits; template-owned |
+| [`CONTEXT.md`](CONTEXT.md) | The project's own glossary, Module Map and constraints — what the project *is* |
 | [`AGENTS.md`](AGENTS.md) | Standing instructions and skill index for AI agents |
 | [`SECURITY.md`](SECURITY.md) | Secrets, the GitHub App and its permissions, accepted risks, and how to halt, override or roll back the agents |
 | [`ISSUES.md`](ISSUES.md) | Issue format, estimate and priority scales, local backlog |

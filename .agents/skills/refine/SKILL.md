@@ -9,11 +9,11 @@ description: Use when starting a new feature or task and alignment on requiremen
 
 Prevents premature implementation by forcing full alignment on domain language, architectural boundaries, and interface contracts before a single line of code is written. The agent plays an adversarial Senior Architect — relentless, codebase-first, and always opinionated.
 
-**Primary artifact:** `CONTEXT.md` (glossary + boundaries) and Agent Brief (interface-first specification)
+**Primary artifact:** `CONTEXT.md` (the project's glossary + boundaries) and Agent Brief (interface-first specification)
 
 ## Scope
 
-**Owns:** The questioning protocol, shared language construction, `CONTEXT.md` schema, `AGENTS.md` persistence rules, ADR creation (MADR format), Agent Brief synthesis, context window initialisation.
+**Owns:** The questioning protocol, shared language construction, the `CONTEXT.md` / `TEMPLATE.md` schema, `AGENTS.md` persistence rules, ADR creation (MADR format), Agent Brief synthesis, context window initialisation.
 
 **Does not own:** Architecture mapping and static analysis (→ `architect`), PRD and issue creation (→ `plan`), code implementation (→ `implement`).
 
@@ -31,11 +31,11 @@ Prevents premature implementation by forcing full alignment on domain language, 
 
 - Existing codebase (read before asking any questions)
 - Raw user request or problem statement
-- Current `CONTEXT.md` (if it exists)
+- Current `CONTEXT.md` (if it exists) and the inherited constraints in `TEMPLATE.md` § Architectural Constraints; the rest of `TEMPLATE.md` only when the work touches a template-owned path
 
 ## Primary Outputs
 
-- `CONTEXT.md` with glossary, bounded contexts, and architectural constraints
+- `CONTEXT.md` with glossary, bounded contexts, and architectural constraints. A glossary change lands in `CONTEXT.md`; only a term whose subject is a template-owned path lands in `TEMPLATE.md` (in the template repository — a project never edits it)
 - `.out-of-scope.md` entries for rejected concepts
 - `AGENTS.md` persistence rules (one-time setup; updated only in `refine` sessions)
 - ADRs (one per architectural decision made during the questioning)
@@ -65,6 +65,8 @@ Run relentlessly. Walk every branch of the decision tree. Resolve dependencies b
 - Propose options, not excuses (PP-3)
 
 ### CONTEXT.md Schema
+
+`CONTEXT.md` (project-owned) and `TEMPLATE.md` (template-owned) share these headings; in `TEMPLATE.md`, Architectural Constraints comes first so it can be read alone.
 
 ```markdown
 ## Glossary

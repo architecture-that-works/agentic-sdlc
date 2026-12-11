@@ -24,10 +24,10 @@ Any of:
 - **Scale:** breaks at the expected load — a check-then-write race, state that must be shared
   but is per-process, lists or caches that only grow, a query per item on a big input
 - An acceptance criterion in the linked issue not met, or listed under `Left undone:`
-- Governance (automatic elevation, see below): violates a `CONTEXT.md` Architectural
+- Governance (automatic elevation, see below): violates a `TEMPLATE.md` or `CONTEXT.md` Architectural
   Constraint; introduces a circular dependency (`architect` report); mocks an internal
   collaborator; adds a `src/<domain>/` without a Module Map row; adds an unpinned or unvetted
-  dependency; missing `Closes #N`; a bounded context owns logic `CONTEXT.md` says it does not;
+  dependency; missing `Closes #N`; a bounded context owns logic `CONTEXT.md` or `TEMPLATE.md` says it does not;
   a test not traceable to an acceptance criterion
 
 ### WARN — fix, or waive with a one-line reason
@@ -68,7 +68,7 @@ Any of:
 
 ### Automatic elevation to BLOCK
 
-If a finding maps to a constraint in `CONTEXT.md` or an ADR, elevate to BLOCK regardless of
+If a finding maps to a constraint in `TEMPLATE.md` or `CONTEXT.md`, or an ADR, elevate to BLOCK regardless of
 initial severity. Constraints established in `refine` are not negotiable.
 
 ---
@@ -147,7 +147,7 @@ Apply this checklist against every PR diff before generating findings:
 
 | Standard | Check | Severity if violated |
 |----------|-------|----------------------|
-| Bounded context integrity | New logic belongs to the correct `Owns` context in `CONTEXT.md` | BLOCK |
+| Bounded context integrity | New logic belongs to the correct `Owns` context in `CONTEXT.md` (`TEMPLATE.md` for a template-owned path) | BLOCK |
 | Module Map completeness | Every new `src/<domain>/` has a Module Map row | BLOCK |
 | Circular dependency absence | No import cycle introduced (cross-check `architect` report) | BLOCK |
 | Mocking rule | Tests mock only at system boundaries | BLOCK |

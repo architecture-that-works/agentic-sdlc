@@ -121,7 +121,7 @@ $OrchestratorConfig = @{
     # The approved documentation sites are among them: the list sets what the agents
     # may reach.
     GovernancePaths = @(
-        'AGENTS.md', 'CONTEXT.md', 'SECURITY.md', '.out-of-scope.md', '.github/CODEOWNERS',
+        'AGENTS.md', 'TEMPLATE.md', 'CONTEXT.md', 'SECURITY.md', '.out-of-scope.md', '.github/CODEOWNERS',
         '.github/allowed-web-domains.txt',
         '.github/workflows/*', '.github/orchestrator/*', '.github/checks/*',
         'docs/adr/*', '.agents/skills/*'

@@ -69,6 +69,11 @@ Describe 'Refine journey' {
         # brief and decided question reach the issue as written.
         $questioning = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Questioning')
         $questioning[0].Schema | Should -Be (Get-RefineSchemaText 'answer.schema.json')
+        # It reads the project's CONTEXT.md and the inherited constraints; the template's
+        # Module Map only for an issue that touches template-owned paths.
+        $questioning[0].Prompt | Should -Match 'Read CONTEXT\.md, TEMPLATE\.md § Architectural Constraints \(up to the next\s+heading\)'
+        $questioning[0].Prompt | Should -Match 'Read the template''s Module Map\s+\(the rest of TEMPLATE\.md\) only when the issue touches template-owned paths'
+        $questioning[0].Prompt | Should -Match 'land in CONTEXT\.md''s glossary, unless the term''s\s+subject is a template-owned path'
         $body | Should -Match '\*\*Problem Statement\*\*\s+A visitor wants to be greeted by name\.'
         $body | Should -Match '\*\*Tracer Bullet\*\*\s+One request with a name gets a greeting with that name\.'
         $decided = @((Get-CarrierState 7).decided_questions)
@@ -438,6 +443,7 @@ Describe 'Refine journey' {
         $call.Count | Should -Be 1
         $call[0].Tools | Should -Be @('Read', 'Glob', 'Grep')
         $call[0].MaxTurns | Should -Be (Get-OrchestratorSetting -Name MaxTurns_Plan)
+        $call[0].Prompt | Should -Match 'Issue-Type Index of CONTEXT\.md \(the project''s paths\) and TEMPLATE\.md \(the\s+template-owned paths\)'
         $schema = Get-Content -Raw (Join-Path $PSScriptRoot '../../.agents/skills/plan/answer.schema.json') | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
         $call[0].Schema | Should -Be $schema
         (Get-FakeIssue 14).Body | Should -Match ([regex]::Escape("## Implementation Plan`n`n$plan"))

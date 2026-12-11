@@ -8,7 +8,8 @@
     A project is a repository created from the template on GitHub. The template owns the
     paths listed in $TemplateOwnedPaths below — written here and nowhere else — and the
     project owns everything else (its README, CONTEXT.md, site list, code owners,
-    pyproject.toml, uv.lock, src/, tests/app/ and the rest).
+    pyproject.toml, uv.lock, src/, tests/app/ and the rest). TEMPLATE.md, the template's
+    map of itself, is template-owned and taken like any other path on the list.
 
     The Command reads the repository over REST (repos/{slug}). When it has no
     template_repository — the template itself, or any repository not created from a
@@ -27,9 +28,11 @@
          branch that carries a person's commit alone and adds one line to the pull
          request saying a newer template exists.
 
-    The pull request lists the changed paths and shows, in a diff block, how the
-    template's CONTEXT.md differs from the project's, for a person to bring the rows for
-    the template-owned files across. It belongs to no issue and gets no label, and its
+    The pull request lists the changed paths and the template rows still left in the
+    project's CONTEXT.md (from before TEMPLATE.md held them): under each '## ' heading, a
+    table row whose first cell, or a bullet whose bold lead, also appears under the same
+    heading of the template's TEMPLATE.md. Each is listed for a person to remove with a
+    commit on the branch; the Command never writes CONTEXT.md. It belongs to no issue and gets no label, and its
     branch is not a feature/ branch, so the orchestrator leaves it alone; a person
     merges it once the required checks are green. A file the template deleted stays in
     the project until a person removes it.
@@ -55,9 +58,10 @@ Import-Settings -Root $_Root
 
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
-# The template-owned paths — the one list (CONTEXT.md: "The template has one copy of each file").
+# The template-owned paths — the one list (TEMPLATE.md: "The template has one copy of each file").
 $TemplateOwnedPaths = @(
     'AGENTS.md'
+    'TEMPLATE.md'
     '.agents/skills/'
     '.devcontainer/'
     '.github/orchestrator/'
@@ -83,6 +87,29 @@ function Invoke-Git {
         throw "git $($GitArgs -join ' ') failed: $($out -join "`n")"
     }
     return $out
+}
+
+# The row keys of a context document, as "<heading>`t<key>": under each '## ' heading, a
+# table row's first cell (not a header row) or a bullet's bold lead.
+function Get-ContextKeys {
+    param([string]$Text)
+    $lines   = @($Text -split "\r?\n")
+    $rule    = '^\|[\s:|-]+$'
+    $heading = ''
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $line = $lines[$i]
+        if ($line -match '^##\s+(.+?)\s*$') { $heading = $Matches[1]; continue }
+        if (-not $heading) { continue }
+        $key = ''
+        if ($line -match '^\|') {
+            if ($line -match $rule) { continue }
+            if ($i + 1 -lt $lines.Count -and $lines[$i + 1] -match $rule) { continue }
+            $key = ($line -split '\|')[1].Trim()
+        } elseif ($line -match '^\s*-\s+\*\*(.+?)\*\*') {
+            $key = $Matches[1].Trim()
+        }
+        if ($key) { "$heading`t$key" }
+    }
 }
 
 # Runs gh; returns its text. A non-zero exit stops the run.
@@ -171,15 +198,28 @@ try {
     $null = Invoke-Git $Work @('commit', '--quiet', '--no-verify', '-m', $Title)
     $NewTree = @(Invoke-Git $Work @('rev-parse', 'HEAD^{tree}'))[0].Trim()
 
-    $ContextDiff = (Invoke-Git $_Root @('diff', $OriginRef, $TemplateRef, '--', 'CONTEXT.md')) -join "`n"
-    $Fence = '```'
-    while ($ContextDiff.Contains($Fence)) { $Fence += '`' }
-    $ContextPart = if ($ContextDiff.Trim()) {
-        "``CONTEXT.md`` is the project's own, so this pull request leaves it as it is. Bring across the rows " +
-        "for the template-owned files from the diff below, and keep your own glossary terms and module rows:`n`n" +
-        "${Fence}diff`n$ContextDiff`n$Fence"
+    # CONTEXT.md is the project's own: never written here. Its rows that TEMPLATE.md now
+    # carries are listed for a person to remove.
+    $TemplateText = (Invoke-Git $_Root @('show', "${TemplateRef}:TEMPLATE.md") -AllowFail) -join "`n"
+    $TemplateKeys = if ($LASTEXITCODE -eq 0) { @(Get-ContextKeys $TemplateText) } else { @() }
+    $ProjectText  = (Invoke-Git $_Root @('show', "${OriginRef}:CONTEXT.md") -AllowFail) -join "`n"
+    $ProjectKeys  = if ($LASTEXITCODE -eq 0) { @(Get-ContextKeys $ProjectText) } else { @() }
+    $global:LASTEXITCODE = 0
+    $Leftover = @($ProjectKeys | Where-Object { $TemplateKeys -contains $_ } | Select-Object -Unique | ForEach-Object {
+        $heading, $key = $_ -split "`t", 2
+        "- $heading — $key"
+    })
+    $ContextPart = if ($Leftover.Count -gt 0) {
+        @(
+            "``CONTEXT.md`` is the project's own, and this pull request leaves it as it is. It still holds the template rows below, which ``TEMPLATE.md`` now carries. " +
+            "Remove each from ``CONTEXT.md`` with a commit on the ``$UpdateBranch`` branch: the context-budget check fails until they are removed, and a branch that carries your commit is never rebuilt."
+            ''
+            $Leftover
+            ''
+            "Also trim the Module Map's ``tests`` row to ``tests/README.md``, ``tests/conftest.py`` and ``tests/app/``: the template's test folders now sit in ``TEMPLATE.md``'s ``template tests`` row, which has a different key, so the list above cannot name them."
+        ) -join "`n"
     } else {
-        "The template's ``CONTEXT.md`` does not differ from the project's."
+        "``CONTEXT.md`` holds no template rows — none left to remove."
     }
     $Body = @(
         "Takes the template-owned paths from **$TemplateName** at ``$TemplateSha``."
@@ -190,7 +230,7 @@ try {
         ''
         $ChangedLines
         ''
-        '## CONTEXT.md'
+        '## CONTEXT.md: template rows to remove'
         ''
         $ContextPart
     ) -join "`n"

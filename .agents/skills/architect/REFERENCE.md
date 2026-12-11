@@ -99,7 +99,7 @@ grep -E "^(import|from)" src/module_a.py
 
 ### Step 4 — Classify each affected module
 
-Against `CONTEXT.md` Bounded Contexts:
+Against the Bounded Contexts of `CONTEXT.md` (and `TEMPLATE.md` for template-owned paths):
 
 | Classification | Condition | Action |
 |----------------|-----------|--------|

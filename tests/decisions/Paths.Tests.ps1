@@ -28,6 +28,7 @@ Describe 'Decision: a changed path' {
         @{ Path = 'pyproject.toml';                          Outcome = 'merged' }
         @{ Path = 'docs/secrets-management.md';              Outcome = 'merged' }
         @{ Path = 'CONTEXT.md';                              Outcome = 'held as a governance file' }
+        @{ Path = 'TEMPLATE.md';                             Outcome = 'held as both' }
         @{ Path = 'docs/adr/ADR-002-secrets-management.md';  Outcome = 'held as a governance file' }
         @{ Path = '.agents/skills/plan/SKILL.md';            Outcome = 'held as a governance file' }
         @{ Path = 'README.md';                               Outcome = 'held as a proposal' }

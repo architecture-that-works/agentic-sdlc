@@ -13,7 +13,7 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
 1. **Prefer simple over clever.** The most readable solution wins. Between two correct
    implementations, the simpler one is right. A one-liner that needs decoding is not simple.
 2. **No speculative abstractions.** Build exactly what a failing test requires. Extract to a helper
-   only once the pattern appears three times (Rule of Three — `CONTEXT.md`). A helper with one
+   only once the pattern appears three times (Rule of Three — `TEMPLATE.md`). A helper with one
    caller and no domain name is inlined.
 3. **Declare what you defer.** A simplification the issue does not need resolved now goes under
    `Left undone:` in the closing note, naming its follow-up issue — never as a marker comment in
@@ -27,7 +27,7 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
 ### Pre-conditions
 
 1. Read the full test suite once before writing any new test.
-2. Read the relevant bounded context rows from `CONTEXT.md`.
+2. Read the relevant bounded context rows from `CONTEXT.md` (`TEMPLATE.md` for a template-owned path).
 3. Identify the public interface under test — never the implementation.
 
 ### Writing the failing test

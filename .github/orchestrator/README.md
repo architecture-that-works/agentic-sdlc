@@ -146,7 +146,7 @@ anything, see [`SECURITY.md` § Human Oversight](../../SECURITY.md#human-oversig
 ### Commands
 
 Nothing needs a command day to day. These are for setup, backfill and local runs; what each
-script is for is in the Module Map of [`CONTEXT.md`](../../CONTEXT.md#module-map). Run one with
+script is for is in the Module Map of [`TEMPLATE.md`](../../TEMPLATE.md#module-map). Run one with
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
@@ -174,8 +174,8 @@ Actions → **Orchestrator** → **Run workflow** runs one stage — `refine` (i
 
 ### Take a newer template
 
-The template owns the orchestrator, its skills, checks and workflows, `AGENTS.md`, the Dev
-Container and the tests of all of them; a project takes them from a newer template, never
+The template owns the orchestrator, its skills, checks and workflows, `AGENTS.md`,
+`TEMPLATE.md`, the Dev Container and the tests of all of them; a project takes them from a newer template, never
 edits them. The list of those paths is written once, in the template-update Command, which
 takes them:
 
@@ -197,10 +197,12 @@ leaves it alone; merge it once the required checks are green.
 
 Everything else stays the project's own: its `README.md`, `CONTEXT.md`,
 `.github/allowed-web-domains.txt`, `.github/CODEOWNERS`, `pyproject.toml`, `uv.lock`, `src/`,
-`tests/app/` and the rest. The one map of the template-owned files is the Module Map of
-`CONTEXT.md`, which the Command does not overwrite: the pull request shows how the template's
-`CONTEXT.md` differs from yours, so bring across the changed rows for the template-owned files
-on its branch and leave your own glossary terms and module rows as they are. A file the
+`tests/app/` and the rest. The one map of the template-owned files is `TEMPLATE.md`, which
+arrives with the update like any template-owned file; `CONTEXT.md` is your own map, and the
+Command never writes it. When your `CONTEXT.md` still holds template rows (from before
+`TEMPLATE.md` held them), the pull request lists each under its heading for removal: remove
+them with a commit on its branch — the context-budget check fails until you do, and a branch
+that carries your commit is not rebuilt. A file the
 template deleted stays in the project until you remove it, together with the Module Map
 citation of it, which `check-references.ps1` otherwise names.
 
@@ -231,5 +233,6 @@ the orchestrator runs the stage files unattended. Each stage prevents a class of
 
 Every file of the orchestrator — its stages, library, engine adapter, Commands, workflows,
 checks and skills — is mapped once, with what it is for and its entry points, in the Module Map
-of [`CONTEXT.md`](../../CONTEXT.md#module-map). Read it there; this guide repeats none of it.
-In a project, § Take a newer template brings the template's changes to that map across.
+of [`TEMPLATE.md`](../../TEMPLATE.md#module-map). Read it there; this guide repeats none of it.
+In a project, § Take a newer template brings the template's changes to that map across;
+the project's own files are mapped in [`CONTEXT.md`](../../CONTEXT.md#module-map).

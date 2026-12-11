@@ -514,7 +514,8 @@ ISSUE BODY:
 $($issue.body)
 $(Format-OwnerComments -IssueNumber $Number)
 Before you plan, read the repository with your tools: first the Module Map and the
-Issue-Type Index of CONTEXT.md, then the files you plan to change. Use the
+Issue-Type Index of CONTEXT.md (the project's paths) and TEMPLATE.md (the
+template-owned paths), then the files you plan to change. Use the
 Architecture Impact section above if present.
 
 Write an ordered implementation plan: the concrete steps an engineer (or coding

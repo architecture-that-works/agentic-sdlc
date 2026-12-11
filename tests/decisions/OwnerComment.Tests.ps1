@@ -7,7 +7,7 @@
     something: a retry of a failed issue, and a revision of a held pull request.
 
     The table asserts outcomes, never the OnComment values of $StateLabels
-    (lib/Config.ps1): those are written once, there (CONTEXT.md, "One definition").
+    (lib/Config.ps1): those are written once, there (TEMPLATE.md, "One definition").
     A comment that starts refine (human:decision, an unlabelled issue) is the Refine
     journey's.
 #>

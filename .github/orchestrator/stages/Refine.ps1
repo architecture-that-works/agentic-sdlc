@@ -386,8 +386,11 @@ You MUST obey these rules from .agents/skills/refine/SKILL.md:
            is not built. A vague issue gets the smallest version, not the most
            complete one.
 
-Tooling: you may read CONTEXT.md, AGENTS.md, docs/adr/, .agents/skills/, and
-any src/ file. You must not write, edit, or commit anything — the orchestrator
+Tooling: you may read CONTEXT.md, TEMPLATE.md, AGENTS.md, docs/adr/,
+.agents/skills/, and any src/ file. Read CONTEXT.md and TEMPLATE.md
+§ Architectural Constraints (its first section, up to the next heading); read
+the rest of TEMPLATE.md (the template's Module Map) only when the issue touches
+template-owned paths. You must not write, edit, or commit anything — the orchestrator
 alone writes to the issue.
 
 Your answer is checked against the refine skill's answer.schema.json, which says
@@ -404,6 +407,8 @@ what each field holds:
                        decided_by "refine", the answer and its evidence in
                        `decision` — a symbol or file summary, no line numbers.
   - glossary_diffs     the glossary terms to add, revise or remove; empty when none.
+                       They land in CONTEXT.md's glossary, unless the term's
+                       subject is a template-owned path (TEMPLATE.md's).
 
 If the issue body is fully specified and the codebase resolves every branch,
 return an empty `open_questions[]` — that is the green light for AFK execution.
@@ -420,8 +425,10 @@ ISSUE BODY:
 $Body
 
 TASK:
-1. Read CONTEXT.md, AGENTS.md, .agents/skills/refine/SKILL.md, the relevant
-   ADRs, and the source files implied by the issue body.
+1. Read CONTEXT.md, TEMPLATE.md § Architectural Constraints (up to the next
+   heading), AGENTS.md, .agents/skills/refine/SKILL.md, the relevant ADRs, and
+   the source files implied by the issue body. Read the template's Module Map
+   (the rest of TEMPLATE.md) only when the issue touches template-owned paths.
 2. For every architectural decision the issue raises, decide whether the
    codebase already resolves it. If yes, record it in decided_questions[].
    If no, record it in open_questions[] with your recommended position.

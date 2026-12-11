@@ -8,7 +8,7 @@ template owns these folders and every project carries them; the map of all the t
 ## Where the files are
 
 Every journey, decision table and fake is mapped once, with its entry points, in the Module
-Map of `CONTEXT.md` (the tests row and the orchestrator journeys and decisions row); the
+Map of `TEMPLATE.md` (the template tests row and the orchestrator journeys and decisions row); the
 Issue-Type → Files Index there names the journey or table to read first for each kind of
 orchestrator work. This guide says how they are written and run. Together they test
 `.github/orchestrator/` — a journey per path through `Invoke-Orchestration`, a table per
@@ -41,7 +41,7 @@ unnoticed. The measured values are in the command's output; each limit is set in
 The orchestrator is tested the way an issue travels through it. A **journey** is a Pester 5
 file in `tests/journeys/`, named after the path it follows, and holds the cases of that path;
 which journey follows which path is in the Module Map and the Issue-Type → Files Index of
-`CONTEXT.md`.
+`TEMPLATE.md`.
 
 A Command journey runs one of the Commands a person runs by hand, in-process with the call
 operator and its `-Root` pointing at the journey's temporary repository, so it reads and

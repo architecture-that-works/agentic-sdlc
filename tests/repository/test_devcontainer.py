@@ -1,4 +1,4 @@
-"""The Dev Container is the environment spec (CONTEXT.md § Architectural Constraints).
+"""The Dev Container is the environment spec (TEMPLATE.md § Architectural Constraints).
 
 Read as files: its base image follows `requires-python`, it installs the tools the
 orchestrator runs on, and the compose stub keeps its local stand-ins.

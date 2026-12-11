@@ -17,8 +17,10 @@ Before opening any file:
 
 ### Phase 1 — Codebase orientation (before any questions)
 
-1. Read `CONTEXT.md` fully — establish current glossary, boundaries, constraints, and
-   out-of-scope declarations.
+1. Read `CONTEXT.md` fully — establish the project's glossary, boundaries, constraints, and
+   out-of-scope declarations — and `TEMPLATE.md` § Architectural Constraints, the constraints
+   every project inherits. Read the rest of `TEMPLATE.md` (the template's glossary and Module
+   Map) only when the feature touches a template-owned path.
 2. Read `AGENTS.md` — confirm standing instructions and skill invocation order.
 3. List `docs/adr/` and read the ADRs whose titles match the task.
 4. Identify which bounded context the new feature touches — write it down explicitly before
@@ -31,7 +33,7 @@ the file.
 
 For every noun and verb in the raw user request:
 
-1. **Existing term?** Check `CONTEXT.md` Glossary. If found, confirm the user means the same
+1. **Existing term?** Check the `CONTEXT.md` Glossary (and `TEMPLATE.md`'s for a template term). If found, confirm the user means the same
    thing. If ambiguous, surface the two most likely meanings and recommend one.
 2. **New term?** Draft a definition: `Term | Definition | Disambiguation`. Present it with a
    recommendation. Do not accept vague language — demand a precise, agreed token.
@@ -49,7 +51,8 @@ For every bounded context that the feature touches:
    violation risk.
 3. Ask: does the feature require a new bounded context? If yes, draft its `Owns` / `Does Not
    Own` columns before proceeding.
-4. Confirm that each constraint in `CONTEXT.md` Architectural Constraints is still satisfied.
+4. Confirm that each constraint under Architectural Constraints in `TEMPLATE.md` and
+   `CONTEXT.md` is still satisfied.
 
 **ADR trigger:** Any decision that relaxes or revises an existing architectural constraint must
 be captured in a new ADR before the questioning session ends.
@@ -70,13 +73,22 @@ Write the Agent Brief only after Phases 1–3 are complete. Rules:
 After every questioning round:
 
 1. Any decision that was debated → write an ADR (`docs/adr/ADR-NNN.md`, MADR format).
-2. Any constraint that changed → update `CONTEXT.md` Architectural Constraints.
-3. Any new glossary term → update `CONTEXT.md` Glossary.
+2. Any constraint that changed → update Architectural Constraints in the document that holds it
+   (a project's own in `CONTEXT.md`; an inherited one in `TEMPLATE.md`, only in the template
+   repository).
+3. Any new glossary term → update the `CONTEXT.md` Glossary. The one exception is a term whose
+   subject is a template-owned path: it lands in `TEMPLATE.md`, which only happens in the
+   template repository — a project never edits `TEMPLATE.md`, which every template update
+   replaces.
 4. Any rejected concept → add a dated `## ` entry to `.out-of-scope.md`.
 
 ---
 
 ## CONTEXT.md — Full Schema Reference
+
+`TEMPLATE.md` (template-owned: the template's map of itself and the inherited constraints) has
+the same headings, with Architectural Constraints first so it can be read alone; it has no Out
+of Scope section. A fresh project's `CONTEXT.md` holds no template rows.
 
 ```markdown
 # CONTEXT.md — <project-name>
@@ -97,8 +109,8 @@ After every questioning round:
 
 ## Module Map
 
-Navigation index for agents. Read CONTEXT.md, identify the target bounded context,
-then open only the files in that row.
+Navigation index for agents. Read CONTEXT.md (TEMPLATE.md for a template-owned path),
+identify the target bounded context, then open only the files in that row.
 
 | Module | Path | Bounded Context | Entry points |
 |--------|------|-----------------|--------------|
