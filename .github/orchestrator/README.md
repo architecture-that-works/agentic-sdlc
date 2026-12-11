@@ -45,7 +45,9 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> [
 
 Every hand-run Command, and every `gh secret set` and `gh variable set` you run, uses your own
 `gh` login, not the App's token. This is the one list of the scopes it needs; add a missing one
-with `gh auth refresh -s <scope>`.
+with `gh auth refresh -s <scope>`. The clone `start.ps1` makes signs in to GitHub through this
+login too: its own git configuration names gh's credential helper (`gh auth git-credential`) for
+`https://github.com`, and your global git configuration is left alone.
 
 | Scope | Needed for |
 |---|---|

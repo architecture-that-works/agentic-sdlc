@@ -908,7 +908,18 @@ Describe 'Command journey: start' {
                 $repo.Identity[$n] = [Environment]::GetEnvironmentVariable($n)
                 [Environment]::SetEnvironmentVariable($n, $(if ($n -like '*EMAIL') { 'owner@example.invalid' } else { 'Owner' }))
             }
+            # A machine's own helper stands in for the global git config, which is never the developer's.
+            $repo.Identity['GIT_CONFIG_GLOBAL'] = [Environment]::GetEnvironmentVariable('GIT_CONFIG_GLOBAL')
+            $globalConfig = Join-Path $repo.Root 'global.gitconfig'
+            [System.IO.File]::WriteAllText($globalConfig, "[credential]`n`thelper = store`n")
+            [Environment]::SetEnvironmentVariable('GIT_CONFIG_GLOBAL', $globalConfig)
             return $repo
+        }
+
+        # The helpers the clone's own git configuration names for GitHub.
+        function Get-CloneHelpers {
+            param([string]$Folder)
+            return @(& git -C $Folder config --local --get-all credential.https://github.com.helper 2>$null)
         }
 
         # git against the new repository's bare remote.
@@ -931,10 +942,13 @@ Describe 'Command journey: start' {
         $folder = Join-Path $script:repo.Root 'acme'
         $before = @{ Repo = $env:GITHUB_REPOSITORY; Branch = $env:GITHUB_DEFAULT_BRANCH; Location = (Get-Location).Path }
         Mock Read-Host { throw 'start waited for input' }
+        $globalBefore = [System.IO.File]::ReadAllBytes($env:GIT_CONFIG_GLOBAL)
 
         $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Description = 'Acme'; Path = $folder; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 0 -Because $run.Output
+        Get-CloneHelpers $folder | Should -Be @('', '!gh auth git-credential')
+        [System.IO.File]::ReadAllBytes($env:GIT_CONFIG_GLOBAL) | Should -Be $globalBefore
         $new = $global:FakeGitHub.Repos['acme-org/acme']
         $new.RepoSettings.template_repository.full_name | Should -Be $global:FakeGitHub.Repo
         $new.RepoSettings.description | Should -Be 'Acme'
@@ -1088,5 +1102,33 @@ Describe 'Command journey: start' {
         Test-Path -LiteralPath $folder | Should -BeFalse -Because 'an empty repository is never cloned'
         @(& git --git-dir $remote for-each-ref 2>$null) | Should -HaveCount 0
         $global:FakeGitHub.Changes | Should -HaveCount 0
+    }
+
+    It 'resumed on a clone without the gh credential helper, sets it and pushes the setup commit' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start resumed without the helper'
+        $folder = Join-Path $script:repo.Root 'acme'
+        $remote = New-GeneratedRemote -From $global:FakeGitHub.Remote -Branch 'main' -Into (Join-Path $script:repo.Root 'acme-generated.git')
+        $null = Add-FakeRepository -Slug 'acme-org/acme' -Remote $remote -DefaultBranch 'main' -Settings @{
+            is_template = $false; clone_url = $remote
+            template_repository = [ordered]@{
+                name = ($global:FakeGitHub.Repo -split '/')[1]; full_name = $global:FakeGitHub.Repo
+                clone_url = $global:FakeGitHub.Remote; default_branch = 'main'
+            }
+        }
+        $null = & git clone --quiet $remote $folder 2>&1
+        Get-CloneHelpers $folder | Should -HaveCount 0
+        $globalBefore = [System.IO.File]::ReadAllBytes($env:GIT_CONFIG_GLOBAL)
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Get-CloneHelpers $folder | Should -Be @('', '!gh auth git-credential')
+        Invoke-NewRemoteGit @('log', '--format=%s', 'refs/heads/main') | Should -HaveCount 2 -Because $run.Output
+        [System.IO.File]::ReadAllBytes($env:GIT_CONFIG_GLOBAL) | Should -Be $globalBefore
+
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+        $again.Exit | Should -Be 0 -Because $again.Output
+        Get-CloneHelpers $folder | Should -Be @('', '!gh auth git-credential')
+        Assert-FakeGitHubClean
     }
 }
