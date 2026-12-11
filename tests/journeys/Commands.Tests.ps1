@@ -900,6 +900,8 @@ Describe 'Command journey: start' {
             $global:FakeGitHub.RepoSettings['name'] = 'sandbox'
             $global:FakeGitHub.RepoSettings['is_template'] = $true
             $global:FakeGitHub.Project = $null
+            # The orchestrator signs in as a GitHub App, so a project is an organization's.
+            $global:FakeGitHub.CreatableOwners = @('owner', 'acme-org')
             # A runner may have no git identity of its own for the setup commit.
             $repo | Add-Member -NotePropertyName Identity -NotePropertyValue @{}
             foreach ($n in 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL') {
@@ -912,7 +914,7 @@ Describe 'Command journey: start' {
         # git against the new repository's bare remote.
         function Invoke-NewRemoteGit {
             param([string[]]$GitArgs)
-            return @(& git --git-dir $global:FakeGitHub.Repos['owner/acme'].Remote @GitArgs 2>$null)
+            return @(& git --git-dir $global:FakeGitHub.Repos['acme-org/acme'].Remote @GitArgs 2>$null)
         }
     }
 
@@ -930,10 +932,10 @@ Describe 'Command journey: start' {
         $before = @{ Repo = $env:GITHUB_REPOSITORY; Branch = $env:GITHUB_DEFAULT_BRANCH; Location = (Get-Location).Path }
         Mock Read-Host { throw 'start waited for input' }
 
-        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Description = 'Acme'; Path = $folder; Root = $script:repo.Work }
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Description = 'Acme'; Path = $folder; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 0 -Because $run.Output
-        $new = $global:FakeGitHub.Repos['owner/acme']
+        $new = $global:FakeGitHub.Repos['acme-org/acme']
         $new.RepoSettings.template_repository.full_name | Should -Be $global:FakeGitHub.Repo
         $new.RepoSettings.description | Should -Be 'Acme'
         $new.RepoSettings.visibility | Should -Be 'public'
@@ -952,7 +954,7 @@ Describe 'Command journey: start' {
 
         # The board, lanes, labels, variables and protection are the new repository's.
         $global:FakeGitHub.Project.Title | Should -Be 'acme'
-        $global:FakeGitHub.Project.Owner | Should -Be $global:FakeGitHub.Login
+        $global:FakeGitHub.Project.Owner | Should -Be 'acme-org'
         @(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Status').options.name) | Should -Contain 'Implementing'
         foreach ($label in Get-StateLabelTable) { $new.RepoLabels.Contains($label.Name) | Should -BeTrue }
         $new.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be "$($global:FakeGitHub.Project.Number)"
@@ -963,14 +965,16 @@ Describe 'Command journey: start' {
         $global:FakeGitHub.RepoLabels.Count | Should -Be 0
         # The setup commit reached the default branch before protection did.
         $changes = @($global:FakeGitHub.Changes)
-        $changes[0] | Should -Be "repository owner/acme created from $($global:FakeGitHub.Repo)"
+        $changes[0] | Should -Be "repository acme-org/acme created from $($global:FakeGitHub.Repo)"
         $changes | Should -Contain 'branch protection of main'
 
         Test-Path -LiteralPath (Join-Path $folder '.env') | Should -BeTrue
         $lines = @($run.Output -split "`n" | Where-Object { $_.Trim() })
-        $lines[-2..-1] | Should -Be @(
-            'Add the Actions secret GH_TOKEN to owner/acme — SECURITY.md § Secrets'
-            'Add the Actions secret CLAUDE_CODE_OAUTH_TOKEN to owner/acme — SECURITY.md § Secrets')
+        $lines[-3..-1] | Should -Be @(
+            'Add the Actions secret CLAUDE_CODE_OAUTH_TOKEN to acme-org/acme — SECURITY.md § Secrets'
+            'Add the Actions secret GH_APP_PRIVATE_KEY to acme-org/acme — SECURITY.md § Secrets'
+            'Add the Actions variable GH_APP_CLIENT_ID to acme-org/acme — SECURITY.md § GitHub App')
+        $run.Output | Should -Not -Match 'secret GH_TOKEN' -Because 'each job makes GH_TOKEN from the App; no project stores it'
         $env:GITHUB_REPOSITORY | Should -Be $before.Repo
         $env:GITHUB_DEFAULT_BRANCH | Should -Be $before.Branch
         (Get-Location).Path | Should -Be $before.Location
@@ -982,22 +986,23 @@ Describe 'Command journey: start' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start with a shared secret'
         $global:FakeGitHub.OrgSecrets = @('CLAUDE_CODE_OAUTH_TOKEN')
 
-        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Path = (Join-Path $script:repo.Root 'acme'); Private = $true; Root = $script:repo.Work }
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = (Join-Path $script:repo.Root 'acme'); Private = $true; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 0 -Because $run.Output
-        $global:FakeGitHub.Repos['owner/acme'].RepoSettings.visibility | Should -Be 'private'
-        $run.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_TOKEN to owner/acme'))
+        $global:FakeGitHub.Repos['acme-org/acme'].RepoSettings.visibility | Should -Be 'private'
+        $run.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_APP_PRIVATE_KEY to acme-org/acme'))
         $run.Output | Should -Not -Match 'secret CLAUDE_CODE_OAUTH_TOKEN'
     }
 
-    It 'names no secret when every one is shared as an organization secret' {
-        $script:repo = Start-TemplateJourney -Name 'Commands: start with every secret shared'
-        $global:FakeGitHub.OrgSecrets = @(Get-OrchestratorSecretNames)
+    It 'names no secret or variable when every one is shared by the organization' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start with every secret and variable shared'
+        $global:FakeGitHub.OrgSecrets = @(Get-OrchestratorSecretNames -Stored)
+        $global:FakeGitHub.OrgVariables = @(Get-OrchestratorVariableNames)
 
-        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Path = (Join-Path $script:repo.Root 'acme'); Root = $script:repo.Work }
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = (Join-Path $script:repo.Root 'acme'); Root = $script:repo.Work }
 
         $run.Exit | Should -Be 0 -Because $run.Output
-        $run.Output | Should -Not -Match 'Add the Actions secret'
+        $run.Output | Should -Not -Match 'Add the Actions (secret|variable)'
         Assert-FakeGitHubClean
     }
 
@@ -1006,25 +1011,25 @@ Describe 'Command journey: start' {
         $folder = Join-Path $script:repo.Root 'acme'
         $global:FakeGitHub.RefuseProtection = $true
 
-        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Description = 'Acme'; Path = $folder; Root = $script:repo.Work }
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Description = 'Acme'; Path = $folder; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 1
         $run.Output | Should -Match 'Step 5 \(protect\) failed: '
-        $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Path $folder -Resume"))
-        $run.Output | Should -Not -Match 'Add the Actions secret'
+        $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
+        $run.Output | Should -Not -Match 'Add the Actions (secret|variable)'
         $env:GITHUB_REPOSITORY | Should -Be $global:FakeGitHub.Repo
         $head = Invoke-NewRemoteGit @('rev-parse', 'refs/heads/main')
         $board = $global:FakeGitHub.Project.Number
 
         $global:FakeGitHub.RefuseProtection = $false
-        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
 
         $again.Exit | Should -Be 0 -Because $again.Output
         Invoke-NewRemoteGit @('rev-parse', 'refs/heads/main') | Should -Be $head -Because 'the setup commit is already pushed'
         $global:FakeGitHub.Project.Number | Should -Be $board -Because 'the board setup made is reused'
         @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount 1
-        $global:FakeGitHub.Repos['owner/acme'].Protection.enforce_admins | Should -BeTrue
-        $again.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_TOKEN to owner/acme'))
+        $global:FakeGitHub.Repos['acme-org/acme'].Protection.enforce_admins | Should -BeTrue
+        $again.Output | Should -Match ([regex]::Escape('Add the Actions variable GH_APP_CLIENT_ID to acme-org/acme'))
         Assert-FakeGitHubClean
     }
 
@@ -1054,7 +1059,7 @@ Describe 'Command journey: start' {
         @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount 1
         $global:FakeGitHub.Project.Number | Should -Be $board
         $new.Protection.enforce_admins | Should -BeTrue
-        $again.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_TOKEN to acme-org/acme'))
+        $again.Output | Should -Match ([regex]::Escape('Add the Actions variable GH_APP_CLIENT_ID to acme-org/acme'))
         Assert-FakeGitHubClean
     }
 
@@ -1064,7 +1069,7 @@ Describe 'Command journey: start' {
         # Created from the template, but its default branch is not there yet.
         $remote = Join-Path $script:repo.Root 'acme-generating.git'
         $null = & git init --quiet --bare $remote 2>&1
-        $null = Add-FakeRepository -Slug 'owner/acme' -Remote $remote -Settings @{
+        $null = Add-FakeRepository -Slug 'acme-org/acme' -Remote $remote -Settings @{
             is_template = $false; clone_url = $remote
             template_repository = [ordered]@{ full_name = $global:FakeGitHub.Repo }
         }
@@ -1072,14 +1077,14 @@ Describe 'Command journey: start' {
         $timeout = $config.NewRepositoryTimeoutSeconds
         $config.NewRepositoryTimeoutSeconds = 0
         try {
-            $run = Invoke-Command start -Arguments @{ Name = 'acme'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+            $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
         } finally {
             $config.NewRepositoryTimeoutSeconds = $timeout
         }
 
         $run.Exit | Should -Be 1
-        $run.Output | Should -Match 'Step 1 \(clone\) failed: the default branch main of owner/acme did not appear in time'
-        $run.Output | Should -Match ([regex]::Escape("start.ps1 -Name acme -Path $folder -Resume"))
+        $run.Output | Should -Match 'Step 1 \(clone\) failed: the default branch main of acme-org/acme did not appear in time'
+        $run.Output | Should -Match ([regex]::Escape("start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
         Test-Path -LiteralPath $folder | Should -BeFalse -Because 'an empty repository is never cloned'
         @(& git --git-dir $remote for-each-ref 2>$null) | Should -HaveCount 0
         $global:FakeGitHub.Changes | Should -HaveCount 0

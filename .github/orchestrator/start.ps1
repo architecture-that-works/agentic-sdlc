@@ -10,7 +10,9 @@
     can start the next project. The new repository is <Owner>/<Name>.
 
     Before it creates anything it stops, saying which, when the folder is not empty, when
-    the template is not a template repository, or when the name is taken. Then:
+    the template is not a template repository, when the owner is not an organization (the
+    orchestrator signs in as a GitHub App; SECURITY.md § GitHub App), or when the name is
+    taken. Then:
       create  POST repos/<template>/generate (the default branch only, as one commit),
               and a bounded wait for that branch, since GitHub creates it asynchronously.
       1 clone          git clone of the new repository's clone_url into -Path.
@@ -21,7 +23,8 @@
                        branch — before protect, which then requires a pull request for
                        every change, admins included.
       5 protect        protect.ps1, with the run context pointed at the new repository.
-      6 secrets        one line per orchestrator secret the new repository cannot read.
+      6 secrets        one line per orchestrator secret and variable the new repository
+                       cannot read (its own or its organization's).
     During steps 3–5 the run context names the new repository (GITHUB_REPOSITORY,
     GITHUB_DEFAULT_BRANCH, the clone as the current location, no KANBAN_* setting of this
     repository); the environment and location are put back when it ends.
@@ -36,9 +39,10 @@
     The new repository's name.
 
 .PARAMETER Owner
-    A user or an organization to create the repository under. Default: your gh login. An
-    organization owner puts the repository and its board on the fine-grained token route
-    (SECURITY.md § GH_TOKEN). When GitHub refuses that owner, nothing is created.
+    The organization to create the repository under. Default: your gh login, which is a
+    user account and so stops the start: the orchestrator's GitHub App reaches only an
+    organization's board (SECURITY.md § GitHub App). When GitHub refuses that owner,
+    nothing is created.
 
 .PARAMETER Description
     The new repository's description. Empty: setup writes its placeholder.
@@ -57,7 +61,7 @@
     requires <Owner>/<Name> created from the same template, and runs the remaining steps.
 
 .EXAMPLE
-    pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Description 'Acme widgets' -Path ../acme
+    pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Description 'Acme widgets' -Path ../acme
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Path ../acme
@@ -180,8 +184,10 @@ try {
     Invoke-SetupCommand "$PSScriptRoot/protect.ps1"
 
     $Step = @{ Number = 6; Name = 'secrets' }
-    $readable = @(Get-RepositorySecretNames -Repo $repo.Slug)
-    $missing  = @(Get-OrchestratorSecretNames | Where-Object { $_ -notin $readable })
+    $readable  = @(Get-RepositorySecretNames -Repo $repo.Slug)
+    $missing   = @(Get-OrchestratorSecretNames -Stored | Where-Object { $_ -notin $readable })
+    $variables = @(Get-RepositoryVariableNames -Repo $repo.Slug)
+    $unset     = @(Get-OrchestratorVariableNames | Where-Object { $_ -notin $variables })
 } catch {
     $Failed = "$($_.Exception.Message)"
 } finally {
@@ -201,5 +207,8 @@ Write-Host ""
 Write-Host "✅ $($repo.Slug) is set up and protected, in $Folder." -ForegroundColor Green
 foreach ($secret in $missing) {
     Write-Host "Add the Actions secret $secret to $($repo.Slug) — SECURITY.md § Secrets" -ForegroundColor Yellow
+}
+foreach ($variable in $unset) {
+    Write-Host "Add the Actions variable $variable to $($repo.Slug) — SECURITY.md § GitHub App" -ForegroundColor Yellow
 }
 exit 0

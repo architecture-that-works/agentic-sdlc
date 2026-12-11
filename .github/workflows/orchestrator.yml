@@ -2,18 +2,26 @@ name: Orchestrator
 
 # The orchestrator (.github/orchestrator/), run unattended in AFK mode:
 # Refine → Architect → Plan → Implement → Review → Ship.
-# Requires secrets: GH_TOKEN (fine-grained PAT for an organization-owned board, or classic
-# PAT for a board owned by a user account — see SECURITY.md § Secrets), CLAUDE_CODE_OAUTH_TOKEN.
+# Signs in as the orchestrator's GitHub App (SECURITY.md § GitHub App), in a repository owned
+# by an organization only. Requires the Actions variable GH_APP_CLIENT_ID and the
+# secrets GH_APP_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN (SECURITY.md § Secrets).
+# Every job starts with the same two steps: app-route stops a repository on a user account,
+# naming the cause; app-token makes the job's installation token,
+# limited to this repository, and is the one step that holds the private key. Every later
+# step that calls GitHub takes that token as GH_TOKEN, and nothing reads a stored token. A
+# token lasts an hour and is never renewed: a run that outlasts it fails on its next GitHub
+# call and takes the usual failure path.
 #
 # The issue is the interface. Every trigger is an issue event — or any feature-branch
 # PR closing; the dispatch inputs are for backfill and manual overrides.
 #
-#   issue opened by the owner or a collaborator → refine (refine → architect → plan); an
-#                                                  outsider's issue is never processed (#312)
+#   issue opened by the owner, a collaborator   → refine (refine → architect → plan); an
+#     or the orchestrator's App                    outsider's or another bot's issue is
+#                                                  never processed (#312)
 #   agent:backlog label added                   → implement → review → ship
 #   owner comment on open issue                 → central router reads the live state
-#     (not a 🤖/· orchestrator comment,           label and dispatches:
-#      write-access author)                        human:decision → refine (judge the reply)
+#     (write-access author, not a bot, not a      label and dispatches:
+#      🤖/· orchestrator comment)                  human:decision → refine (judge the reply)
 #                                                  agent:failed   → retry the failed stage
 #                                                  human:approval + open PR → revision cycle
 #                                                    (implement → review → ship on existing
@@ -87,8 +95,9 @@ permissions:
   issues: write
   pull-requests: write
 
-# Shared by every job: credentials, the default branch, and the board's field and
-# option IDs (repository variables written by .github/orchestrator/setup.ps1).
+# Shared by every job: no credential (each job makes its own token), the default branch,
+# and the board's field and option IDs (repository variables written by
+# .github/orchestrator/setup.ps1).
 env:
   CLAUDE_CODE_VERSION: 2.1.330
   GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -112,14 +121,17 @@ jobs:
   # ── Refine (refine → architect → plan → grant agent:backlog) ─────────────────
   refine:
     name: Refine issue
-    # Runs on: new issues opened by someone with write access, and manual dispatch.
-    # On a public repo anyone can open an issue; this job runs with the owner's tokens,
-    # so the author check here matches the comment job's (#312). All owner comments
-    # are handled by the central comment router job below.
+    # Runs on: new issues opened by someone with write access or by a bot, and manual
+    # dispatch. On a public repo anyone can open an issue, so the author check here
+    # matches the comment job's (#312). A bot is let through because the orchestrator's
+    # own App opens an epic's child issues; no token exists yet to tell which bot it is,
+    # so the orchestrator's own door turns away every bot but the App. All
+    # owner comments are handled by the central comment router job below.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.stage == 'refine') ||
       (github.event_name == 'issues' && github.event.action == 'opened' &&
-       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) &&
+       (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) ||
+        github.event.issue.user.type == 'Bot') &&
        !contains(github.event.issue.labels.*.name, 'agent:backlog'))
     runs-on: ${{ vars.KANBAN_RUNNER_PROFILE == 'self-hosted' && fromJSON('["self-hosted","gha-project"]') || 'ubuntu-latest' }}
     concurrency:
@@ -130,6 +142,25 @@ jobs:
     env:
       KANBAN_ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
     steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
         with:
@@ -146,12 +177,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.GH_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Refine (refine → architect → plan → grant agent:backlog when ready)
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           if ([int]$env:KANBAN_ISSUE -gt 0) {
@@ -165,7 +197,9 @@ jobs:
 
   # ── Comment (central router) — owner comment on any open issue ───────────────
   # The sole issue_comment consumer. Filters: open issue (not a PR), write-access
-  # author, not an orchestrator signal (🤖) or noise (·) comment. Reads the live state
+  # author, never a bot (the orchestrator's App writes as one, so its own comments never
+  # start a run), and not a person's orchestrator signal (🤖) or noise (·) comment, which
+  # a hand-run orchestrator posts on that person's login. Reads the live state
   # label and dispatches via OnComment in $StateLabels:
   #   human:decision → refine (judge the reply against open questions)
   #   agent:failed   → retry the failed stage
@@ -179,6 +213,7 @@ jobs:
       !github.event.issue.pull_request &&
       github.event.issue.state == 'open' &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+      github.event.comment.user.type != 'Bot' &&
       !startsWith(github.event.comment.body, '🤖') &&
       !startsWith(github.event.comment.body, '·')
     runs-on: ${{ vars.KANBAN_RUNNER_PROFILE == 'self-hosted' && fromJSON('["self-hosted","gha-project"]') || 'ubuntu-latest' }}
@@ -190,6 +225,25 @@ jobs:
     env:
       KANBAN_ISSUE: ${{ github.event.issue.number }}
     steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
         with:
@@ -206,12 +260,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.GH_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Route comment
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
@@ -232,6 +287,25 @@ jobs:
     env:
       TRIGGERED_ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
     steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
         with:
@@ -248,7 +322,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.GH_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
 
       # Only picks the issue: the named one, or the oldest queued one when none is
       # named. Whether a run may start from the issue's label is the orchestrator's
@@ -257,7 +331,7 @@ jobs:
         id: resolve
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           $issue = $env:TRIGGERED_ISSUE
           if (-not $issue -or $issue -eq '0') {
@@ -279,7 +353,8 @@ jobs:
         shell: pwsh
         env:
           KANBAN_ISSUE: ${{ steps.resolve.outputs.issue_number }}
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
@@ -294,7 +369,8 @@ jobs:
         shell: pwsh
         env:
           RESOLVED_ISSUE: ${{ steps.resolve.outputs.issue_number }}
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           $labels = gh api "repos/$env:GITHUB_REPOSITORY/issues/$($env:RESOLVED_ISSUE)/labels" `
             --jq '[.[].name] | join(",")' 2>$null
@@ -334,6 +410,25 @@ jobs:
     env:
       ISSUE_NUMBER: ${{ inputs.issue_number }}
     steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -348,12 +443,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ secrets.GH_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Ship
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
@@ -380,6 +476,25 @@ jobs:
       PR_BRANCH: ${{ github.event.pull_request.head.ref }}
       PR_MERGED: ${{ github.event.pull_request.merged }}
     steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -401,7 +516,8 @@ jobs:
         id: reconcile
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           $issue = if ($env:PR_BRANCH -match '^feature/(\d+)-') { [int]$Matches[1] } else { 0 }
@@ -412,7 +528,8 @@ jobs:
         if: steps.reconcile.outputs.pending == 'true'
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           Complete-HeldPR -PRNumber ([int]$env:PR_NUMBER) -Branch $env:PR_BRANCH -Merged ($env:PR_MERGED -eq 'true')
@@ -440,6 +557,25 @@ jobs:
     env:
       PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
       # Credential-free checkout of every branch (fetch-depth 0): the conflict probe
       # is an in-memory git merge-tree over these refs and never pushes (#349).
       # GH_TOKEN is used only by gh — labels, the comment and the implement dispatch.
@@ -452,7 +588,8 @@ jobs:
       - name: Start a round for each held PR that now conflicts
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           $rows = @(Start-ConflictRounds -MergedPR ([int]$env:PR_NUMBER))
@@ -474,6 +611,25 @@ jobs:
       group: reconcile
       cancel-in-progress: false
     steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
@@ -492,7 +648,8 @@ jobs:
         id: survey
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           # Deferred rows are in-flight states a live run still owns — the next pass
@@ -514,7 +671,8 @@ jobs:
         if: steps.survey.outputs.pending == 'true'
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force

@@ -51,6 +51,15 @@
     is the login). The repository, branch, protection and
     secret-listing reads answer per slug (404 for an unknown one); `gh variable set`
     takes the repository of the current location's origin, `gh label create` its --repo.
+    An owner is a user account when it is the login, an organization otherwise, unless
+    OwnerTypes names it (the `users/<owner>` read start.ps1 makes).
+
+    Who writes: an issue, a comment, a pull request or a merge the orchestrator makes is
+    the login's (OWNER, a user), as on a person's own gh login, until Set-FakeAppIdentity
+    names a GitHub App: from then on it is the App's bot account, '<slug>[bot]' of type
+    Bot with no association, as GitHub reports an App's installation token. A comment's
+    author is read over REST only (login, type, association); the GraphQL read
+    (`gh issue view --json comments`) gives each comment's body and time, no author.
 
     Dot-sourced by the journeys; no top-level param().
 #>
@@ -65,10 +74,12 @@ $global:FakeGhSwitches = @('--paginate', '--draft', '--undo', '--name-only', '--
 # The jq filters the orchestrator passes, by the call that passes them. A different
 # filter is a different call: the fake refuses it rather than guess its output.
 $global:FakeGhJq = @{
-    Association = '.author_association'
+    Author      = '{association: .author_association, login: .user.login, type: .user.type}'
+    OwnerType   = '.type'
+    VariableNames = '.variables[].name'
     State       = '.state'
     Labels      = 'map(.name) | .[]'
-    Owner       = '.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") | select((.body | startswith("🤖") or startswith("·")) | not) | {login: .user.login, created_at: .created_at, body: .body} | @json'
+    Owner       = '.[] | {login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body} | @json'
     Bodies      = 'map(.body) | .[]'
     Issues      = '.[] | select(.pull_request == null) | .number'
     WorkflowRuns = '.workflow_runs[] | .id'
@@ -128,6 +139,9 @@ function New-FakeGitHub {
         RepoLabels     = [ordered]@{} # label name → @{ Color; Description }
         Secrets        = @()          # the names of the repository's Actions secrets
         OrgSecrets     = @()          # the names of the organization secrets every repository can read
+        OrgVariables   = @()          # the names of the organization variables every repository can read
+        OwnerTypes     = @{}          # owner → 'User' | 'Organization', over the default (the login a user, others organizations)
+        App            = ''           # the slug of the GitHub App the orchestrator writes as (Set-FakeAppIdentity); '' = the login
         Repos          = [ordered]@{} # slug → the record of every other repository (Add-FakeRepository)
         Dispatches     = [System.Collections.Generic.List[object]]::new()
         Calls          = [System.Collections.Generic.List[string]]::new()
@@ -258,6 +272,8 @@ function Add-FakeIssue {
         [string]$Body = '',
         [string[]]$Labels = @(),
         [string]$AuthorAssociation = 'OWNER',
+        [string]$Login = $global:FakeGitHub.Login,
+        [string]$Type = 'User',
         [string]$State = 'OPEN',
         [int]$IdleMinutes = 0,
         [int]$Estimate = 0,
@@ -269,6 +285,8 @@ function Add-FakeIssue {
         Body              = $Body
         State             = $State
         AuthorAssociation = $AuthorAssociation
+        Login             = $Login
+        Type              = $Type
         Labels            = [System.Collections.Generic.List[string]]::new([string[]]@($Labels))
         Assignees         = [System.Collections.Generic.List[string]]::new()
         # When anything last touched it (-IdleMinutes ago): the hourly check reads it as updated_at.
@@ -290,14 +308,16 @@ function Set-FakeIssueIdle {
     $issue.UpdatedAt = (Get-Date).ToUniversalTime().AddMinutes(-$Minutes).ToString('yyyy-MM-ddTHH:mm:ssZ')
 }
 
-# A comment as the owner writes it (or anyone, with -AuthorAssociation). The fake's
-# clock makes every comment newer than everything before it.
+# A comment as the owner writes it (or anyone, with -AuthorAssociation, -Login and
+# -Type 'Bot' for a bot account). The fake's clock makes every comment newer than
+# everything before it.
 function Add-FakeComment {
     param(
         [Parameter(Mandatory)][int]$Issue,
         [Parameter(Mandatory)][string]$Body,
         [string]$AuthorAssociation = 'OWNER',
-        [string]$Login = $global:FakeGitHub.Login
+        [string]$Login = $global:FakeGitHub.Login,
+        [string]$Type = 'User'
     )
     $record = Get-FakeIssueRecord -Number $Issue
     $global:FakeGitHub.Comments.Add([pscustomobject]@{
@@ -306,6 +326,7 @@ function Add-FakeComment {
         Body              = $Body
         AuthorAssociation = $AuthorAssociation
         Login             = $Login
+        Type              = $Type
         CreatedAt         = Get-FakeNow
     })
     $record.UpdatedAt = $global:FakeGitHub.Comments[-1].CreatedAt
@@ -367,12 +388,20 @@ function Complete-FakePullRequest {
     if ($Merged) {
         if ($pr.IsDraft) { throw "Pull request #$Number is still a draft — GitHub refuses to merge it (pass -Ready)." }
         Merge-FakePullRequest -PR $pr -DeleteBranch
+        $pr.MergedBy = $fake.Login
         $fake.Changes.Add("PR #$Number merged by the owner")
     } else {
         $pr.State = 'CLOSED'
         $fake.Changes.Add("PR #$Number closed by the owner")
     }
     return @{ PRNumber = $Number; Branch = $pr.Head; Merged = [bool]$Merged }
+}
+
+# The orchestrator signs in as the GitHub App -Slug: every issue, comment, pull request
+# and merge it makes from now on is written by '<slug>[bot]'. -Slug '' goes back to the login.
+function Set-FakeAppIdentity {
+    param([string]$Slug = '')
+    $global:FakeGitHub.App = $Slug
 }
 
 # ── End state ─────────────────────────────────────────────────────────────────
@@ -451,6 +480,14 @@ function Get-FakeNow {
     # (GitHub's `since` has a one-second resolution).
     $global:FakeGitHub.Clock++
     return (Get-Date).ToUniversalTime().AddSeconds($global:FakeGitHub.Clock).ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+
+# Who the orchestrator's gh call writes as: { Login; Type; Association } — the App's bot
+# account once Set-FakeAppIdentity names one, else the login, as the owner.
+function Get-FakeWriter {
+    $fake = $global:FakeGitHub
+    if ($fake.App) { return @{ Login = "$($fake.App)[bot]"; Type = 'Bot'; Association = 'NONE' } }
+    return @{ Login = $fake.Login; Type = 'User'; Association = 'OWNER' }
 }
 
 function Get-FakeIssueRecord {
@@ -679,8 +716,9 @@ function ConvertTo-FakeIssueJson {
             'state'    { $Issue.State }
             'labels'   { @($Issue.Labels | ForEach-Object { [pscustomobject]@{ name = $_ } }) }
             'comments' {
+                # No author: the orchestrator reads who wrote a comment over REST only.
                 @(Get-FakeComments -Issue $Issue.Number | ForEach-Object {
-                    [pscustomobject]@{ author = [pscustomobject]@{ login = $_.Login }; authorAssociation = $_.AuthorAssociation; body = $_.Body; createdAt = $_.CreatedAt }
+                    [pscustomobject]@{ body = $_.Body; createdAt = $_.CreatedAt }
                 })
             }
             default    { throw "issue field '$f'" }
@@ -794,6 +832,11 @@ function Invoke-FakeGhRoute {
                 foreach ($kv in ($Matches[2] -split '&')) { $k, $v = $kv -split '=', 2; $query[$k] = [uri]::UnescapeDataString("$v") }
             }
             if ($path -eq 'user' -and $jq -eq $global:FakeGhJq.Login) { return $fake.Login }
+            # An account's type: a user account for the login, an organization for any other owner.
+            if ($path -match '^users/([^/]+)$' -and $jq -eq $global:FakeGhJq.OwnerType) {
+                if ($fake.OwnerTypes.ContainsKey($Matches[1])) { return $fake.OwnerTypes[$Matches[1]] }
+                return $(if ($Matches[1] -eq $fake.Login) { 'User' } else { 'Organization' })
+            }
             if ($path -match '^repos/([^/]+/[^/]+)$' -and -not $jq) {
                 $record = Get-FakeRepoRecord -Slug $Matches[1]
                 if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -844,6 +887,13 @@ function Invoke-FakeGhRoute {
                 return @(if ($Matches[1] -eq 'secrets') { $record.Secrets } else { $fake.OrgSecrets })
             }
 
+            # The names of the Actions variables a repository can read: its own, and its organization's.
+            if ($rest -match '^actions/(variables|organization-variables)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.VariableNames) {
+                $record = Get-FakeRepoRecord -Slug $slug
+                if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return @(if ($Matches[1] -eq 'variables') { @($record.Variables.Keys) } else { $fake.OrgVariables })
+            }
+
             $record = Get-FakeRepoRecord -Slug $slug
             if ($record -and $rest -eq "branches/$($record.DefaultBranch)/protection" -and -not $jq) {
                 if ($method -eq 'PUT' -and $Flags['--input']) {
@@ -865,10 +915,10 @@ function Invoke-FakeGhRoute {
                 }
                 throw 'unknown'
             }
-            if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Association) {
+            if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Author) {
                 $issue = $fake.Issues[$Matches[1]]
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
-                return $issue.AuthorAssociation
+                return ([ordered]@{ association = $issue.AuthorAssociation; login = $issue.Login; type = $issue.Type } | ConvertTo-Json -Compress)
             }
             # The issue's state as REST words it: open or closed.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.State) {
@@ -892,10 +942,10 @@ function Invoke-FakeGhRoute {
             if ($rest -match '^issues/(\d+)/comments$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Owner) {
                 $since = if ($query['since']) { [datetimeoffset]::Parse($query['since']).UtcDateTime } else { [datetime]::MinValue }
                 return @(Get-FakeComments -Issue ([int]$Matches[1]) | Where-Object {
-                    $_.AuthorAssociation -in @('OWNER', 'MEMBER', 'COLLABORATOR') -and
-                    -not ($_.Body.StartsWith('🤖') -or $_.Body.StartsWith('·')) -and
                     [datetimeoffset]::Parse($_.CreatedAt).UtcDateTime -ge $since
-                } | ForEach-Object { [ordered]@{ login = $_.Login; created_at = $_.CreatedAt; body = $_.Body } | ConvertTo-Json -Compress })
+                } | ForEach-Object {
+                    [ordered]@{ login = $_.Login; type = $_.Type; association = $_.AuthorAssociation; created_at = $_.CreatedAt; body = $_.Body } | ConvertTo-Json -Compress
+                })
             }
             if ($rest -match '^issues/(\d+)/comments$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Bodies) {
                 return @(Get-FakeComments -Issue ([int]$Matches[1]) | ForEach-Object { $_.Body })
@@ -986,7 +1036,9 @@ function Invoke-FakeGhRoute {
             if (-not $Flags['--title'] -or -not $Flags['--body-file']) { throw 'unknown' }
             $n = Get-FakeNextNumber
             $labels = if ($Flags['--label']) { @("$($Flags['--label'])" -split ',') } else { @() }
-            Add-FakeIssue -Number $n -Title $Flags['--title'] -Body (Read-FakeBodyFile -Path $Flags['--body-file']) -Labels $labels
+            $writer = Get-FakeWriter
+            Add-FakeIssue -Number $n -Title $Flags['--title'] -Body (Read-FakeBodyFile -Path $Flags['--body-file']) -Labels $labels `
+                -AuthorAssociation $writer.Association -Login $writer.Login -Type $writer.Type
             $fake.Changes.Add("#${n}: opened")
             return "https://github.com/$($fake.Repo)/issues/$n"
         }
@@ -1016,8 +1068,10 @@ function Invoke-FakeGhRoute {
             $n = [int]$Pos[2]
             Get-FakeIssueRecord -Number $n | Out-Null
             if (-not $Flags['--body-file']) { throw 'unknown' }
-            # The orchestrator posts with the owner's token.
-            Add-FakeComment -Issue $n -Body (Read-FakeBodyFile -Path $Flags['--body-file'])
+            # The orchestrator posts as its App, or on the owner's own login (Get-FakeWriter).
+            $writer = Get-FakeWriter
+            Add-FakeComment -Issue $n -Body (Read-FakeBodyFile -Path $Flags['--body-file']) `
+                -AuthorAssociation $writer.Association -Login $writer.Login -Type $writer.Type
             $fake.Changes.Add("#${n}: comment")
             return "https://github.com/$($fake.Repo)/issues/$n#issuecomment-$($fake.Comments.Count)"
         }
@@ -1060,6 +1114,8 @@ function Invoke-FakeGhRoute {
                 State   = 'OPEN'
                 IsDraft = [bool]$Flags['--draft']
                 Reviews = [System.Collections.Generic.List[string]]::new()
+                Author  = (Get-FakeWriter).Login
+                MergedBy = ''
             }
             $fake.PullRequests.Add($pr)
             $fake.Changes.Add("PR #$($pr.Number) opened$(if ($pr.IsDraft) { ' as draft' }) from $head")
@@ -1100,6 +1156,7 @@ function Invoke-FakeGhRoute {
                     if (-not $Flags['--squash']) { throw 'unknown' }
                     if ($pr.IsDraft) { Stop-FakeGh 1 "Pull request #$($pr.Number) is still a draft" }
                     Merge-FakePullRequest -PR $pr -DeleteBranch:([bool]$Flags['--delete-branch'])
+                    $pr.MergedBy = (Get-FakeWriter).Login
                     $fake.Changes.Add("PR #$($pr.Number) squash-merged")
                     return ''
                 }

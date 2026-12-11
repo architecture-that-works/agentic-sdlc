@@ -14,18 +14,18 @@ clone of the template, or of any project created from it, on your own `gh` login
 § The `gh` login, admin on the new repository):
 
 ```bash
-pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <user-or-org>] [-Description <text>] [-Private] -Path <folder>
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> [-Description <text>] [-Private] -Path <folder>
 ```
 
 - **The template** is the repository it runs in when that is a template repository (the
   **Template repository** checkbox in its Settings → General); otherwise it is the template that
   repository was created from, so a project can start the next one.
-- **The new repository** is `<owner>/<name>`. `-Owner` takes a user or an organization and
-  defaults to your login; an organization owner puts the repository and its board on the
-  fine-grained token route (SECURITY.md § GH_TOKEN). When GitHub refuses to create it under that
-  owner, the command stops with GitHub's message before anything is created. Before it creates anything, it stops and says
-  which when `<folder>` is not empty, when the template is not a template repository, or when
-  the name is taken.
+- **The new repository** is `<owner>/<name>`. `-Owner` defaults to your login, but the owner
+  must be an organization: the orchestrator signs in as the organization's GitHub App
+  ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)). When GitHub refuses to create it
+  under that owner, the command stops with GitHub's message before anything is created. Before it
+  creates anything, it stops and says which when `<folder>` is not empty, when the template is
+  not a template repository, when the owner is not an organization, or when the name is taken.
 - **The steps, in order:** create the repository from the template (its default branch, one
   commit); clone it into `<folder>`; copy `.env.example` to `.env`; run setup (step 3 below);
   commit what setup wrote and push it to the default branch; run protect (step 4 below). The
@@ -34,27 +34,28 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <user-
 - **When a step fails** it names the step and prints the command that finishes the job: the same
   command with `-Resume`, the same `-Path` and the same `-Owner` when you gave one. Every step is safe to run again, so it changes
   nothing that is already done. It never deletes the repository it created.
-- **It ends** with one line for each secret the orchestrator needs and the new repository cannot
-  read yet: `Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md § Secrets`. A secret
-  the repository can already read, such as one shared with it as an organization secret, gets no
-  line. Where the secrets live, how a new project gets them and how one is replaced:
+- **It ends** with one line for each secret and variable the orchestrator needs and the new
+  repository cannot read yet: `Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md §
+  Secrets`, or `Add the Actions variable <NAME> to <owner>/<name> — SECURITY.md § GitHub App`.
+  One the repository can already read, such as one its organization shares with it, gets no
+  line. Where they live, how a new project gets them and how one is replaced:
   [`SECURITY.md` § Secrets](../../SECURITY.md#secrets).
 
 ### The `gh` login
 
-Every hand-run Command, and every `gh secret set` you run, uses your own `gh` login, not
-`GH_TOKEN`. This is the one list of the scopes it needs; add a missing one with
-`gh auth refresh -s <scope>`.
+Every hand-run Command, and every `gh secret set` and `gh variable set` you run, uses your own
+`gh` login, not the App's token. This is the one list of the scopes it needs; add a missing one
+with `gh auth refresh -s <scope>`.
 
 | Scope | Needed for |
 |---|---|
 | `repo` | start, setup and protect: creating the repository, its variables, labels and branch rules |
 | `project` | start and setup: creating the board and its fields |
-| `admin:org` | registering or deleting an organization secret (`gh secret set <NAME> --org <org>`); without it GitHub answers 403 |
+| `admin:org` | registering or deleting an organization secret or variable (`gh secret set <NAME> --org <org>`, `gh variable set <NAME> --org <org>`); without it GitHub answers 403 |
 | `read:packages` | pulling a private image from GHCR ([`SECURITY.md` § Running the GHCR image locally](../../SECURITY.md#running-the-ghcr-image-locally)) |
 
-What `GH_TOKEN` itself may do is a separate list, in
-[`SECURITY.md` § GH_TOKEN](../../SECURITY.md#gh_token).
+What the orchestrator's GitHub App may do is a separate list, in
+[`SECURITY.md` § GitHub App](../../SECURITY.md#github-app).
 
 ### A repository created by hand
 
@@ -63,14 +64,14 @@ template's files. Clone it, then:
 
 1. **Copy `.env.example` to `.env`.** Leave `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`
    empty and setup creates the board; set both to use an existing GitHub Project (v2) as it is.
-   Who owns the board decides the token: an organization-owned board takes a fine-grained token,
-   a board on a user account a classic one ([`SECURITY.md` § Secrets](../../SECURITY.md#secrets)).
-   The hand-run Commands below run on your own `gh` login.
-2. **Add the secrets it cannot read yet.** `GH_TOKEN` and `CLAUDE_CODE_OAUTH_TOKEN` are needed;
-   add each as a repository secret (Settings → Secrets and variables → Actions) only when the
-   repository cannot already read it as an organization secret. Where they live, how a new
-   repository is included and how one is replaced:
-   [`SECURITY.md` § Secrets](../../SECURITY.md#secrets).
+   The repository must be an organization's, with the orchestrator's GitHub App installed on it
+   ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)). The hand-run Commands below run
+   on your own `gh` login.
+2. **Add what it cannot read yet.** The secrets `GH_APP_PRIVATE_KEY` and
+   `CLAUDE_CODE_OAUTH_TOKEN` and the variable `GH_APP_CLIENT_ID` are needed; add each
+   to the repository (Settings → Secrets and variables → Actions) only when the repository
+   cannot already read it from its organization. Where they live, how a new repository is
+   included and how one is replaced: [`SECURITY.md` § Secrets](../../SECURITY.md#secrets).
 3. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login. It
    asks nothing. When `.env` names no board it creates one titled with the repository's name
    under the repository's owner, and writes its number and owner to `.env`. On either board it
@@ -124,7 +125,9 @@ flowchart LR
 | `agent:shipped` | done: merged and closed | nothing |
 
 - **Your comment is the trigger.** Only comments from people with write access count, and
-  never the orchestrator's own (they start with 🤖 or ·). No @-mention or keyword is needed. Edits to
+  never the orchestrator's own: in a workflow it writes as its GitHub App, a bot, and no bot's
+  comment counts; run by hand on your login, its comments start with 🤖 or ·. No @-mention or
+  keyword is needed. Edits to
   the issue body do not trigger anything — add a short comment after editing.
 - **Failures retry themselves.** Test failures, review rejections, red CI (with its log) and
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
@@ -179,7 +182,9 @@ pwsh -NoProfile -File .github/orchestrator/update.ps1
 ```
 
 `.github/workflows/template-update.yml` runs the same Command weekly, and by hand from the
-Actions tab, with `GH_TOKEN`. It reads the template's address from GitHub and builds the
+Actions tab, signed in as the orchestrator's GitHub App with a token limited to the project, so
+the template must be a public repository: it fetches the template with no credential. It reads the
+template's address from GitHub and builds the
 branch `template-update` from your default branch, with the template-owned paths checked out
 from the template's default branch. When they changed it opens one pull request, or updates
 the open one: a branch that holds only its own commit is rebuilt; a branch you added a commit

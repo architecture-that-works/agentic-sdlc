@@ -65,8 +65,10 @@ comment starts a new round.
 
 ## Set it up
 
-Six steps take you from the template to a first issue. A secret's value is always typed at a
-prompt, never put on a command line.
+Six steps take you from the template to a first issue. The orchestrator signs in as a GitHub App
+of your organization, so the project belongs to an organization: a repository on a user account
+is not supported ([`SECURITY.md`](SECURITY.md) § GitHub App says why, and how to move one). A
+secret's value is always typed at a prompt or read from a file, never put on a command line.
 
 ### Step 1 — Install the tools and sign in
 
@@ -74,7 +76,7 @@ prompt, never put on a command line.
 - PowerShell 7+ with [Pester 5](https://pester.dev) for the orchestrator's tests:
   `Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force`.
 - The GitHub CLI, [`gh`](https://cli.github.com/).
-- The Claude Code CLI, [`claude`](https://code.claude.com/docs/en/setup), which makes the second
+- The Claude Code CLI, [`claude`](https://code.claude.com/docs/en/setup), which makes the Claude
   token in step 3.
 
 Sign in to GitHub and add the board scope:
@@ -92,59 +94,57 @@ Which `gh` scope each later step needs, and why, is listed once in
 In a clone of this template, run:
 
 ```bash
-pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Description <text> -Path <folder>
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> -Description <text> -Path <folder>
 ```
 
-It creates `<your login>/<name>` from the template, clones it into `<folder>`, runs setup,
-pushes the commit setup wrote and protects the default branch. Add `-Owner <org>` to create the
-repository in an organization, and `-Private` for a private one. It stops before creating
-anything when the name is taken. When a later step fails, it prints the same command with
-`-Resume`, which finishes the job.
+It creates `<org>/<name>` from the template, clones it into `<folder>`, runs setup, pushes the
+commit setup wrote and protects the default branch. Add `-Private` for a private repository. It
+stops before creating anything when the owner is not an organization or the name is taken.
+When a later step fails, it prints the same command with `-Resume`, which finishes the job.
 
-It ends with one line for each secret the new repository cannot read yet:
-`Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md § Secrets`. Steps 3 to 5 resolve
-those lines. For a repository you created with **Use this template** on GitHub, follow the
-guide's § A repository created by hand instead.
+It ends with one line for each secret and variable the new repository cannot read yet:
+`Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md § Secrets`, or
+`Add the Actions variable <NAME> to <owner>/<name> — SECURITY.md § GitHub App`. Steps 3 to 5
+resolve those lines. For a repository you created with **Use this template** on GitHub, follow
+the guide's § A repository created by hand instead.
 
 Setup makes the copy the project's own, with the name and description read from GitHub:
 `pyproject.toml`, an MIT `LICENSE`, a `README.md` of its own and a code-owners file. Taking a
 newer template (the guide's § Take a newer template) never overwrites them.
 
-### Step 3 — Make the two tokens
+### Step 3 — Make the App and the Claude token
 
-Where a secret lives decides which `GH_TOKEN` to make. An organization holds it once for all its
-repositories. A repository on a user account, or a private repository on GitHub Free, holds its
-own copy. See [`SECURITY.md`](SECURITY.md) § Secrets.
+Once per organization, an owner of the organization makes both; every later project reuses them.
 
-- **`GH_TOKEN`, organization:** a fine-grained token. GitHub → Settings → Developer settings →
-  Personal access tokens → Fine-grained tokens. Set **Resource owner** to the organization,
-  **Repository access** to all repositories, and the permissions listed in
-  [`SECURITY.md`](SECURITY.md) § GH_TOKEN.
-- **`GH_TOKEN`, user account:** a classic token. GitHub → Settings → Developer settings →
-  Personal access tokens → Tokens (classic). Tick exactly the scopes listed in
-  [`SECURITY.md`](SECURITY.md) § GH_TOKEN, and set an expiry.
+- **The GitHub App:** create it and install it on the organization's repositories as
+  [`SECURITY.md`](SECURITY.md) § GitHub App says — its permissions, no webhook, where to install
+  it. Then make its private key (§ GitHub App › Its key), which downloads a `.pem` file, and
+  copy its **Client ID** from the settings page for your GitHub App.
 - **`CLAUDE_CODE_OAUTH_TOKEN`:** run `claude setup-token` and approve in the browser. It prints
   a one-year token once and saves it nowhere, so keep the terminal open for step 4.
 
 ### Step 4 — Register them
 
-Run one command per secret. Leave out `--body`: `gh` then asks for the value, and you paste it at
-the prompt.
+Run one command per name. Leave out `--body` for a secret: `gh` then asks for the value, and you
+paste it at the prompt; the key is read from its file. Delete the `.pem` file afterwards.
 
 - **In an organization** (shared with all its repositories):
 
   ```bash
-  gh secret set GH_TOKEN --org <org> --visibility all
+  gh secret set GH_APP_PRIVATE_KEY --org <org> --visibility all < <key>.pem
   gh secret set CLAUDE_CODE_OAUTH_TOKEN --org <org> --visibility all
+  gh variable set GH_APP_CLIENT_ID --org <org> --visibility all --body <client-id>
   ```
 
   This needs one more scope on your `gh` login (the guide's § The `gh` login); without it
   GitHub answers 403. Add it first with `gh auth refresh -s admin:org`.
-- **In the repository:**
+- **In the repository** (a private repository on GitHub Free, which cannot read organization
+  secrets):
 
   ```bash
-  gh secret set GH_TOKEN --repo <owner>/<name>
+  gh secret set GH_APP_PRIVATE_KEY --repo <owner>/<name> < <key>.pem
   gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/<name>
+  gh variable set GH_APP_CLIENT_ID --repo <owner>/<name> --body <client-id>
   ```
 
 When both hold a secret of the same name, the repository's wins. In GitHub's words: "If a
@@ -154,33 +154,46 @@ precedence." To move a secret from a repository to its organization, see
 
 ### Step 5 — List what the repository can read
 
-These are the two reads `start.ps1` makes. Together they must name both `GH_TOKEN` and
-`CLAUDE_CODE_OAUTH_TOKEN`:
+These are the reads `start.ps1` makes. Together the secrets must name both
+`GH_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and the variables
+`GH_APP_CLIENT_ID`:
 
 ```bash
 gh api --paginate repos/<owner>/<name>/actions/secrets --jq '.secrets[].name'
 gh api --paginate repos/<owner>/<name>/actions/organization-secrets --jq '.secrets[].name'
+gh api --paginate repos/<owner>/<name>/actions/variables --jq '.variables[].name'
+gh api --paginate repos/<owner>/<name>/actions/organization-variables --jq '.variables[].name'
 ```
 
-The first lists the repository's own secrets, the second the organization secrets shared with
-it. GitHub never shows a value, only the names.
+Of each pair, the first lists the repository's own names, the second the organization's shared
+with it. GitHub never shows a secret's value, only its name.
 
 ### Step 6 — Check it with a first issue
 
-Open an issue in the new repository, with no label. One issue tests both secrets and the
-board: its run signs in with `GH_TOKEN`, first asks Claude whether it answers, and puts the
+Open an issue in the new repository, with no label. One issue tests the App, the Claude token
+and the board: its run makes the App's token, first asks Claude whether it answers, and puts the
 issue on the board. Find the run under **Actions → Orchestrator**, named `refine #<n> <title>`.
 
 - **It works:** the run is green. The issue body holds the Agent Brief and the sections after
-  it, the issue is in **Backlog** on the board, and it is labelled `agent:backlog` or
-  `human:decision`.
+  it, the issue is in **Backlog** on the board, it is labelled `agent:backlog` or
+  `human:decision`, and every comment on it is written by the App (`<app-slug>[bot]`).
+- **The repository is on a user account:** the run is red at its first step,
+  **Check the sign-in route**: `<owner>/<name> is owned by a user account. The orchestrator
+  signs in as a GitHub App, which needs a repository owned by an organization`. Move it as
+  [`SECURITY.md`](SECURITY.md) § GitHub App › Organizations only says.
+- **`GH_APP_CLIENT_ID` or `GH_APP_PRIVATE_KEY` is missing:** the run is red
+  at **Make the App's token for this repository**: `The 'client-id' (or deprecated 'app-id')
+  input must be set to a non-empty string`, or the same for `'private-key'`. Check step 5, then
+  register the missing one (step 4).
+- **The App is not installed on the repository, or the key is not the App's:** the run is red
+  at the same step, with GitHub's answer to the token request. Check the installation
+  ([`SECURITY.md`](SECURITY.md) § GitHub App › Install it) and the key.
 - **`CLAUDE_CODE_OAUTH_TOKEN` is missing or refused:** the run is red. Its log shows
   `Verifying claude authentication...` followed by `claude authentication or execution failed:`
   and the CLI's output. The issue gets no label and nothing is written to it. Make the token
   again (step 3) and register it (step 4).
-- **`GH_TOKEN` is missing or refused:** the run is red and stops at the checkout or at the first
-  `gh` call, before anything is written to the issue. Check step 5, then the token's
-  permissions.
+- **A permission is missing:** the run is red at the checkout or at the first `gh` call, before
+  anything is written to the issue. Check the App's permissions.
 
 After a fix, refine the same issue again with
 `gh workflow run orchestrator.yml --field stage=refine --field issue_number=<n>`, or open a new
@@ -202,7 +215,7 @@ The orchestrator's files are mapped once, in the Module Map of [`CONTEXT.md`](CO
 |---|---|
 | [`CONTEXT.md`](CONTEXT.md) | Glossary, Module Map, architectural constraints — what the project *is* |
 | [`AGENTS.md`](AGENTS.md) | Standing instructions and skill index for AI agents |
-| [`SECURITY.md`](SECURITY.md) | Secrets, token permissions, accepted risks, and how to halt, override or roll back the agents |
+| [`SECURITY.md`](SECURITY.md) | Secrets, the GitHub App and its permissions, accepted risks, and how to halt, override or roll back the agents |
 | [`ISSUES.md`](ISSUES.md) | Issue format, estimate and priority scales, local backlog |
 | [`docs/adr/`](docs/adr/ADR-000-template-architecture-decision.md) | This project's own Architecture Decision Records — ADR-000 is the blank form; your ADRs start at ADR-001 |
 | [`.github/orchestrator/README.md`](.github/orchestrator/README.md) | The orchestrator guide: setup details, labels, Commands, runner profile — every project carries it |

@@ -30,8 +30,8 @@
 
     These are one-time settings. The owner runs this once from a terminal
     with their own `gh` login, which needs repository admin rights. No workflow applies
-    them, and no admin-capable token is stored as an Actions secret for it (SECURITY.md:
-    the orchestrator's GH_TOKEN holds no Administration permission and no admin:* scope).
+    them, and no admin-capable credential is stored as an Actions secret for it (SECURITY.md
+    § GitHub App: the orchestrator's App holds no Administration permission).
 
     Run via:  pwsh -NoProfile -File .github/orchestrator/protect.ps1
     Verify:   gh api repos/{owner}/{repo}/branches/main/protection
@@ -107,9 +107,9 @@ $BodyObject = [ordered]@{
     required_pull_request_reviews    = [ordered]@{
         required_approving_review_count = 0
         dismiss_stale_reviews           = $false
-        # false: agent PRs are opened under the owner's PAT; GitHub prevents an author from approving
-        # their own PR, so requiring code-owner review would block every merge. Enforcement is
-        # delegated to the human:approval label (GovernancePaths in lib/Config.ps1) instead.
+        # false: the orchestrator's App merges the PRs it may merge alone with no review, so
+        # requiring code-owner review would block every one of them. Enforcement is delegated
+        # to the human:approval label (GovernancePaths in lib/Config.ps1) instead.
         require_code_owner_reviews      = $false
         require_last_push_approval      = $false
     }
