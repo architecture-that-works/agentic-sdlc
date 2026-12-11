@@ -1156,6 +1156,80 @@ Describe 'Command journey: start' {
         Assert-FakeGitHubClean
     }
 
+    It 'makes the creator, a private organization member GitHub reports as CONTRIBUTOR, a direct collaborator: their first issue is refined and their first comment routed' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start recognises its creator'
+        $folder = Join-Path $script:repo.Root 'acme'
+        $creator = $global:FakeGitHub.Login
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $global:FakeGitHub.Repos['acme-org/acme'].Collaborators[$creator] | Should -Be 'admin'
+        $global:FakeGitHub.Changes | Should -Contain "$creator a direct admin collaborator of acme-org/acme"
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like '* invited *' }) | Should -BeNullOrEmpty -Because 'a member is added, never invited'
+
+        # The orchestrator runs in the new project, where the creator's membership is private:
+        # GitHub would report them as CONTRIBUTOR, were they no direct collaborator.
+        $module = Get-Module Orchestrator
+        $template = & $module { $script:KanbanRepo }
+        & $module { $script:KanbanRepo = 'acme-org/acme' }
+        try {
+            Add-FakeIssue -Number 1 -Title 'Greet the visitor by name' -Body (New-IssueBody) -AuthorAssociation 'CONTRIBUTOR' -Login $creator
+            $question = [ordered]@{
+                text = 'Greet by first name or full name?'; raised_by = 'refine'
+                decision = 'First name — because it reads friendlier'; alternatives = @('Full name — formal')
+            }
+            Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($question))
+            Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+            $null = Invoke-Orchestration -IssueNumber 1 -From refine
+
+            Get-FakeStateLabel 1 | Should -Be 'human:decision' -Because (Get-JourneyStory 1)
+
+            Add-FakeComment -Issue 1 -Body 'First name, please.' -AuthorAssociation 'CONTRIBUTOR' -Login $creator
+            Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @([ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }))
+            Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+            $null = Invoke-Orchestration -IssueNumber 1 -From comment
+
+            Get-FakeStateLabel 1 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 1)
+            $check = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Answer check')
+            $check.Count | Should -Be 1
+            $check[0].Prompt | Should -Match "OWNER'S NEW COMMENTS[\s\S]*\[$creator, [^\]]+\]\s+First name, please\."
+        } finally {
+            & $module { param($r) $script:KanbanRepo = $r } $template
+        }
+        Assert-JourneyClean
+    }
+
+    It 'stops at owner access when GitHub refuses the creator as a direct collaborator, naming the condition and the fix, and -Resume finishes it' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start refused a collaborator'
+        $folder = Join-Path $script:repo.Root 'acme'
+        $global:FakeGitHub.RefuseCollaborator = $true
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Output | Should -Match 'Step 6 \(owner access\) failed: owner is not a direct collaborator of acme-org/acme; GitHub shows a private organization member as CONTRIBUTOR'
+        $run.Output | Should -Match ([regex]::Escape('gh api --method PUT repos/acme-org/acme/collaborators/owner -f permission=admin'))
+        $run.Output | Should -Match ([regex]::Escape("start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
+        $run.Output | Should -Not -Match 'Add the Actions (secret|variable)'
+        $new = $global:FakeGitHub.Repos['acme-org/acme']
+        $new.Collaborators.Count | Should -Be 0
+        $new.Protection.enforce_admins | Should -BeTrue -Because 'the steps before it are done'
+        $head = Invoke-NewRemoteGit @('rev-parse', 'refs/heads/main')
+
+        $global:FakeGitHub.RefuseCollaborator = $false
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        $new.Collaborators['owner'] | Should -Be 'admin'
+        Invoke-NewRemoteGit @('rev-parse', 'refs/heads/main') | Should -Be $head
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount 1
+        $again.Output | Should -Match ([regex]::Escape('Add the Actions variable GH_APP_CLIENT_ID to acme-org/acme'))
+        Assert-FakeGitHubClean
+    }
+
     It 'resumed while GitHub is still generating the repository, waits for its branch and stops at the clone, cloning nothing' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start resumed too soon'
         $folder = Join-Path $script:repo.Root 'acme'

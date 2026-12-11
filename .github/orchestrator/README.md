@@ -28,9 +28,15 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> [
   not a template repository, when the owner is not an organization, or when the name is taken.
 - **The steps, in order:** create the repository from the template (its default branch, one
   commit); clone it into `<folder>`; copy `.env.example` to `.env`; run setup (step 3 below);
-  commit what setup wrote and push it to the default branch; run protect (step 4 below). The
-  push comes first because protection then requires a pull request for every change, admins
-  included.
+  commit what setup wrote and push it to the default branch; run protect (step 4 below); make you
+  a direct admin collaborator of the new repository; name the secrets. The push comes first
+  because protection then requires a pull request for every change, admins included. You are made
+  a direct collaborator so the orchestrator recognises you from your first issue, whether your
+  membership of the organization is public or private (§ Who the orchestrator acts for). As a
+  member of the organization you are added at once, with no invitation; when GitHub refuses, or
+  sends an invitation instead, the command stops at that step and names the fix:
+  `gh api --method PUT repos/<owner>/<name>/collaborators/<login> -f permission=admin`, or accept
+  the invitation, then `-Resume`.
 - **When a step fails** it names the step and prints the command that finishes the job: the same
   command with `-Resume`, the same `-Path` and the same `-Owner` when you gave one. Every step is safe to run again, so it changes
   nothing that is already done. It never deletes the repository it created.
@@ -126,8 +132,8 @@ flowchart LR
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
 | `agent:shipped` | done: merged and closed | nothing |
 
-- **Your comment is the trigger.** Only comments from people with write access count, and
-  never the orchestrator's own: in a workflow it writes as its GitHub App, a bot, and no bot's
+- **Your comment is the trigger.** Only comments from the people it acts for count (§ Who the
+  orchestrator acts for), and never the orchestrator's own: in a workflow it writes as its GitHub App, a bot, and no bot's
   comment counts; run by hand on your login, its comments start with 🤖 or ·. No @-mention or
   keyword is needed. Edits to
   the issue body do not trigger anything — add a short comment after editing.
@@ -143,6 +149,22 @@ flowchart LR
 [`agent:failed`](../../../../issues?q=is%3Aopen+label%3Aagent%3Afailed). To halt, override or roll back
 anything, see [`SECURITY.md` § Human Oversight](../../SECURITY.md#human-oversight).
 
+### Who the orchestrator acts for
+
+It processes an issue, and reads a comment, only when GitHub reports its author's association
+with the repository as `OWNER`, `MEMBER` or `COLLABORATOR` (`TrustedAuthors` in `lib/Config.ps1`,
+matched again by the `orchestrator.yml` gates), or when its author is the orchestrator's own GitHub
+App. Everyone else — `CONTRIBUTOR` or `NONE`, and any other bot — is never processed (#312).
+GitHub reports the association the public sees: an organization member whose membership is
+private reads as `CONTRIBUTOR`, even the organization's owner. That is why `start.ps1` makes the
+person who starts a project a direct collaborator.
+
+**A second person** needs one of these before their issues and comments are processed: be a direct
+collaborator of the repository with write access (Settings → Collaborators, or
+`gh api --method PUT repos/<owner>/<name>/collaborators/<login> -f permission=write`), or make
+their membership of the organization public. Write access through a team or the organization's
+base role alone is not enough.
+
 ### Commands
 
 Nothing needs a command day to day. These are for setup, backfill and local runs; what each
@@ -150,7 +172,7 @@ script is for is in the Module Map of [`TEMPLATE.md`](../../TEMPLATE.md#module-m
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
-start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect
+start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect, owner access
 setup.ps1                              # once, after creating the repository; needs a .env
 sync.ps1                               # after editing ISSUES.md
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label
