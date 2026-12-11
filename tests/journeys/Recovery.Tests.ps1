@@ -342,6 +342,77 @@ Describe 'Recovery journey' {
         Assert-JourneyClean
     }
 
+    It 'asks the questions a pause stopped refine from asking, once, when the issue resumes' {
+        # Refine recorded two questions in the carrier, then the allowance ran out before
+        # they were asked: no questions_asked_at, no 🤖⏸ comment, no owner reply.
+        $past = @{ paused_until = (Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o') }
+        Add-FakeIssue -Number 78 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 78 -State $past) -Labels @('agent:paused')
+        (Get-CarrierState 78).PSObject.Properties['questions_asked_at'] | Should -BeNullOrEmpty
+
+        Resume-PausedIssues
+        Get-FakeStateLabel 78 | Should -BeNullOrEmpty -Because (Get-JourneyStory 78)
+        @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 78 }).Count | Should -Be 1
+
+        # The dispatched refine run: no new reply, so no model call, and the questions are asked.
+        $calls = @(Get-FakeEngineCalls).Count
+        $null = Invoke-Orchestration -IssueNumber 78 -From refine
+
+        Get-FakeStateLabel 78 | Should -Be 'human:decision' -Because (Get-JourneyStory 78)
+        $asks = @(Get-FakeComments 78 | Where-Object { $_.Body.StartsWith('🤖⏸') })
+        $asks.Count | Should -Be 1
+        $asks[0].Body | Should -BeLike '🤖⏸ Needs your decision — 2 question(s) before this can be built:*'
+        $asks[0].Body | Should -Match 'Greet by first name or full name\?'
+        $asks[0].Body | Should -Match 'What does a visitor without a name see\?'
+        $asked = (Get-CarrierState 78).questions_asked_at
+        $asked | Should -Not -BeNullOrEmpty
+        (Get-FakeIssue 78).Body | Should -Match '## Decisions'
+        @(Get-FakeEngineCalls | Select-Object -Skip $calls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
+
+        # Restarted again: still human:decision, and the questions are not posted twice.
+        $null = Restart-Issue -IssueNumber 78 -Reason 'retry requested'
+        $null = Invoke-Orchestration -IssueNumber 78 -From refine
+
+        Get-FakeStateLabel 78 | Should -Be 'human:decision' -Because (Get-JourneyStory 78)
+        @(Get-FakeComments 78 | Where-Object { $_.Body.StartsWith('🤖⏸') }).Count | Should -Be 1
+        (Get-CarrierState 78).questions_asked_at | Should -Be $asked
+        Assert-JourneyClean
+    }
+
+    It 'asks the questions a pause stopped refine from asking when the owner retries the issue by hand' {
+        $past = @{ paused_until = (Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o') }
+        Add-FakeIssue -Number 79 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 79 -State $past) -Labels @('agent:paused')
+
+        # orchestrator.ps1 retry calls Restart-Issue.
+        $stage = Restart-Issue -IssueNumber 79 -Reason 'retry requested'
+        $stage | Should -Be 'refine'
+        Get-FakeStateLabel 79 | Should -BeNullOrEmpty -Because (Get-JourneyStory 79)
+
+        $null = Invoke-Orchestration -IssueNumber 79 -From refine
+
+        Get-FakeStateLabel 79 | Should -Be 'human:decision' -Because (Get-JourneyStory 79)
+        $asks = @(Get-FakeComments 79 | Where-Object { $_.Body.StartsWith('🤖⏸') })
+        $asks.Count | Should -Be 1
+        $asks[0].Body | Should -BeLike '🤖⏸ Needs your decision — 2 question(s) before this can be built:*'
+        $asks[0].Body | Should -Match 'Greet by first name or full name\?'
+        $asks[0].Body | Should -Match 'What does a visitor without a name see\?'
+        (Get-CarrierState 79).questions_asked_at | Should -Not -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'puts an issue whose questions were already asked back on human:decision after a restart, without asking again' {
+        $asked = (Get-Date).ToUniversalTime().AddHours(-2).ToString('o')
+        Add-FakeIssue -Number 80 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 80 -State @{ questions_asked_at = $asked }) -Labels @('agent:failed')
+
+        $null = Restart-Issue -IssueNumber 80 -Reason 'retry requested'
+        $null = Invoke-Orchestration -IssueNumber 80 -From refine
+
+        Get-FakeStateLabel 80 | Should -Be 'human:decision' -Because (Get-JourneyStory 80)
+        @(Get-FakeCommentHeadings 80) | Should -Be @('· restarting refine (retry requested)')
+        ([datetime](Get-CarrierState 80).questions_asked_at).ToUniversalTime() | Should -Be ([datetime]$asked).ToUniversalTime()
+        (Get-FakeIssue 80).Body | Should -Not -Match '## Decisions'
+        Assert-JourneyClean
+    }
+
     It 'leaves the pause and the label as they are when a refine starts while the pause is not due yet' {
         # A refine run (an issue event or a stage=refine dispatch) on a paused issue: agent:paused
         # starts no run, so the orchestrator stops at its door. The pause resumes when it is due.

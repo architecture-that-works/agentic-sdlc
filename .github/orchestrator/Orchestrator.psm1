@@ -225,8 +225,12 @@ function Invoke-Orchestration {
             $null = Add-IssueToBoard -IssueNumber $IssueNumber
 
             # The owner's reply first. An issue that is refined and waiting on decisions
-            # only needs its new comments judged against the open questions; with no new
-            # owner comment there is nothing to do, and no model is called.
+            # only needs its new comments judged against the open questions. With no new
+            # owner comment no model is called, but the issue is left at human:decision:
+            # a pause or a retry may have cleared the label, or stopped the run between
+            # recording the questions and asking them. Whether they were asked is read
+            # from the carrier's questions_asked_at — never asked: the first ask posts
+            # them; already asked: the label only, so no second copy is posted.
             $state   = Get-IssueState -IssueNumber $IssueNumber
             $waiting = $state -and $state.readiness.refined.done -and
                        @($state.open_questions | Where-Object { $_ }).Count -gt 0
@@ -243,6 +247,11 @@ function Invoke-Orchestration {
                 }
                 if (-not $check.Evaluated) {
                     Write-Log "⏸ Issue #$IssueNumber waits on $($check.Open) decision(s); no new reply from the owner." -Color Yellow
+                    if ($state.PSObject.Properties['questions_asked_at'] -and $state.questions_asked_at) {
+                        Set-AgentState -IssueNumber $IssueNumber -Label 'human:decision'
+                    } else {
+                        Request-Decisions -IssueNumber $IssueNumber -Answered 0
+                    }
                     return $false
                 }
                 if ($check.Open -gt 0) {
