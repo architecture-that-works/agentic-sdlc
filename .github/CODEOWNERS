@@ -1,5 +1,6 @@
 CONTEXT.md @ysuurme
 AGENTS.md @ysuurme
+TEMPLATE.md @ysuurme
 SECURITY.md @ysuurme
 .github/CODEOWNERS @ysuurme
 docs/adr/ @ysuurme

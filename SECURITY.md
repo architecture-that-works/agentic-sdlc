@@ -363,7 +363,7 @@ owes and picks it up again. To stop an issue for good, close it, or disable the 
 ### Roll back
 
 Ship squash-merges one commit per issue and pushes nothing to the default branch after it —
-any CONTEXT.md or `.out-of-scope.md` change rode in that same PR. Reverting the squash commit
+any CONTEXT.md, TEMPLATE.md or `.out-of-scope.md` change rode in that same PR. Reverting the squash commit
 reverts all of it.
 
 1. On the merged PR, click **Revert** and merge the revert PR (or `git revert <squash-sha>`

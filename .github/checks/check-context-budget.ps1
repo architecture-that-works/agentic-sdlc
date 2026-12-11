@@ -1,16 +1,17 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Guards the size of the two documents every stage reads: AGENTS.md and CONTEXT.md
-    stay within their word budgets.
+    Guards the size of the root documents every stage reads: AGENTS.md, TEMPLATE.md and
+    CONTEXT.md each stay within its own word budget.
 
 .DESCRIPTION
-    Every stage starts by reading both documents, so their size is paid for in tokens
+    Every stage starts by reading AGENTS.md, CONTEXT.md and the inherited constraints in
+    TEMPLATE.md (the rest of TEMPLATE.md when the task touches a template-owned path), so their size is paid for in tokens
     every time. Counts the words of each file at the repository root (a word is a run
     of non-whitespace characters, as Measure-Object -Word counts) and judges each file
     on its own against its budget, declared once below.
 
-    Exits 0 when both are within budget; exits 1 with one line per file over its budget,
+    Exits 0 when each is within budget; exits 1 with one line per file over its budget,
     or missing.
 
 .EXAMPLE
@@ -20,7 +21,7 @@
 $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path "$PSScriptRoot/../..").ProviderPath
-$Budgets  = [ordered]@{ 'AGENTS.md' = 800; 'CONTEXT.md' = 5000 }
+$Budgets  = [ordered]@{ 'AGENTS.md' = 800; 'TEMPLATE.md' = 5000; 'CONTEXT.md' = 3000 }
 
 $failures = [System.Collections.Generic.List[string]]::new()
 foreach ($file in $Budgets.Keys) {
@@ -37,5 +38,5 @@ foreach ($file in $Budgets.Keys) {
 
 foreach ($line in $failures) { Write-Host $line -ForegroundColor Red }
 if ($failures.Count -gt 0) { exit 1 }
-Write-Host '✅ AGENTS.md and CONTEXT.md are within their word budgets.' -ForegroundColor Green
+Write-Host "✅ $($Budgets.Keys -join ', ') are within their word budgets." -ForegroundColor Green
 exit 0

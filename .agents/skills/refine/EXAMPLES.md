@@ -20,7 +20,8 @@ Agent estimates context fill: ~18k tokens. Smart Zone — proceed.
 ### Step 1 — Codebase orientation
 
 Agent reads (in order):
-1. `CONTEXT.md` — no SSE in bounded contexts.
+1. `CONTEXT.md` — no SSE in bounded contexts; then `TEMPLATE.md` § Architectural Constraints only
+   (the feature touches no template-owned path, so the template's Module Map stays unread).
 2. `AGENTS.md` — confirms skill sequence: refine → architect → plan → implement → review → ship.
 3. List `docs/adr/` — loads any ADR whose title matches the task.
 4. `src/main.py` — finds `HTTPHandler` serving `GET /hello` only.
@@ -60,7 +61,7 @@ src/streaming/ | Owns: SSE response lifecycle, Claude streaming adapter |
 ### Step 3 — ADR trigger
 
 The `http.server` stdlib does not support SSE natively. The "Standard Library First"
-constraint in `CONTEXT.md` is under pressure. Agent writes `docs/adr/ADR-001-sse-stdlib-workaround.md`:
+constraint (`TEMPLATE.md`, inherited) is under pressure. Agent writes `docs/adr/ADR-001-sse-stdlib-workaround.md`:
 
 ```markdown
 # ADR-001: SSE via http.server manual write
@@ -74,7 +75,7 @@ application
 ## Context and Problem Statement
 `http.server` does not expose a streaming write API. SSE requires holding the connection
 open and flushing individual `data:` events. A third-party server (FastAPI, aiohttp) would
-resolve this cleanly but violates the Standard Library First constraint in `CONTEXT.md`.
+resolve this cleanly but violates the Standard Library First constraint in `TEMPLATE.md`.
 
 ## Considered Options
 - Option A: http.server with manual `wfile.write` + `flush()` loop
@@ -113,13 +114,13 @@ New context: src/streaming/ — owns SSE lifecycle and Claude streaming adapter.
 **Testability:** mock Claude SDK; assert emitted event sequence matches expected token list
 
 ## Constraints
-- Standard Library First (`CONTEXT.md` constraint): use http.server + manual write; no FastAPI
+- Standard Library First (`TEMPLATE.md` constraint): use http.server + manual write; no FastAPI
 - ADR-001 (SSE workaround): manual Content-Type and event framing in src/streaming/
 - No hardcoded secrets: Claude API key via Settings.claude_api_key
 
 ## Out of Scope
 - Multi-turn streaming — deferred: single call first
-- FastAPI migration — rejected per the Standard Library First constraint in `CONTEXT.md`
+- FastAPI migration — rejected per the Standard Library First constraint in `TEMPLATE.md`
 
 ## Tracer Bullet
 `GET /stream?q=hello` → three hardcoded tokens → `data: [DONE]` → connection closes.

@@ -32,7 +32,7 @@ Prevents structural drift and unplanned side-effects by making the dependency to
 ## Required Inputs
 
 - Current codebase
-- `CONTEXT.md` bounded contexts (defines the layer boundaries to validate against)
+- `CONTEXT.md` bounded contexts (defines the layer boundaries to validate against); `TEMPLATE.md`'s for template-owned paths
 - PR diff or list of proposed changed modules
 
 ## Primary Outputs
@@ -92,7 +92,7 @@ Flag any open issue that overlaps with the current blast-radius. Prevents duplic
 
 Audit like the senior developer who just inherited the repo and will be paged when it breaks. Changes nothing; its output is backlog.
 
-1. **Map first.** Read the README, the build and deploy config, the dependency list, the entry points (the Module Map in `CONTEXT.md`) and the tests. Find the expected load — one person running a script, or many users and processes at once — and say which you assumed. Trace the main flows end to end (input, storage, output) and read those paths fully: user input, auth, data writes, anything shared between processes. Big repo: go deep where a mistake costs the most, not file by file, and say what you did not read.
+1. **Map first.** Read the README, the build and deploy config, the dependency list, the entry points (the Module Maps in `CONTEXT.md` and `TEMPLATE.md`) and the tests. Find the expected load — one person running a script, or many users and processes at once — and say which you assumed. Trace the main flows end to end (input, storage, output) and read those paths fully: user input, auth, data writes, anything shared between processes. Big repo: go deep where a mistake costs the most, not file by file, and say what you did not read.
 2. **Look for** the `review` finding categories, in order: bug, risk, scale, missing test, speed, lean (REFERENCE § Finding categories in `review`). Before calling code unused, grep the whole tree — tests, fixtures, config and string references included.
 3. **Check** each finding the way `review` does: a concrete case or no finding; the smallest fix, preferably one that deletes.
 4. **Dedupe** against open issues (the research loop above) and `.out-of-scope.md`.

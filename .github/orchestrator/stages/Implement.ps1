@@ -203,7 +203,7 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
    and in the signal history (test output, review rejections, CI logs), find the root cause with the
    ``diagnosis`` skill (``.agents/skills/diagnosis/SKILL.md``), and fix it — do not repeat an approach
    that already failed. The branch may already hold earlier work; build on it.
-1. Read AGENTS.md and CONTEXT.md first to understand the project boundaries and constraints.
+1. Read AGENTS.md, CONTEXT.md and TEMPLATE.md first to understand the project boundaries and constraints (TEMPLATE.md: its Architectural Constraints, and the rest when the work touches a template-owned path).
 2. Read the relevant parts of the codebase before writing any code.
 3. Implement every requirement listed in the issue body completely.
 4. Follow all conventions in AGENTS.md. The skill files in ``.agents/skills/`` are your constraint documents — locate the relevant skill via the Skills index in AGENTS.md, then read its SKILL.md (and REFERENCE.md / EXAMPLES.md if linked) before implementing.

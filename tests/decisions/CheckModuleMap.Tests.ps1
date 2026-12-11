@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
     Decision table — check-module-map.ps1: a new top-level src/<domain>/ in the change
-    needs a Module Map row in CONTEXT.md. Each row commits a base and a change
+    needs a Module Map row in CONTEXT.md; a row only in TEMPLATE.md does not count. Each row commits a base and a change
     in a temporary repository, runs the check against the base, and asserts its exit code
     and the violation it prints.
 #>
@@ -27,9 +27,18 @@ Describe 'Decision: check-module-map' {
            Change = @{ 'src/olddomain/__init__.py' = $null; 'src/newdomain/__init__.py' = ''; Rows = @('newdomain') }; Exit = 0; Names = @() }
         @{ Case = 'two new domains, one without a row'; Base = @{}; Change = @{ 'src/domain_a/__init__.py' = ''; 'src/domain_b/__init__.py' = ''; Rows = @('domain_a') }
            Exit = 1; Names = @('src/domain_b/') }
+        @{ Case = 'a new domain with its row only in TEMPLATE.md'; Base = @{}; Change = @{ 'src/newdomain/__init__.py' = ''; Template = @('newdomain') }
+           Exit = 1; Names = @('src/newdomain/') }
         @{ Case = 'a change to a domain the base has';  Base = @{ 'src/known/__init__.py' = '' }; Change = @{ 'src/known/more.py' = '' }; Exit = 0; Names = @() }
     ) {
-        $toFiles = { param($h) $f = @{}; foreach ($k in $h.Keys) { if ($k -ne 'Rows') { $f[$k] = $h[$k] } }; $f['CONTEXT.md'] = Get-Context -Domains @($h.Rows | Where-Object { $_ }); $f }
+        $toFiles = {
+            param($h)
+            $f = @{}
+            foreach ($k in $h.Keys) { if ($k -notin 'Rows', 'Template') { $f[$k] = $h[$k] } }
+            $f['CONTEXT.md'] = Get-Context -Domains @($h.Rows | Where-Object { $_ })
+            $f['TEMPLATE.md'] = (Get-Context -Domains @($h.Template | Where-Object { $_ })) -replace '^# CONTEXT\.md', '# TEMPLATE.md'
+            $f
+        }
         $script:root = New-CheckRepo -Check $script:Check
         $base = Add-CheckCommit -Root $script:root -Files (& $toFiles $Base) -Message 'base'
         $null = Add-CheckCommit -Root $script:root -Files (& $toFiles $Change) -Message 'change'

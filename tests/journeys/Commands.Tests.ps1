@@ -513,16 +513,22 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
 
         # A copy set up as a project and pushed, whose template — the branch
         # template-main of the journey's bare repository, started from the copy as
-        # GitHub made it — moves on by -TemplateFiles. Returns the project's own files
-        # as they are on its default branch.
+        # GitHub made it — moves on by -TemplateFiles. -ProjectFiles are the project's
+        # own changes on its default branch ($null removes a file). Returns the project's
+        # own files as they are on its default branch.
         function Start-ProjectBehindTemplate {
-            param([string]$Name, [hashtable]$TemplateFiles)
+            param([string]$Name, [hashtable]$TemplateFiles, [hashtable]$ProjectFiles = @{})
             $script:repo = Start-ProjectCopy -Name $Name
             $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-main' -Message 'docs: the template moves on' -Files $TemplateFiles
             Set-CreatedFromTemplate -Name 'acme' -Description 'Acme' -TemplateBranch 'template-main'
             $setup = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
             $setup.Exit | Should -Be 0 -Because $setup.Output
             Add-Content -LiteralPath (Join-Path $script:repo.Work '.github/allowed-web-domains.txt') -Value 'docs.acme.example'
+            foreach ($path in $ProjectFiles.Keys) {
+                $full = Join-Path $script:repo.Work $path
+                if ($null -eq $ProjectFiles[$path]) { Remove-Item -LiteralPath $full -Force; continue }
+                Set-Content -LiteralPath $full -Value $ProjectFiles[$path] -Encoding utf8NoBOM -NoNewline
+            }
             $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: the project is its own'
             $null = & git -C $script:repo.Work push --quiet origin HEAD 2>&1
             $kept = @{}
@@ -658,17 +664,17 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Read-ProjectFile 'LICENSE' | Should -Match "(?m)^Copyright \(c\) $((Get-Date).Year) crlf-app contributors\r$"
     }
 
-    It 'the template-update Command opens one pull request with the renewed template-owned file, keeps the project''s own and shows the template''s Module Map changes' {
+    It 'the template-update Command brings TEMPLATE.md to a project with the old single CONTEXT.md, keeps the project''s own and lists the template rows to remove' {
         $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw) + "`nA newer template.`n"
-        $context = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../CONTEXT.md') -Raw) + "| renewed | ``.github/checks/check-renewed.ps1`` | ``.github/checks/`` | a newer template's check |`n"
+        # Before the split, the project's one CONTEXT.md held the template's rows; it has no TEMPLATE.md.
+        $oldContext = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../TEMPLATE.md') -Raw) -replace '^# TEMPLATE\.md', '# CONTEXT.md'
         $kept = Start-ProjectBehindTemplate -Name 'Projects: the template-update Command' -TemplateFiles @{
             '.github/orchestrator/README.md' = $guide
             'README.md' = "# The template's front door, renewed`n"
             '.github/allowed-web-domains.txt' = "docs.github.com`n"
             '.github/CODEOWNERS' = "* @template-owner`n"
-            # The template maps a new file of its own in its Module Map.
-            'CONTEXT.md' = $context
-        }
+            'CONTEXT.md' = "# The template's own CONTEXT.md`n"
+        } -ProjectFiles @{ 'CONTEXT.md' = $oldContext; 'TEMPLATE.md' = $null }
         $mainBefore = Get-RemoteHead -Repo $script:repo -Branch $script:repo.Branch
 
         $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
@@ -681,13 +687,22 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $pr.Base | Should -Be $script:repo.Branch
         $pr.Title | Should -Match '^chore\(template\): take \S+ at [0-9a-f]{7}$'
         Get-RemoteCommits -Repo $script:repo -Branch 'template-update' | Should -Be @($pr.Title)
-        Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Be @('.github/orchestrator/README.md')
+        Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Be @('.github/orchestrator/README.md', 'TEMPLATE.md')
         Get-RemoteFileContent -Repo $script:repo -Branch 'template-update' -Path '.github/orchestrator/README.md' | Should -Match 'A newer template\.'
+        Get-RemoteFileContent -Repo $script:repo -Branch 'template-update' -Path 'TEMPLATE.md' | Should -Match '^# TEMPLATE\.md'
         foreach ($path in $kept.Keys) {
             Get-RemoteFileContent -Repo $script:repo -Branch 'template-update' -Path $path | Should -Be $kept[$path] -Because "$path is the project's own"
         }
         $pr.Body | Should -Match ([regex]::Escape('- `.github/orchestrator/README.md` — modified'))
-        $pr.Body | Should -Match ([regex]::Escape('+| renewed | `.github/checks/check-renewed.ps1`')) -Because 'the pull request shows the template''s Module Map changes to bring across'
+        $pr.Body | Should -Match ([regex]::Escape('- `TEMPLATE.md` — added')) -Because 'TEMPLATE.md is taken like any template-owned file'
+        $pr.Body | Should -Match '## CONTEXT\.md: template rows to remove'
+        $pr.Body | Should -Match '(?m)^- Module Map — orchestrator \(library\)$'
+        $pr.Body | Should -Match '(?m)^- Architectural Constraints — UV only$'
+        $pr.Body | Should -Match '(?m)^- Glossary — Stage$'
+        $pr.Body | Should -Match '(?m)^- Issue-Type → Files Index — check change$'
+        $pr.Body | Should -Match 'the context-budget check fails until they are removed'
+        $pr.Body | Should -Not -Match '(?m)^- \S.* — (Term|Module|Context|Working on\.\.\.)$' -Because 'a table''s header row is no template row'
+        $pr.Body | Should -Not -Match '```diff' -Because 'nothing is left to copy by hand'
         $pr.Body | Should -Not -Match 'Closes #'
         # It belongs to no issue: no label, no issue touched; the default branch is not moved.
         @($global:FakeGitHub.Calls | Where-Object { $_ -match 'label' }) | Should -BeNullOrEmpty
@@ -727,9 +742,10 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Get-RemoteCommits -Repo $script:repo -Branch 'template-update' | Should -Be @($pr.Title) -Because 'the branch is rebuilt as one commit'
         Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Be @('.github/checks/check-renewed.ps1', '.github/orchestrator/README.md')
         $pr.Body | Should -Match ([regex]::Escape('- `.github/checks/check-renewed.ps1` — added'))
+        $pr.Body | Should -Match ([regex]::Escape("``CONTEXT.md`` holds no template rows — none left to remove.")) -Because 'the project''s CONTEXT.md holds only its own rows'
 
-        # A person brings the CONTEXT.md rows across on the branch; the template moves on again.
-        $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-update' -Message 'docs: bring the Module Map rows across' -Files @{ 'CONTEXT.md' = "# CONTEXT.md, by hand`n" }
+        # A person edits CONTEXT.md on the branch; the template moves on again.
+        $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-update' -Message 'docs: remove the template rows from CONTEXT.md' -Files @{ 'CONTEXT.md' = "# CONTEXT.md, by hand`n" }
         $handHead = Get-RemoteHead -Repo $script:repo -Branch 'template-update'
         $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-main' -Message 'feat: newer still' -Files @{ '.github/checks/check-renewed.ps1' = "#Requires -Version 7.0`nexit 0 # newer`n" }
         $third = Invoke-Command update -Arguments @{ Root = $script:repo.Work }

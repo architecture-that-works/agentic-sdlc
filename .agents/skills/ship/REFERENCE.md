@@ -113,7 +113,9 @@ update is a commit on the feature branch, reviewed and merged with the rest of t
 
 ### CONTEXT.md rules
 
-1. **New `src/<domain>/` or a file the Map does not list?** Add the Module Map row.
+1. **New `src/<domain>/` or a file the Map does not list?** Add the Module Map row — in
+   `CONTEXT.md` for a project path, in `TEMPLATE.md` for a template-owned path (template
+   repository only).
 2. **New kind of work?** Add the Issue-Type Index entry.
 3. **New glossary term, bounded context or constraint?** Not in this PR — AGENTS.md Rule 2
    reserves those sections for a `refine` session. Open a follow-up issue naming the change.
