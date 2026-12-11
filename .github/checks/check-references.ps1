@@ -1,8 +1,9 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Guards every reference a workflow, an agent document, the README or the orchestrator guide
-    makes: each script, path and orchestrator function it names exists.
+    Guards every reference a workflow, an agent document (AGENTS.md, CONTEXT.md, TEMPLATE.md,
+    the skills), the README or the orchestrator guide makes: each script, path and orchestrator
+    function it names exists.
 
 .DESCRIPTION
     A stale reference fails silently: a workflow step calls a script that moved, or a document
@@ -160,8 +161,8 @@ foreach ($file in $orchestratorFiles) {
     }
 }
 
-# Every tests guide: tests/README.md, and the README beside each of the template's own test
-# folders.
+# AGENTS.md, every tests guide (tests/README.md, and the README beside each of the template's
+# own test folders) and the skills. CONTEXT.md and TEMPLATE.md are left off (see DESCRIPTION).
 $functionSources = @(
     Get-Docs @('AGENTS.md')
     Get-ChildItem -Path (Join-Path $RepoRoot 'tests') -Filter 'README.md' -File -Recurse -ErrorAction SilentlyContinue
