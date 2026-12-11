@@ -701,6 +701,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $pr.Body | Should -Match '(?m)^- Glossary — Stage$'
         $pr.Body | Should -Match '(?m)^- Issue-Type → Files Index — check change$'
         $pr.Body | Should -Match 'the context-budget check fails until they are removed'
+        $pr.Body | Should -Match "Also trim the Module Map's ``tests`` row" -Because 'the old mixed tests row has a different key than the template tests row'
         $pr.Body | Should -Not -Match '(?m)^- \S.* — (Term|Module|Context|Working on\.\.\.)$' -Because 'a table''s header row is no template row'
         $pr.Body | Should -Not -Match '```diff' -Because 'nothing is left to copy by hand'
         $pr.Body | Should -Not -Match 'Closes #'

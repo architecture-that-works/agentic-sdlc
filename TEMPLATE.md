@@ -32,6 +32,8 @@ Invariants that must not be violated in any implementation, inherited by every p
 
 ## Glossary
 
+| Term | Definition | Disambiguation |
+|------|------------|----------------|
 | Stage | One of the six units of work an issue passes through: `refine`, `architect`, `plan`, `implement`, `review`, `ship`. Each has one skill and one library script of the same name; four carry a label. | A stage does work; a lane holds it |
 | Lane | A column on the GitHub Project board. There are four: Backlog, Implementing, Review, Shipped. | Six stages, four lanes — the first three never rest |
 | Orchestrator | The PowerShell module at `.github/orchestrator/`. `Orchestrator.psm1` loads the library and runs all six stages through one function (`Invoke-Orchestration -From refine|implement`); `Orchestrator.psd1` declares the public surface. Owns every lane transition. Run context from `Get-OrchestratorContext`. | Not a human code review; not the board, which is one view of the state it manages |

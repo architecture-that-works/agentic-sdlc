@@ -215,6 +215,8 @@ try {
             "Remove each from ``CONTEXT.md`` with a commit on the ``$UpdateBranch`` branch: the context-budget check fails until they are removed, and a branch that carries your commit is never rebuilt."
             ''
             $Leftover
+            ''
+            "Also trim the Module Map's ``tests`` row to ``tests/README.md``, ``tests/conftest.py`` and ``tests/app/``: the template's test folders now sit in ``TEMPLATE.md``'s ``template tests`` row, which has a different key, so the list above cannot name them."
         ) -join "`n"
     } else {
         "``CONTEXT.md`` holds no template rows — none left to remove."
