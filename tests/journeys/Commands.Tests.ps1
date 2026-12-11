@@ -972,8 +972,8 @@ Describe 'Command journey: start' {
         $lines = @($run.Output -split "`n" | Where-Object { $_.Trim() })
         $lines[-3..-1] | Should -Be @(
             'Add the Actions secret CLAUDE_CODE_OAUTH_TOKEN to acme-org/acme — SECURITY.md § Secrets'
-            'Add the Actions secret ORCHESTRATOR_APP_PRIVATE_KEY to acme-org/acme — SECURITY.md § Secrets'
-            'Add the Actions variable ORCHESTRATOR_APP_CLIENT_ID to acme-org/acme — SECURITY.md § GitHub App')
+            'Add the Actions secret GH_APP_PRIVATE_KEY to acme-org/acme — SECURITY.md § Secrets'
+            'Add the Actions variable GH_APP_CLIENT_ID to acme-org/acme — SECURITY.md § GitHub App')
         $run.Output | Should -Not -Match 'secret GH_TOKEN' -Because 'each job makes GH_TOKEN from the App; no project stores it'
         $env:GITHUB_REPOSITORY | Should -Be $before.Repo
         $env:GITHUB_DEFAULT_BRANCH | Should -Be $before.Branch
@@ -990,7 +990,7 @@ Describe 'Command journey: start' {
 
         $run.Exit | Should -Be 0 -Because $run.Output
         $global:FakeGitHub.Repos['acme-org/acme'].RepoSettings.visibility | Should -Be 'private'
-        $run.Output | Should -Match ([regex]::Escape('Add the Actions secret ORCHESTRATOR_APP_PRIVATE_KEY to acme-org/acme'))
+        $run.Output | Should -Match ([regex]::Escape('Add the Actions secret GH_APP_PRIVATE_KEY to acme-org/acme'))
         $run.Output | Should -Not -Match 'secret CLAUDE_CODE_OAUTH_TOKEN'
     }
 
@@ -1029,7 +1029,7 @@ Describe 'Command journey: start' {
         $global:FakeGitHub.Project.Number | Should -Be $board -Because 'the board setup made is reused'
         @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount 1
         $global:FakeGitHub.Repos['acme-org/acme'].Protection.enforce_admins | Should -BeTrue
-        $again.Output | Should -Match ([regex]::Escape('Add the Actions variable ORCHESTRATOR_APP_CLIENT_ID to acme-org/acme'))
+        $again.Output | Should -Match ([regex]::Escape('Add the Actions variable GH_APP_CLIENT_ID to acme-org/acme'))
         Assert-FakeGitHubClean
     }
 
@@ -1059,7 +1059,7 @@ Describe 'Command journey: start' {
         @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount 1
         $global:FakeGitHub.Project.Number | Should -Be $board
         $new.Protection.enforce_admins | Should -BeTrue
-        $again.Output | Should -Match ([regex]::Escape('Add the Actions variable ORCHESTRATOR_APP_CLIENT_ID to acme-org/acme'))
+        $again.Output | Should -Match ([regex]::Escape('Add the Actions variable GH_APP_CLIENT_ID to acme-org/acme'))
         Assert-FakeGitHubClean
     }
 

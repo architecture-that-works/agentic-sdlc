@@ -67,8 +67,8 @@ template's files. Clone it, then:
    The repository must be an organization's, with the orchestrator's GitHub App installed on it
    ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)). The hand-run Commands below run
    on your own `gh` login.
-2. **Add what it cannot read yet.** The secrets `ORCHESTRATOR_APP_PRIVATE_KEY` and
-   `CLAUDE_CODE_OAUTH_TOKEN` and the variable `ORCHESTRATOR_APP_CLIENT_ID` are needed; add each
+2. **Add what it cannot read yet.** The secrets `GH_APP_PRIVATE_KEY` and
+   `CLAUDE_CODE_OAUTH_TOKEN` and the variable `GH_APP_CLIENT_ID` are needed; add each
    to the repository (Settings → Secrets and variables → Actions) only when the repository
    cannot already read it from its organization. Where they live, how a new repository is
    included and how one is replaced: [`SECURITY.md` § Secrets](../../SECURITY.md#secrets).

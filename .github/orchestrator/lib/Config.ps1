@@ -178,13 +178,13 @@ $OrchestratorConfig = @{
     Secrets = @(
         @{ Name = 'GH_TOKEN';                     Stored = $false; Step = '' }
         @{ Name = 'CLAUDE_CODE_OAUTH_TOKEN';      Stored = $true;  Step = '' }
-        @{ Name = 'ORCHESTRATOR_APP_PRIVATE_KEY'; Stored = $true;  Step = 'actions/create-github-app-token' }
+        @{ Name = 'GH_APP_PRIVATE_KEY'; Stored = $true;  Step = 'actions/create-github-app-token' }
     )
 
     # The Actions variable that holds the orchestrator's GitHub App client id (SECURITY.md
     # § GitHub App): the token step reads it, and start.ps1 names it when a new repository
     # cannot read it. Read through Get-OrchestratorVariableNames.
-    AppClientIdVariable = 'ORCHESTRATOR_APP_CLIENT_ID'
+    AppClientIdVariable = 'GH_APP_CLIENT_ID'
 
     # start.ps1: GitHub creates a repository from a template asynchronously, so the
     # Command waits this long in total, asking this often, for its default branch.

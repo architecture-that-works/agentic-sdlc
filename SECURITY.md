@@ -16,7 +16,7 @@ issue for a suspected vulnerability.
 
 | Secret | Used by | Local dev | CI | Production |
 |---|---|---|---|---|
-| `ORCHESTRATOR_APP_PRIVATE_KEY` | the token step of every orchestrator and template-update job, which makes that job's GitHub App token (§ GitHub App) for every `gh` call — issues, labels, board, PRs, merges | not used — the hand-run Commands (start, setup, sync, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | — (orchestrator credential) |
+| `GH_APP_PRIVATE_KEY` | the token step of every orchestrator and template-update job, which makes that job's GitHub App token (§ GitHub App) for every `gh` call — issues, labels, board, PRs, merges | not used — the hand-run Commands (start, setup, sync, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | — (orchestrator credential) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | every `claude` call in the orchestrator — refine, plan, implement, review, commit messages | your own `claude` login | Actions secret | — (developer credential) |
 | `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the orchestrator | `.env` | Actions secret | the deployment target's secret store (project's choice) |
 
@@ -26,8 +26,8 @@ through the deployment target's own identity — no secret value is stored in th
 host environment variables.
 
 This section is the one place that says where the orchestrator's two secrets,
-`ORCHESTRATOR_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and its one variable, the App's
-client id `ORCHESTRATOR_APP_CLIENT_ID`, live, how a new project gets them and how one is replaced.
+`GH_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and its one variable, the App's
+client id `GH_APP_CLIENT_ID`, live, how a new project gets them and how one is replaced.
 The names are kept once, in `.github/orchestrator/lib/Config.ps1`: the `Secrets` setting (with
 `GH_TOKEN`, which no project stores — each job's token step fills it) and `AppClientIdVariable`.
 
@@ -40,7 +40,7 @@ once:
   `gh secret set <NAME> --org <org> --visibility all`. Without `--visibility`, `gh` shares an
   organization secret with private repositories only.
 - **The client id** is an organization variable, shared the same way:
-  `gh variable set ORCHESTRATOR_APP_CLIENT_ID --org <org> --visibility all`. It is no secret.
+  `gh variable set GH_APP_CLIENT_ID --org <org> --visibility all`. It is no secret.
 - **The plan limit**, in GitHub's words: "Organization-level secrets and variables are not
   accessible by private repositories for GitHub Free." Such a repository gets the three as
   repository secrets and a repository variable, added by a person (Settings → Secrets and
@@ -128,7 +128,7 @@ In the organization: Settings → Developer settings → GitHub Apps → **New G
 - **Organization permission** Projects: read and write — the board.
 - Never Administration.
 
-Its **Client ID** is the value of `ORCHESTRATOR_APP_CLIENT_ID`. In GitHub's words: "You can find
+Its **Client ID** is the value of `GH_APP_CLIENT_ID`. In GitHub's words: "You can find
 your app's IDs on the settings page for your GitHub App."
 
 #### Install it
@@ -143,7 +143,7 @@ when it does not.
 
 The organization's Settings → Developer settings → GitHub Apps → **Edit** next to the App →
 **Credentials** → **Key pairs** → **New key**. In GitHub's words: "You will see a private key in
-PEM format downloaded to your computer." Register it as `ORCHESTRATOR_APP_PRIVATE_KEY` from that
+PEM format downloaded to your computer." Register it as `GH_APP_PRIVATE_KEY` from that
 file (§ Secrets › How a secret is replaced), then delete the file. **To replace it:** make a
 second key the same way, register it, confirm that the next AFK run succeeds, then, under **Key
 pairs**, click **Delete** to the right of the old key. An App may hold several keys at once, so
@@ -169,7 +169,7 @@ the old one keeps working until it is deleted.
   (an epic's child issue) is refined. A comment by anyone else is never the orchestrator's,
   whatever its first character, except a 🤖 or · comment by a person with write access, which is
   the orchestrator run by hand on that person's login. Run by hand, it reads the App's comments
-  as history only when `.env` sets `ORCHESTRATOR_APP_SLUG` to the App's slug. Commits stay
+  as history only when `.env` sets `GH_APP_SLUG` to the App's slug. Commits stay
   authored as `github-actions[bot]`.
 - **Why not the workflow's own token:** label changes made with the built-in `GITHUB_TOKEN` do
   not trigger workflows, and the `implement` job is triggered by the `agent:backlog` label. An

@@ -3,8 +3,8 @@ name: Orchestrator
 # The orchestrator (.github/orchestrator/), run unattended in AFK mode:
 # Refine → Architect → Plan → Implement → Review → Ship.
 # Signs in as the orchestrator's GitHub App (SECURITY.md § GitHub App), in a repository owned
-# by an organization only. Requires the Actions variable ORCHESTRATOR_APP_CLIENT_ID and the
-# secrets ORCHESTRATOR_APP_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN (SECURITY.md § Secrets).
+# by an organization only. Requires the Actions variable GH_APP_CLIENT_ID and the
+# secrets GH_APP_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN (SECURITY.md § Secrets).
 # Every job starts with the same two steps: app-route stops a repository on a user account,
 # naming the cause; app-token makes the job's installation token,
 # limited to this repository, and is the one step that holds the private key. Every later
@@ -158,8 +158,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.ORCHESTRATOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
@@ -183,7 +183,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           if ([int]$env:KANBAN_ISSUE -gt 0) {
@@ -241,8 +241,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.ORCHESTRATOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
@@ -266,7 +266,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
@@ -303,8 +303,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.ORCHESTRATOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
@@ -354,7 +354,7 @@ jobs:
         env:
           KANBAN_ISSUE: ${{ steps.resolve.outputs.issue_number }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
@@ -370,7 +370,7 @@ jobs:
         env:
           RESOLVED_ISSUE: ${{ steps.resolve.outputs.issue_number }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           $labels = gh api "repos/$env:GITHUB_REPOSITORY/issues/$($env:RESOLVED_ISSUE)/labels" `
             --jq '[.[].name] | join(",")' 2>$null
@@ -426,8 +426,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.ORCHESTRATOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -449,7 +449,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
@@ -492,8 +492,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.ORCHESTRATOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -517,7 +517,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           $issue = if ($env:PR_BRANCH -match '^feature/(\d+)-') { [int]$Matches[1] } else { 0 }
@@ -529,7 +529,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           Complete-HeldPR -PRNumber ([int]$env:PR_NUMBER) -Branch $env:PR_BRANCH -Merged ($env:PR_MERGED -eq 'true')
@@ -573,8 +573,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.ORCHESTRATOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
       # Credential-free checkout of every branch (fetch-depth 0): the conflict probe
       # is an in-memory git merge-tree over these refs and never pushes (#349).
@@ -589,7 +589,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           $rows = @(Start-ConflictRounds -MergedPR ([int]$env:PR_NUMBER))
@@ -627,8 +627,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.ORCHESTRATOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -649,7 +649,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           # Deferred rows are in-flight states a live run still owns — the next pass
@@ -672,7 +672,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force

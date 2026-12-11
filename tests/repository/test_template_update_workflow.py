@@ -42,7 +42,7 @@ def test_signs_in_as_the_app_and_holds_no_stored_token() -> None:
     action pinned to a commit; the private key is in that step only, and the step that
     runs the Command takes the token's output, never a stored GH_TOKEN."""
     code = _code()
-    assert set(re.findall(r"secrets\.(\w+)", code)) == {"ORCHESTRATOR_APP_PRIVATE_KEY"}
+    assert set(re.findall(r"secrets\.(\w+)", code)) == {"GH_APP_PRIVATE_KEY"}
     assert not re.search(r"^env:", code, re.MULTILINE), "no workflow-level env"
     steps = re.split(
         r"(?=^      - )", code.split("    steps:", 1)[1], flags=re.MULTILINE
@@ -56,7 +56,7 @@ def test_signs_in_as_the_app_and_holds_no_stored_token() -> None:
         re.MULTILINE,
     )
     assert "owner:" not in steps[1] and "repositories:" not in steps[1]
-    assert [s for s in steps if "ORCHESTRATOR_APP_PRIVATE_KEY" in s] == [steps[1]]
+    assert [s for s in steps if "GH_APP_PRIVATE_KEY" in s] == [steps[1]]
     checkout = [s for s in steps if "actions/checkout@" in s]
     assert len(checkout) == 1
     assert "persist-credentials: false" in checkout[0]

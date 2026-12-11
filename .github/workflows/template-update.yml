@@ -7,7 +7,7 @@ name: Take a newer template
 # required checks are green.
 #
 # Signs in as the orchestrator's GitHub App, like orchestrator.yml (SECURITY.md § GitHub App):
-# the Actions variable ORCHESTRATOR_APP_CLIENT_ID and the secret ORCHESTRATOR_APP_PRIVATE_KEY.
+# the Actions variable GH_APP_CLIENT_ID and the secret GH_APP_PRIVATE_KEY.
 # The token is limited to this repository, so the template must be public: update.ps1 fetches
 # it with no credential (every git credential helper, gh's included, cleared for that fetch). The App's Workflows permission lets the token push changes to workflow files, and
 # the pull request it opens starts CI.
@@ -42,8 +42,8 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          client-id: ${{ vars.ORCHESTRATOR_APP_CLIENT_ID }}
-          private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
       # Credential-free checkout: the push goes through gh's credential helper with
       # GH_TOKEN, set up in the step below.

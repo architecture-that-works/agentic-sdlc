@@ -131,9 +131,9 @@ paste it at the prompt; the key is read from its file. Delete the `.pem` file af
 - **In an organization** (shared with all its repositories):
 
   ```bash
-  gh secret set ORCHESTRATOR_APP_PRIVATE_KEY --org <org> --visibility all < <key>.pem
+  gh secret set GH_APP_PRIVATE_KEY --org <org> --visibility all < <key>.pem
   gh secret set CLAUDE_CODE_OAUTH_TOKEN --org <org> --visibility all
-  gh variable set ORCHESTRATOR_APP_CLIENT_ID --org <org> --visibility all --body <client-id>
+  gh variable set GH_APP_CLIENT_ID --org <org> --visibility all --body <client-id>
   ```
 
   This needs one more scope on your `gh` login (the guide's § The `gh` login); without it
@@ -142,9 +142,9 @@ paste it at the prompt; the key is read from its file. Delete the `.pem` file af
   secrets):
 
   ```bash
-  gh secret set ORCHESTRATOR_APP_PRIVATE_KEY --repo <owner>/<name> < <key>.pem
+  gh secret set GH_APP_PRIVATE_KEY --repo <owner>/<name> < <key>.pem
   gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo <owner>/<name>
-  gh variable set ORCHESTRATOR_APP_CLIENT_ID --repo <owner>/<name> --body <client-id>
+  gh variable set GH_APP_CLIENT_ID --repo <owner>/<name> --body <client-id>
   ```
 
 When both hold a secret of the same name, the repository's wins. In GitHub's words: "If a
@@ -155,8 +155,8 @@ precedence." To move a secret from a repository to its organization, see
 ### Step 5 — List what the repository can read
 
 These are the reads `start.ps1` makes. Together the secrets must name both
-`ORCHESTRATOR_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and the variables
-`ORCHESTRATOR_APP_CLIENT_ID`:
+`GH_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and the variables
+`GH_APP_CLIENT_ID`:
 
 ```bash
 gh api --paginate repos/<owner>/<name>/actions/secrets --jq '.secrets[].name'
@@ -181,7 +181,7 @@ issue on the board. Find the run under **Actions → Orchestrator**, named `refi
   **Check the sign-in route**: `<owner>/<name> is owned by a user account. The orchestrator
   signs in as a GitHub App, which needs a repository owned by an organization`. Move it as
   [`SECURITY.md`](SECURITY.md) § GitHub App › Organizations only says.
-- **`ORCHESTRATOR_APP_CLIENT_ID` or `ORCHESTRATOR_APP_PRIVATE_KEY` is missing:** the run is red
+- **`GH_APP_CLIENT_ID` or `GH_APP_PRIVATE_KEY` is missing:** the run is red
   at **Make the App's token for this repository**: `The 'client-id' (or deprecated 'app-id')
   input must be set to a non-empty string`, or the same for `'private-key'`. Check step 5, then
   register the missing one (step 4).

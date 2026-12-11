@@ -444,7 +444,7 @@ function Set-DecisionSection {
 # the author's REST fields (login, type, association) — never GraphQL, which gives no
 # account type. The orchestrator is
 #   - its GitHub App: the bot account '<slug>[bot]' of type Bot, where <slug> is what the
-#     token step passed in ORCHESTRATOR_APP_SLUG (a person running it by hand may set it
+#     token step passed in GH_APP_SLUG (a person running it by hand may set it
 #     in .env). A user account named like the slug is not the App; or
 #   - a person with write access running it by hand on their own gh login, who posts
 #     with the 🤖 / · prefix Add-Comment enforces: a trusted author, not a bot, whose
@@ -453,7 +453,7 @@ function Set-DecisionSection {
 # text starts with: identity is read from the author's fields, never from the text alone.
 function Test-OrchestratorAuthor {
     param([string]$Login = '', [string]$Type = '', [string]$Association = '', [string]$Body = '')
-    $slug = "$env:ORCHESTRATOR_APP_SLUG".Trim()
+    $slug = "$env:GH_APP_SLUG".Trim()
     if ($slug -and $Type -eq 'Bot' -and $Login -eq "$slug[bot]") { return $true }
     if ($Type -eq 'Bot' -or $Association -notin $OrchestratorConfig.TrustedAuthors) { return $false }
     $lead = "$Body".TrimStart()

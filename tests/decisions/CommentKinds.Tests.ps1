@@ -63,7 +63,7 @@ Describe 'Decision: a comment on the issue, when the orchestrator signs in as it
     # A workflow run: the token step named the App, and the orchestrator writes as it.
     BeforeEach {
         $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -Files (Get-JourneyFiles)
-        $env:ORCHESTRATOR_APP_SLUG = 'acme-orchestrator'
+        $env:GH_APP_SLUG = 'acme-orchestrator'
         Set-FakeAppIdentity -Slug 'acme-orchestrator'
     }
     AfterEach { Stop-Journey $script:repo }
@@ -108,7 +108,7 @@ Describe 'Decision: a secret in an orchestrator comment' {
     It 'the value of <Variable> is shown as <Shown>' -ForEach @(
         @{ Variable = 'GH_TOKEN';                Value = 'ghp_journeySecret0123456789'; Set = $true;  Shown = '***' }
         @{ Variable = 'CLAUDE_CODE_OAUTH_TOKEN'; Value = 'sk-ant-oat-journeySecret01';   Set = $true;  Shown = '***' }
-        @{ Variable = 'ORCHESTRATOR_APP_PRIVATE_KEY'; Value = 'MIIEowIBAAKCAQEAjourneyKey01'; Set = $true; Shown = '***' }
+        @{ Variable = 'GH_APP_PRIVATE_KEY'; Value = 'MIIEowIBAAKCAQEAjourneyKey01'; Set = $true; Shown = '***' }
         @{ Variable = 'GH_TOKEN';                Value = 'ghp_notTheTokenOfThisRun01';   Set = $false; Shown = 'itself' }
     ) {
         if ($Set) { [System.Environment]::SetEnvironmentVariable($Variable, $Value) }

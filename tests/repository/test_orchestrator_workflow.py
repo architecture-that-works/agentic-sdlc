@@ -363,7 +363,7 @@ def test_every_job_signs_in_as_the_app_first():
         assert "id: app-token" in steps[1], name
         assert TOKEN_ACTION.search(steps[1]), name
         assert f"client-id: ${{{{ vars.{client_id.group(1)} }}}}" in steps[1], name
-        assert "private-key: ${{ secrets.ORCHESTRATOR_APP_PRIVATE_KEY }}" in steps[1]
+        assert "private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}" in steps[1]
         # No owner or repositories input: the token reaches this repository only.
         assert "owner:" not in steps[1] and "repositories:" not in steps[1], name
 
@@ -372,10 +372,10 @@ def test_the_private_key_is_named_in_the_token_step_only():
     """The App's private key reaches one step per job, the one that makes the token."""
     for name in JOBS:
         for step in _steps(_job(name)):
-            if "ORCHESTRATOR_APP_PRIVATE_KEY" in step:
+            if "GH_APP_PRIVATE_KEY" in step:
                 assert TOKEN_ACTION.search(step), f"{name}: {step.splitlines()[0]}"
     code = _code(WORKFLOW.read_text(encoding="utf-8"))
-    assert code.count("ORCHESTRATOR_APP_PRIVATE_KEY") == len(JOBS)
+    assert code.count("GH_APP_PRIVATE_KEY") == len(JOBS)
 
 
 def test_no_step_reads_a_stored_github_token():
@@ -389,7 +389,6 @@ def test_no_step_reads_a_stored_github_token():
     for name in JOBS:
         for step in _steps(_job(name)):
             if "Orchestrator.psd1" in step or "orchestrator.ps1" in step:
-                assert (
-                    "ORCHESTRATOR_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}"
-                    in step
-                ), f"{name}: {step.splitlines()[0]}"
+                assert "GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}" in step, (
+                    f"{name}: {step.splitlines()[0]}"
+                )

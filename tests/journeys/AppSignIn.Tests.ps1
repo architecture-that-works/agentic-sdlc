@@ -2,7 +2,7 @@
 <#
     App sign-in journey — the orchestrator in a workflow signs in as its GitHub App
     (SECURITY.md § GitHub App): the token step passes the App's slug in
-    ORCHESTRATOR_APP_SLUG, and everything the orchestrator writes is the App's bot account,
+    GH_APP_SLUG, and everything the orchestrator writes is the App's bot account,
     '<slug>[bot]' of type Bot, with whatever association GitHub reports for it. The journey
     takes an issue the App opened (an epic's child issue) from refine to a merge through
     Invoke-Orchestration, as the refine and implement jobs do, and asserts that the App
@@ -20,7 +20,7 @@ Describe 'App sign-in journey' {
     BeforeEach {
         $script:repo = Start-Journey -Name "AppSignIn: $($____Pester.CurrentTest.Name)" -Files (Get-JourneyFiles)
         # What the token step gives every later step of a job.
-        $env:ORCHESTRATOR_APP_SLUG = $script:Slug
+        $env:GH_APP_SLUG = $script:Slug
         Set-FakeAppIdentity -Slug $script:Slug
     }
     AfterEach { Stop-Journey $script:repo }
