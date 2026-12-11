@@ -119,7 +119,15 @@ $TemplateRef = "refs/remotes/template/$TemplateBranch"
 $BranchRef   = "refs/remotes/origin/$UpdateBranch"
 
 $null = Invoke-Git $_Root @('fetch', '--quiet', 'origin', "+refs/heads/${DefaultBranch}:$OriginRef")
-$null = Invoke-Git $_Root @('fetch', '--quiet', "$($Template.clone_url)", "+refs/heads/${TemplateBranch}:$TemplateRef")
+# The template is public (SECURITY.md § GitHub App) and is fetched with no credential: the
+# empty credential.helper, given last, clears every helper configured before it — gh's
+# from `gh auth setup-git` included — so the App's token, limited to this repository, is
+# never offered to the template's address; with no prompt, a private template fails here.
+$prompt = $env:GIT_TERMINAL_PROMPT
+$env:GIT_TERMINAL_PROMPT = '0'
+try {
+    $null = Invoke-Git $_Root @('-c', 'credential.helper=', 'fetch', '--quiet', "$($Template.clone_url)", "+refs/heads/${TemplateBranch}:$TemplateRef")
+} finally { $env:GIT_TERMINAL_PROMPT = $prompt }
 $BranchSha = @(Invoke-Git $_Root @('ls-remote', '--heads', 'origin', "refs/heads/$UpdateBranch") |
     Where-Object { $_ -match '^[0-9a-f]{40}\s' } | ForEach-Object { ($_ -split '\s+')[0] }) | Select-Object -First 1
 if ($BranchSha) { $null = Invoke-Git $_Root @('fetch', '--quiet', 'origin', "+refs/heads/${UpdateBranch}:$BranchRef") }

@@ -118,8 +118,8 @@ Once per organization, an owner of the organization makes both; every later proj
 
 - **The GitHub App:** create it and install it on the organization's repositories as
   [`SECURITY.md`](SECURITY.md) § GitHub App says — its permissions, no webhook, where to install
-  it. Then generate its private key, which downloads a `.pem` file, and copy its **Client ID**
-  from the App's General page.
+  it. Then make its private key (§ GitHub App › Its key), which downloads a `.pem` file, and
+  copy its **Client ID** from the settings page for your GitHub App.
 - **`CLAUDE_CODE_OAUTH_TOKEN`:** run `claude setup-token` and approve in the browser. It prints
   a one-year token once and saves it nowhere, so keep the terminal open for step 4.
 

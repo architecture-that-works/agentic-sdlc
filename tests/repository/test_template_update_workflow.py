@@ -6,7 +6,9 @@ Static text checks (no YAML library) so they run in every project.
 import re
 from pathlib import Path
 
-WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "template-update.yml"
+ROOT = Path(__file__).parents[2]
+WORKFLOW = ROOT / ".github" / "workflows" / "template-update.yml"
+COMMAND = ROOT / ".github" / "orchestrator" / "update.ps1"
 
 
 def _code() -> str:
@@ -69,3 +71,24 @@ def test_runs_the_template_update_command() -> None:
     permissions = _top_level("permissions")
     assert "contents: write" in permissions
     assert "pull-requests: write" in permissions
+
+
+def test_fetches_the_template_with_no_credential() -> None:
+    """The App's token is limited to this repository and never offered to the template's
+    address: the one fetch of the template's clone_url clears every git credential
+    helper (gh's from `gh auth setup-git` included) and cannot prompt."""
+    code = "\n".join(
+        line
+        for line in COMMAND.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    fetches = [
+        line
+        for line in code.splitlines()
+        if "clone_url" in line and "Invoke-Git" in line
+    ]
+    assert len(fetches) == 1, "one fetch reads the template's address"
+    assert re.search(
+        r"Invoke-Git \$_Root @\('-c', 'credential\.helper=', 'fetch',", fetches[0]
+    )
+    assert "$env:GIT_TERMINAL_PROMPT = '0'" in code

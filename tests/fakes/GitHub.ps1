@@ -57,9 +57,9 @@
     Who writes: an issue, a comment, a pull request or a merge the orchestrator makes is
     the login's (OWNER, a user), as on a person's own gh login, until Set-FakeAppIdentity
     names a GitHub App: from then on it is the App's bot account, '<slug>[bot]' of type
-    Bot with no association, as GitHub reports an App's installation token. GraphQL reads
-    (`gh issue view --json comments`) give a bot's login as the bare slug, REST reads as
-    '<slug>[bot]' with its type.
+    Bot with no association, as GitHub reports an App's installation token. A comment's
+    author is read over REST only (login, type, association); the GraphQL read
+    (`gh issue view --json comments`) gives each comment's body and time, no author.
 
     Dot-sourced by the journeys; no top-level param().
 #>
@@ -716,10 +716,9 @@ function ConvertTo-FakeIssueJson {
             'state'    { $Issue.State }
             'labels'   { @($Issue.Labels | ForEach-Object { [pscustomobject]@{ name = $_ } }) }
             'comments' {
+                # No author: the orchestrator reads who wrote a comment over REST only.
                 @(Get-FakeComments -Issue $Issue.Number | ForEach-Object {
-                    # GraphQL names a bot by its bare slug.
-                    $login = if ($_.Type -eq 'Bot') { $_.Login -replace '\[bot\]$', '' } else { $_.Login }
-                    [pscustomobject]@{ author = [pscustomobject]@{ login = $login }; authorAssociation = $_.AuthorAssociation; body = $_.Body; createdAt = $_.CreatedAt }
+                    [pscustomobject]@{ body = $_.Body; createdAt = $_.CreatedAt }
                 })
             }
             default    { throw "issue field '$f'" }

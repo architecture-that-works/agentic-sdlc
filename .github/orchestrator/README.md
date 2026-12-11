@@ -183,7 +183,8 @@ pwsh -NoProfile -File .github/orchestrator/update.ps1
 
 `.github/workflows/template-update.yml` runs the same Command weekly, and by hand from the
 Actions tab, signed in as the orchestrator's GitHub App with a token limited to the project, so
-the template must be a public repository. It reads the template's address from GitHub and builds the
+the template must be a public repository: it fetches the template with no credential. It reads the
+template's address from GitHub and builds the
 branch `template-update` from your default branch, with the template-owned paths checked out
 from the template's default branch. When they changed it opens one pull request, or updates
 the open one: a branch that holds only its own commit is rebuilt; a branch you added a commit

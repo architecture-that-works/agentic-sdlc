@@ -440,11 +440,12 @@ function Set-DecisionSection {
         -Markdown $sb.ToString().TrimEnd()
 }
 
-# The one answer to "did the orchestrator write this?", for a comment or an issue, in
-# either author shape: REST gives a bot's login as '<slug>[bot]' with type Bot, GraphQL
-# gives the bare slug and no type. The orchestrator is
-#   - its GitHub App: the login of the App whose slug the token step passed in
-#     ORCHESTRATOR_APP_SLUG (a person running it by hand may set it in .env), or
+# The one answer to "did the orchestrator write this?", for a comment or an issue, from
+# the author's REST fields (login, type, association) — never GraphQL, which gives no
+# account type. The orchestrator is
+#   - its GitHub App: the bot account '<slug>[bot]' of type Bot, where <slug> is what the
+#     token step passed in ORCHESTRATOR_APP_SLUG (a person running it by hand may set it
+#     in .env). A user account named like the slug is not the App; or
 #   - a person with write access running it by hand on their own gh login, who posts
 #     with the 🤖 / · prefix Add-Comment enforces: a trusted author, not a bot, whose
 #     -Body starts with that prefix.
@@ -453,25 +454,21 @@ function Set-DecisionSection {
 function Test-OrchestratorAuthor {
     param([string]$Login = '', [string]$Type = '', [string]$Association = '', [string]$Body = '')
     $slug = "$env:ORCHESTRATOR_APP_SLUG".Trim()
-    if ($slug -and $Login) {
-        if ($Login -eq "$slug[bot]" -and $Type -in @('', 'Bot')) { return $true }
-        if ($Login -eq $slug -and $Type -in @('', 'Bot')) { return $true }
-    }
+    if ($slug -and $Type -eq 'Bot' -and $Login -eq "$slug[bot]") { return $true }
     if ($Type -eq 'Bot' -or $Association -notin $OrchestratorConfig.TrustedAuthors) { return $false }
     $lead = "$Body".TrimStart()
     return $lead.StartsWith('🤖') -or $lead.StartsWith('·')
 }
 
-# Comments written by a person with write access — the owner's answers and
-# guidance. Excluded: the orchestrator's own comments (Test-OrchestratorAuthor), any
-# bot, and anyone without write access, whose text must never reach an agent prompt. -Since limits to comments
-# created or edited after that moment; it takes a string or a [datetime], because
-# ConvertFrom-Json turns the carrier's ISO timestamps into [datetime], which
-# interpolates as "09/23/2026 23:05:54" — a format the API rejects (HTTP 422).
-# -Strict throws on a failed read instead of returning nothing, for callers that
-# must not mistake "could not read" for "no comments".
-function Get-OwnerComments {
-    param([Parameter(Mandatory)][int]$IssueNumber, [object]$Since = $null, [switch]$Strict)
+# Every comment on an issue over REST, oldest first, across every page — an issue that
+# went through the orchestrator carries many comments, so the one wanted can sit beyond
+# the first hundred. Each is { login; type; association; created_at; body }: the author's
+# fields Test-OrchestratorAuthor reads. -Since limits to comments created or edited after
+# that moment; it takes a string or a [datetime], because ConvertFrom-Json turns the
+# carrier's ISO timestamps into [datetime], which interpolates as "09/23/2026 23:05:54" —
+# a format the API rejects (HTTP 422). A failed read throws.
+function Read-IssueComments {
+    param([Parameter(Mandatory)][int]$IssueNumber, [object]$Since = $null)
 
     $path = "repos/$KanbanRepo/issues/$IssueNumber/comments?per_page=100"
     if ($Since) {
@@ -479,21 +476,31 @@ function Get-OwnerComments {
               else { [datetimeoffset]::Parse("$Since", [cultureinfo]::InvariantCulture).UtcDateTime }
         $path += "&since=$($at.ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture))"
     }
-    # One JSON object per line (@json), across every page — an issue that went
-    # through the orchestrator carries many noise comments, so the newest owner comment
-    # can sit beyond the first page.
+    # One JSON object per line (@json), across every page.
     $jq = '.[] | {login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body} | @json'
     $out = gh api --paginate $path --jq $jq 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        $msg = "Could not read comments on #${IssueNumber}: $(($out | Out-String).Trim())"
-        if ($Strict) { throw $msg }
-        Write-Log "  ⚠️ $msg" -Color Yellow
-        return @()
-    }
+    if ($LASTEXITCODE -ne 0) { throw "Could not read comments on #${IssueNumber}: $(($out | Out-String).Trim())" }
     return @($out | Where-Object { "$_".Trim() } | ForEach-Object {
         try { "$_" | ConvertFrom-Json } catch { $null }
-    } | Where-Object {
-        $_ -and $_.type -ne 'Bot' -and $_.association -in $OrchestratorConfig.TrustedAuthors -and
+    } | Where-Object { $_ })
+}
+
+# Comments written by a person with write access — the owner's answers and
+# guidance. Excluded: the orchestrator's own comments (Test-OrchestratorAuthor), any
+# bot, and anyone without write access, whose text must never reach an agent prompt.
+# -Since as Read-IssueComments. -Strict throws on a failed read instead of returning
+# nothing, for callers that must not mistake "could not read" for "no comments".
+function Get-OwnerComments {
+    param([Parameter(Mandatory)][int]$IssueNumber, [object]$Since = $null, [switch]$Strict)
+
+    try { $comments = Read-IssueComments -IssueNumber $IssueNumber -Since $Since }
+    catch {
+        if ($Strict) { throw }
+        Write-Log "  ⚠️ $($_.Exception.Message)" -Color Yellow
+        return @()
+    }
+    return @($comments | Where-Object {
+        $_.type -ne 'Bot' -and $_.association -in $OrchestratorConfig.TrustedAuthors -and
             -not (Test-OrchestratorAuthor -Login $_.login -Type $_.type -Association $_.association -Body $_.body)
     } | ForEach-Object { [pscustomobject]@{ login = $_.login; created_at = $_.created_at; body = $_.body } })
 }
@@ -513,18 +520,16 @@ function Format-OwnerComments {
 # The orchestrator's own signal comments on an issue, oldest first: comments that start with
 # -Prefix AND were written by the orchestrator (Test-OrchestratorAuthor). The prefix alone
 # is not proof of origin — anyone who can comment can type it — so a comment from any
-# other author is never orchestrator history, whatever it starts with. GraphQL's author
-# shape: the bare login and no type.
+# other author is never orchestrator history, whatever it starts with. Read over REST
+# (Read-IssueComments), every page, for the author's type; an unreadable issue gives none.
 function Get-SignalComments {
     param([Parameter(Mandatory)][int]$IssueNumber, [string]$Prefix = '🤖')
 
-    $raw = gh issue view $IssueNumber --repo $KanbanRepo --json comments 2>$null | Out-String
-    if ($LASTEXITCODE -ne 0 -or -not $raw.Trim()) { return @() }
-    try { $comments = @(($raw | ConvertFrom-Json).comments) } catch { return @() }
+    try { $comments = Read-IssueComments -IssueNumber $IssueNumber } catch { return @() }
     return @($comments |
         Where-Object {
             "$($_.body)".StartsWith($Prefix) -and
-                (Test-OrchestratorAuthor -Login "$($_.author.login)" -Association "$($_.authorAssociation)" -Body "$($_.body)")
+                (Test-OrchestratorAuthor -Login "$($_.login)" -Type "$($_.type)" -Association "$($_.association)" -Body "$($_.body)")
         } |
         ForEach-Object { "$($_.body)" })
 }

@@ -128,7 +128,8 @@ In the organization: Settings → Developer settings → GitHub Apps → **New G
 - **Organization permission** Projects: read and write — the board.
 - Never Administration.
 
-Its **Client ID**, on the App's General page, is the value of `ORCHESTRATOR_APP_CLIENT_ID`.
+Its **Client ID** is the value of `ORCHESTRATOR_APP_CLIENT_ID`. In GitHub's words: "You can find
+your app's IDs on the settings page for your GitHub App."
 
 #### Install it
 
@@ -140,18 +141,22 @@ when it does not.
 
 #### Its key
 
-The App's General page → **Private keys** → **Generate a private key** downloads a `.pem` file.
-Register it as `ORCHESTRATOR_APP_PRIVATE_KEY` from that file (§ Secrets › How a secret is
-replaced), then delete the file. **To replace it:** generate a second key, register it, confirm
-that the next AFK run succeeds, then delete the old key on the same page. An App may hold
-several keys at once, so the old one keeps working until it is deleted.
+The organization's Settings → Developer settings → GitHub Apps → **Edit** next to the App →
+**Credentials** → **Key pairs** → **New key**. In GitHub's words: "You will see a private key in
+PEM format downloaded to your computer." Register it as `ORCHESTRATOR_APP_PRIVATE_KEY` from that
+file (§ Secrets › How a secret is replaced), then delete the file. **To replace it:** make a
+second key the same way, register it, confirm that the next AFK run succeeds, then, under **Key
+pairs**, click **Delete** to the right of the old key. An App may hold several keys at once, so
+the old one keeps working until it is deleted.
 
 #### What each run does
 
-- **Its token:** the first two steps of every job check the route (an organization, the client
-  id set) and make the job's installation token with GitHub's own action
-  `actions/create-github-app-token`, pinned to a commit. The token step is the one step that
-  holds the private key, and it limits the token to the repository the run is in. Every later
+- **Its token:** the first step of every job checks who owns the repository and stops one on a
+  user account (§ Organizations only). The second makes the job's installation token with
+  GitHub's own action `actions/create-github-app-token`, pinned to a commit; it stops on an empty
+  client id or key with the action's message, which the README's step 6 quotes. The token step
+  is the one step that holds the private key, and it limits the token to the repository the run
+  is in. Every later
   step takes the token as `GH_TOKEN`; no step reads a stored token, and a workflow never falls
   back to another sign-in.
 - **Its lifetime:** in GitHub's words, "The installation access token will expire after 1
@@ -178,7 +183,8 @@ several keys at once, so the old one keeps working until it is deleted.
   one repository reaches the organization's board. The token is limited to the run's repository
   and the App keeps its organization Projects permission (#496).
 - **The template must be public:** the template-update job's token reaches only the project, so
-  the template is fetched without a token.
+  `update.ps1` fetches the template with no credential: every git credential helper, `gh`'s
+  included, is cleared for that one fetch.
 - **One GraphQL budget per organization:** in GitHub's words, an installation's primary limit is
   "5,000 points per hour per installation" — the App's own, no longer shared with a person's
   login, but shared by every project the App is installed on. The orchestrator's GraphQL use is

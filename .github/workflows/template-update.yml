@@ -8,8 +8,8 @@ name: Take a newer template
 #
 # Signs in as the orchestrator's GitHub App, like orchestrator.yml (SECURITY.md § GitHub App):
 # the Actions variable ORCHESTRATOR_APP_CLIENT_ID and the secret ORCHESTRATOR_APP_PRIVATE_KEY.
-# The token is limited to this repository, so the template is fetched without it and must be
-# public. The App's Workflows permission lets the token push changes to workflow files, and
+# The token is limited to this repository, so the template must be public: update.ps1 fetches
+# it with no credential (every git credential helper, gh's included, cleared for that fetch). The App's Workflows permission lets the token push changes to workflow files, and
 # the pull request it opens starts CI.
 
 on:
