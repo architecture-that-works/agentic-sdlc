@@ -127,6 +127,12 @@ function Invoke-CloneGit([string[]]$GitArgs) {
     return @($out | ForEach-Object { "$_" })
 }
 
+# The clone signs in to GitHub on the same `gh` login as this Command's API calls. The empty value
+# clears every helper set before it for the host; only the clone's own config is written, never
+# global or system config. The one definition: the clone and -Resume both read it.
+$GhCredentialKey    = 'credential.https://github.com.helper'
+$GhCredentialValues = @('', '!gh auth git-credential')
+
 # A Command beside this one, in-process, on the clone.
 function Invoke-SetupCommand([string]$Command) {
     $global:LASTEXITCODE = 0
@@ -145,11 +151,14 @@ try {
     }
     if (Test-EmptyFolder $Folder) {
         Write-Host "📥 Cloning $($repo.Slug) into $Folder..." -ForegroundColor Cyan
-        $out = & git clone --quiet $repo.CloneUrl $Folder 2>&1
+        $credentialArgs = @($GhCredentialValues | ForEach-Object { '-c'; "$GhCredentialKey=$_" })
+        $out = & git clone --quiet @credentialArgs $repo.CloneUrl $Folder 2>&1
         if ($LASTEXITCODE -ne 0) { throw "git clone failed: $(($out | Out-String).Trim())" }
     } else {
         $origin = "$(& git -C $Folder remote get-url origin 2>$null)".Trim()
         if ($origin -ne $repo.CloneUrl) { throw "$Folder is not a clone of $($repo.Slug) (its origin is '$origin', not '$($repo.CloneUrl)')" }
+        $null = Invoke-CloneGit @('config', '--local', '--replace-all', $GhCredentialKey, $GhCredentialValues[0])
+        $null = Invoke-CloneGit @('config', '--local', '--add', $GhCredentialKey, $GhCredentialValues[1])
     }
 
     $Step = @{ Number = 2; Name = 'settings file' }
