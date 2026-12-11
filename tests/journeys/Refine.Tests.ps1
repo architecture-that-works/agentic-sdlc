@@ -73,7 +73,7 @@ Describe 'Refine journey' {
         # Module Map only for an issue that touches template-owned paths.
         $questioning[0].Prompt | Should -Match 'Read CONTEXT\.md, TEMPLATE\.md § Architectural Constraints \(up to the next\s+heading\)'
         $questioning[0].Prompt | Should -Match 'Read the template''s Module Map\s+\(the rest of TEMPLATE\.md\) only when the issue touches template-owned paths'
-        $questioning[0].Prompt | Should -Match 'land in CONTEXT\.md''s glossary, unless the term''s\s+subject is a template-owned path'
+        $questioning[0].Prompt | Should -Match 'Where each lands is the refine skill''s § Glossary\s+Destination Rule'
         $body | Should -Match '\*\*Problem Statement\*\*\s+A visitor wants to be greeted by name\.'
         $body | Should -Match '\*\*Tracer Bullet\*\*\s+One request with a name gets a greeting with that name\.'
         $decided = @((Get-CarrierState 7).decided_questions)

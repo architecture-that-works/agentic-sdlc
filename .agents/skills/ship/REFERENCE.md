@@ -111,12 +111,13 @@ Nothing is committed or pushed to the default branch after the merge: branch pro
 requires a PR for every change, with no bypass for any user, team or app. Every knowledge
 update is a commit on the feature branch, reviewed and merged with the rest of the PR.
 
-### CONTEXT.md rules
+### TEMPLATE.md and CONTEXT.md rules
 
 1. **New `src/<domain>/` or a file the Map does not list?** Add the Module Map row — in
    `CONTEXT.md` for a project path, in `TEMPLATE.md` for a template-owned path (template
    repository only).
-2. **New kind of work?** Add the Issue-Type Index entry.
+2. **New kind of work?** Add the Issue-Type Index entry — in `CONTEXT.md` for work on project
+   paths, in `TEMPLATE.md` for work on template-owned paths (template repository only).
 3. **New glossary term, bounded context or constraint?** Not in this PR — AGENTS.md Rule 2
    reserves those sections for a `refine` session. Open a follow-up issue naming the change.
 

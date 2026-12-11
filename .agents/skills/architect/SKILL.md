@@ -1,13 +1,13 @@
 ---
 name: architect
-description: Use when mapping dependencies, identifying structural anti-patterns, computing blast radius of a proposed change, validating topology against boundaries declared in CONTEXT.md, or auditing the whole repo for bugs, risk and bloat before any issue exists
+description: Use when mapping dependencies, identifying structural anti-patterns, computing blast radius of a proposed change, validating topology against boundaries declared in CONTEXT.md (TEMPLATE.md for template-owned paths), or auditing the whole repo for bugs, risk and bloat before any issue exists
 ---
 
 # Architect
 
 ## Overview
 
-Prevents structural drift and unplanned side-effects by making the dependency topology visible before changes are committed. Every proposed change gets a blast-radius computation; findings that violate `CONTEXT.md` boundaries block progress. Standalone, the same eye audits the whole repo and turns what it finds into backlog.
+Prevents structural drift and unplanned side-effects by making the dependency topology visible before changes are committed. Every proposed change gets a blast-radius computation; findings that violate the boundaries in `CONTEXT.md` (`TEMPLATE.md` for a template-owned path) block progress. Standalone, the same eye audits the whole repo and turns what it finds into backlog.
 
 **Primary artifact:** Architecture map with dependency metrics and blast-radius report posted as a PR comment; for an audit, ranked findings written as ISSUES.md blocks.
 
@@ -17,7 +17,7 @@ Prevents structural drift and unplanned side-effects by making the dependency to
 
 **Does not own:** Domain model design decisions (→ `refine`), judging a single change (→ `review`), infrastructure, deployment topology and CI/CD configuration (`.github/workflows/`).
 
-**Interfaces with:** `refine` — topology validates the boundaries declared in `CONTEXT.md`. `plan` — blast-radius findings gate scope decisions in the Lean PRD. `review` — blast-radius report is posted as a PR comment for reviewer visibility; the repo audit reuses `review`'s finding categories and severities.
+**Interfaces with:** `refine` — topology validates the boundaries declared in `CONTEXT.md`, or in `TEMPLATE.md` for template-owned paths. `plan` — blast-radius findings gate scope decisions in the Lean PRD. `review` — blast-radius report is posted as a PR comment for reviewer visibility; the repo audit reuses `review`'s finding categories and severities.
 
 ## When to Use
 
@@ -51,7 +51,7 @@ Use whatever static analysis tool is available for the language (e.g. `pyreverse
 
 **What to look for:**
 - Circular dependencies — flag immediately, block merge
-- Layer boundary violations — flag per boundaries in `CONTEXT.md`
+- Layer boundary violations — flag per boundaries in `CONTEXT.md` (`TEMPLATE.md` for a template-owned path)
 - God Objects — single module with high fan-in from multiple layers
 - Anemic domain models — logic scattered across thin wrappers
 
@@ -65,7 +65,7 @@ Run before any code is committed to a PR. Steps:
 
 1. Identify all modules directly changed
 2. Trace all callers and dependents (one level up)
-3. Check each against layer boundaries in `CONTEXT.md`
+3. Check each against layer boundaries in `CONTEXT.md` (`TEMPLATE.md` for a template-owned path)
 4. Classify each affected module: **safe** (within boundary) or **at-risk** (crosses boundary)
 5. Post the report as a PR comment using `gh pr comment`
 
@@ -74,7 +74,7 @@ Run before any code is committed to a PR. Steps:
 ## Blast-Radius Report
 
 **Changed:** module-a, module-b
-**At-risk:** module-c (crosses domain boundary defined in CONTEXT.md §Bounded Contexts)
+**At-risk:** module-c (crosses domain boundary defined in CONTEXT.md §Bounded Contexts; TEMPLATE.md's for a template-owned path)
 **Safe:** module-d, module-e
 
 **Recommendation:** [proceed | refactor first | block]

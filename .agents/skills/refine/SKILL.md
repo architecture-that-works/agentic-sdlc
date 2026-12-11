@@ -9,7 +9,7 @@ description: Use when starting a new feature or task and alignment on requiremen
 
 Prevents premature implementation by forcing full alignment on domain language, architectural boundaries, and interface contracts before a single line of code is written. The agent plays an adversarial Senior Architect — relentless, codebase-first, and always opinionated.
 
-**Primary artifact:** `CONTEXT.md` (the project's glossary + boundaries) and Agent Brief (interface-first specification)
+**Primary artifact:** `CONTEXT.md` (the project's glossary + boundaries), `TEMPLATE.md` (the template's, in the template repository only) and Agent Brief (interface-first specification)
 
 ## Scope
 
@@ -17,7 +17,7 @@ Prevents premature implementation by forcing full alignment on domain language, 
 
 **Does not own:** Architecture mapping and static analysis (→ `architect`), PRD and issue creation (→ `plan`), code implementation (→ `implement`).
 
-**Interfaces with:** `architect` — topology validates boundaries declared in `CONTEXT.md`. `plan` — Agent Brief is the direct input to Lean PRD synthesis.
+**Interfaces with:** `architect` — topology validates boundaries declared in `CONTEXT.md` (`TEMPLATE.md` for a template-owned path). `plan` — Agent Brief is the direct input to Lean PRD synthesis.
 
 ## When to Use
 
@@ -35,7 +35,7 @@ Prevents premature implementation by forcing full alignment on domain language, 
 
 ## Primary Outputs
 
-- `CONTEXT.md` with glossary, bounded contexts, and architectural constraints. A glossary change lands in `CONTEXT.md`; only a term whose subject is a template-owned path lands in `TEMPLATE.md` (in the template repository — a project never edits it)
+- `CONTEXT.md` with the project's glossary, bounded contexts, and architectural constraints; a glossary term lands where § Glossary Destination Rule sends it
 - `.out-of-scope.md` entries for rejected concepts
 - `AGENTS.md` persistence rules (one-time setup; updated only in `refine` sessions)
 - ADRs (one per architectural decision made during the questioning)
@@ -64,23 +64,54 @@ Run relentlessly. Walk every branch of the decision tree. Resolve dependencies b
 - Surface broken windows — name them, don't work around them (PP-4)
 - Propose options, not excuses (PP-3)
 
-### CONTEXT.md Schema
+### TEMPLATE.md and CONTEXT.md Schemas
 
-`CONTEXT.md` (project-owned) and `TEMPLATE.md` (template-owned) share these headings; in `TEMPLATE.md`, Architectural Constraints comes first so it can be read alone.
+The context is two documents. `TEMPLATE.md` is template-owned: the template's map of itself, renewed by every template update and never edited in a project. `CONTEXT.md` is project-owned: the project's own map, never overwritten by an update. This section is the one definition of both; other skills point here.
+
+`TEMPLATE.md` — headings in file order (Architectural Constraints first, so Session Initialisation can read it alone; no Out of Scope section):
 
 ```markdown
+## Architectural Constraints
+Invariants every project inherits.
+
 ## Glossary
-| Term | Definition | Disambiguation |
+| Term | Definition | Disambiguation |   ← the template's workflow terms
 
 ## Bounded Contexts
-| Context | Owns | Does Not Own |
+| Context | Owns | Does Not Own |   ← template-owned paths (.agents/skills/, .github/orchestrator/)
 
+## Module Map
+| Module | Path | Bounded Context | Entry points |   ← template-owned paths only
+
+## Issue-Type → Files Index
+| Working on... | Read first |   ← work on template-owned paths
+```
+
+`CONTEXT.md` — headings in file order:
+
+```markdown
 ## Architectural Constraints
-Invariants that must not be violated in any implementation.
+The project's own constraints (the inherited ones are in TEMPLATE.md).
+
+## Glossary
+| Term | Definition | Disambiguation |   ← the project's own domain terms
+
+## Bounded Contexts
+| Context | Owns | Does Not Own |   ← src/, docs/adr/ and other project-owned paths
+
+## Module Map
+| Module | Path | Bounded Context | Entry points |   ← src/ and project rows; every new top-level src/<domain>/ gets a row here
+
+## Issue-Type → Files Index
+| Working on... | Read first |   ← work on project-owned paths
 
 ## Out of Scope
-Concepts explicitly deferred or rejected (prevents re-proposal in `plan`).
+Link to `.out-of-scope.md`, the one ledger of rejected and deferred concepts.
 ```
+
+### Glossary Destination Rule
+
+A term about the template's workflow — stages, lanes, the orchestrator, checks, engines, labels — goes to `TEMPLATE.md`'s Glossary, and only in the template repository: a project never edits `TEMPLATE.md`, which every template update replaces. A term of the project's own domain goes to `CONTEXT.md`'s Glossary. The same split holds for Module Map and Index rows: a template-owned path's row goes to `TEMPLATE.md`, a `src/` or other project row to `CONTEXT.md`. The `glossary_diffs` answer (`answer.schema.json`) carries no destination field; the rule decides it.
 
 ### AGENTS.md Persistence Rules
 
@@ -115,13 +146,14 @@ Chosen: Option A — because [justification].
 - Bad, because ...
 ```
 
-Store ADRs in `docs/adr/`. Reference by number in `CONTEXT.md` Architectural Constraints.
+Store ADRs in `docs/adr/`. Reference by number in the Architectural Constraints of `TEMPLATE.md` or `CONTEXT.md`, whichever holds the constraint.
 
 ## Quick Reference
 
 | Artefact | Owner | When written |
 |---|---|---|
 | `CONTEXT.md` | `refine` | Start of session; Module Map / Index rows ride in the implementing PR |
+| `TEMPLATE.md` | `refine` (template repository only) | As `CONTEXT.md`, for template terms, constraints and template-owned rows; renewed in a project by every template update |
 | `AGENTS.md` | `refine` | One-time setup; updated only in `refine` sessions |
 | ADR (MADR) | `refine` | One per architectural decision made during the questioning |
 | Agent Brief | `refine` | End of the questioning; input to `plan` |

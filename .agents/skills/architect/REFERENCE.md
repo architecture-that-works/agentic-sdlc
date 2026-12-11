@@ -114,7 +114,7 @@ cat > docs/arch/blast-radius.md << 'EOF'
 ## Blast-Radius Report
 
 **Changed:** <module-a>, <module-b>
-**At-risk:** <module-c> (crosses domain boundary defined in CONTEXT.md §Bounded Contexts)
+**At-risk:** <module-c> (crosses domain boundary defined in CONTEXT.md §Bounded Contexts; TEMPLATE.md's for a template-owned path)
 **Safe:** <module-d>, <module-e>
 
 **Recommendation:** [proceed | refactor first | block]

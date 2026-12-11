@@ -585,6 +585,8 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $readme | Should -Match '^# Acme_Widget\r?\n\r?\n## Purpose\r?\n\r?\nWidgets for "everyone"\r?\n'
         @([regex]::Matches($readme, '(?m)^## (.+?)\r?$') | ForEach-Object { $_.Groups[1].Value }) | Should -Be @('Purpose', 'Run it', 'How it works', 'Status')
         $readme | Should -Match ([regex]::Escape('(.github/orchestrator/README.md)'))
+        $readme | Should -Match ([regex]::Escape('(TEMPLATE.md)')) -Because 'the project README sends readers to TEMPLATE.md for the template''s map and constraints'
+        $readme | Should -Match ('(?m)^\| \[`CONTEXT\.md`\]\(CONTEXT\.md\) \| ' + [regex]::Escape("This project's own")) -Because 'CONTEXT.md is the project''s own map'
         $owners = Read-ProjectFile '.github/CODEOWNERS'
         $owners | Should -Not -Match '@template-owner'
         $owners | Should -Match "(?m)^AGENTS\.md @$($global:FakeGitHub.Login)\r?$"
