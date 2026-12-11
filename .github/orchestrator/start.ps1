@@ -23,7 +23,13 @@
                        branch — before protect, which then requires a pull request for
                        every change, admins included.
       5 protect        protect.ps1, with the run context pointed at the new repository.
-      6 secrets        one line per orchestrator secret and variable the new repository
+      6 owner access   you, the creator, made a direct admin collaborator of the new
+                       repository. The orchestrator acts on an author GitHub reports as
+                       OWNER, MEMBER or COLLABORATOR, and GitHub shows an organization
+                       member whose membership is private as CONTRIBUTOR: without this
+                       your issues would be skipped. A member of the organization is
+                       added at once, with no invitation; any other answer stops here.
+      7 secrets        one line per orchestrator secret and variable the new repository
                        cannot read (its own or its organization's).
     During steps 3–5 the run context names the new repository (GITHUB_REPOSITORY,
     GITHUB_DEFAULT_BRANCH, the clone as the current location, no KANBAN_* setting of this
@@ -192,7 +198,17 @@ try {
     $Step = @{ Number = 5; Name = 'protect' }
     Invoke-SetupCommand "$PSScriptRoot/protect.ps1"
 
-    $Step = @{ Number = 6; Name = 'secrets' }
+    # Get-ProjectStart has stopped any owner that is not an organization, so the owner here
+    # is one: on a user's own repository the creator would already read as OWNER.
+    $Step = @{ Number = 6; Name = 'owner access' }
+    $access = Add-ProjectCollaborator -Repo $repo.Slug -Login $start.Creator
+    if (-not $access.Added) {
+        throw ("$($start.Creator) is not a direct collaborator of $($repo.Slug); GitHub shows a private organization " +
+            "member as CONTRIBUTOR and the orchestrator would skip their issues ($($access.Error)). Fix it with: " +
+            "gh api --method PUT repos/$($repo.Slug)/collaborators/$($start.Creator) -f permission=admin, or accept the invitation")
+    }
+
+    $Step = @{ Number = 7; Name = 'secrets' }
     $readable  = @(Get-RepositorySecretNames -Repo $repo.Slug)
     $missing   = @(Get-OrchestratorSecretNames -Stored | Where-Object { $_ -notin $readable })
     $variables = @(Get-RepositoryVariableNames -Repo $repo.Slug)

@@ -86,10 +86,12 @@
 
         # start.ps1 starts a project from the template (#481): what it starts from and
         # whether it may (Get-ProjectStart), the creation (New-ProjectRepository), and
-        # the orchestrator's secrets and variables the new repository cannot read yet, by
-        # name (#496)
+        # the creator made a direct collaborator so GitHub reports them as COLLABORATOR
+        # (Add-ProjectCollaborator, #508), and the orchestrator's secrets and variables
+        # the new repository cannot read yet, by name (#496)
         'Get-ProjectStart'
         'New-ProjectRepository'
+        'Add-ProjectCollaborator'
         'Get-RepositorySecretNames'
         'Get-RepositoryVariableNames'
         'Get-OrchestratorSecretNames'

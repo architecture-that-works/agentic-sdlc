@@ -308,7 +308,13 @@ fixed bounds: it refines new issues, implements what carries `agent:backlog`, an
 failure at most `MaxRetries` (3, in `lib/Config.ps1`) times per round before stopping on `agent:failed`. It
 acts only on issues opened by, and comments from, the owner and collaborators (`TrustedAuthors`
 in `lib/Config.ps1`, matched by `orchestrator.yml`), and on issues its own GitHub App opened (§ GitHub
-App): on a public repository a stranger's issue, or another bot's, is never processed (#312). When the Claude usage allowance is spent
+App): on a public repository a stranger's issue, or another bot's, is never processed (#312), and
+nor is one by any author GitHub reports as `CONTRIBUTOR` or `NONE`. GitHub reports the association
+the public sees, so an organization member whose membership is private reads as `CONTRIBUTOR`:
+`start.ps1` therefore makes a project's creator a direct admin collaborator, and a further person
+needs to be a direct collaborator with write access, or a public member of the organization,
+before the orchestrator acts on their issues and comments ([orchestrator guide § Who the
+orchestrator acts for](.github/orchestrator/README.md#who-the-orchestrator-acts-for)). When the Claude usage allowance is spent
 it stops work on `agent:paused`, and the next orchestrator run (or the hourly job) resumes it once the
 allowance resets (at most 5 hours later).
 
