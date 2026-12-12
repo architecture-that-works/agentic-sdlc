@@ -185,10 +185,12 @@ function Invoke-Orchestration {
                         Add-Comment -Number $IssueNumber -Body "· no open PR found for this issue — comment noted, but no revision started"
                         return $false
                     }
-                    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
-                    # Dispatch to the implement job so all implement runs stay in one queue.
-                    $null = Start-ImplementRound -IssueNumber $IssueNumber
-                    Add-Comment -Number $IssueNumber -Body "· revision dispatched — the implement run will pick up the owner's change request"
+                    # Queued at agent:backlog: its label event starts the implement run, and
+                    # the hold moves into the carrier (approval_required), so ship holds the
+                    # PR again. A pending run the queue replaces leaves the issue at
+                    # agent:backlog, where the drain picks it up (#518).
+                    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'
+                    Add-Comment -Number $IssueNumber -Body "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
                     return $true
                 }
                 'ack' {

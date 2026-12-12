@@ -6,7 +6,9 @@
     and an owner's comment on a failed issue or on one the agent holds.
 
     Each journey enters through a public entry point the workflow itself calls: the
-    hourly check (Invoke-Reconciliation), the resume of due pauses
+    hourly check (Invoke-Reconciliation), the same pass at the end of another run with
+    no schedule event (Complete-ImplementRun, the drain step; Invoke-Reconciliation
+    -AfterRun, the closed PR's job), the resume of due pauses
     (Resume-PausedIssues), or the orchestrator (Invoke-Orchestration), which pauses an
     issue when the engine reports a spent allowance and routes an owner comment. Time
     passes through the fakes: an issue's last activity is set in the past
@@ -99,6 +101,131 @@ Describe 'Recovery journey' {
         @(Get-FakeComments 40).Count | Should -Be $comments
         Get-FakeEngineCalls | Should -BeNullOrEmpty
         Assert-JourneyClean
+    }
+
+    Context 'with no schedule event' {
+        BeforeEach {
+            $script:stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
+            # Left at agent:implementing by a run that is gone; nothing is running.
+            Add-FakeIssue -Number 40 -Title 'Name the hourly check' -Body (New-PlannedIssueBody -Number 40) -Labels @('agent:implementing') -IdleMinutes ($stuckAfter + 1)
+        }
+
+        It 're-enters an issue nothing works on at the end of the next drain' {
+            # The implement run of another issue ends; nothing is left at agent:backlog.
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @('human:approval')
+
+            Complete-ImplementRun -ResolvedIssue 41
+
+            Get-FakeStateLabel 40 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 40)
+            @(Get-FakeCommentHeadings 40)[-1] | Should -BeLike '· restarting from implement (no activity for * min at agent:implementing)'
+            Get-FakeDispatches | Should -BeNullOrEmpty
+            @(Get-FakeRuns | ForEach-Object Name) | Should -Be @('implement #40 Name the hourly check')
+            Get-FakeStateLabel 41 | Should -Be 'human:approval'
+            Assert-JourneyClean
+        }
+
+        It 're-enters an issue nothing works on at the end of a closed pull request''s run' {
+            $acted = @(Invoke-Reconciliation -AfterRun)
+
+            "$($acted.Number) $($acted.Action)" | Should -Be '40 re-entered:implement'
+            Get-FakeStateLabel 40 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 40)
+            Assert-JourneyClean
+        }
+
+        It 'leaves the issue to a run that is still waiting in the queue' {
+            (Start-FakeRun -Name 'implement #0').Status = 'pending'
+
+            $null = Invoke-Reconciliation -AfterRun
+
+            Get-FakeStateLabel 40 | Should -Be 'agent:implementing'
+            Get-FakeComments 40 | Should -BeNullOrEmpty
+            Assert-JourneyClean
+        }
+
+        It 'stops a drain that made no progress, and still runs the pass' {
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @('agent:backlog')
+
+            { Complete-ImplementRun -ResolvedIssue 41 } | Should -Throw '*still agent:backlog*no progress*'
+
+            Get-FakeDispatches | Should -BeNullOrEmpty
+            Get-FakeStateLabel 40 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 40)
+            Assert-JourneyClean
+        }
+
+        It 'ends a drain quietly when its issue paused, and the pass resumes no pause' {
+            $past = @{ paused_until = (Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o') }
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41 -State $past) -Labels @('agent:paused')
+            Add-FakeIssue -Number 42 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 42) -Labels @('agent:backlog')
+
+            Complete-ImplementRun -ResolvedIssue 41
+
+            # The pause falls due, but resuming probes the engine: the hourly pass does it.
+            Get-FakeStateLabel 41 | Should -Be 'agent:paused'
+            Get-FakeComments 41 | Should -BeNullOrEmpty
+            Get-FakeEngineCalls | Should -BeNullOrEmpty
+            Get-FakeDispatches | Should -BeNullOrEmpty
+            Get-FakeStateLabel 40 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 40)
+            Assert-JourneyClean
+        }
+
+        It 'logs a pass that cannot read the open issues, and fails no run' {
+            $global:FakeGitHub.RefuseSurvey = $true
+
+            { $script:acted = @(Invoke-Reconciliation -AfterRun) } | Should -Not -Throw
+
+            $script:acted | Should -BeNullOrEmpty
+            Get-FakeStateLabel 40 | Should -Be 'agent:implementing'
+            Assert-JourneyClean
+        }
+
+        It 'reads an unreadable run listing as live work, and fails no run' {
+            $global:FakeGitHub.RefuseRuns = $true
+
+            { $null = Invoke-Reconciliation -AfterRun } | Should -Not -Throw
+
+            Get-FakeStateLabel 40 | Should -Be 'agent:implementing'
+            Get-FakeComments 40 | Should -BeNullOrEmpty
+            Assert-JourneyClean
+        }
+    }
+
+    Context 'a cancelled implement run' {
+        It 'is named on an issue at <Label>, saying <Next>' -ForEach @(
+            @{ Label = 'agent:backlog';      Next = 'still queued at ?agent:backlog?: the drain' }
+            @{ Label = 'human:approval';     Next = 'which a person holds, so nothing queues it again — it is left to you' }
+            @{ Label = 'agent:implementing'; Next = 'the recovery pass re-enters it once nothing has worked on it for * min' }
+        ) {
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @($Label)
+            $running = Start-FakeRun -Name 'implement #42 Name the decisions'
+            $cancelled = Add-FakeRun -Name 'implement #41 Name the fakes' -Group 'implement-ship'
+            $null = Add-FakeRun -Name 'implement #0' -Group 'implement-ship'
+            $cancelled.Conclusion | Should -Be 'cancelled'
+            # The drain run of #0 is cancelled too, and names no issue.
+            $null = Add-FakeRun -Name 'implement #41 Name the fakes' -Group 'implement-ship'
+            Complete-FakeRun -Id $running.Id
+
+            $null = Invoke-Reconciliation -AfterRun
+            $null = Invoke-Reconciliation -AfterRun
+
+            $signals = @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⏹') } | ForEach-Object Body)
+            $signals.Count | Should -Be 1
+            $signals[0] | Should -BeLike "🤖⏹ Implement run $($cancelled.Id) was cancelled before it started (a newer run replaced it in the queue)*"
+            $signals[0] | Should -BeLike "*$Next*"
+            Get-FakeStateLabel 41 | Should -Be $Label
+            Assert-JourneyClean
+        }
+
+        It 'is not named on a closed issue' {
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @('agent:shipped') -State 'CLOSED'
+            $null = Start-FakeRun -Name 'implement #42 Name the decisions'
+            $null = Add-FakeRun -Name 'implement #41 Name the fakes' -Group 'implement-ship'
+            $null = Add-FakeRun -Name 'implement #42 Name the decisions again' -Group 'implement-ship'
+
+            $null = Invoke-Reconciliation -AfterRun
+
+            Get-FakeComments 41 | Should -BeNullOrEmpty
+            Assert-JourneyClean
+        }
     }
 
     It 'restarts refine for a stalled issue that was never planned' {

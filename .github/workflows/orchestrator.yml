@@ -32,13 +32,15 @@ name: Orchestrator
 #                                                  merged it: merged → agent:shipped +
 #                                                  a comment, nothing pushed; closed unmerged →
 #                                                  agent:failed, your comment retries. Skipped
-#                                                  only if the issue is already terminal.
+#                                                  only if the issue is already terminal. Then
+#                                                  the recovery pass (as the hourly one, no
+#                                                  paused resume) runs whatever happened
 #   any feature/{n}-* PR merges                 → conflict check: every other held PR
 #                                                  (human:approval) that now conflicts with the
-#                                                  default branch gets a round (implement →
-#                                                  review → ship, which holds it again) and one
-#                                                  comment naming the merge; a clean one is
-#                                                  left alone (#374)
+#                                                  default branch is queued at agent:backlog
+#                                                  (implement → review → ship, which holds it
+#                                                  again) with one comment naming the merge; a
+#                                                  clean one is left alone (#374, #518)
 #   hourly schedule                             → reconcile: re-enter any agent-held state
 #                                                  nothing is working on, and resume
 #                                                  agent:paused once the Claude usage limit
@@ -51,7 +53,10 @@ name: Orchestrator
 # Queue behaviour:
 #   implement runs one at a time (concurrency group). A pending run can be replaced by
 #   a newer one, so each run's drain step re-dispatches while agent:backlog issues
-#   remain — nothing labelled is ever skipped, oldest first.
+#   remain — nothing labelled is ever skipped, oldest first. Every round (a new issue,
+#   a conflict round, an owner's revision) enters through agent:backlog for that reason.
+#   The drain then runs the recovery pass, which also names each implement run that was
+#   cancelled while it waited on its issue (#518).
 
 # Each run is named for the job its trigger starts and the issue it works on:
 # `refine #12 <title>`, `implement #12 <title>` (any label added), `comment #12 <title>`,
@@ -372,30 +377,10 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
-          $labels = gh api "repos/$env:GITHUB_REPOSITORY/issues/$($env:RESOLVED_ISSUE)/labels" `
-            --jq '[.[].name] | join(",")' 2>$null
-          if (",$labels," -like '*,agent:paused,*') {
-            Write-Output "Paused on the Claude usage limit — resumes on the next orchestrator run or the hourly check; pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile resumes it now."
-            exit 0
-          }
-          if (",$labels," -like '*,agent:backlog,*') {
-            Write-Output "::error::Issue #$($env:RESOLVED_ISSUE) is still agent:backlog after the orchestrator — no progress; halting drain to avoid an infinite loop."
-            exit 1
-          }
-          $remaining = gh issue list --repo $env:GITHUB_REPOSITORY `
-            --label 'agent:backlog' --state open `
-            --json number --jq 'length' 2>$null
-          $remaining = if ($remaining) { [int]$remaining.Trim() } else { 0 }
-          if ($remaining -gt 0) {
-            Write-Output "$remaining remaining agent:backlog issue(s) — dispatching next drain run."
-            gh workflow run orchestrator.yml `
-              --repo $env:GITHUB_REPOSITORY `
-              --ref "$env:GITHUB_REF_NAME" `
-              --field stage=implement `
-              --field issue_number=0
-          } else {
-            Write-Output "Backlog fully drained."
-          }
+          # Dispatches the next run while agent:backlog issues remain, then runs the
+          # recovery pass; no model token and no engine — neither needs one (#518).
+          Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
+          Complete-ImplementRun -ResolvedIssue ([int]$env:RESOLVED_ISSUE)
 
   # ── Ship (manual) — merge one issue's PR ─────────────────────────────────────
   # The orchestrator ships in-process after review approves; this is the owner's manual
@@ -534,6 +519,20 @@ jobs:
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           Complete-HeldPR -PRNumber ([int]$env:PR_NUMBER) -Branch $env:PR_BRANCH -Merged ($env:PR_MERGED -eq 'true')
 
+      # The recovery pass, after every close and whatever the steps above did: GitHub
+      # drops or delays the hourly schedule, so an issue nothing works on is re-entered
+      # here too, and a cancelled implement run is named on its issue (#518). The same
+      # pass as the hourly one, without the paused resume: no engine, no model token.
+      - name: Re-enter what nothing is working on
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
+          $null = Invoke-Reconciliation -AfterRun
+
   # ── Feature-branch PR merged — start a round for each held PR that now conflicts ─
   # A job of its own, not a step behind pr-closed's shipped-issue gate: it must run
   # after every merge, the orchestrator's own included (#374). Concurrency is per job,
@@ -578,7 +577,8 @@ jobs:
 
       # Credential-free checkout of every branch (fetch-depth 0): the conflict probe
       # is an in-memory git merge-tree over these refs and never pushes (#349).
-      # GH_TOKEN is used only by gh — labels, the comment and the implement dispatch.
+      # GH_TOKEN is used only by gh — labels and the comment; the agent:backlog label
+      # event starts the round's implement run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}

@@ -66,17 +66,21 @@ Describe 'Decision: an owner comment' {
         Assert-JourneyClean
     }
 
-    It 'on human:approval with an open pull request dispatches a revision' {
+    It 'on human:approval with an open pull request queues a revision, keeping the hold' {
         Stop-Journey $script:repo
         $script:repo = Start-Journey -Name 'Decision: a revision of a held pull request' -Files (Get-JourneyFiles)
         $null = New-HeldIssue -Number 33 -Title 'Name the decisions' -Row '| Decision | A table of outcomes |'
         Add-FakeComment -Issue 33 -Body 'Call it a decision table.'
+        $runs = @(Get-FakeRuns).Count
 
         $null = Invoke-Orchestration -IssueNumber 33 -From comment
 
-        Get-FakeStateLabel 33 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 33)
-        @(Get-FakeCommentHeadings 33)[-1] | Should -Be "· revision dispatched — the implement run will pick up the owner's change request"
-        @($global:FakeGitHub.Dispatches | ForEach-Object { "$($_.Workflow) $($_.Fields -join ' ')" }) | Should -Be @('orchestrator.yml stage=implement issue_number=33')
+        Get-FakeStateLabel 33 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 33)
+        (Get-CarrierState 33).approval_required | Should -BeTrue
+        @(Get-FakeCommentHeadings 33)[-1] | Should -Be "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
+        # The label event is the implement run; no dispatch is made beside it.
+        Get-FakeDispatches | Should -BeNullOrEmpty
+        @(Get-FakeRuns | Select-Object -Skip $runs | ForEach-Object Name) | Should -Be @('implement #33 Name the decisions')
         Assert-JourneyClean
     }
 }

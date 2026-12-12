@@ -29,6 +29,11 @@
     on agent:failed with the history named, so a permanently broken issue cannot be
     re-queued every hour forever.
 
+    The pass runs hourly, and also at the end of every drain and every closed
+    feature-branch PR (-AfterRun, #518): GitHub drops or delays scheduled runs, so
+    recovery does not wait on the schedule alone. The same pass reports each implement
+    run that was cancelled while it waited in the queue, on its issue.
+
     Loaded after lib/GitHub.ps1 — it needs the carrier, labels, comments and
     Resume-PausedIssues.
 #>
@@ -175,13 +180,20 @@ function Start-ImplementRun {
 # silent between progress comments, and re-entering it would queue a second
 # orchestrator run behind live work. This check makes the in-flight states safe outright.
 #
-# Self is excluded — the reconciliation pass is itself an orchestrator.yml run and would
-# otherwise always see the orchestrator as busy. A failed check reads as busy: never
-# re-enter work that might be live.
+# Every run that has not completed counts as live: queued, in progress, and a run
+# that waits on a concurrency group (pending, waiting, requested). The pass also runs
+# at the end of a drain and of a closed PR's run (#518), where the next implement run
+# is often still waiting in the implement-ship group; missing it would re-enter work
+# that is queued.
+#
+# Self is excluded — the reconciliation pass is itself an orchestrator.yml run (the
+# hourly job, the drain, the closed PR's job) and would otherwise always see the
+# orchestrator as busy. A failed check reads as busy: never re-enter work that might
+# be live.
 function Test-OrchestratorBusy {
     $self = if ($env:GITHUB_RUN_ID) { [long]$env:GITHUB_RUN_ID } else { 0 }
     $raw  = gh api "repos/$KanbanRepo/actions/workflows/$($OrchestratorConfig.OrchestratorWorkflow)/runs?per_page=50" `
-        --jq "[.workflow_runs[] | select((.status == `"in_progress`" or .status == `"queued`") and .id != $self)] | length" 2>&1 | Out-String
+        --jq "[.workflow_runs[] | select(.status != `"completed`" and .id != $self)] | length" 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
         Write-Log "  ⚠️ Could not check for live orchestrator runs — assuming the orchestrator is busy." -Color Yellow
         return $true
@@ -192,6 +204,62 @@ function Test-OrchestratorBusy {
         return $true
     }
     return $count -gt 0
+}
+
+# ── Cancelled runs ────────────────────────────────────────────────────────────
+
+# GitHub keeps one pending run per concurrency group: a newer implement run queued
+# behind the running one cancels the one already waiting. A run cancelled while it
+# waits never starts its job, so no step of it can say so — the signal comes from the
+# next run that is sure to happen, the recovery pass (#518).
+#
+# The orchestrator names every implement run for its issue (orchestrator.yml run-name:
+# `implement #<n> <title>` for a label event, `implement #<n>` for a dispatch), and the
+# run's name is its display_title in the Actions API. This is the one place that name
+# is read back. `implement #0` is a drain run, which names no issue.
+$KanbanImplementRunName = '^implement #(\d+)\b'
+
+# The recently completed orchestrator runs whose conclusion is cancelled, each with the
+# issue its name gives: { Id; Issue }. Runs that name no issue are left out.
+function Get-CancelledImplementRuns {
+    $raw = gh api "repos/$KanbanRepo/actions/workflows/$($OrchestratorConfig.OrchestratorWorkflow)/runs?status=completed&per_page=50" `
+        --jq '.workflow_runs[] | select(.conclusion == "cancelled") | {id, display_title} | @json' 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not list the cancelled orchestrator runs: $($raw.Trim())" }
+    foreach ($line in @($raw -split '\r?\n' | Where-Object { $_.Trim().StartsWith('{') })) {
+        $run = $line | ConvertFrom-Json
+        if ("$($run.display_title)" -notmatch $KanbanImplementRunName) { continue }
+        $issue = [int]$Matches[1]
+        if ($issue -le 0) { continue }
+        [pscustomobject]@{ Id = [long]$run.id; Issue = $issue }
+    }
+}
+
+# One 🤖⏹ signal comment on the issue of each cancelled implement run, saying what
+# happens next. -Rows are the survey's open issues: a closed issue gets no signal. The
+# run id is the de-duplication key — a run already named in a 🤖⏹ comment on its
+# issue is not reported again. Re-entry is not done here; it stays with the drain and
+# the stuck-state loop.
+function Send-CancelledRunSignals {
+    param([object[]]$Rows)
+
+    $open = @{}
+    foreach ($r in @($Rows)) { $open[[int]$r.Number] = $r }
+    foreach ($run in @(Get-CancelledImplementRuns)) {
+        $row = $open[$run.Issue]
+        if (-not $row) { continue }
+        $named = @(Get-SignalComments -IssueNumber $run.Issue -Prefix '🤖⏹' | Where-Object { $_ -match "\b$($run.Id)\b" })
+        if ($named.Count -gt 0) { continue }
+
+        $next = if ($row.Label -eq 'agent:backlog') {
+            'It is still queued at `agent:backlog`: the drain at the end of the running implement run starts it again.'
+        } elseif ($row.Holder -eq 'human') {
+            "It is at ``$($row.Label)``, which a person holds, so nothing queues it again — it is left to you."
+        } else {
+            "It is at ``$($row.Label)``: the recovery pass re-enters it once nothing has worked on it for $($OrchestratorConfig.StuckAfterMinutes) min."
+        }
+        Add-Comment -Number $run.Issue -Body ("🤖⏹ Implement run $($run.Id) was cancelled before it started (a newer run replaced it in the queue)`n`n$next")
+        Write-Log "  ⏹ #$($run.Issue) — implement run $($run.Id) was cancelled; signalled." -Color Yellow
+    }
 }
 
 # ── Survey ────────────────────────────────────────────────────────────────────
@@ -275,8 +343,28 @@ function Set-ReconcileCount {
 #
 # -WhatIf reports what it would do and changes nothing — the intended way to check
 # the grace period against real activity before trusting it unattended.
+#
+# -AfterRun is the same pass at the end of another run — every drain
+# (Complete-ImplementRun) and every closed feature-branch PR (orchestrator.yml
+# pr-closed) — so recovery does not wait on a schedule GitHub may drop (#518). The
+# grace period, the cap and the liveness check are the hourly pass's. It leaves
+# agent:paused alone (resuming probes the engine, which those jobs do not install),
+# and a failure in it is logged and never fails the run it ends.
 function Invoke-Reconciliation {
-    param([switch]$WhatIf)
+    param([switch]$WhatIf, [switch]$AfterRun)
+
+    if ($AfterRun) {
+        try { return Invoke-ReconcilePass }
+        catch {
+            Write-Log "  ⚠️ The recovery pass after this run failed: $($_.Exception.Message)" -Color Yellow
+            return @()
+        }
+    }
+    return Invoke-ReconcilePass -WhatIf:$WhatIf -ResumePaused
+}
+
+function Invoke-ReconcilePass {
+    param([switch]$WhatIf, [switch]$ResumePaused)
 
     $StuckAfterMinutes = $OrchestratorConfig.StuckAfterMinutes
     $MaxReconcile      = $OrchestratorConfig.MaxReconcile
@@ -284,10 +372,17 @@ function Invoke-Reconciliation {
     $rows = @(Get-StuckIssue)
     Write-Log "⚖ Reconciliation — $($rows.Count) open issue(s); stuck after ${StuckAfterMinutes}m, cap $MaxReconcile." -Color Cyan
 
+    # A cancelled implement run cannot say so itself: name it on its issue. One failed
+    # read of the runs does not stop the re-entries below.
+    if (-not $WhatIf) {
+        try { Send-CancelledRunSignals -Rows $rows }
+        catch { Write-Log "  ⚠️ Could not report cancelled implement runs: $($_.Exception.Message)" -Color Yellow }
+    }
+
     # agent:paused has its own time gate (the engine's reported reset time), which
     # Resume-PausedIssues owns. The hourly check only decides that it should run.
     $paused = @($rows | Where-Object { $_.Verdict -eq 'paused' })
-    if ($paused.Count -gt 0 -and -not $WhatIf) { Resume-PausedIssues }
+    if ($paused.Count -gt 0 -and $ResumePaused -and -not $WhatIf) { Resume-PausedIssues }
 
     $acted = [System.Collections.Generic.List[pscustomobject]]::new()
     $stuck = @($rows | Where-Object { $_.Verdict -eq 'stuck' })
@@ -368,6 +463,49 @@ function Invoke-Reconciliation {
 
     Write-ReconcileSummary -Rows $rows -Acted $acted.ToArray() -Mode $(if ($WhatIf) { 'survey' } else { 'actions' })
     return $acted.ToArray()
+}
+
+# ── The end of an implement run ───────────────────────────────────────────────
+
+# The drain: orchestrator.yml's last step of every implement run, whatever the run's
+# outcome. A pending run in the one implement queue can be replaced by a newer one, so
+# while open agent:backlog issues remain it dispatches the next implement run (issue 0
+# — the oldest queued issue). A conflict or revision round whose run was replaced is
+# still at agent:backlog, so it is picked up here (#518). It always ends with the
+# recovery pass (Invoke-Reconciliation -AfterRun).
+#
+# -ResolvedIssue is the issue this run worked on. Paused on the usage limit: the drain
+# stops quietly — the pause resumes later. Still at agent:backlog: the run made no
+# progress, and dispatching again could loop forever, so it throws.
+function Complete-ImplementRun {
+    param([Parameter(Mandatory)][int]$ResolvedIssue)
+
+    try {
+        $labels = @(Get-IssueLabel -IssueNumber $ResolvedIssue)
+        if ($labels -contains 'agent:paused') {
+            Write-Log ("Paused on the Claude usage limit — resumes on the next orchestrator run or the hourly check; " +
+                "pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile resumes it now.") -Color Yellow
+            return
+        }
+        if ($labels -contains 'agent:backlog') {
+            throw "Issue #$ResolvedIssue is still agent:backlog after the orchestrator — no progress; halting drain to avoid an infinite loop."
+        }
+
+        $raw = gh api "repos/$KanbanRepo/issues?labels=agent:backlog&state=open&per_page=100" `
+            --jq '.[] | select(.pull_request == null) | .number' 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "Could not list the agent:backlog issues: $raw" }
+        $remaining = @($raw | Where-Object { "$_".Trim() }).Count
+        if ($remaining -eq 0) {
+            Write-Log 'Backlog fully drained.' -Color Green
+            return
+        }
+        Write-Log "$remaining remaining agent:backlog issue(s) — dispatching next drain run." -Color Cyan
+        $out = gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
+            --field stage=implement --field issue_number=0 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "Could not dispatch the next drain run: $($out.Trim())" }
+    } finally {
+        $null = Invoke-Reconciliation -AfterRun
+    }
 }
 
 # A table of every issue inspected and the verdict for each, in the GHA job

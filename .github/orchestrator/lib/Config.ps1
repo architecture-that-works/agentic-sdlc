@@ -127,9 +127,9 @@ $OrchestratorConfig = @{
         'docs/adr/*', '.agents/skills/*'
     )
 
-    # The orchestrator's workflow, by file name: every dispatch (gh workflow run) and the
-    # read of its live runs (Test-OrchestratorBusy) take it from here. The workflow names its
-    # own file where its drain step dispatches itself.
+    # The orchestrator's workflow, by file name: every dispatch (gh workflow run, the
+    # drain's included — Complete-ImplementRun) and every read of its runs (the liveness
+    # check, Test-OrchestratorBusy, and the cancelled-run signal) take it from here.
     OrchestratorWorkflow = 'orchestrator.yml'
 
     # Required checks: the ci.yml job names branch protection requires
@@ -365,7 +365,7 @@ $StateLabels = [ordered]@{
         LaneName    = 'Implementing'
         Holder      = 'agent'
         Recovery    = 'restart'
-        AllowedFrom = @('agent:backlog', 'agent:reviewing', 'human:approval')
+        AllowedFrom = @('agent:backlog', 'agent:reviewing')
         OnComment   = 'ack'
         StartsRun   = 'implement'
         Color       = 'e4e669'

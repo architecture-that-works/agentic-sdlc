@@ -51,7 +51,9 @@ A journey enters only through a public entry point the workflow calls — the or
 `Invoke-Orchestration -IssueNumber <n> -From refine|implement|comment`, or the function a
 workflow step calls itself: `Complete-HeldPR -PRNumber <n> -Branch <branch> -Merged <bool>`
 (orchestrator.yml `pr-closed`), `Start-ConflictRounds -MergedPR <n>` (orchestrator.yml `conflict-rounds`), and the
-hourly job's `Invoke-Reconciliation` and `Resume-PausedIssues` (orchestrator.yml `reconcile`). Time passes
+hourly job's `Invoke-Reconciliation` and `Resume-PausedIssues` (orchestrator.yml `reconcile`), the drain
+step's `Complete-ImplementRun -ResolvedIssue <n>` (orchestrator.yml `implement`) and pr-closed's
+`Invoke-Reconciliation -AfterRun`. Time passes
 through the fakes, not a clock: Set-FakeIssueIdle puts an issue's last activity in the past,
 and a pause is seeded with its resume time (`New-PlannedIssueBody -State @{ paused_until = … }`). It
 asserts only what the owner sees: the issue's label, the kind of comments posted (a 🤖 signal
@@ -86,8 +88,12 @@ the fake engine, for the engine adapter's own tables only.
   happened to a PR (opened as draft, marked ready, back to draft, merged).
   `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields; `issue
   create` opens an issue (an epic's children); Get-FakeDispatches reads the workflow dispatches
-  as { Stage; Issue }. The orchestrator runs listing answers no live run unless `LiveRuns` (a
-  count) is set. A `gh` call it does not know fails the test and names the call.
+  as { Stage; Issue }. It holds the orchestrator's workflow runs: a dispatch and an
+  `agent:backlog` label event each queue one, named as the workflow names it, and while a run of
+  the implement-ship group is in progress a newer queued run cancels the one waiting
+  (Add-FakeRun, Start-FakeRun, Complete-FakeRun, Get-FakeRuns); the liveness check counts every
+  run not completed. `RefuseRuns` and `RefuseSurvey` make the runs listing and the open-issues
+  listing fail. A `gh` call it does not know fails the test and names the call.
 - **The fake engine** replaces `Invoke-EngineTask` and replays what each Task is scripted to
   return, in order: an outcome, a reply, a checked answer (a call with a schema that finishes
   without one ends on `no_answer`, as the adapter's does; a spent allowance is the outcome

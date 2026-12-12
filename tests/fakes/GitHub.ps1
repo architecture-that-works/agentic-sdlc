@@ -13,8 +13,16 @@
 
     Each issue has a last-activity time (updated_at) that every change to it moves to
     now: a label, a comment, a body edit. The repository-wide open-issues listing the
-    hourly check reads serves it. The orchestrator workflow-runs listing the hourly check's liveness
-    check reads answers no live run unless the journey sets LiveRuns (a count).
+    hourly check reads serves it.
+
+    It holds the orchestrator's workflow runs (Runs: { Id; Name; Group; Status; Conclusion }),
+    named as orchestrator.yml names them. A dispatch (`gh workflow run`) adds `<stage> #<n>`,
+    and an agent:backlog label event adds `implement #<n> <title>`; implement and ship
+    runs share the implement-ship group. GitHub keeps one pending run per group: while a
+    run of the group is in progress, a newly queued run cancels the one already waiting
+    (completed, cancelled). A journey queues, starts and ends runs by hand (Add-FakeRun, Start-FakeRun,
+    Complete-FakeRun) and reads them (Get-FakeRuns); the liveness check reads every run
+    not completed, and the cancelled-run signal the completed ones.
 
     It also holds one project board (its fields, options and items: Get-FakeBoardItem;
     Get-FakeBoardSettings gives the KANBAN_* settings a journey states for it), or none
@@ -99,7 +107,8 @@ $global:FakeGhJq = @{
     Survey      = '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name]} | @json'
     SecretNames = '.secrets[].name'
     # The live orchestrator runs other than the asking run: a journey runs in no workflow run (id 0).
-    LiveRuns    = '[.workflow_runs[] | select((.status == "in_progress" or .status == "queued") and .id != 0)] | length'
+    LiveRuns    = '[.workflow_runs[] | select(.status != "completed" and .id != 0)] | length'
+    CancelledRuns = '.workflow_runs[] | select(.conclusion == "cancelled") | {id, display_title} | @json'
 }
 
 # ── Starting state ───────────────────────────────────────────────────────────
@@ -133,7 +142,9 @@ function New-FakeGitHub {
         WorkflowRuns   = @{}          # workflow run id → @{ Sha; Workflow }, as the runs listing served it
         CheckConclusion = 'success'   # every required check on every pushed commit, unless set
         CheckDefaults  = @{ Conclusions = @{}; Missing = @(); Runs = @() }   # Set-FakeChecks
-        LiveRuns       = 0            # orchestrator.yml runs in progress or queued (the hourly check's liveness check)
+        Runs           = [System.Collections.Generic.List[object]]::new()   # orchestrator.yml runs: { Id; Name; Group; Status; Conclusion }
+        RefuseRuns     = $false       # every orchestrator runs listing fails (HTTP 502)
+        RefuseSurvey   = $false       # the open-issues listing the hourly check reads fails (HTTP 502)
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
@@ -476,6 +487,31 @@ function Get-FakeDispatches {
     })
 }
 
+# The orchestrator's workflow runs, oldest first: { Id; Name; Group; Status; Conclusion }.
+function Get-FakeRuns {
+    return @($global:FakeGitHub.Runs)
+}
+
+# A run GitHub starts (in_progress): -Id one of Get-FakeRuns, or -Name a run of its own,
+# as for a run already going when the journey begins (in the implement-ship group
+# unless -Group says otherwise). Returns the run.
+function Start-FakeRun {
+    param([long]$Id = 0, [string]$Name = '', [string]$Group = 'implement-ship')
+    $run = if ($Id) { @($global:FakeGitHub.Runs | Where-Object Id -eq $Id)[0] } else { Add-FakeRun -Name $Name -Group $Group }
+    if (-not $run) { throw "The fake GitHub holds no run $Id." }
+    $run.Status = 'in_progress'
+    return $run
+}
+
+# A run that ends: completed, with -Conclusion (success unless given).
+function Complete-FakeRun {
+    param([Parameter(Mandatory)][long]$Id, [string]$Conclusion = 'success')
+    $run = @($global:FakeGitHub.Runs | Where-Object Id -eq $Id)[0]
+    if (-not $run) { throw "The fake GitHub holds no run $Id." }
+    $run.Status = 'completed'
+    $run.Conclusion = $Conclusion
+}
+
 # The transitions this fake recorded since New-FakeGitHub, removals nothing followed included.
 function Get-FakeTransitions {
     Complete-FakeTransitions
@@ -562,6 +598,29 @@ function Add-FakeLabel {
     $issue.Labels.Add($Label)
     Update-FakeActivity $issue
     $global:FakeGitHub.Changes.Add("#${Number}: label + $Label")
+    # The agent:backlog label event starts orchestrator.yml's implement job.
+    if ($Label -eq 'agent:backlog') { $null = Add-FakeRun -Name "implement #$Number $($issue.Title)" -Group 'implement-ship' }
+}
+
+# A new orchestrator run, queued in -Group. GitHub keeps one pending run per group: while
+# a run of the group is in progress, this one waits (pending) and the one that waited
+# before it is cancelled.
+function Add-FakeRun {
+    param([string]$Name, [string]$Group)
+    $fake = $global:FakeGitHub
+    $busy = @($fake.Runs | Where-Object { $_.Group -eq $Group -and $_.Status -eq 'in_progress' }).Count -gt 0
+    if ($busy) {
+        foreach ($waiting in @($fake.Runs | Where-Object { $_.Group -eq $Group -and $_.Status -in 'queued', 'pending', 'waiting' })) {
+            $waiting.Status = 'completed'
+            $waiting.Conclusion = 'cancelled'
+        }
+    }
+    $run = [pscustomobject]@{
+        Id = [long](7001 + $fake.Runs.Count); Name = $Name; Group = $Group
+        Status = $(if ($busy) { 'pending' } else { 'queued' }); Conclusion = $null
+    }
+    $fake.Runs.Add($run)
+    return $run
 }
 
 function Read-FakeBodyFile {
@@ -1016,13 +1075,21 @@ function Invoke-FakeGhRoute {
             }
             # Every open issue with its last activity and labels: the hourly check's survey.
             if ($rest -eq 'issues' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Survey) {
+                if ($fake.RefuseSurvey) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
                 return @($fake.Issues.Values | Where-Object State -eq 'OPEN' | ForEach-Object {
                     [ordered]@{ n = $_.Number; u = $_.UpdatedAt; l = @($_.Labels) } | ConvertTo-Json -Compress
                 })
             }
-            # How many orchestrator runs are live, other than the asking run: none unless LiveRuns is set.
+            # How many orchestrator runs are live (not completed), other than the asking run.
+            if ($rest -eq 'actions/workflows/orchestrator.yml/runs' -and $fake.RefuseRuns) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
             if ($rest -eq 'actions/workflows/orchestrator.yml/runs' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.LiveRuns) {
-                return "$($fake.LiveRuns)"
+                return "$(@($fake.Runs | Where-Object Status -ne 'completed').Count)"
+            }
+            # The completed orchestrator runs that were cancelled, newest first, with their names.
+            if ($rest -eq 'actions/workflows/orchestrator.yml/runs' -and $method -eq 'GET' -and $query['status'] -eq 'completed' -and $jq -eq $global:FakeGhJq.CancelledRuns) {
+                $runs = @($fake.Runs | Where-Object { $_.Status -eq 'completed' -and $_.Conclusion -eq 'cancelled' })
+                [array]::Reverse($runs)
+                return @($runs | ForEach-Object { [ordered]@{ id = $_.Id; display_title = $_.Name } | ConvertTo-Json -Compress })
             }
             if ($rest -eq 'issues' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Issues) {
                 $state = if ($query['state']) { $query['state'].ToUpper() } else { 'OPEN' }
@@ -1324,6 +1391,10 @@ function Invoke-FakeGhRoute {
 
         '^workflow run$' {
             $fake.Dispatches.Add([pscustomobject]@{ Workflow = $Pos[2]; Fields = @($Flags['--field']) })
+            $fields = @{}
+            foreach ($f in @($Flags['--field'])) { $k, $v = "$f" -split '=', 2; $fields[$k] = $v }
+            $group = if ($fields['stage'] -in 'implement', 'ship') { 'implement-ship' } else { "$($fields['stage'])-$($fields['issue_number'])" }
+            $null = Add-FakeRun -Name "$($fields['stage']) #$($fields['issue_number'])" -Group $group
             $fake.Changes.Add("workflow $($Pos[2]) dispatched: $(@($Flags['--field']) -join ' ')")
             return ''
         }

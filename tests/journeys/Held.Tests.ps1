@@ -2,7 +2,7 @@
 <#
     Held journeys — a pull request held for the owner (human:approval), or left by a
     failed issue, and what the owner does with it. Enters as the workflow does: an owner comment through
-    Invoke-Orchestration -From comment, then the implement round it dispatched
+    Invoke-Orchestration -From comment, then the implement round it queued
     (-From implement); a ship the owner runs by hand through Invoke-Ship and Resolve-PR,
     as the workflow's stage=ship job does; a merge or close of the PR through
     Complete-HeldPR, with the arguments the pull_request-closed step passes. Asserts
@@ -28,11 +28,14 @@ Describe 'Held journey' {
             $routed = Invoke-Orchestration -IssueNumber 50 -From comment
 
             $routed | Should -BeTrue
-            Get-FakeStateLabel 50 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 50)
-            @($global:FakeGitHub.Dispatches | Where-Object { $_.Fields -contains 'issue_number=50' -and $_.Fields -contains 'stage=implement' }).Count | Should -Be 1
+            # Queued at agent:backlog, whose label event is the implement run; the hold is kept in the carrier.
+            Get-FakeStateLabel 50 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 50)
+            (Get-CarrierState 50).approval_required | Should -BeTrue
+            Get-FakeDispatches | Should -BeNullOrEmpty
+            @(Get-FakeRuns | ForEach-Object Name) | Should -Be @('implement #50 Name the journeys in the glossary')
             $pr.IsDraft | Should -BeFalse   # nothing changed the PR yet
 
-            # The dispatched implement job.
+            # The queued implement run.
             $revised = Get-GlossaryText -Rows "| Journey | A test that follows an issue through the orchestrator and asserts only what the owner sees |"
             Add-ImplementRun -Edits @{ 'CONTEXT.md' = $revised } -Message 'docs(#50): say what a journey asserts'
             Add-ReviewVerdict
@@ -56,17 +59,30 @@ Describe 'Held journey' {
             Assert-JourneyClean
         }
 
-        It 'holds the pull request again when the owner runs ship by hand while a revision is queued' {
+        It 'keeps a queued revision queued when the owner runs ship by hand, and holds the PR again once the revision''s run is lost' {
             Add-FakeComment -Issue 50 -Body 'Please also say that a journey asserts only what the owner sees.'
             $null = Invoke-Orchestration -IssueNumber 50 -From comment
-            Get-FakeStateLabel 50 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 50)
+            Get-FakeStateLabel 50 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 50)
 
-            # The owner changes their mind and runs stage=ship, as the workflow's ship job does.
+            # The owner runs stage=ship, as the workflow's ship job does. The PR is still
+            # held (the carrier's approval_required), and a queued issue is not held again
+            # in place: the state machine refuses agent:backlog → human:approval.
+            { Invoke-Ship -IssueNumber 50 -PRNumber (Resolve-PR -IssueNumber 50) } | Should -Throw '*not allowed*'
+
+            Get-FakeStateLabel 50 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 50)
+            (Get-CarrierState 50).approval_required | Should -BeTrue
+            @(Get-FakeCommentHeadings 50 | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 1
+            $pr.State   | Should -Be 'OPEN'
+            Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText).TrimEnd("`n")
+
+            # The revision's run starts and its runner is lost; the owner runs stage=ship
+            # again, and the pull request is held for them again.
+            $null = Remove-FakeLabel -Number 50 -Label 'agent:backlog'
+            Add-FakeLabel -Number 50 -Label 'agent:implementing'
             $null = Invoke-Ship -IssueNumber 50 -PRNumber (Resolve-PR -IssueNumber 50)
 
             Get-FakeStateLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
-            $headings = @(Get-FakeCommentHeadings 50)
-            @($headings | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 2
+            @(Get-FakeCommentHeadings 50 | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 2
             $pr.State   | Should -Be 'OPEN'
             $pr.IsDraft | Should -BeFalse
             Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText).TrimEnd("`n")
