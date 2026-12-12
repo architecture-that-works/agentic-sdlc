@@ -283,39 +283,48 @@ function Get-GlossaryText {
 # One implement run: the agent reads the first file it edits, edits every file in
 # -Edits, runs a test and closes with its checked answer — -Implemented, -LeftUndone
 # and -IssuesDiscovered, the three lists of the closing note (one item naming the
-# edited files, and two empty lists, unless given). -Message scripts the commit message
-# the run's commit asks for; leave it out when the run commits nothing.
+# edited files, and two empty lists, unless given), and -AlreadyMet, its flag. An empty
+# -Edits is a run that changes nothing: it only runs a test, and -Implemented is empty
+# unless given. -Message scripts the commit message the run's commit asks for; leave it
+# out when the run commits nothing.
 # -RefusedEdits and -During go to the fake engine as they are (tests/fakes/Engine.ps1).
 # -Task is the implement task the run is scripted for (ImplementSmall unless the estimate
 # makes it ImplementLarge).
 function Add-ImplementRun {
     param(
-        [Parameter(Mandatory)][hashtable]$Edits,
+        [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$Edits,
         [ValidateSet('ImplementSmall', 'ImplementLarge')][string]$Task = 'ImplementSmall',
         [string]$Message = '',
         [string[]]$RefusedEdits = @(),
         [scriptblock]$During = $null,
         [string[]]$Implemented = @(),
         [string[]]$LeftUndone = @(),
-        [string[]]$IssuesDiscovered = @()
+        [string[]]$IssuesDiscovered = @(),
+        [switch]$AlreadyMet
     )
-    $first = @($Edits.Keys | Sort-Object)[0]
-    $calls = @(@{ Name = 'Read'; Input = @{ file_path = $first } }) +
-             @($Edits.Keys | Sort-Object | ForEach-Object { @{ Name = 'Edit'; Input = @{ file_path = $_ } } }) +
-             @(@{ Name = 'Bash'; Input = @{ command = 'uv run pytest tests/app/test_main.py' } })
-    if (-not $PSBoundParameters.ContainsKey('Implemented')) {
-        $Implemented = @("Changed $((@($Edits.Keys | Sort-Object)) -join ', ')")
+    $paths = @($Edits.Keys | Sort-Object)
+    $calls = @()
+    if ($paths.Count -gt 0) {
+        $calls += @(@{ Name = 'Read'; Input = @{ file_path = $paths[0] } })
+        $calls += @($paths | ForEach-Object { @{ Name = 'Edit'; Input = @{ file_path = $_ } } })
+    }
+    $calls += @(@{ Name = 'Bash'; Input = @{ command = 'uv run pytest tests/app/test_main.py' } })
+    if (-not $PSBoundParameters.ContainsKey('Implemented') -and $paths.Count -gt 0) {
+        $Implemented = @("Changed $($paths -join ', ')")
     }
     Add-EngineResult -Task $Task -Edits $Edits -ToolCalls $calls -RefusedEdits $RefusedEdits -During $During `
-        -Answer (New-ClosingNote -Implemented $Implemented -LeftUndone $LeftUndone -IssuesDiscovered $IssuesDiscovered)
+        -Answer (New-ClosingNote -Implemented $Implemented -LeftUndone $LeftUndone -IssuesDiscovered $IssuesDiscovered -AlreadyMet:$AlreadyMet)
     if ($Message) { Add-EngineResult -Task CommitMessage -Reply $Message }
 }
 
-# The implement task's checked answer: the closing note's three lists, as the engine
-# returns it for .agents/skills/implement/answer.schema.json.
+# The implement task's checked answer: the closing note's three lists and its
+# already_met flag, as the engine returns it for .agents/skills/implement/answer.schema.json.
 function New-ClosingNote {
-    param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @())
-    return @{ implemented = @($Implemented); left_undone = @($LeftUndone); issues_discovered = @($IssuesDiscovered) }
+    param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(), [switch]$AlreadyMet)
+    return @{
+        implemented = @($Implemented); left_undone = @($LeftUndone); issues_discovered = @($IssuesDiscovered)
+        already_met = [bool]$AlreadyMet
+    }
 }
 
 # One queued issue through one implement → review → ship round of the orchestrator: the

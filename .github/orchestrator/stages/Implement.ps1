@@ -69,27 +69,53 @@ function Format-ChangedFiles {
 }
 
 # The closing note read from the implement run's checked answer (#418): its three
-# lists, every item kept, in answer order. The fields are described in
-# .agents/skills/implement/answer.schema.json. Throws when the answer lacks a list, so
-# nothing is recorded as `none` that the agent did not say.
+# lists, every item kept, in answer order, and AlreadyMet — the agent's statement that
+# existing code already meets every acceptance criterion (#516). The fields are
+# described in .agents/skills/implement/answer.schema.json. Throws when the answer
+# lacks a list or the flag, so nothing is recorded as `none` — or as met — that the
+# agent did not say.
 function Get-ClosingNote {
     param($Answer)
+    $has = {
+        param([string]$Name)
+        if ($Answer -is [System.Collections.IDictionary]) { return $Answer.Contains($Name) }
+        if ($null -ne $Answer) { return $null -ne $Answer.PSObject.Properties[$Name] }
+        return $false
+    }
     $fields = [ordered]@{ Implemented = 'implemented'; LeftUndone = 'left_undone'; IssuesDiscovered = 'issues_discovered' }
     $note   = @{}
     foreach ($key in $fields.Keys) {
         $name  = $fields[$key]
-        $has   = if ($Answer -is [System.Collections.IDictionary]) { $Answer.Contains($name) }
-                 elseif ($null -ne $Answer) { $null -ne $Answer.PSObject.Properties[$name] }
-                 else { $false }
         # Read the value directly: an if-expression would unroll the list.
         $value = $null
-        if ($has) { $value = $Answer.$name }
+        if (& $has $name) { $value = $Answer.$name }
         if ($value -isnot [System.Collections.IList]) {
             throw "Implement produced no checked answer: '$name' is not a list"
         }
         $note[$key] = [string[]]@($value | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     }
+    $met = $null
+    if (& $has 'already_met') { $met = $Answer.already_met }
+    if ($met -isnot [bool]) {
+        throw "Implement produced no checked answer: 'already_met' is not a boolean"
+    }
+    $note['AlreadyMet'] = $met
     return $note
+}
+
+# The 🤖 signal that holds an issue the implement run built nothing for (#516): an
+# empty branch only shows that nothing changed, so the issue stays open with every
+# item the closing note left undone, for the owner.
+function Format-NothingBuiltComment {
+    param([string[]]$LeftUndone = @())
+    $items = @($LeftUndone | Where-Object { $_ })
+    $list  = if ($items.Count -gt 0) { "Left undone:`n$(Format-NoteItems -Items $items)" }
+             else { 'Left undone: the closing note gave none.' }
+    return "🤖❌ Nothing was built — needs you`n`n" +
+           "The implement run changed nothing, and its closing note does not state that existing code " +
+           "already meets the acceptance criteria, so the issue stays open — it is not closed as done.`n`n" +
+           "$list`n`n" +
+           "Once what blocks it is settled, comment on this issue — that starts a new round."
 }
 
 # One list of the closing note in the 🤖 Implementation record: `<Label>: none` when
@@ -212,7 +238,8 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
 7. Do NOT commit any changes — only implement.
 8. Your answer is your closing note, checked against ``.agents/skills/implement/answer.schema.json``,
    which says what each field holds. The orchestrator posts every item to the issue and the pull
-   request; an empty list means none.
+   request; an empty list means none. Set ``already_met`` true only when existing code already
+   meets every acceptance criterion, so no change was needed, as the schema describes.
 "@
 
     $sp       = Get-IssueEstimate -IssueNumber $Number
@@ -283,6 +310,7 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
             Implemented      = $note.Implemented
             LeftUndone       = $note.LeftUndone
             IssuesDiscovered = $note.IssuesDiscovered
+            AlreadyMet       = $note.AlreadyMet
             PhaseOneCommands = @()
             AgentsMdRead     = $proc.agentsMdRead
             ContextMdRead    = $proc.contextMdRead
@@ -335,6 +363,7 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
         Implemented      = $note.Implemented
         LeftUndone       = $note.LeftUndone
         IssuesDiscovered = $note.IssuesDiscovered
+        AlreadyMet       = $note.AlreadyMet
         PhaseOneCommands = $phaseOneCommands
         AgentsMdRead     = $proc.agentsMdRead
         ContextMdRead    = $proc.contextMdRead
@@ -456,12 +485,10 @@ function Invoke-CommitAndPR {
         }
     } else {
         # No new changes this run. Determine whether the branch as a whole has any
-        # commits vs the default branch — if not, there is nothing to PR. This is
-        # the typical state for tracker/coordinator issues whose acceptance criteria
-        # are satisfied by previously-merged child PRs: the implement phase correctly
-        # produces no diff, and forcing a PR here would fail with "no commits between
-        # branches". Return $null so the caller (Invoke-Orchestration) closes the
-        # issue as merged without invoking the review/merge stages.
+        # commits vs the default branch — if not, there is nothing to push or PR
+        # (GitHub refuses a PR with "no commits between branches"). An empty branch
+        # only shows that nothing changed, not that the issue is done (#516): the
+        # caller decides from the closing note, so nothing is posted here.
         $defaultBranch = $KanbanDefaultBranch
         git fetch --quiet origin $defaultBranch 2>$null
         $aheadCount = [int]((git rev-list --count "origin/${defaultBranch}..HEAD" 2>$null) | Out-String).Trim()
@@ -469,9 +496,8 @@ function Invoke-CommitAndPR {
         # -NoPR: commits the agent made during the run still need the push below (#346).
         if ($aheadCount -eq 0 -and $NoPR) { return @{ PrUrl = $null; Commands = $commands.ToArray(); Pushed = $false } }
         if ($aheadCount -eq 0) {
-            Write-Log "  ✅ Already implemented — branch has no commits ahead of $defaultBranch. Skipping PR." -Color Green
-            Add-Comment -Number $Number -Body "🤖✅ Already Implemented`n`nAll acceptance criteria are satisfied without code changes — branch ``$Branch`` has no commits ahead of ``$defaultBranch``. Tests pass. Closing as merged without raising a PR."
-            return @{ PrUrl = $null; Commands = $commands.ToArray() }
+            Write-Log "  Branch has no commits ahead of $defaultBranch — nothing to push or PR." -Color DarkGray
+            return @{ PrUrl = $null; Commands = $commands.ToArray(); NothingAhead = $true }
         }
 
         Write-Log "  ✅ No new changes this run — prior commits on branch. Proceeding to PR." -Color Green
@@ -713,17 +739,39 @@ function Invoke-Implement {
         # The unified 🤖 Implementation comment with five dense lines.
         $record = New-ImplementationRecord -DevResult $devResult -Commands (@($devResult.PhaseOneCommands) + @($commitResult.Commands))
         Add-Comment -Number $IssueNumber -Body $record.Body
+
+        if ($commitResult.NothingAhead) {
+            # The branch has no commits ahead of the default branch (#516). That only
+            # shows nothing changed; the closing note's fields say why. Closed as done
+            # only when the agent states existing code meets every criterion and left
+            # nothing undone — otherwise held at once, as a retry of the same input
+            # would end the same way.
+            $leftUndone = @($devResult.LeftUndone | Where-Object { $_ })
+            if ($devResult.AlreadyMet -eq $true -and $leftUndone.Count -eq 0) {
+                Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason '' `
+                    -Attempt $runAttempt -Max $maxR `
+                    -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
+                    -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
+                Add-Comment -Number $IssueNumber -Body ("🤖✅ Already Implemented`n`nThe implementing agent states that existing code " +
+                    "already meets every acceptance criterion — branch ``$branch`` has no commits ahead of " +
+                    "``$KanbanDefaultBranch`` and the tests pass. Closing without raising a PR.")
+                Write-Log "✅ Implement complete — issue already satisfied; no PR needed." -Color Green
+                return [pscustomobject]@{ Outcome = 'no_change'; PrUrl = $null }
+            }
+
+            $reason = 'Nothing was built'
+            Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason $reason `
+                -Attempt $runAttempt -Max $maxR `
+                -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
+                -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
+            Add-Comment -Number $IssueNumber -Body (Format-NothingBuiltComment -LeftUndone $leftUndone)
+            Stop-Stage -Outcome blocked -AttemptRecorded -Message "Nothing was built for issue #$IssueNumber — the issue stays open."
+        }
+
         Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason '' `
             -Attempt $runAttempt -Max $maxR `
             -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
             -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
-
-        if ($null -eq $prUrl) {
-            # The branch has no commits ahead of the default branch. Skip the
-            # PR/review/merge stages; the orchestrator closes the issue (no_change).
-            Write-Log "✅ Implement complete — issue already satisfied; no PR needed." -Color Green
-            return [pscustomobject]@{ Outcome = 'no_change'; PrUrl = $null }
-        }
 
         Write-Log "✅ Implement complete — PR at $prUrl" -Color Green
         return [pscustomobject]@{ Outcome = 'done'; PrUrl = $prUrl }

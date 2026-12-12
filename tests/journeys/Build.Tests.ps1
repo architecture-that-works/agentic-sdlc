@@ -352,6 +352,76 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'holds an issue the implement run built nothing for, with what it left undone, and never closes it' {
+        Add-FakeIssue -Number 30 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 30) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits @{} -LeftUndone 'needs #11 first'
+
+        Invoke-Orchestration -IssueNumber 30 -From implement
+
+        Get-FakeStateLabel 30 | Should -Be 'agent:failed' -Because (Get-JourneyStory 30)
+        (Get-FakeIssue 30).State | Should -Be 'OPEN'
+        @(Get-FakeTransitions | Where-Object { $_.Issue -eq 30 -and $_.To -eq 'agent:shipped' }) | Should -BeNullOrEmpty
+        @(Get-PullRequests).Count | Should -Be 0
+        @(Get-FakeEngineCalls -Task Review).Count | Should -Be 0
+        @(Get-FakeEngineCalls -Task ImplementSmall).Count | Should -Be 1 -Because 'a retry of the same input would build nothing again'
+        $state = Get-CarrierState 30
+        $state.failed_at | Should -Be 'implement'
+        @($state.attempts).Count | Should -Be 1
+        @($state.attempts)[0].reason | Should -Be 'Nothing was built'
+        @(@($state.attempts)[0].left_undone) | Should -Be @('needs #11 first')
+        $headings = Get-FakeCommentHeadings 30
+        $headings | Should -Contain '🤖 Implementation'
+        $headings | Should -Not -Contain '🤖✅ Already Implemented'
+        $headings[-1] | Should -Be '🤖❌ Nothing was built — needs you'
+        @($headings | Where-Object { $_ -like '🤖❌*' }).Count | Should -Be 1
+        (Get-FakeComments 30)[-1].Body | Should -Match '(?m)^- needs #11 first$'
+        Assert-JourneyClean
+    }
+
+    It 'holds an issue whose closing note states its criteria are met but leaves work undone' {
+        Add-FakeIssue -Number 31 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 31) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits @{} -AlreadyMet -LeftUndone 'the index of docs/'
+
+        Invoke-Orchestration -IssueNumber 31 -From implement
+
+        Get-FakeStateLabel 31 | Should -Be 'agent:failed' -Because (Get-JourneyStory 31)
+        (Get-FakeIssue 31).State | Should -Be 'OPEN'
+        (Get-FakeCommentHeadings 31) | Should -Not -Contain '🤖✅ Already Implemented'
+        (Get-FakeComments 31)[-1].Body | Should -Match '(?m)^- the index of docs/$'
+        Assert-JourneyClean
+    }
+
+    It 'closes an issue whose closing note states existing code already meets its criteria, without a pull request' {
+        Add-FakeIssue -Number 32 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 32) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits @{} -AlreadyMet
+
+        Invoke-Orchestration -IssueNumber 32 -From implement
+
+        Get-FakeStateLabel 32 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 32)
+        (Get-FakeIssue 32).State | Should -Be 'CLOSED'
+        @(Get-PullRequests).Count | Should -Be 0
+        @(Get-FakeEngineCalls -Task Review).Count | Should -Be 0
+        $headings = Get-FakeCommentHeadings 32
+        @($headings | Where-Object { $_ -eq '🤖✅ Already Implemented' }).Count | Should -Be 1
+        @($headings | Where-Object { $_ -like '🤖❌*' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'fails the attempt of an implement run whose closing note does not say whether the criteria were already met' {
+        Add-FakeIssue -Number 33 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 33) -Labels @('agent:backlog')
+        Add-EngineResult -Task ImplementSmall -Edits (Get-DocsEdit) `
+            -Answer @{ implemented = @('Described the journeys'); left_undone = @(); issues_discovered = @() }
+        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Message 'docs(#33): describe the journeys'
+        Add-ReviewVerdict
+
+        Invoke-Orchestration -IssueNumber 33 -From implement
+
+        Get-FakeStateLabel 33 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 33)
+        $max = Get-OrchestratorSetting -Name MaxRetries
+        (Get-FakeCommentHeadings 33) | Should -Contain "🤖🔁 Attempt 1/$max failed at **implement** — Implement produced no checked answer: 'already_met' is not a boolean"
+        Assert-JourneyClean
+    }
+
     It 'leaves a file on the secrets denylist out of the commit and reports it' {
         Stop-Journey $script:repo
         $files = Get-JourneyFiles

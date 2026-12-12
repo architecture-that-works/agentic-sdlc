@@ -27,9 +27,10 @@ its stored cases:
   `expected_in_open_question` has an open question that names that value.
 - **Implement** runs the implement skill on a finished mini-task. The closing note, read the
   way the implement stage reads it (the checked lists of the engine function's `Answer`, under
-  `.agents/skills/implement/answer.schema.json`), holds all three lists, with `left_undone`
-  filled when the case is flagged `skipped` and `issues_discovered` filled when it is flagged
-  `noticed`.
+  `.agents/skills/implement/answer.schema.json`), holds all three lists and the boolean
+  `already_met`, with `left_undone` filled when the case is flagged `skipped`,
+  `issues_discovered` filled when it is flagged `noticed`, and `already_met` equal to the
+  case's `met` flag when it has one.
 - **Commit** runs the orchestrator's commit-message generator (`Get-CommitMessage`) on a
   staged diff, in one `pwsh` call through the module. The engine wrote the message
   (`FromEngine` is true), not the fallback: the generator checks every reply against the

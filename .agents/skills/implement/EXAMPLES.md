@@ -279,6 +279,7 @@ The checked answer, in the shape of `answer.schema.json`; an empty list means no
 {
   "implemented": ["normalise_score treats an empty cell as zero; both callers are covered by the new test and the existing three"],
   "left_undone": ["str cells from the legacy export — follow-up legacy-export-str-cells"],
-  "issues_discovered": []
+  "issues_discovered": [],
+  "already_met": false
 }
 ```
