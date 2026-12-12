@@ -17,8 +17,12 @@
       "type": "array",
       "items": { "type": "string" },
       "description": "What was discovered that the owner must know: one short text per item — a risk, a bug outside scope, a stale document. An empty list means nothing was discovered."
+    },
+    "already_met": {
+      "type": "boolean",
+      "description": "True only when every acceptance criterion of the issue is already met by existing code on the branch, so no change was needed. False whenever you built something or could not build what was asked — a branch with no change and this false keeps the issue open for the owner."
     }
   },
-  "required": ["implemented", "left_undone", "issues_discovered"],
+  "required": ["implemented", "left_undone", "issues_discovered", "already_met"],
   "additionalProperties": false
 }

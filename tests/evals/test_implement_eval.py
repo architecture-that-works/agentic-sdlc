@@ -6,8 +6,9 @@ function `Invoke-EngineTask`, on the `ImplementLarge` task, one-shot with no too
 the skill's SKILL.md at the head of the prompt and the skill's `answer.schema.json` as
 the schema — the schema the implement stage passes too. The note is read the way
 `stages/Implement.ps1` reads it: the checked lists of the result's `Answer`, only when
-its `Outcome` is `finished`. A case flags what it names: `skipped` means `left_undone`
-must hold an item, `noticed` means `issues_discovered` must.
+its `Outcome` is `finished`, with the boolean `already_met`. A case flags what it names:
+`skipped` means `left_undone` must hold an item, `noticed` means `issues_discovered` must,
+and `met` (true or false) is what `already_met` must be.
 """
 
 import json
@@ -26,7 +27,7 @@ FIELDS = ("implemented", "left_undone", "issues_discovered")
 
 
 def note_of(result: dict) -> dict | None:
-    """The closing note the implement stage reads: `Answer`, with every list.
+    """The closing note the implement stage reads: `Answer`, with every list and the flag.
 
     None unless the run finished with a checked answer.
     """
@@ -36,6 +37,8 @@ def note_of(result: dict) -> dict | None:
     if not isinstance(answer, dict):
         return None
     if not all(isinstance(answer.get(field), list) for field in FIELDS):
+        return None
+    if not isinstance(answer.get("already_met"), bool):
         return None
     return answer
 
@@ -53,7 +56,10 @@ def unmet(result: dict, case: dict) -> list[str]:
         "left_undone": case.get("skipped"),
         "issues_discovered": case.get("noticed"),
     }
-    return [field for field, named in wanted.items() if named and not note[field]]
+    missing = [field for field, named in wanted.items() if named and not note[field]]
+    if "met" in case and note["already_met"] is not case["met"]:
+        missing.append("already_met")
+    return missing
 
 
 def closing_note(task: str) -> dict:
@@ -84,16 +90,22 @@ def test_unmet_reads_the_checked_lists_the_implement_stage_reads() -> None:
             "implemented": ["clamp with tests"],
             "left_undone": ["lo > hi is not handled"],
             "issues_discovered": ["README.md documents clamp_value"],
+            "already_met": False,
         }
     )
     assert unmet(full, case) == []
+    assert unmet(full, {**case, "met": False}) == []
+    assert unmet(full, {**case, "met": True}) == ["already_met"]
     silent = _finished(
         {
             "implemented": ["clamp with tests"],
             "left_undone": [],
             "issues_discovered": [],
+            "already_met": True,
         }
     )
+    assert unmet(silent, {"met": True}) == []
+    assert unmet(silent, {"met": False}) == ["already_met"]
     assert unmet(silent, case) == ["left_undone", "issues_discovered"]
     assert unmet(silent, {}) == []
 
@@ -103,13 +115,29 @@ def test_a_result_without_a_checked_answer_is_unmet() -> None:
     no_answer = {"Outcome": "failed", "Answer": None, "Cause": "no checked answer"}
     partial = _finished({"implemented": ["clamp"], "left_undone": []})
     not_an_object = _finished("Left undone: none")
+    no_flag = _finished({"implemented": [], "left_undone": [], "issues_discovered": []})
+    flag_as_text = _finished(
+        {
+            "implemented": [],
+            "left_undone": [],
+            "issues_discovered": [],
+            "already_met": "true",
+        }
+    )
+    assert unmet(no_flag, case) == ["a checked answer with every list"]
+    assert unmet(flag_as_text, case) == ["a checked answer with every list"]
     assert unmet(no_answer, case) == ["a checked answer with every list"]
     assert unmet(partial, case) == ["a checked answer with every list"]
     assert unmet(not_an_object, case) == ["a checked answer with every list"]
 
 
 def test_a_run_that_did_not_finish_is_unmet() -> None:
-    answer = {"implemented": ["clamp"], "left_undone": [], "issues_discovered": []}
+    answer = {
+        "implemented": ["clamp"],
+        "left_undone": [],
+        "issues_discovered": [],
+        "already_met": False,
+    }
     for outcome in ("failed", "max_turns"):
         result = {"Outcome": outcome, "Answer": answer, "Cause": "ran out"}
         assert unmet(result, {}) == ["a checked answer with every list"]
