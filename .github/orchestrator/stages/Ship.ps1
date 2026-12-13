@@ -600,12 +600,16 @@ function Complete-HeldPR {
 # refuses its merge. Run after every merged feature-branch PR (orchestrator.yml conflict-rounds
 # job, whoever merged it): every other open same-repo feature/{n}-* PR whose issue is
 # at human:approval is probed (Test-BranchConflict), and each one that conflicts gets
-# a round — agent:implementing (the hold moves into the carrier as approval_required,
-# so ship holds it again), one signal comment naming the merge, and the implement
-# dispatch. The round settles the conflict as any attempt does. A clean PR is not
-# touched. The label is the only idempotency: a repeated check sees
-# agent:implementing and skips the issue, so one conflict never starts two rounds.
-# Returns one row per held PR examined: IssueNumber, PRNumber, Conflicts, RoundStarted.
+# a round — agent:backlog (the hold moves into the carrier as approval_required, so
+# ship holds it again) and one signal comment naming the merge. The agent:backlog label
+# event starts the implement run; no separate dispatch is made. A pending run in the
+# one implement queue can be replaced by a newer one, and an issue left at
+# agent:backlog is what the drain at the end of every implement run picks up again, so
+# a cancelled round is never lost (#518). The round settles the conflict as any attempt
+# does. A clean PR is not touched. The label is the only idempotency: a repeated check
+# sees agent:backlog and skips the issue, so one conflict never starts two rounds.
+# Returns one row per held PR examined: IssueNumber, PRNumber, Conflicts, RoundStarted
+# (the round's label was set).
 function Start-ConflictRounds {
     param([Parameter(Mandatory)][int]$MergedPR)
 
@@ -630,12 +634,12 @@ function Start-ConflictRounds {
         $started   = $false
         if ($conflicts) {
             # Label first: a check that runs while this round does skips the issue.
-            Set-AgentState -IssueNumber $issue -Label 'agent:implementing'
+            Set-AgentState -IssueNumber $issue -Label 'agent:backlog'
             Add-Comment -Number $issue -Body ("🤖⚠️ Merge conflict after PR #$MergedPR merged — a round is starting`n`n" +
                 "PR #$($pr.number) now conflicts with ``$KanbanDefaultBranch``. The agent merges ``$KanbanDefaultBranch`` " +
                 "into ``$($pr.headRefName)`` and settles the conflict; the PR is then held for you again, or the " +
                 "files it could not settle are named here.")
-            $started = Start-ImplementRound -IssueNumber $issue
+            $started = @(Get-IssueLabel -IssueNumber $issue) -contains 'agent:backlog'
             Write-Log "  PR #$($pr.number) (issue #$issue) conflicts after PR #$MergedPR — round started: $started." -Color Yellow
         } else {
             Write-Log "  PR #$($pr.number) (issue #$issue) still merges cleanly." -Color DarkGray

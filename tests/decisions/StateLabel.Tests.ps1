@@ -160,9 +160,15 @@ Describe 'Decision: the hourly check' {
         Assert-JourneyClean
     }
 
-    It 'defers an in-flight state while an orchestrator run is live' {
+    It 'defers an in-flight state while an orchestrator run is <Status>' -ForEach @(
+        @{ Status = 'in_progress' }
+        @{ Status = 'queued' }
+        @{ Status = 'pending' }
+        @{ Status = 'waiting' }
+        @{ Status = 'requested' }
+    ) {
         Add-FakeIssue -Number 47 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 47) -Labels @('agent:reviewing') -IdleMinutes $script:stale
-        $global:FakeGitHub.LiveRuns = 1
+        (Start-FakeRun -Name 'implement #9 Another issue').Status = $Status
 
         $null = Invoke-Reconciliation
 

@@ -50,6 +50,10 @@
         'Invoke-Reconciliation'
         'Restart-Issue'
 
+        # The end of every implement run — orchestrator.yml's drain step: dispatches the
+        # next run while agent:backlog issues remain, then the recovery pass (#518)
+        'Complete-ImplementRun'
+
         # The owner merged or closed a PR held for approval (orchestrator.yml)
         'Complete-HeldPR'
 

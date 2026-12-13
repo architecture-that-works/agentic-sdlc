@@ -202,6 +202,37 @@ def test_conflict_checks_run_one_at_a_time_and_store_no_credentials():
     assert "npm install" not in job
 
 
+def _step(job: str, name: str) -> str:
+    """Text of one step of a job's text, from its `- name:` line to the next step."""
+    match = re.search(
+        rf"^      - name: {re.escape(name)}\n(.*?)(?=^      - |\Z)",
+        job,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert match, f"step {name!r} not found"
+    return match.group(1)
+
+
+def test_recovery_runs_after_every_drain_and_closed_pr_without_the_model():
+    """Recovery does not wait on the hourly schedule alone, which GitHub drops or
+    delays: the drain at the end of every implement run and every closed feature-branch
+    PR end with the recovery pass, whatever the steps before them did (#518). Neither
+    resumes a pause, so neither holds the model token or installs the engine."""
+    drain = _step(_job("implement"), "Drain remaining backlog")
+    assert "always()" in drain
+    assert "Complete-ImplementRun -ResolvedIssue" in drain
+    pr_closed = _job("pr-closed")
+    after = _step(pr_closed, "Re-enter what nothing is working on")
+    assert "if: always()" in after
+    assert "Invoke-Reconciliation -AfterRun" in after
+    for step in (drain, after):
+        assert "CLAUDE_CODE_OAUTH_TOKEN" not in step
+        assert "npm install" not in step
+        assert "GH_TOKEN: ${{ steps.app-token.outputs.token }}" in step
+    # pr-closed's gate still guards only Complete-HeldPR.
+    assert "steps.reconcile" not in after
+
+
 def test_implement_and_ship_share_one_concurrency_group():
     """An implement run ships in-process and the owner's manual ship dispatch merges too,
     so the two jobs wait in one serial queue: neither starts while the other runs."""

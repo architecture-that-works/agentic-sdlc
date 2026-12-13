@@ -3,8 +3,10 @@
     Conflict journeys — a held pull request whose branch conflicts with the default
     branch once another pull request merged. Enters as the workflow does: after the
     merge, Start-ConflictRounds (the conflict-rounds job, on a full fetch); then the
-    round it dispatched, Invoke-Orchestration -From implement. Asserts what the owner
-    sees: the label, the comments, the pull request and what reached the remote.
+    round it queued at agent:backlog, Invoke-Orchestration -From implement; and the end
+    of an implement run, Complete-ImplementRun (the drain step), when the round's own
+    run was cancelled in the queue. Asserts what the owner sees: the label, the
+    comments, the pull request and what reached the remote.
 #>
 
 BeforeAll {
@@ -44,9 +46,12 @@ Describe 'Conflict journey' {
         $rows | Sort-Object IssueNumber | ForEach-Object { "#$($_.IssueNumber) PR #$($_.PRNumber) conflicts=$($_.Conflicts) round=$($_.RoundStarted)" } |
             Should -Be @("#41 PR #$($prB.Number) conflicts=True round=True", "#42 PR #$($prC.Number) conflicts=False round=False")
 
-        Get-FakeStateLabel 41 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 41)
+        # Queued at agent:backlog, the hold kept in the carrier; its label event is the round's run.
+        Get-FakeStateLabel 41 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 41)
+        (Get-CarrierState 41).approval_required | Should -BeTrue
         (Get-FakeCommentHeadings 41)[-1] | Should -Be "🤖⚠️ Merge conflict after PR #$($prA.Number) merged — a round is starting"
-        @($global:FakeGitHub.Dispatches | Where-Object { $_.Fields -contains 'issue_number=41' -and $_.Fields -contains 'stage=implement' }).Count | Should -Be 1
+        Get-FakeDispatches | Should -BeNullOrEmpty
+        @(Get-FakeRuns | ForEach-Object Name) | Should -Be @('implement #41 Name the fakes in the glossary')
 
         Get-FakeStateLabel 42 | Should -Be 'human:approval'
         Get-FakeCommentHeadings 42 | Should -Be $cleanHeadings
@@ -62,7 +67,7 @@ Describe 'Conflict journey' {
         # The check runs again (another merge) while the round waits: it starts nothing more.
         $again = @(Start-ConflictRounds -MergedPR $prA.Number)
         @($again | Where-Object { $_.IssueNumber -eq 41 }) | Should -BeNullOrEmpty
-        @($global:FakeGitHub.Dispatches | Where-Object { $_.Fields -contains 'issue_number=41' }).Count | Should -Be 1
+        @(Get-FakeRuns).Count | Should -Be 1
         @(Get-FakeCommentHeadings 41 | Where-Object { $_ -like '🤖⚠️ Merge conflict after*' }).Count | Should -Be 1
         Assert-JourneyClean
     }
@@ -97,6 +102,49 @@ Describe 'Conflict journey' {
         $timeline[-1] | Should -Be 'marked ready'
         $timeline | Should -Contain 'back to draft'
         $prB.IsDraft | Should -BeFalse
+        Assert-JourneyClean
+    }
+
+    It 'settles the conflict when the round''s run is cancelled in the queue, once the running implement run drains' {
+        Start-HeldConflict
+        # Another issue's implement run is going when the merge's conflict check runs.
+        $running = Start-FakeRun -Name 'implement #44 Describe the decisions'
+
+        $null = Start-ConflictRounds -MergedPR $prA.Number
+        $round = @(Get-FakeRuns | Where-Object Name -like 'implement #41 *')[0]
+        $round.Status | Should -Be 'pending'
+
+        # A newer run queues behind the running one, and GitHub cancels the round's.
+        Add-FakeIssue -Number 45 -Title 'Name the reviews' -Body (New-PlannedIssueBody -Number 45)
+        Add-FakeLabel -Number 45 -Label 'agent:backlog'
+        $round.Conclusion | Should -Be 'cancelled'
+        Get-FakeStateLabel 41 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 41)
+
+        # The running implement run ends, and its drain step runs.
+        $null = Invoke-BuildRound -Number 44 -Edits @{ 'docs/decisions.md' = "# Decisions`n" } -Title 'Describe the decisions'
+        Complete-ImplementRun -ResolvedIssue 44
+        Complete-FakeRun -Id $running.Id
+
+        $drain = @(Get-FakeDispatches)
+        $drain.Count | Should -Be 1
+        "$($drain[0].Stage) #$($drain[0].Issue)" | Should -Be 'implement #0'
+        $signals = @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⏹') })
+        $signals.Count | Should -Be 1
+        ($signals[0].Body -split '\r?\n')[0] | Should -Be "🤖⏹ Implement run $($round.Id) was cancelled before it started (a newer run replaced it in the queue)"
+        $signals[0].Body | Should -Match 'still queued at `agent:backlog`'
+
+        # The drain's run takes the oldest queued issue, #41, and settles the conflict.
+        $null = Start-FakeRun -Id @(Get-FakeRuns | Where-Object Name -eq 'implement #0')[0].Id
+        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $RowA, $RowB) }
+        Add-ReviewVerdict
+        Invoke-Orchestration -IssueNumber 41 -From implement
+
+        Get-FakeStateLabel 41 | Should -Be 'human:approval' -Because (Get-JourneyStory 41)
+        (Get-FakeCommentHeadings 41)[-1] | Should -Be '🤖⏸ Held for human approval'
+        Get-RemoteCommits $repo -Branch $prB.Head | Should -Contain "chore(#41): merge main into $($prB.Head)"
+        # A later pass names the cancelled run no second time.
+        $null = Invoke-Reconciliation -AfterRun
+        @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⏹') }).Count | Should -Be 1
         Assert-JourneyClean
     }
 
