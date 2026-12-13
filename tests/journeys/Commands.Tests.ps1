@@ -785,6 +785,76 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Assert-FakeGitHubClean
     }
 
+    It 'the template-update Command takes the template-owned list of the template it takes, so a newly owned file arrives with the check that needs it' {
+        $command = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/update.ps1') -Raw
+        $command | Should -Not -Match 'template-owned\.md' -Because 'the project''s own Command predates the new path'
+        $newer = $command -replace '(?m)^(\$TemplateOwnedPaths = @\(\r?\n)', "`$1    'template-owned.md'`n"
+        $newer | Should -Match "'template-owned\.md'"
+        $check = @(
+            '#Requires -Version 7.0'
+            '$root = (Resolve-Path (Join-Path $PSScriptRoot ''../..'')).ProviderPath'
+            'if (-not (Test-Path -LiteralPath (Join-Path $root ''template-owned.md'') -PathType Leaf)) { Write-Host ''template-owned.md is missing — restore it from the template''; exit 1 }'
+            'exit 0'
+        ) -join "`n"
+        $null = Start-ProjectBehindTemplate -Name 'Projects: a newly template-owned file' -TemplateFiles @{
+            'template-owned.md' = "# Newly template-owned`n"
+            '.github/orchestrator/update.ps1' = $newer
+            '.github/checks/check-template-owned.ps1' = $check
+        }
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $prs = Get-UpdatePullRequests
+        $prs | Should -HaveCount 1
+        $files = Get-RemoteFiles -Repo $script:repo -Branch 'template-update'
+        foreach ($path in 'template-owned.md', '.github/checks/check-template-owned.ps1', '.github/orchestrator/update.ps1') {
+            $files | Should -Contain $path
+        }
+        $prs[0].Body | Should -Match ([regex]::Escape('- `template-owned.md` — added')) -Because 'a path the template newly owns is taken like any template-owned file'
+
+        # On the branch's tree the new check passes, and the template's checks name no
+        # missing file: only a CONTEXT.md budget verdict could still fail there.
+        $tree = Join-Path ([IO.Path]::GetTempPath()) "update-tree-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
+        $null = & git -C $script:repo.Work fetch --quiet origin '+refs/heads/template-update:refs/remotes/origin/template-update' 2>&1
+        $null = & git -C $script:repo.Work worktree add --quiet --detach $tree 'refs/remotes/origin/template-update' 2>&1
+        try {
+            $out = & pwsh -NoProfile -File (Join-Path $tree '.github/checks/check-template-owned.ps1') 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 0 -Because $out
+            foreach ($name in 'check-context-budget.ps1', 'check-references.ps1') {
+                $out = & pwsh -NoProfile -File (Join-Path $tree ".github/checks/$name") 2>&1 | Out-String
+                $out | Should -Not -Match 'missing|restore it from the template' -Because "$name on the branch:`n$out"
+                if ($LASTEXITCODE -ne 0) { $out | Should -Match 'CONTEXT\.md: \d+ words' -Because "$name fails only for the CONTEXT.md budget:`n$out" }
+            }
+        } finally {
+            $null = & git -C $script:repo.Work worktree remove --force $tree 2>&1
+            $global:LASTEXITCODE = 0
+        }
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command stops before any push when the template declares no readable template-owned list' {
+        $command = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/update.ps1') -Raw
+        $broken = $command -replace '(?m)^\$TemplateOwnedPaths = @\(', '$TemplateOwnedPaths = Get-Paths @('
+        $broken | Should -Match 'TemplateOwnedPaths = Get-Paths'
+        $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw) + "`nA newer template.`n"
+        $null = Start-ProjectBehindTemplate -Name 'Projects: an unreadable template-owned list' -TemplateFiles @{
+            '.github/orchestrator/update.ps1' = $broken
+            '.github/orchestrator/README.md' = $guide
+        }
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Not -Be 0 -Because $run.Output
+        $run.Output | Should -Match ([regex]::Escape('refs/remotes/template/template-main declares no readable $TemplateOwnedPaths'))
+        $run.Output | Should -Match 'not assigned an @\( \.\.\. \) array'
+        Get-RemoteBranches -Repo $script:repo | Should -Not -Contain 'template-update'
+        Get-UpdatePullRequests | Should -BeNullOrEmpty
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        @(git -C $script:repo.Work worktree list) | Should -HaveCount 1
+        $global:LASTEXITCODE = 0
+    }
+
     It 'the template-update Command opens nothing for a project that is up to date, even when the template''s CONTEXT.md differs' {
         $context = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../CONTEXT.md') -Raw) + "| renewed | ``x`` | ``y`` | z |`n"
         $null = Start-ProjectBehindTemplate -Name 'Projects: up to date' -TemplateFiles @{ 'CONTEXT.md' = $context; 'README.md' = "# Renewed front door`n" }
