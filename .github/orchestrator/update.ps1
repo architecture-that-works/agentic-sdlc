@@ -20,7 +20,11 @@
       2. builds, in a temporary worktree at the tip of origin's default branch (never
          the caller's checkout), the default branch with the template-owned paths
          checked out from the template, as one commit
-         `chore(template): take <template name> at <short sha>`;
+         `chore(template): take <template name> at <short sha>`. The paths are the ones
+         the fetched template's own copy of this Command lists in $TemplateOwnedPaths,
+         read as data and never run, so a path the template newly owns arrives with the
+         checks that need it; when that list cannot be read, the run stops with a
+         non-zero exit before any push;
       3. when those paths do not differ from the default branch, does nothing;
       4. pushes the branch `template-update` and opens one pull request — or, with one
          already open: rebuilds and force-pushes it (with lease) when every commit on it
@@ -61,6 +65,9 @@ Import-Settings -Root $_Root
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
 # The template-owned paths — the one list (TEMPLATE.md: "The template has one copy of each file").
+# A contract across template versions: every later version of this Command reads this
+# variable as data from the template ref's copy of this file (Read-TemplateOwnedPaths), never
+# running it, so keep its name and its form — one array of single string literals.
 $TemplateOwnedPaths = @(
     'AGENTS.md'
     'TEMPLATE.md'
@@ -114,6 +121,42 @@ function Get-ContextKeys {
     }
 }
 
+# The template-owned paths a copy of this Command declares, read as data: -Text is parsed,
+# never run, and the literal array assigned to $TemplateOwnedPaths at the top level is
+# returned. Anything else — a parse error, no such assignment, an element that is not a
+# string literal, an empty list — throws, naming -Ref and the cause.
+function Read-TemplateOwnedPaths {
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [Parameter(Mandatory)][string]$Ref)
+    $where = "$Ref declares no readable `$TemplateOwnedPaths in .github/orchestrator/update.ps1"
+    $tokens = $null; $errors = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$errors)
+    if ($errors.Count -gt 0) { throw "${where}: it does not parse ($($errors[0].Message))" }
+    $assign = @($ast.EndBlock.Statements | Where-Object {
+        $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+        $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
+        $_.Left.VariablePath.UserPath -eq 'TemplateOwnedPaths'
+    }) | Select-Object -First 1
+    if (-not $assign) { throw "${where}: no top-level assignment to it" }
+    $right = $assign.Right
+    if ($right -is [System.Management.Automation.Language.PipelineAst] -and $right.PipelineElements.Count -eq 1) { $right = $right.PipelineElements[0] }
+    $array = if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) { $right.Expression }
+    if ($array -isnot [System.Management.Automation.Language.ArrayExpressionAst]) { throw "${where}: it is not assigned an @( ... ) array" }
+    $paths = foreach ($statement in $array.SubExpression.Statements) {
+        $element = if ($statement -is [System.Management.Automation.Language.PipelineAst] -and $statement.PipelineElements.Count -eq 1) { $statement.PipelineElements[0] }
+        $expr = if ($element -is [System.Management.Automation.Language.CommandExpressionAst]) { $element.Expression }
+        $items = if ($expr -is [System.Management.Automation.Language.ArrayLiteralAst]) { @($expr.Elements) } else { @($expr) }
+        foreach ($item in $items) {
+            if ($item -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                throw "${where}: an element is not a string literal ($($statement.Extent.Text))"
+            }
+            $item.Value
+        }
+    }
+    $paths = @($paths | Where-Object { $_ })
+    if ($paths.Count -eq 0) { throw "${where}: the list is empty" }
+    return $paths
+}
+
 # Runs gh; returns its text. A non-zero exit stops the run.
 function Invoke-Gh {
     param([Parameter(Mandatory)][string[]]$GhArgs)
@@ -165,6 +208,21 @@ $TemplateSha = @(Invoke-Git $_Root @('rev-parse', $TemplateRef))[0].Trim()
 $ShortSha    = @(Invoke-Git $_Root @('rev-parse', '--short=7', $TemplateRef))[0].Trim()
 $Title       = "$CommitPrefix$TemplateName at $ShortSha"
 
+# The paths taken are the ones the template being taken owns: its own copy of this Command
+# declares them, read as data. A path it newly owns so arrives with the checks that need it.
+# An unreadable list stops the run here, before any worktree, push or pull request.
+$source = Invoke-Git $_Root @('show', "${TemplateRef}:.github/orchestrator/update.ps1") -AllowFail
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "$TemplateRef declares no readable `$TemplateOwnedPaths: .github/orchestrator/update.ps1 cannot be read there ($($source -join ' '))."
+    exit 1
+}
+try {
+    $TakenPaths = @(Read-TemplateOwnedPaths -Text ($source -join "`n") -Ref $TemplateRef)
+} catch {
+    Write-Error $_.Exception.Message
+    exit 1
+}
+
 $OpenPr = @((Invoke-Gh @('pr', 'list', '--repo', $Repo, '--head', $UpdateBranch, '--state', 'open', '--json', 'number,body', '--limit', '1')) |
     ConvertFrom-Json) | Select-Object -First 1
 
@@ -176,7 +234,7 @@ try {
     $null = Invoke-Git $_Root @('worktree', 'add', '--quiet', '--detach', $Work, $OriginRef)
 
     # Only the template-owned paths the template has: a path it lacks is no change.
-    $Present = @($TemplateOwnedPaths | Where-Object { @(Invoke-Git $Work @('ls-tree', '--name-only', $TemplateRef, '--', $_)).Count -gt 0 })
+    $Present = @($TakenPaths | Where-Object { @(Invoke-Git $Work @('ls-tree', '--name-only', $TemplateRef, '--', $_)).Count -gt 0 })
     if ($Present.Count -gt 0) { $null = Invoke-Git $Work (@('checkout', $TemplateRef, '--') + $Present) }
 
     $null = Invoke-Git $Work @('diff', '--cached', '--quiet') -AllowFail

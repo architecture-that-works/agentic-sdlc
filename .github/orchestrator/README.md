@@ -199,7 +199,10 @@ Actions → **Orchestrator** → **Run workflow** runs one stage — `refine` (i
 The template owns the orchestrator, its skills, checks and workflows, `AGENTS.md`,
 `TEMPLATE.md`, the Dev Container and the tests of all of them; a project takes them from a newer template, never
 edits them. The list of those paths is written once, in the template-update Command, which
-takes them:
+takes them. It takes the list of the template version it fetches, read from that version's
+copy of the Command as data and never run, so a path the template newly owns arrives in the
+same pull request as the checks that need it; when that list cannot be read, the run stops
+with no push. The update that first brings this behaviour still runs on your older list.
 
 ```bash
 pwsh -NoProfile -File .github/orchestrator/update.ps1
