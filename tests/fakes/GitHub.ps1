@@ -152,6 +152,7 @@ function New-FakeGitHub {
         Runs           = [System.Collections.Generic.List[object]]::new()   # orchestrator.yml runs: { Id; Name; Group; Status; Conclusion }
         RefuseRuns     = $false       # every orchestrator runs listing fails (HTTP 502)
         RefuseSurvey   = $false       # the open-issues listing the hourly check reads fails (HTTP 502)
+        RefuseMergedList = $false     # the merged pull requests listing (pulls?state=closed) fails (HTTP 502)
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
@@ -1099,6 +1100,7 @@ function Invoke-FakeGhRoute {
             }
             # The branches of the merged pull requests (REST, all of this repository's own).
             if ($rest -eq 'pulls' -and $method -eq 'GET' -and $query['state'] -eq 'closed' -and $jq -eq $global:FakeGhJq.MergedHeads) {
+                if ($fake.RefuseMergedList) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
                 return @($fake.PullRequests | Where-Object State -eq 'MERGED' | ForEach-Object { $_.Head })
             }
             # The issue's state as REST words it: open or closed.

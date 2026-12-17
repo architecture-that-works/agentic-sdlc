@@ -229,13 +229,18 @@ function Complete-ClosedIssue {
 
 # The orchestrator's own close of an issue that needs no pull request: the close note
 # with its own -Reason, posted before the close so the closed event finds it, then the
-# close itself and the same clean-up as any closed issue.
+# close itself and the same clean-up as any closed issue. A retry after a failed close
+# finds the note already there and posts no second one. Once the issue is closed the
+# clean-up never fails the caller: the closed event and reconciliation both repair it.
 function Close-WithoutMerge {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][string]$Reason)
-    Add-Comment -Number $IssueNumber -Body (Format-CloseNote -Reason $Reason -ClosedBy 'the orchestrator')
+    if (-not (Test-CloseNote -IssueNumber $IssueNumber)) {
+        Add-Comment -Number $IssueNumber -Body (Format-CloseNote -Reason $Reason -ClosedBy 'the orchestrator')
+    }
     $out = gh issue close $IssueNumber --repo $KanbanRepo --reason completed 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "Could not close issue #${IssueNumber}: $($out.Trim())" }
-    $null = Complete-ClosedIssue -IssueNumber $IssueNumber
+    try { $null = Complete-ClosedIssue -IssueNumber $IssueNumber }
+    catch { Write-Log "  ⚠️ #$IssueNumber closed; its clean-up is left to the closed event: $($_.Exception.Message)" -Color Yellow }
 }
 
 # The closed issues reconciliation repairs: every closed issue that carries a state

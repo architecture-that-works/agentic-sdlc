@@ -417,6 +417,32 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'keeps an already-implemented issue closed when the clean-up after its close fails, and leaves the repair to the closed event' {
+        Add-FakeIssue -Number 34 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 34) -Labels @('agent:backlog')
+        Set-JourneyBoard
+        Add-FakeBoardItem -Issue 34 -Status 'Backlog'
+        Add-ImplementRun -Edits @{} -AlreadyMet
+        # The merged pull requests listing fails just after the close (#522 review).
+        $global:FakeGitHub.RefuseMergedList = $true
+
+        Invoke-Orchestration -IssueNumber 34 -From implement
+
+        # No retry, no failure: the round ends with the issue closed and one note.
+        (Get-FakeIssue 34).State | Should -Be 'CLOSED' -Because (Get-JourneyStory 34)
+        $headings = Get-FakeCommentHeadings 34
+        @($headings | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖🔁*' }) | Should -BeNullOrEmpty
+        @(Get-FakeComments 34 | Where-Object { $_.Body.StartsWith('🤖⏹ Closed without a merge') }).Count | Should -Be 1
+        Get-FakeStateLabel 34 | Should -Not -BeIn @('agent:failed', 'agent:shipped')
+
+        # The closed event's job repairs it and adds no second note.
+        $global:FakeGitHub.RefuseMergedList = $false
+        Complete-ClosedIssue -IssueNumber 34 | Should -Not -BeNullOrEmpty
+        Get-FakeStateLabel 34 | Should -BeNullOrEmpty
+        (Get-FakeBoardItem 34).status | Should -Be 'Shipped'
+        @(Get-FakeComments 34 | Where-Object { $_.Body.StartsWith('🤖⏹ Closed without a merge') }).Count | Should -Be 1
+        Assert-JourneyClean
+    }
+
     It 'fails the attempt of an implement run whose closing note does not say whether the criteria were already met' {
         Add-FakeIssue -Number 33 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 33) -Labels @('agent:backlog')
         Add-EngineResult -Task ImplementSmall -Edits (Get-DocsEdit) `
