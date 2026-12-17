@@ -112,6 +112,8 @@ flowchart LR
     R -- open questions --> D([human:decision])
     D -- your comment --> R
     R -- nothing open --> B([agent:backlog])
+    R -- split into child issues --> P([agent:split])
+    P -- last child closes --> C([closed without a merge: no label, Shipped lane])
     B -- starts automatically --> I([implement → review → ship])
     I -- failed attempt, up to 3 --> I
     I -- merged --> S([agent:shipped])
@@ -130,6 +132,7 @@ flowchart LR
 | `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) — set by ship, replacing `agent:reviewing` | merge the PR — the issue then ships on its own; or comment on the issue — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
 | `agent:failed` | stopped after 3 failed attempts, each listed in the issue's **Attempts** section | fix it hands-on or explain what to change, then comment — any comment (e.g. `retry`) starts a new round of 3 attempts |
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
+| `agent:split` | not building it: the issue was split into child issues, and the children are built instead (§ After a split) | nothing; work on the children |
 | `agent:shipped` | done: its pull request merged and the issue closed — `agent:shipped` alone means a merged PR | nothing |
 | no `agent:*` or `human:*` label, closed, in the Shipped lane | done without a merge: you closed it by hand (completed, not planned or duplicate), or it was already built and the orchestrator closed it. Its labels are cleared, it moves to Shipped, and one `🤖⏹ Closed without a merge` note gives GitHub's close reason (or the orchestrator's own), who closed it and that no pull request was merged. The hourly check repairs a close the event missed; nothing here starts a run | nothing — reopen it to start again |
 
@@ -142,13 +145,41 @@ flowchart LR
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.
 - **Labels are the orchestrator's, not yours.** Write issues without labels. Refine sets
-  `agent:backlog` or `human:decision`; ship sets `human:approval`.
+  `agent:backlog`, `human:decision` or `agent:split`; ship sets `human:approval`.
 
 **What needs you:**
 [`human:decision`](../../../../issues?q=is%3Aopen+label%3Ahuman%3Adecision) ·
 [held PRs](../../../../issues?q=is%3Aopen+label%3Ahuman%3Aapproval+label%3Aagent%3Areviewing) ·
 [`agent:failed`](../../../../issues?q=is%3Aopen+label%3Aagent%3Afailed). To halt, override or roll back
 anything, see [`SECURITY.md` § Human Oversight](../../SECURITY.md#human-oversight).
+
+### After a split
+
+An issue estimated at `DecomposeThreshold` story points or more (13, in `lib/Config.ps1`) is too
+large to build in one pull request. The plan stage writes a Lean PRD into it and splits it into
+child issues, each ending with `Parent: #N`. The parent records the child numbers in its carrier
+(`children`) and ends at `agent:split`. Its 🤖 comment names every child.
+
+- **The parent is never built.** `agent:split` starts no run and has no route to `agent:backlog`.
+  The implement queue takes the lowest-numbered `agent:backlog` issue (`Get-NextQueuedIssue`),
+  so it takes the children and never the parent.
+- **Each child is refined, answered and built on its own.** Answer the questions on the
+  child that asks them. A child waiting at `human:decision` holds only itself: its queued
+  siblings are built meanwhile.
+- **A comment on the parent starts nothing.** It is acknowledged (`· comment noted`). Put
+  guidance on the child it concerns.
+- **The parent closes by itself.** Once its last child is closed — shipped, or closed by you
+  as completed, not planned or duplicate — the recovery pass closes the parent as completed.
+  No pull request of its own merged, so it ends like any issue closed without a merge: no
+  `agent:*` or `human:*` label, the Shipped lane, and one `🤖⏹ Closed without a merge` note
+  whose reason lists each child with how it closed. The pass runs hourly, after every
+  implement run and after every closed feature-branch pull request. While any child is open
+  the parent is left as it is.
+
+**A parent split before this change** sits at `agent:backlog` with no `children` in its carrier,
+and the queue would build it whole. Recognise it by its planned readiness `plan-decomposition`
+and its "🤖 Plan — decomposition complete" comment. Close it by hand, or remove its state label.
+Nothing migrates it for you.
 
 ### Who the orchestrator acts for
 

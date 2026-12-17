@@ -6,7 +6,8 @@
     in memory, answers the `gh` calls the orchestrator makes, and records what they
     changed. A test sets a starting state (New-FakeGitHub, Add-FakeIssue,
     Add-FakeComment, Set-FakeChecks / Set-FakeCheckRuns for CI and its job logs), acts
-    as the owner on a pull request (Complete-FakePullRequest: merge or close it), lets
+    as the owner on a pull request (Complete-FakePullRequest: merge or close it) or an
+    issue (Close-FakeIssue: close it as completed or not planned), lets
     time pass on an issue (Set-FakeIssueIdle, or Add-FakeIssue -IdleMinutes), runs a
     journey, and reads the end state (Get-FakeIssue, Get-FakeComments,
     Get-FakePullRequest, Get-FakePrTimeline, Get-FakeStateLabel, Get-FakeDispatches). A
@@ -99,6 +100,8 @@ $global:FakeGhJq = @{
     OwnerType   = '.type'
     VariableNames = '.variables[].name'
     State       = '.state'
+    Number      = '.number'
+    ChildState  = '{state, state_reason, title}'
     Labels      = 'map(.name) | .[]'
     Owner       = '.[] | {login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body} | @json'
     Bodies      = 'map(.body) | .[]'
@@ -152,6 +155,7 @@ function New-FakeGitHub {
         Runs           = [System.Collections.Generic.List[object]]::new()   # orchestrator.yml runs: { Id; Name; Group; Status; Conclusion }
         RefuseRuns     = $false       # every orchestrator runs listing fails (HTTP 502)
         RefuseSurvey   = $false       # the open-issues listing the hourly check reads fails (HTTP 502)
+        RefuseIssueCreate = $false    # every new issue over REST fails (HTTP 422)
         RefuseMergedList = $false     # the merged pull requests listing (pulls?state=closed) fails (HTTP 502)
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
@@ -1108,6 +1112,25 @@ function Invoke-FakeGhRoute {
                 $issue = $fake.Issues[$Matches[1]]
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return "$($issue.State)".ToLowerInvariant()
+            }
+            # A child issue's state, close reason and title, as REST words them.
+            if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.ChildState) {
+                $issue = $fake.Issues[$Matches[1]]
+                if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return ([ordered]@{ state = "$($issue.State)".ToLowerInvariant(); state_reason = $issue.StateReason; title = $issue.Title } | ConvertTo-Json -Compress)
+            }
+            # A new issue over REST: title and body (-F body=@<file>), answered with its number.
+            if ($rest -eq 'issues' -and $method -eq 'POST' -and $jq -eq $global:FakeGhJq.Number) {
+                $title = @($Flags['-f']) | Where-Object { "$_" -like 'title=*' } | Select-Object -First 1
+                $body  = @($Flags['-F']) | Where-Object { "$_" -like 'body=@*' } | Select-Object -First 1
+                if (-not $title -or -not $body) { throw 'unknown' }
+                if ($fake.RefuseIssueCreate) { Stop-FakeGh 1 'gh: Validation Failed (HTTP 422)' }
+                $n = Get-FakeNextNumber
+                $writer = Get-FakeWriter
+                Add-FakeIssue -Number $n -Title ("$title".Substring(6)) -Body (Read-FakeBodyFile -Path ("$body".Substring(6))) `
+                    -AuthorAssociation $writer.Association -Login $writer.Login -Type $writer.Type
+                $fake.Changes.Add("#${n}: opened")
+                return "$n"
             }
             if ($rest -match '^issues/(\d+)/labels$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Labels) {
                 return @((Get-FakeIssueRecord -Number ([int]$Matches[1])).Labels)

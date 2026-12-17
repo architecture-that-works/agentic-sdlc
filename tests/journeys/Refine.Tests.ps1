@@ -3,7 +3,8 @@
     Refine journeys — an issue the owner opened, from its first run to agent:backlog,
     human:decision or agent:failed: a reply that settles the questions or leaves one
     open, a refine the owner starts by hand on a failed issue, an owner's hold from the
-    start, an engine that breaks while it reads a reply, a body reshaped to the issue template, an epic split into child issues, a
+    start, an engine that breaks while it reads a reply, a body reshaped to the issue template, an epic split into child issues
+    that ends at agent:split and closes with its last child, a split run again or that creates no child, a
     plan read from its checked answer and proposing paths outside the writable ones, a plan
     that ends without a checked answer, the questioning's tools and turn
     budget, and the outsider's issue. Enters only through Invoke-Orchestration
@@ -33,6 +34,28 @@ BeforeAll {
             [ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }
             [ordered]@{ id = 2; status = 'open'; follow_up = 'Pick A (the greeting of today) or B (an error).' }
         )
+    }
+
+    # The PRD synthesis's reply for an epic: one child per title, each with a section per
+    # heading of the issue template.
+    function New-SplitPrdReply {
+        param([string[]]$Titles)
+        return ([ordered]@{
+            problem_statement        = 'Visitors want to be greeted by name on every page.'
+            user_stories             = @('As a visitor, I want to be greeted by name, so that the site feels personal.')
+            tracer_bullet            = 'The home page greets a visitor by name.'
+            implementation_decisions = @('The name is read from the query string.')
+            testing_decisions        = @('One request per page.')
+            out_of_scope             = @('Remembering a visitor — not asked for.')
+            children                 = @($Titles | ForEach-Object {
+                $title = $_
+                $sections = [ordered]@{}
+                foreach ($h in @(Get-IssueHeadings)) {
+                    $sections[$h.Name] = if ($h.Style -eq 'inline') { "$title." } else { @("$title.") }
+                }
+                [ordered]@{ title = $title; label = ''; estimate = 2; priority = 'P3'; sections = $sections }
+            })
+        } | ConvertTo-Json -Depth 8 -Compress)
     }
 
     # A refine schema's text as the engine receives it.
@@ -379,29 +402,14 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
-    It 'splits an issue estimated as an epic into child issues written in the template''s shape' {
+    It 'splits an issue estimated as an epic into child issues written in the template''s shape, tracked by them and never queued itself' {
         $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
         Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
         # An unrelated open issue: the duplicate search before each child must not match it.
         Add-FakeIssue -Number 20 -Title 'Export the report as a spreadsheet' -Body 'The monthly report can be downloaded.'
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         $children = @('Greet by name on the home page', 'Greet by name on the about page', 'Greet by name on the contact page')
-        Add-EngineResult -Task Plan -Reply ([ordered]@{
-            problem_statement        = 'Visitors want to be greeted by name on every page.'
-            user_stories             = @('As a visitor, I want to be greeted by name, so that the site feels personal.')
-            tracer_bullet            = 'The home page greets a visitor by name.'
-            implementation_decisions = @('The name is read from the query string.')
-            testing_decisions        = @('One request per page.')
-            out_of_scope             = @('Remembering a visitor — not asked for.')
-            children                 = @($children | ForEach-Object {
-                $title = $_
-                $sections = [ordered]@{}
-                foreach ($h in @(Get-IssueHeadings)) {
-                    $sections[$h.Name] = if ($h.Style -eq 'inline') { "$title." } else { @("$title.") }
-                }
-                [ordered]@{ title = $title; label = ''; estimate = 2; priority = 'P3'; sections = $sections }
-            })
-        } | ConvertTo-Json -Depth 8 -Compress)
+        Add-EngineResult -Task Plan -Reply (New-SplitPrdReply -Titles $children)
 
         $null = Invoke-Orchestration -IssueNumber 13 -From refine
 
@@ -419,11 +427,67 @@ Describe 'Refine journey' {
         }
         # No implementation plan of its own: the children are the plan.
         (Get-FakeIssue 13).Body | Should -Not -Match '## Implementation Plan'
-        # Today's behaviour, not a settled rule: the split parent is still queued, so implement
-        # would run on the epic as well as on its children. Whether the parent should instead be
-        # held or closed is an open follow-up (raised under "Issues discovered" on #410); if the
-        # orchestrator changes, update this line rather than read its failure as a regression.
-        Get-FakeStateLabel 13 | Should -Be 'agent:backlog'
+
+        # The parent is tracked by its children: agent:split, never agent:backlog, with the
+        # children's numbers in its carrier and named in one signal comment.
+        Get-FakeStateLabel 13 | Should -Be 'agent:split' -Because (Get-JourneyStory 13)
+        @(Get-FakeTransitions | Where-Object { $_.Issue -eq 13 -and $_.To -eq 'agent:backlog' }) | Should -BeNullOrEmpty
+        @(Get-FakeRuns) | Should -BeNullOrEmpty -Because 'no agent:backlog label event starts an implement run of the parent'
+        @((Get-CarrierState 13).children) | Should -Be @($created.Number)
+        $headings[-1] | Should -BeLike '🤖🧩 Split — this issue is tracked by its child issues*'
+        $split = (Get-FakeComments 13)[-1].Body
+        foreach ($child in $created) { $split | Should -Match "#$($child.Number)\b" }
+
+        # The children are refined and queued on their own; the queue takes the first child.
+        foreach ($child in $created) { Add-FakeLabel -Number $child.Number -Label 'agent:backlog' }
+        Get-NextQueuedIssue | Should -Be ($created[0].Number)
+
+        # Once every child is closed, the recovery pass closes the parent with one note.
+        foreach ($child in $created) { Close-FakeIssue -Number $child.Number }
+        $null = Invoke-Reconciliation -AfterRun
+        Get-FakeStateLabel 13 | Should -BeNullOrEmpty -Because (Get-JourneyStory 13)
+        (Get-FakeIssue 13).State | Should -Be 'CLOSED'
+        $done = @(Get-FakeComments 13 | Where-Object { $_.Body -like '🤖⏹ Closed without a merge*' })
+        $done.Count | Should -Be 1
+        $done[0].Body | Should -Match 'every child is now closed'
+        foreach ($child in $created) { $done[0].Body | Should -Match ([regex]::Escape("#$($child.Number) — $($child.Title) (completed)")) }
+        Assert-JourneyClean
+    }
+
+    It 'creates no second set of children when the plan runs again on a split parent' {
+        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
+        # The run that split it stopped before it labelled the parent: still agent:refining,
+        # with the children recorded and planned.
+        $body = New-PlannedIssueBody -Number 13 -State @{ children = @(31, 32, 33) }
+        Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body $body -Labels @('agent:refining') -Estimate $threshold -Priority 'P2'
+        foreach ($n in 31..33) { Add-FakeIssue -Number $n -Title "Child $n" -Body "Parent: #13" }
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 13 -From refine
+
+        Get-FakeStateLabel 13 | Should -Be 'agent:split' -Because (Get-JourneyStory 13)
+        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 4
+        Get-FakeEngineCalls -Task Plan | Should -BeNullOrEmpty
+        @((Get-CarrierState 13).children) | Should -Be @(31, 32, 33)
+        Assert-JourneyClean
+    }
+
+    It 'retries a split that could create no child issue, and never marks the parent planned' {
+        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
+        $retries   = Get-OrchestratorSetting -Name MaxRetries
+        Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
+        $global:FakeGitHub.RefuseIssueCreate = $true
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        foreach ($i in 1..$retries) { Add-EngineResult -Task Plan -Reply (New-SplitPrdReply -Titles @('Home page', 'About page', 'Contact page')) }
+
+        $null = Invoke-Orchestration -IssueNumber 13 -From refine
+
+        Get-FakeStateLabel 13 | Should -Be 'agent:failed' -Because (Get-JourneyStory 13)
+        @(Get-FakeCommentHeadings 13)[-1] | Should -BeLike "🤖❌ Refine failed after $retries attempts at plan*"
+        (Get-FakeComments 13)[-1].Body | Should -Match 'no child issue could be created'
+        (Get-CarrierState 13).readiness.planned.done | Should -Not -BeTrue
+        (Get-CarrierState 13).PSObject.Properties['children'] | Should -BeNullOrEmpty
+        @(Get-FakeTransitions | Where-Object { $_.Issue -eq 13 -and $_.To -in 'agent:backlog', 'agent:split' }) | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 

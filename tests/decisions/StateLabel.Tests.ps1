@@ -115,6 +115,7 @@ Describe 'Decision: the hourly check' {
         @{ Label = 'agent:implementing'; Outcome = 're-entered at implement' }
         @{ Label = 'agent:reviewing';    Outcome = 're-entered at implement' }
         @{ Label = 'agent:paused';       Outcome = 'resumed at implement' }
+        @{ Label = 'agent:split';        Outcome = 'left alone' }
         @{ Label = 'agent:shipped';      Outcome = 'left alone' }
         @{ Label = 'agent:failed';       Outcome = 'left alone' }
         @{ Label = 'human:decision';     Outcome = 'left alone' }
@@ -208,6 +209,7 @@ Describe 'Decision: the state labels setup creates' {
         @{ Label = 'agent:implementing' }
         @{ Label = 'agent:reviewing' }
         @{ Label = 'agent:paused' }
+        @{ Label = 'agent:split' }
         @{ Label = 'agent:shipped' }
         @{ Label = 'agent:failed' }
         @{ Label = 'human:decision' }
@@ -223,7 +225,7 @@ Describe 'Decision: the state labels setup creates' {
     }
 
     It 'has a row for every state label' {
-        @($script:table.Keys | Sort-Object) | Should -Be @('agent:backlog', 'agent:failed', 'agent:implementing', 'agent:paused', 'agent:refining', 'agent:reviewing', 'agent:shipped', 'human:approval', 'human:decision')
+        @($script:table.Keys | Sort-Object) | Should -Be @('agent:backlog', 'agent:failed', 'agent:implementing', 'agent:paused', 'agent:refining', 'agent:reviewing', 'agent:shipped', 'agent:split', 'human:approval', 'human:decision')
     }
 
     It 'no state label''s name is written in setup.ps1' {

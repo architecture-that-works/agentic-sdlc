@@ -3,7 +3,8 @@
     Recovery journeys — how the workflow gets a stalled issue moving again: an issue
     whose label claims work nobody is doing, a spent usage allowance (at the start of a
     run, or while refine, implement, review or the answer check runs) and the resume that follows,
-    and an owner's comment on a failed issue or on one the agent holds.
+    an owner's comment on a failed issue or on one the agent holds, and a parent split
+    into child issues, which the queue never takes and the pass closes with its last child.
 
     Each journey enters through a public entry point the workflow itself calls: the
     hourly check (Invoke-Reconciliation), the same pass at the end of another run with
@@ -227,6 +228,121 @@ Describe 'Recovery journey' {
             Get-FakeComments 41 | Should -BeNullOrEmpty
             Assert-JourneyClean
         }
+    }
+
+    Context 'a parent split into child issues' {
+        BeforeEach {
+            $script:stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
+            # Split long ago into three children: idle far past the stuck time.
+            $body = New-PlannedIssueBody -Number 90 -State @{ children = @(91, 92, 93) }
+            Add-FakeIssue -Number 90 -Title 'Greet visitors on every page' -Body $body -Labels @('agent:split') -IdleMinutes ($stuckAfter * 10)
+            Add-FakeIssue -Number 91 -Title 'Greet on the home page' -Body 'Parent: #90' -Labels @('agent:backlog')
+            Add-FakeIssue -Number 92 -Title 'Greet on the about page' -Body 'Parent: #90' -Labels @('human:decision')
+            Add-FakeIssue -Number 93 -Title 'Greet on the contact page' -Body 'Parent: #90' -Labels @('agent:backlog')
+            $script:parentBody = (Get-FakeIssue 90).Body
+        }
+
+        It 'is left as it is while a child is open: never stuck, counted or commented on' {
+            Close-FakeIssue -Number 91
+            Set-FakeIssueIdle -Number 90 -Minutes ($stuckAfter * 10)
+
+            # The closed child is the closed-issue repair's (#522); only the parent is asserted.
+            $survey = @(Invoke-Reconciliation -WhatIf | Where-Object Number -eq 90)
+            $acted  = @(Invoke-Reconciliation | Where-Object Number -eq 90)
+
+            $survey | Should -BeNullOrEmpty -Because 'a parent that waits on its children installs no engine in the hourly job'
+            $acted | Should -BeNullOrEmpty
+            Get-FakeStateLabel 90 | Should -Be 'agent:split' -Because (Get-JourneyStory 90)
+            Get-FakeComments 90 | Should -BeNullOrEmpty
+            (Get-FakeIssue 90).Body | Should -Be $parentBody
+            Get-FakeDispatches | Should -BeNullOrEmpty
+            Assert-JourneyClean
+        }
+
+        It 'takes the lowest queued child, past a sibling that waits on the owner, and never the parent' {
+            Close-FakeIssue -Number 91
+
+            Get-NextQueuedIssue | Should -Be 93
+            Get-FakeStateLabel 92 | Should -Be 'human:decision'
+            Assert-JourneyClean
+        }
+
+        It 'resolves an unnamed implement run to the lowest queued child in the workflow''s own resolve step' {
+            # The step's script, as orchestrator.yml runs it. Import-Module is shadowed: the
+            # module is loaded already, on the fake GitHub. Get-NextQueuedIssue answers an
+            # [int], where the named issue is a string; both must reach the step's output.
+            $yml   = Get-Content (Join-Path $PSScriptRoot '../../.github/workflows/orchestrator.yml')
+            $at    = [array]::FindIndex($yml, [Predicate[string]] { param($l) $l -match '^\s+- name: Resolve backlog issue$' })
+            $at | Should -BeGreaterThan -1
+            $run   = [array]::FindIndex($yml, $at, [Predicate[string]] { param($l) $l -match '^\s+run: \|$' })
+            $lines = @($yml[($run + 1)..($yml.Count - 1)] | ForEach-Object { $_ } | Select-Object -First 200)
+            $end   = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l.Trim() -and $l -notmatch '^ {10}' })
+            $stepCode = ($lines[0..($end - 1)] | ForEach-Object { $_ -replace '^ {10}', '' }) -join "`n"
+            Close-FakeIssue -Number 91
+
+            $saved = @{ TRIGGERED_ISSUE = $env:TRIGGERED_ISSUE; GITHUB_OUTPUT = $env:GITHUB_OUTPUT; GITHUB_WORKSPACE = $env:GITHUB_WORKSPACE }
+            $out   = Join-Path ([IO.Path]::GetTempPath()) "resolve-$([guid]::NewGuid()).txt"
+            try {
+                $env:GITHUB_OUTPUT = $out; $env:GITHUB_WORKSPACE = [IO.Path]::GetTempPath()
+                $resolved = foreach ($triggered in '0', '91') {
+                    $env:TRIGGERED_ISSUE = $triggered
+                    Remove-Item $out -ErrorAction Ignore
+                    & ([scriptblock]::Create("`$ErrorActionPreference = 'Stop'; function Import-Module {}`n$stepCode")) | Out-Null
+                    (Get-Content $out -Raw).Trim()
+                }
+            } finally {
+                foreach ($name in $saved.Keys) { if ($null -eq $saved[$name]) { Remove-Item "env:$name" -ErrorAction Ignore } else { Set-Item "env:$name" -Value $saved[$name] } }
+                Remove-Item $out -ErrorAction Ignore
+            }
+
+            $resolved | Should -Be @('issue_number=93', 'issue_number=91')
+            Assert-JourneyClean
+        }
+
+        It 'closes the parent once its last child closes, with one note naming every child and how it closed' {
+            Set-JourneyBoard
+            Add-FakeBoardItem -Issue 90 -Status 'Backlog'
+            Close-FakeIssue -Number 91
+            Close-FakeIssue -Number 92 -Reason not_planned
+            $null = Invoke-Reconciliation -AfterRun
+            Get-FakeStateLabel 90 | Should -Be 'agent:split' -Because 'one child is still open'
+
+            Close-FakeIssue -Number 93 -Reason duplicate
+            $survey = @(Invoke-Reconciliation -WhatIf | Where-Object Number -eq 90)
+            "$($survey.Number) $($survey.Action)" | Should -Be '90 would-close-split'
+            (Get-FakeIssue 90).State | Should -Be 'OPEN' -Because 'the survey changes nothing'
+
+            $acted = @(Invoke-Reconciliation | Where-Object Number -eq 90)
+            $null  = Invoke-Reconciliation
+
+            # No pull request of its own merged: closed without a merge (#522) — no state
+            # label, the Shipped lane, and one close note whose reason names every child.
+            "$($acted.Number) $($acted.Action)" | Should -Be '90 closed-split'
+            Get-FakeStateLabel 90 | Should -BeNullOrEmpty -Because (Get-JourneyStory 90)
+            (Get-FakeIssue 90).State | Should -Be 'CLOSED'
+            (Get-FakeIssue 90).StateReason | Should -Be 'completed'
+            (Get-FakeBoardItem 90).status | Should -Be 'Shipped'
+            @(Get-FakeCommentHeadings 90) | Should -Be @('🤖⏹ Closed without a merge')
+            $note = (Get-FakeComments 90)[0].Body
+            $note | Should -Match 'split into child issues, and every child is now closed'
+            $note | Should -Match ([regex]::Escape('#91 — Greet on the home page (completed)'))
+            $note | Should -Match ([regex]::Escape('#92 — Greet on the about page (not planned)'))
+            $note | Should -Match ([regex]::Escape('#93 — Greet on the contact page (duplicate)'))
+            Assert-JourneyClean
+        }
+    }
+
+    It 'restarts refine, never implement, for a split parent a run left at agent:refining' {
+        $stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
+        $body = New-PlannedIssueBody -Number 94 -State @{ children = @(95, 96, 97) }
+        Add-FakeIssue -Number 94 -Title 'Greet visitors on every page' -Body $body -Labels @('agent:refining') -IdleMinutes ($stuckAfter + 1)
+
+        $null = Invoke-Reconciliation
+
+        Get-FakeStateLabel 94 | Should -BeNullOrEmpty -Because (Get-JourneyStory 94)
+        @(Get-FakeDispatches | ForEach-Object { "$($_.Stage) $($_.Issue)" }) | Should -Be @('refine 94')
+        @(Get-FakeTransitions | Where-Object { $_.To -eq 'agent:backlog' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
     }
 
     It 'restarts refine for a stalled issue that was never planned' {

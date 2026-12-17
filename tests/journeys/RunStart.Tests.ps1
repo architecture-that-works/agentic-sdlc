@@ -84,6 +84,21 @@ Describe 'Run-start journey' {
         Assert-JourneyClean
     }
 
+    It 'starts no <Run> run on a parent split into child issues' -ForEach @(
+        @{ Run = 'refine' }
+        @{ Run = 'implement' }
+    ) {
+        Add-FakeIssue -Number 86 -Title 'Greet visitors on every page' -Body (New-PlannedIssueBody -Number 86 -State @{ children = @(87, 88, 89) }) -Labels @('agent:split')
+        $before = Get-IssueSnapshot 86
+
+        $started = Invoke-Orchestration -IssueNumber 86 -From $Run
+
+        $started | Should -BeFalse
+        Assert-Unchanged -Number 86 -Before $before
+        Get-FakeRuns | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 're-enters a failed issue once when a refine run finds it, with the failed run''s error notes' {
         $failed = @{ failed_at = 'plan'; failed_reason = 'Plan returned no paths to modify.' }
         Add-FakeIssue -Number 83 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 83 -Unplanned -State $failed) -Labels @('agent:failed')

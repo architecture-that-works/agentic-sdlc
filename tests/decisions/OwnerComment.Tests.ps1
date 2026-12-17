@@ -24,6 +24,8 @@ Describe 'Decision: an owner comment' {
         @{ Label = 'agent:backlog';      Answer = '· comment noted' }
         @{ Label = 'agent:implementing'; Answer = '· comment noted' }
         @{ Label = 'agent:reviewing';    Answer = '· comment noted' }
+        # A parent split into child issues: the comment never starts a run of it (#523).
+        @{ Label = 'agent:split';        Answer = '· comment noted' }
         @{ Label = 'agent:shipped';      Answer = 'nothing' }
         @{ Label = 'human:approval';     Answer = '· no open PR found for this issue — comment noted, but no revision started' }
     ) {
