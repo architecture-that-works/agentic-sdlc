@@ -57,6 +57,10 @@
         # The owner merged or closed a PR held for approval (orchestrator.yml)
         'Complete-HeldPR'
 
+        # An issue closed without a merge: no state label, Shipped lane, one close note
+        # (orchestrator.yml issue-closed job; reconciliation calls it too, #522)
+        'Complete-ClosedIssue'
+
         # After every merge, start a round for each held PR that now conflicts (orchestrator.yml, #374)
         'Start-ConflictRounds'
 

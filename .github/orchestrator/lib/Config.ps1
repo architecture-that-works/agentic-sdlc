@@ -393,7 +393,10 @@ $StateLabels = [ordered]@{
     }
     # The owner may merge or close a feature-branch PR whatever label its issue carries
     # (Complete-HeldPR, #429): agent:shipped is reached from every label and from none,
-    # and agent:failed (closed without merging) likewise.
+    # and agent:failed (closed without merging) likewise. agent:shipped alone means a
+    # merged PR: an issue closed without one carries no state label at all, rests in the
+    # Shipped lane and has one 🤖⏹ Closed without a merge note (Complete-ClosedIssue, #522)
+    # — a clear of the labels, not a state of this table.
     'agent:shipped' = @{
         LaneName    = 'Shipped'
         Holder      = 'none'
@@ -548,7 +551,8 @@ function Get-RunStartLabels {
 #
 #   Follows  what the orchestrator does next:
 #              next   the next stage; after ship the round is over (merged or held)
-#              close  ship and close the issue without a pull request; attempts reset
+#              close  close the issue without a pull request, as closed without a merge
+#                     (Close-WithoutMerge: no state label, Shipped lane); attempts reset
 #              stop   one 🤖⏹ Stopped line — no label, no attempt
 #              pause  agent:paused until the engine's resume time — no attempt and no
 #                     🤖❌ comment (Suspend-ForUsageLimit)

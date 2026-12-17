@@ -9,7 +9,10 @@
     as the owner on a pull request (Complete-FakePullRequest: merge or close it), lets
     time pass on an issue (Set-FakeIssueIdle, or Add-FakeIssue -IdleMinutes), runs a
     journey, and reads the end state (Get-FakeIssue, Get-FakeComments,
-    Get-FakePullRequest, Get-FakePrTimeline, Get-FakeStateLabel, Get-FakeDispatches).
+    Get-FakePullRequest, Get-FakePrTimeline, Get-FakeStateLabel, Get-FakeDispatches). A
+    person closes an issue by hand with Close-FakeIssue (GitHub's state_reason and the
+    closer, closed_by) and reopens it with Open-FakeIssue (a `reopened` event);
+    Add-FakeMergedPullRequest states a pull request that merged before the journey began.
 
     Each issue has a last-activity time (updated_at) that every change to it moves to
     now: a label, a comment, a body edit. The repository-wide open-issues listing the
@@ -109,6 +112,10 @@ $global:FakeGhJq = @{
     # The live orchestrator runs other than the asking run: a journey runs in no workflow run (id 0).
     LiveRuns    = '[.workflow_runs[] | select(.status != "completed" and .id != 0)] | length'
     CancelledRuns = '.workflow_runs[] | select(.conclusion == "cancelled") | {id, display_title} | @json'
+    # An issue's close: its state, GitHub's close reason, the closer, whether it is a PR, its labels.
+    Close       = '{state: .state, state_reason: .state_reason, closed_by: .closed_by.login, pull_request: (.pull_request != null), labels: [.labels[].name]}'
+    Reopened    = '.[] | select(.event == "reopened") | .created_at'
+    MergedHeads = '.[] | select(.merged_at != null and .head.repo.full_name == .base.repo.full_name) | .head.ref'
 }
 
 # ── Starting state ───────────────────────────────────────────────────────────
@@ -319,6 +326,10 @@ function Add-FakeIssue {
         Assignees         = [System.Collections.Generic.List[string]]::new()
         # When anything last touched it (-IdleMinutes ago): the hourly check reads it as updated_at.
         UpdatedAt         = Get-FakeNow
+        # A closed issue's close as REST gives it (Close-FakeIssue), and every reopen (Open-FakeIssue).
+        StateReason       = $(if ($State -eq 'CLOSED') { 'completed' } else { $null })
+        ClosedBy          = $(if ($State -eq 'CLOSED') { $Login } else { $null })
+        Reopened          = [System.Collections.Generic.List[string]]::new()
     }
     if ($IdleMinutes -gt 0) { Set-FakeIssueIdle -Number $Number -Minutes $IdleMinutes }
     if ($Estimate -gt 0 -or $Priority) {
@@ -327,6 +338,37 @@ function Add-FakeIssue {
             status = 'Backlog'; estimate = $(if ($Estimate -gt 0) { $Estimate } else { $null }); priority = $(if ($Priority) { $Priority } else { $null })
         })
     }
+}
+
+# A person closes the issue on GitHub's issue page: -Reason is GitHub's state_reason
+# (completed, not_planned, duplicate), -By the closer's login (default the login). Only
+# the issue changes; the closed event's job is the journey's to run (Complete-ClosedIssue).
+function Close-FakeIssue {
+    param([Parameter(Mandatory)][int]$Number, [ValidateSet('completed', 'not_planned', 'duplicate')][string]$Reason = 'completed', [string]$By = $global:FakeGitHub.Login)
+    $issue = Get-FakeIssueRecord -Number $Number
+    $issue.State = 'CLOSED'; $issue.StateReason = $Reason; $issue.ClosedBy = $By
+    Update-FakeActivity $issue
+    $global:FakeGitHub.Changes.Add("#${Number}: closed as $Reason by $By")
+}
+
+# A person reopens the issue: open again, with a `reopened` event at this moment.
+function Open-FakeIssue {
+    param([Parameter(Mandatory)][int]$Number)
+    $issue = Get-FakeIssueRecord -Number $Number
+    $issue.State = 'OPEN'; $issue.StateReason = 'reopened'; $issue.ClosedBy = $null
+    $issue.Reopened.Add((Get-FakeNow))
+    Update-FakeActivity $issue
+    $global:FakeGitHub.Changes.Add("#${Number}: reopened")
+}
+
+# A pull request that merged before the journey began, from -Head: only its record, for
+# the listings that read it (no branch on the remote).
+function Add-FakeMergedPullRequest {
+    param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Head)
+    $global:FakeGitHub.PullRequests.Add([pscustomobject]@{
+        Number = $Number; Title = "Merged from $Head"; Body = ''; Head = $Head; HeadSha = ''; Base = $global:FakeGitHub.DefaultBranch
+        State = 'MERGED'; IsDraft = $false; Reviews = [System.Collections.Generic.List[string]]::new(); Author = $global:FakeGitHub.Login; MergedBy = $global:FakeGitHub.Login
+    })
 }
 
 # Time passing with nobody touching the issue: its last activity becomes -Minutes ago.
@@ -1042,6 +1084,23 @@ function Invoke-FakeGhRoute {
                 $association = Get-FakeAssociation -Record $record -Login $issue.Login -Association $issue.AuthorAssociation
                 return ([ordered]@{ association = $association; login = $issue.Login; type = $issue.Type } | ConvertTo-Json -Compress)
             }
+            # The issue's close: state, state_reason, the closer's login, labels.
+            if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Close) {
+                $issue = $fake.Issues[$Matches[1]]
+                if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return ([ordered]@{
+                    state = "$($issue.State)".ToLowerInvariant(); state_reason = $issue.StateReason; closed_by = $issue.ClosedBy
+                    pull_request = $false; labels = @($issue.Labels)
+                } | ConvertTo-Json -Compress)
+            }
+            # The issue's reopen events, oldest first.
+            if ($rest -match '^issues/(\d+)/events$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Reopened) {
+                return @((Get-FakeIssueRecord -Number ([int]$Matches[1])).Reopened)
+            }
+            # The branches of the merged pull requests (REST, all of this repository's own).
+            if ($rest -eq 'pulls' -and $method -eq 'GET' -and $query['state'] -eq 'closed' -and $jq -eq $global:FakeGhJq.MergedHeads) {
+                return @($fake.PullRequests | Where-Object State -eq 'MERGED' | ForEach-Object { $_.Head })
+            }
             # The issue's state as REST words it: open or closed.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.State) {
                 $issue = $fake.Issues[$Matches[1]]
@@ -1209,6 +1268,8 @@ function Invoke-FakeGhRoute {
         '^issue close$' {
             $issue = Get-FakeIssueRecord -Number ([int]$Pos[2])
             $issue.State = 'CLOSED'
+            $issue.StateReason = if ($Flags['--reason'] -eq 'not planned') { 'not_planned' } else { 'completed' }
+            $issue.ClosedBy = (Get-FakeWriter).Login
             Update-FakeActivity $issue
             $fake.Changes.Add("#$($issue.Number): closed")
             return ''

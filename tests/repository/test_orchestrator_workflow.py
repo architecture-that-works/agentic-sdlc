@@ -15,6 +15,7 @@ JOBS = (
     "implement",
     "ship",
     "pr-closed",
+    "issue-closed",
     "conflict-rounds",
     "reconcile",
 )
@@ -55,7 +56,7 @@ def test_each_run_is_named_for_its_stage():
     """The Actions list reads like the state machine: a run is named for the job its
     trigger starts and the issue it works on, not only the issue's title (#442)."""
     run_name = _run_name()
-    for stage in ("refine", "implement", "comment", "pr-closed", "reconcile"):
+    for stage in ("refine", "implement", "comment", "closed", "pr-closed", "reconcile"):
         assert f"'{stage}" in run_name, stage
     assert "github.event.issue.number" in run_name
     assert "github.event.pull_request.number" in run_name
@@ -113,12 +114,42 @@ def test_owner_comment_re_refines_or_retries():
     )
 
 
-def test_no_decision_child_issues_or_close_trigger():
+def test_no_decision_child_issues():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "options: [refine, implement, ship]" in text
+
+
+def test_a_closed_issue_is_cleared_without_the_model():
+    """An issue closed by hand leaves the board cleanly (#522): the closed event runs
+    the issue-closed job, named `closed #<n>`, one per issue at a time. It only reads
+    the issue, removes labels, moves the board item and posts one note, so it stores no
+    credentials, installs no engine and holds no model token; no other job reacts to
+    the closed event."""
     text = WORKFLOW.read_text(encoding="utf-8")
     types = re.search(r"issues:\s*\n\s*types: \[([^\]]*)\]", text)
     assert types, "issues trigger not found"
-    assert "closed" not in types.group(1)
-    assert "options: [refine, implement, ship]" in text
+    assert [t.strip() for t in types.group(1).split(",")] == [
+        "opened",
+        "labeled",
+        "closed",
+    ]
+    run_name = _run_name()
+    closed = run_name.index("github.event.action == 'closed'")
+    assert "format('closed #{0} {1}'" in run_name
+    assert closed < run_name.index("format('implement #{0} {1}'")
+    job = _job("issue-closed")
+    assert "if: github.event_name == 'issues' && github.event.action == 'closed'" in job
+    group = re.search(r"concurrency:\s*\n\s*group: (.+)$", job, re.MULTILINE)
+    assert group and group.group(1) == "issue-closed-${{ github.event.issue.number }}"
+    assert "cancel-in-progress: false" in job
+    checkouts = job.count("actions/checkout@")
+    assert checkouts == 1
+    assert job.count("persist-credentials: false") == checkouts
+    assert "Complete-ClosedIssue -IssueNumber" in job
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in job
+    assert "npm install" not in job
+    for other in ("refine", "implement", "comment"):
+        assert "'closed'" not in _job(other), other
 
 
 def test_ship_runs_only_on_the_owners_dispatch():
