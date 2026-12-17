@@ -32,7 +32,11 @@
     The pass runs hourly, and also at the end of every drain and every closed
     feature-branch PR (-AfterRun, #518): GitHub drops or delays scheduled runs, so
     recovery does not wait on the schedule alone. The same pass reports each implement
-    run that was cancelled while it waited in the queue, on its issue.
+    run that was cancelled while it waited in the queue, on its issue, and closes each
+    parent split into child issues (agent:split) once its last child is closed (#523).
+
+    The implement queue's pick, Get-NextQueuedIssue, lives here too: the drain and the
+    implement job ask it which issue is next.
 
     Loaded after lib/GitHub.ps1 — it needs the carrier, labels, comments and
     Resume-PausedIssues.
@@ -270,6 +274,8 @@ function Send-CancelledRunSignals {
 # anything carrying .pull_request is dropped.
 #
 # Verdicts:
+#   split   a parent tracked by its child issues (Recovery 'children') — never re-entered
+#           or counted; Close-SplitParent closes it once every child is closed
 #   held    a human owes the next move — never touched, however long it waits
 #   done    terminal (agent:shipped) — nothing is owed
 #   paused  the usage-limit path owns it; Resume-PausedIssues decides when it is due
@@ -297,7 +303,8 @@ function Get-StuckIssue {
         $holder   = if ($label) { $StateLabels[$label].Holder   } else { 'agent'   }
         $recovery = if ($label) { $StateLabels[$label].Recovery } else { 'restart' }
 
-        $verdict = if     ($holder -eq 'human')       { 'held'   }
+        $verdict = if     ($recovery -eq 'children')  { 'split'  }
+                   elseif ($holder -eq 'human')       { 'held'   }
                    elseif ($holder -eq 'none')        { 'done'   }
                    elseif ($recovery -eq 'resume')    { 'paused' }
                    elseif ($idle -lt $StuckAfterMinutes) { 'fresh' }
@@ -385,6 +392,17 @@ function Invoke-ReconcilePass {
     if ($paused.Count -gt 0 -and $ResumePaused -and -not $WhatIf) { Resume-PausedIssues }
 
     $acted = [System.Collections.Generic.List[pscustomobject]]::new()
+
+    # A split parent closes once its last child is closed (#523). One that still waits on
+    # a child is not acted on, so a quiet hour installs no engine for it.
+    foreach ($row in @($rows | Where-Object { $_.Verdict -eq 'split' })) {
+        $closed = try { Close-SplitParent -IssueNumber $row.Number -WhatIf:$WhatIf }
+                  catch { Write-Log "  ⚠️ #$($row.Number) agent:split — $($_.Exception.Message); retrying next pass." -Color Yellow; 'waiting' }
+        if ($closed -eq 'waiting') { continue }
+        $row | Add-Member -NotePropertyName Action -NotePropertyValue $(if ($WhatIf) { 'would-close-split' } else { 'closed-split' }) -Force
+        $acted.Add($row)
+    }
+
     $stuck = @($rows | Where-Object { $_.Verdict -eq 'stuck' })
 
     # One liveness check for the whole pass, and only when an in-flight state is
@@ -465,6 +483,63 @@ function Invoke-ReconcilePass {
     return $acted.ToArray()
 }
 
+# ── The queue ─────────────────────────────────────────────────────────────────
+
+# The issue the implement queue takes next: the lowest-numbered open issue labelled
+# agent:backlog, or nothing. The one pick — orchestrator.yml's implement job resolves an
+# unnamed run (issue 0) with it, and the drain asks it whether anything is left. A parent
+# split into child issues rests at agent:split, never agent:backlog, so the queue never
+# returns an issue whose children are still open (#523). One REST call: the collection
+# includes pull requests, which are dropped. Throws when the list cannot be read.
+function Get-NextQueuedIssue {
+    $raw = gh api "repos/$KanbanRepo/issues?labels=agent:backlog&state=open&per_page=100" `
+        --jq '.[] | select(.pull_request == null) | .number' 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Could not list the agent:backlog issues: $raw" }
+    $numbers = @($raw | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match '^\d+$' } | ForEach-Object { [int]$_ })
+    if ($numbers.Count -eq 0) { return }
+    return [int]($numbers | Measure-Object -Minimum).Minimum
+}
+
+# ── A split parent ────────────────────────────────────────────────────────────
+
+# A parent the plan split into child issues (agent:split, Recovery 'children') closes
+# when its last child closes (#523). Reads the children from the carrier's `children` and
+# each child's state over REST. While any child is open nothing changes — no comment, no
+# reconcile count. Once all are closed: agent:shipped, closed as completed, and one signal
+# comment naming every child with its close reason. Returns 'closed', 'waiting' (a child is
+# open), or under -WhatIf 'would-close' / 'waiting'. Throws when a child cannot be read.
+function Close-SplitParent {
+    param([Parameter(Mandatory)][int]$IssueNumber, [switch]$WhatIf)
+
+    $state    = Get-IssueState -IssueNumber $IssueNumber
+    $children = @(if ($state -and $state.PSObject.Properties['children']) { $state.children | Where-Object { $_ } | ForEach-Object { [int]$_ } })
+    if ($children.Count -eq 0) {
+        Write-Log "  ⚠️ #$IssueNumber is at agent:split but its carrier records no children — left as it is." -Color Yellow
+        return 'waiting'
+    }
+
+    $read = foreach ($n in $children) {
+        $raw = gh api "repos/$KanbanRepo/issues/$n" --jq '{state, state_reason, title}' 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "Could not read child issue #$n of #${IssueNumber}: $($raw.Trim())" }
+        $child = $raw | ConvertFrom-Json
+        [pscustomobject]@{ Number = $n; State = "$($child.state)"; Reason = "$($child.state_reason)"; Title = "$($child.title)" }
+    }
+    if (@($read | Where-Object { $_.State -ne 'closed' }).Count -gt 0) { return 'waiting' }
+    if ($WhatIf) { return 'would-close' }
+
+    $lines = foreach ($c in $read) {
+        $reason = if ($c.Reason -eq 'not_planned') { 'not planned' } else { 'completed' }
+        "- #$($c.Number) — $($c.Title) ($reason)"
+    }
+    # Closed first: a close that fails leaves the parent at agent:split, so the next pass tries again.
+    $out = gh issue close $IssueNumber --repo $KanbanRepo --reason completed 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not close split parent #${IssueNumber}: $($out.Trim())" }
+    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:shipped'
+    Add-Comment -Number $IssueNumber -Body ("🤖✅ Done — every child issue of this split is closed, so this issue is closed too.`n`n" + ($lines -join "`n"))
+    Write-Log "  ✅ #$IssueNumber — every child closed; split parent closed." -Color Green
+    return 'closed'
+}
+
 # ── The end of an implement run ───────────────────────────────────────────────
 
 # The drain: orchestrator.yml's last step of every implement run, whatever the run's
@@ -491,15 +566,12 @@ function Complete-ImplementRun {
             throw "Issue #$ResolvedIssue is still agent:backlog after the orchestrator — no progress; halting drain to avoid an infinite loop."
         }
 
-        $raw = gh api "repos/$KanbanRepo/issues?labels=agent:backlog&state=open&per_page=100" `
-            --jq '.[] | select(.pull_request == null) | .number' 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "Could not list the agent:backlog issues: $raw" }
-        $remaining = @($raw | Where-Object { "$_".Trim() }).Count
-        if ($remaining -eq 0) {
+        $next = Get-NextQueuedIssue
+        if (-not $next) {
             Write-Log 'Backlog fully drained.' -Color Green
             return
         }
-        Write-Log "$remaining remaining agent:backlog issue(s) — dispatching next drain run." -Color Cyan
+        Write-Log "#$next is next at agent:backlog — dispatching next drain run." -Color Cyan
         $out = gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
             --field stage=implement --field issue_number=0 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) { throw "Could not dispatch the next drain run: $($out.Trim())" }

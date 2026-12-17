@@ -309,6 +309,9 @@ $KanbanStopWords = @(
 #                                  implement job, which nothing is currently running
 #                      restart   — re-enter from the carrier's stage (Restart-Issue)
 #                      resume    — the time-gated usage-limit path (Resume-PausedIssues)
+#                      children  — never re-entered; the recovery pass closes the issue
+#                                  once every child in the carrier is closed
+#                                  (Close-SplitParent)
 #                      none      — never re-entered
 #   AllowedFrom      the set of state labels (or $null for "no state label")
 #                    that may transition INTO this state. Set-AgentState throws when
@@ -391,6 +394,23 @@ $StateLabels = [ordered]@{
         Color       = 'fbca04'
         Description = 'Paused on the Claude usage limit — resumes automatically (max 5 h)'
     }
+    # A parent the plan stage split into child issues (#523): its children are refined
+    # and built, the parent never is. Reached only from the refine run that split it; it
+    # has no route to agent:backlog, and an owner comment starts nothing. The recovery
+    # pass closes it at agent:shipped once every child in its carrier's `children` is closed.
+    # Like every label, it leaves for agent:shipped or agent:failed when the owner merges or
+    # closes a feature-branch PR of the issue (Complete-HeldPR); a retry from agent:failed
+    # re-runs refine, whose plan finds the children and ends at agent:split again.
+    'agent:split' = @{
+        LaneName    = 'Backlog'
+        Holder      = 'none'
+        Recovery    = 'children'
+        AllowedFrom = @('agent:refining')
+        OnComment   = 'ack'
+        StartsRun   = ''
+        Color       = 'c5def5'
+        Description = 'Split into child issues — closes when the last child closes'
+    }
     # The owner may merge or close a feature-branch PR whatever label its issue carries
     # (Complete-HeldPR, #429): agent:shipped is reached from every label and from none,
     # and agent:failed (closed without merging) likewise.
@@ -398,7 +418,7 @@ $StateLabels = [ordered]@{
         LaneName    = 'Shipped'
         Holder      = 'none'
         Recovery    = 'none'
-        AllowedFrom = @($null, 'agent:backlog', 'agent:refining', 'agent:implementing', 'agent:reviewing', 'human:decision', 'human:approval', 'agent:paused', 'agent:failed')
+        AllowedFrom = @($null, 'agent:backlog', 'agent:refining', 'agent:implementing', 'agent:reviewing', 'human:decision', 'human:approval', 'agent:paused', 'agent:failed', 'agent:split')
         OnComment   = ''
         StartsRun   = ''
         Color       = '0e8a16'
@@ -408,7 +428,7 @@ $StateLabels = [ordered]@{
         LaneName    = 'Backlog'
         Holder      = 'human'
         Recovery    = 'none'
-        AllowedFrom = @($null, 'human:decision', 'agent:backlog', 'agent:implementing', 'agent:reviewing', 'human:approval', 'agent:refining', 'agent:paused')
+        AllowedFrom = @($null, 'human:decision', 'agent:backlog', 'agent:implementing', 'agent:reviewing', 'human:approval', 'agent:refining', 'agent:paused', 'agent:split')
         OnComment   = 'retry'
         StartsRun   = 'restart'
         Color       = 'd73a4a'
@@ -549,6 +569,9 @@ function Get-RunStartLabels {
 #   Follows  what the orchestrator does next:
 #              next   the next stage; after ship the round is over (merged or held)
 #              close  ship and close the issue without a pull request; attempts reset
+#              split  the plan split the issue into child issues: the refine run ends at
+#                     agent:split, never agent:backlog — the children are built, the
+#                     issue itself never is
 #              stop   one 🤖⏹ Stopped line — no label, no attempt
 #              pause  agent:paused until the engine's resume time — no attempt and no
 #                     🤖❌ comment (Suspend-ForUsageLimit)
@@ -565,7 +588,8 @@ function Get-RunStartLabels {
 $StageOutcomes = [ordered]@{
     done        = @{ Follows = 'next' }
     no_change   = @{ Follows = 'close' }
-    shipped     = @{ Follows = 'stop' }
+    split       = @{ Follows = 'split' }
+    shipped    = @{ Follows = 'stop' }
     usage_limit = @{ Follows = 'pause' }
     turns_spent = @{ Follows = 'fail'
                      Advice  = 'To unblock: raise ``MaxTurns_Review_Cap`` in ``.github/orchestrator/lib/Config.ps1``, or split the PR into fewer changed files.' }

@@ -26,7 +26,8 @@ name: Orchestrator
 #                                                  human:approval + open PR → revision cycle
 #                                                    (implement → review → ship on existing
 #                                                     branch; no new PR)
-#                                                  agent-held states → '· comment noted' ack
+#                                                  agent-held states, agent:split →
+#                                                    '· comment noted' ack
 #                                                  no label → refine an un-refined issue
 #   any feature/{n}-* PR closes                 → reconciles the issue regardless of who
 #                                                  merged it: merged → agent:shipped +
@@ -44,8 +45,9 @@ name: Orchestrator
 #   hourly schedule                             → reconcile: re-enter any agent-held state
 #                                                  nothing is working on, and resume
 #                                                  agent:paused once the Claude usage limit
-#                                                  has reset (max 5 h pause). Never touches a
-#                                                  state a human holds
+#                                                  has reset (max 5 h pause); close each
+#                                                  agent:split parent whose last child closed.
+#                                                  Never touches a state a human holds
 #   workflow_dispatch stage=refine, issue 0     → refine every issue with no agent:* label
 #   workflow_dispatch stage=implement / ship    → manual override for one issue (ship: your
 #                                                  dispatch is the approval)
@@ -329,20 +331,22 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
-      # Only picks the issue: the named one, or the oldest queued one when none is
-      # named. Whether a run may start from the issue's label is the orchestrator's
-      # call (StartsRun in $StateLabels), so no label is checked here.
+      # Only picks the issue: the named one, or, when none is named, the one the
+      # orchestrator's queue takes next (Get-NextQueuedIssue — the lowest-numbered open
+      # agent:backlog issue; a parent split into child issues rests at agent:split and is
+      # never picked). Whether a run may start from the issue's label is the
+      # orchestrator's call (StartsRun in $StateLabels), so no label is checked here.
       - name: Resolve backlog issue
         id: resolve
         shell: pwsh
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           $issue = $env:TRIGGERED_ISSUE
           if (-not $issue -or $issue -eq '0') {
-            $issue = gh issue list --repo $env:GITHUB_REPOSITORY `
-              --label 'agent:backlog' --state open `
-              --json number --jq 'sort_by(.number) | .[0].number // empty' 2>$null
+            Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
+            $issue = Get-NextQueuedIssue
           }
           $issue = if ($issue) { $issue.Trim() } else { '' }
           if (-not $issue) {

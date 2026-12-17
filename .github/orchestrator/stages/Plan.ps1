@@ -29,7 +29,9 @@
          signal comment announces it for downstream agents and humans.
       4. Child-issue emission -- sync.ps1 block format (LABELS:/ESTIMATE:/
          PRIORITY: header + one section per issue-template heading).
-         children[0] is the tracer bullet; children land via `gh issue create`.
+         children[0] is the tracer bullet; children are created over REST and their
+         numbers recorded in the parent's carrier (`children`); the parent then ends
+         at agent:split and is never built itself (#523).
       5. Heuristic:
            * wide blast OR open_questions[] non-empty -> human:decision
          Children may opt UP to human:decision via the synthesised PRD; never down.
@@ -231,18 +233,17 @@ function New-ChildIssue {
     $tmp = New-TemporaryFile
     try {
         $body | Out-File $tmp.FullName -Encoding utf8
-        $ghArgs = @('issue', 'create',
-            '--repo',      $KanbanRepo,
-            '--title',     $Child.title,
-            '--body-file', $tmp.FullName)
+        # Created over REST, and the child's number read from the API's `number` field —
+        # the parent's carrier records it (`children`), so it is never parsed from text.
         # No label at creation: a child is refined on open like any issue, and refine
         # (not the planner) decides whether it needs a decision from the owner.
-        $url = gh @ghArgs 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) {
-            Write-Log "  ⚠️ Could not create child issue '$($Child.title)': $($url.Trim())" -Color Yellow
+        $out = gh api "repos/$KanbanRepo/issues" --method POST -f "title=$($Child.title)" -F "body=@$($tmp.FullName)" --jq '.number' 2>&1 | Out-String
+        $number = 0
+        if ($LASTEXITCODE -ne 0 -or -not [int]::TryParse($out.Trim(), [ref]$number) -or $number -le 0) {
+            Write-Log "  ⚠️ Could not create child issue '$($Child.title)': $($out.Trim())" -Color Yellow
             return $null
         }
-        return $url.Trim()
+        return $number
     } finally {
         Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
     }
@@ -394,14 +395,26 @@ Rules:
 }
 
 # ── Epic decomposition entry point ───────────────────────────────────────────
-# Called by Invoke-Plan (below) when the issue is an epic. Returns the
-# number of child issues created, or $null when it aborts (duplicate / zero
-# children). On abort it deliberately does NOT set readiness.planned, so the
-# refine → architect → plan stays closed for a duplicate epic.
+# Called by Invoke-Plan (below) when the issue is an epic. Returns
+# { Outcome = 'split'; Children = <the child numbers> } once the children exist — the
+# refine run then ends at agent:split, never agent:backlog (#523) — or $null when it
+# aborts (duplicate / zero children). On abort it deliberately does NOT set
+# readiness.planned, so the refine → architect → plan stays closed for a duplicate epic.
+#
+# The carrier's `children` is the one record of the split. A second run on an issue that
+# already has it creates nothing and ends at agent:split again; a split that created no
+# child is a retryable failure and marks nothing planned.
 
 function Invoke-PlanDecomposition {
     param([int]$IssueNumber)
     Write-Log "  Plan — decomposing epic #$IssueNumber into child issues" -Color Yellow
+
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if ($state -and $state.PSObject.Properties['children'] -and @($state.children | Where-Object { $_ }).Count -gt 0) {
+        $known = @($state.children | Where-Object { $_ } | ForEach-Object { [int]$_ })
+        Write-Log "  #$IssueNumber was already split into $($known.Count) child issue(s) — none created again." -Color DarkGray
+        return [pscustomobject]@{ Outcome = 'split'; Children = $known }
+    }
 
     $issue = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
 
@@ -456,30 +469,46 @@ function Invoke-PlanDecomposition {
         return $null
     }
 
-    $createdUrls = [System.Collections.Generic.List[string]]::new()
-    $childIdx    = 0
+    $created = [System.Collections.Generic.List[int]]::new()
+    $lines   = [System.Collections.Generic.List[string]]::new()
     foreach ($c in $children) {
-        $childIdx++
         # Children may opt UP to human:decision (Claude flagged it as such); the heuristic
         # may opt the orchestrator's default UP to human:decision — never down.
         $modelLabel = if ($c.PSObject.Properties['label'] -and $c.label) { "$($c.label)" } else { '' }
         $effective  = if ($modelLabel -eq 'human:decision' -or $defaultLabel -eq 'human:decision') { 'human:decision' } else { '' }
         $c | Add-Member -NotePropertyName label -NotePropertyValue $effective -Force
 
-        $url = New-ChildIssue -ParentNumber $IssueNumber -Child $c
-        if ($url) { $createdUrls.Add("Child #${childIdx} (${effective}): $url") }
+        $number = New-ChildIssue -ParentNumber $IssueNumber -Child $c
+        if ($number) {
+            $created.Add($number)
+            $note = if ($effective) { " ($effective)" } else { '' }
+            $lines.Add("- #$number — $($c.title)$note")
+        }
     }
 
-    if ($createdUrls.Count -gt 0) {
-        $summary = "🤖 Plan — decomposition complete`n`n" +
-                   "**Children emitted**: $($createdUrls.Count)`n" +
-                   ($createdUrls -join "`n")
-        Add-Comment -Number $IssueNumber -Body $summary
+    # No child, no split: the parent is neither planned nor queued, and the attempt is retried.
+    if ($created.Count -eq 0) {
+        Stop-Stage -Outcome failed -Message 'Plan: no child issue could be created'
     }
+
+    # The children first, then readiness: the record of the split is never missing from
+    # a parent marked planned.
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if (-not $state) {
+        Stop-Stage -Outcome blocked -Message ("Plan: created the child issues $(($created | ForEach-Object { "#$_" }) -join ', ') " +
+            "but could not read the carrier of #$IssueNumber to record them — fix its AGENT-STATE block and record them under ``children``.")
+    }
+    $state | Add-Member -NotePropertyName children -NotePropertyValue @($created) -Force
+    Set-PlanningState -IssueNumber $IssueNumber -State $state
+
+    $summary = "🤖 Plan — decomposition complete`n`n" +
+               "**Children emitted**: $($created.Count)`n" +
+               ($lines -join "`n")
+    Add-Comment -Number $IssueNumber -Body $summary
 
     Set-PlanningReadiness -IssueNumber $IssueNumber -Stage 'planned' -StageLabel 'plan' -PopulatedBy 'plan-decomposition'
-    Write-Log "  Plan decomposition complete for #$IssueNumber — $($createdUrls.Count) child(ren) created." -Color Green
-    return $createdUrls.Count
+    Write-Log "  Plan decomposition complete for #$IssueNumber — $($created.Count) child(ren) created." -Color Green
+    return [pscustomobject]@{ Outcome = 'split'; Children = @($created) }
 }
 
 # ── Plan (Backlog gate, third step) ───────────────────────────────────────────
@@ -489,6 +518,8 @@ function Invoke-PlanDecomposition {
 #     above). That path owns its own readiness/abort semantics.
 #   * ordinary issue — write an ordered implementation plan into the body and mark
 #     readiness.planned. A failure throws: the orchestrator's attempt loop retries it.
+# Returns how the plan ended, a name from $StageOutcomes on .Outcome: 'split' with
+# .Children for an epic split into child issues, 'done' otherwise.
 function Invoke-Plan {
     param([int]$Number)
     Write-Log "  Plan — issue #$Number" -Color Yellow
@@ -499,8 +530,9 @@ function Invoke-Plan {
     $estimate = Get-IssueEstimate -IssueNumber $Number
     if ($estimate -ge $OrchestratorConfig.DecomposeThreshold) {
         Write-Log "  Estimate $estimate ≥ $($OrchestratorConfig.DecomposeThreshold) — epic; decomposing into child issues." -Color DarkGray
-        $null = Invoke-PlanDecomposition -IssueNumber $Number
-        return
+        $split = Invoke-PlanDecomposition -IssueNumber $Number
+        if ($split) { return $split }
+        return [pscustomobject]@{ Outcome = 'done' }
     }
 
     $issue = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
@@ -607,4 +639,5 @@ Your answer has two fields, checked against the plan skill's answer.schema.json:
 
     Add-Comment -Number $Number -Body '· planned — implementation plan written to issue body'
     Write-Log "  Issue #$Number — readiness.planned ✓" -Color Green
+    return [pscustomobject]@{ Outcome = 'done' }
 }

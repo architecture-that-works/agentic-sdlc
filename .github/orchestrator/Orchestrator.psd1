@@ -54,6 +54,10 @@
         # next run while agent:backlog issues remain, then the recovery pass (#518)
         'Complete-ImplementRun'
 
+        # The implement queue's pick: the lowest-numbered open agent:backlog issue —
+        # orchestrator.yml's implement job resolves an unnamed run with it (#523)
+        'Get-NextQueuedIssue'
+
         # The owner merged or closed a PR held for approval (orchestrator.yml)
         'Complete-HeldPR'
 

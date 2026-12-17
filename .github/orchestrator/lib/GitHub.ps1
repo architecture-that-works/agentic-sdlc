@@ -150,10 +150,15 @@ function Set-PlanningState {
     }
 }
 
+# Is the issue ready to be built — refined, architected and planned, with nothing open?
+# A parent split into child issues (its carrier records `children`, #523) never is: its
+# children are built, so no path — the refine run's gate, Set-AgentState's backlog gate,
+# Restart-Issue — can queue it at agent:backlog.
 function Test-Readiness {
     param([pscustomobject]$State)
     if ($null -eq $State) { return $false }
     if ($null -eq $State.readiness) { return $false }
+    if ($State.PSObject.Properties['children'] -and @($State.children | Where-Object { $_ }).Count -gt 0) { return $false }
     $refined     = [bool]$State.readiness.refined.done
     $architected = [bool]$State.readiness.architected.done
     $planned     = [bool]$State.readiness.planned.done

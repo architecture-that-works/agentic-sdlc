@@ -61,7 +61,8 @@ if ($EngineAdapter.Count -ne 1) {
 #
 #   -From refine     refine -> architect -> plan. Grants agent:backlog when nothing
 #                    waits on the owner (the label then starts implement in orchestrator.yml);
-#                    otherwise asks in the issue and labels it human:decision
+#                    otherwise asks in the issue and labels it human:decision. A plan that
+#                    split the issue into child issues ends it at agent:split instead
 #   -From implement  implement -> review -> ship
 #
 # A stage tells the orchestrator how it ended in one field — a name from $StageOutcomes
@@ -272,6 +273,7 @@ function Invoke-Orchestration {
             # Refine failures (model or tool errors) get the same attempt budget as
             # implementation, recorded in the issue the same way.
             $attempt = if ($state -and $state.PSObject.Properties['attempt_count']) { [int]$state.attempt_count } else { 0 }
+            $planned = $null
             while ($true) {
                 try {
                     $currentStage = 'refine'
@@ -279,7 +281,8 @@ function Invoke-Orchestration {
                     $currentStage = 'architect'
                     Invoke-Architect -IssueNumber $IssueNumber
                     $currentStage = 'plan'
-                    Invoke-Plan      -Number      $IssueNumber
+                    $planned = @(Invoke-Plan -Number $IssueNumber) |
+                        Where-Object { $_ -and $_.PSObject.Properties['Outcome'] } | Select-Object -Last 1
                     break
                 } catch {
                     # How the stage ended, and what follows, from $StageOutcomes.
@@ -310,6 +313,21 @@ function Invoke-Orchestration {
             Reset-AttemptCount -IssueNumber $IssueNumber
 
             $state = Get-IssueState -IssueNumber $IssueNumber
+
+            # Split into child issues (#523): the children are refined and built, the
+            # parent never is — it ends at agent:split, never agent:backlog, and the
+            # recovery pass closes it once its last child closes.
+            $outcome = if ($planned) { "$($planned.Outcome)" } else { 'done' }
+            if ((Get-StageOutcome -Outcome $outcome).Follows -eq 'split') {
+                Set-DecisionSection -IssueNumber $IssueNumber -State $state
+                Set-AgentState -IssueNumber $IssueNumber -Label 'agent:split'
+                $list = (@($planned.Children) | ForEach-Object { "- #$_" }) -join "`n"
+                Add-Comment -Number $IssueNumber -Body ("🤖🧩 Split — this issue is tracked by its child issues and is never built itself.`n`n$list`n`n" +
+                    "Each child is refined, answered and built on its own. This issue closes when its last child closes (``agent:split``).")
+                Write-Log "🧩 Issue #$IssueNumber split into $(@($planned.Children).Count) child issue(s) — agent:split." -Color Green
+                return $true
+            }
+
             if (Test-Readiness -State $state) {
                 Set-DecisionSection -IssueNumber $IssueNumber -State $state
                 Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'   # replaces human:decision
