@@ -397,7 +397,8 @@ $StateLabels = [ordered]@{
     # A parent the plan stage split into child issues (#523): its children are refined
     # and built, the parent never is. Reached only from the refine run that split it; it
     # has no route to agent:backlog, and an owner comment starts nothing. The recovery
-    # pass closes it at agent:shipped once every child in its carrier's `children` is closed.
+    # pass closes it once every child in its carrier's `children` is closed, as closed
+    # without a merge (Close-WithoutMerge, #522): no state label, the Shipped lane.
     # Like every label, it leaves for agent:shipped or agent:failed when the owner merges or
     # closes a feature-branch PR of the issue (Complete-HeldPR); a retry from agent:failed
     # re-runs refine, whose plan finds the children and ends at agent:split again.
@@ -413,7 +414,10 @@ $StateLabels = [ordered]@{
     }
     # The owner may merge or close a feature-branch PR whatever label its issue carries
     # (Complete-HeldPR, #429): agent:shipped is reached from every label and from none,
-    # and agent:failed (closed without merging) likewise.
+    # and agent:failed (closed without merging) likewise. agent:shipped alone means a
+    # merged PR: an issue closed without one carries no state label at all, rests in the
+    # Shipped lane and has one 🤖⏹ Closed without a merge note (Complete-ClosedIssue, #522)
+    # — a clear of the labels, not a state of this table.
     'agent:shipped' = @{
         LaneName    = 'Shipped'
         Holder      = 'none'
@@ -568,7 +572,8 @@ function Get-RunStartLabels {
 #
 #   Follows  what the orchestrator does next:
 #              next   the next stage; after ship the round is over (merged or held)
-#              close  ship and close the issue without a pull request; attempts reset
+#              close  close the issue without a pull request, as closed without a merge
+#                     (Close-WithoutMerge: no state label, Shipped lane); attempts reset
 #              split  the plan split the issue into child issues: the refine run ends at
 #                     agent:split, never agent:backlog — the children are built, the
 #                     issue itself never is

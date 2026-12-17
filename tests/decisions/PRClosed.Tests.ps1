@@ -5,7 +5,9 @@
     owner's act and can come at any label, so there is one row per state label and one
     for no label, each merged and closed. Each row enters through the exported function
     the workflow calls, with the arguments it passes, and asserts what the owner sees: the
-    label afterwards and the last comment.
+    label afterwards and the last comment. A pull request closed unmerged on an issue the
+    owner already closed has its own rows: the issue keeps the closed-without-merge shape
+    (#522) — no agent:failed and no retry comment, which could never route on a closed issue.
 
     The labels are read from $StateLabels (lib/Config.ps1), so a label added there
     gets its rows here without an edit. Every label change a row causes is checked
@@ -24,6 +26,10 @@ BeforeDiscovery {
         foreach ($merged in $true, $false) {
             @{ From = $from; Label = if ($from) { $from } else { 'no label' }; Merged = $merged; How = if ($merged) { 'merged' } else { 'closed without merging' } }
         }
+    }
+    # agent:shipped is skipped before anything is read (Test-IssueShipped), as in the rows above.
+    $script:ClosedRows = foreach ($from in @($null) + @($labels | Where-Object { $_ -ne 'agent:shipped' })) {
+        @{ From = $from; Label = if ($from) { $from } else { 'no label' } }
     }
 }
 
@@ -57,6 +63,22 @@ Describe 'Decision: a pull request closes' {
             $state.failed_at | Should -Be 'review'
             $state.failed_reason | Should -Match 'PR #81'
         }
+        Assert-JourneyClean
+    }
+
+    It 'a closed issue at <Label> whose pull request is closed without merging' -ForEach $script:ClosedRows {
+        Set-JourneyBoard
+        Add-FakeIssue -Number 80 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 80) -Labels @($From | Where-Object { $_ })
+        Add-FakeBoardItem -Issue 80 -Status 'Backlog'
+        Close-FakeIssue -Number 80 -Reason not_planned
+
+        { Complete-HeldPR -PRNumber 81 -Branch 'feature/80-name-the-decisions' -Merged $false } | Should -Not -Throw
+
+        Get-FakeStateLabel 80 | Should -BeNullOrEmpty -Because (Get-JourneyStory 80)
+        (Get-FakeIssue 80).State | Should -Be 'CLOSED'
+        (Get-FakeBoardItem 80).status | Should -Be 'Shipped'
+        @(Get-FakeCommentHeadings 80) | Should -Be @('🤖⏹ Closed without a merge')
+        (Get-CarrierState 80).failed_at | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 }

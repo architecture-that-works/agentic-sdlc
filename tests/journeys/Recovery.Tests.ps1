@@ -217,7 +217,8 @@ Describe 'Recovery journey' {
         }
 
         It 'is not named on a closed issue' {
-            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @('agent:shipped') -State 'CLOSED'
+            # Closed with no state label and not on the board: the closed-issue repair leaves it alone too.
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -State 'CLOSED'
             $null = Start-FakeRun -Name 'implement #42 Name the decisions'
             $null = Add-FakeRun -Name 'implement #41 Name the fakes' -Group 'implement-ship'
             $null = Add-FakeRun -Name 'implement #42 Name the decisions again' -Group 'implement-ship'

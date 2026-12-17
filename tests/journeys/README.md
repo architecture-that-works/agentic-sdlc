@@ -86,6 +86,9 @@ the fake engine, for the engine adapter's own tables only.
   a second workflow run of the commit. Complete-FakePullRequest is the owner merging or closing
   a PR by hand and returns the arguments `Complete-HeldPR` gets; Get-FakePrTimeline reads what
   happened to a PR (opened as draft, marked ready, back to draft, merged).
+  Close-FakeIssue is a person closing an issue by hand, with GitHub's close reason and the
+  closer; Open-FakeIssue reopens it (a `reopened` event); Add-FakeMergedPullRequest states a
+  pull request that merged before the journey began (#522).
   `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields; `issue
   create` opens an issue (an epic's children); Get-FakeDispatches reads the workflow dispatches
   as { Stage; Issue }. It holds the orchestrator's workflow runs: a dispatch and an

@@ -393,17 +393,53 @@ Describe 'Build journey' {
 
     It 'closes an issue whose closing note states existing code already meets its criteria, without a pull request' {
         Add-FakeIssue -Number 32 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 32) -Labels @('agent:backlog')
+        Set-JourneyBoard
+        Add-FakeBoardItem -Issue 32 -Status 'Backlog'
         Add-ImplementRun -Edits @{} -AlreadyMet
 
         Invoke-Orchestration -IssueNumber 32 -From implement
 
-        Get-FakeStateLabel 32 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 32)
+        # Nothing merged, so no agent:shipped: closed without a merge, with the orchestrator's own reason (#522).
+        Get-FakeStateLabel 32 | Should -BeNullOrEmpty -Because (Get-JourneyStory 32)
         (Get-FakeIssue 32).State | Should -Be 'CLOSED'
+        (Get-FakeBoardItem 32).status | Should -Be 'Shipped'
         @(Get-PullRequests).Count | Should -Be 0
         @(Get-FakeEngineCalls -Task Review).Count | Should -Be 0
         $headings = Get-FakeCommentHeadings 32
         @($headings | Where-Object { $_ -eq '🤖✅ Already Implemented' }).Count | Should -Be 1
+        $notes = @(Get-FakeComments 32 | Where-Object { $_.Body.StartsWith('🤖⏹ Closed without a merge') })
+        $notes.Count | Should -Be 1
+        $notes[0].Body | Should -Match '(?m)^- Reason: already implemented'
+        # The closed event's job that follows the close adds nothing.
+        Complete-ClosedIssue -IssueNumber 32 | Should -BeNullOrEmpty
+        @(Get-FakeComments 32 | Where-Object { $_.Body.StartsWith('🤖⏹ Closed without a merge') }).Count | Should -Be 1
         @($headings | Where-Object { $_ -like '🤖❌*' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'keeps an already-implemented issue closed when the clean-up after its close fails, and leaves the repair to the closed event' {
+        Add-FakeIssue -Number 34 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 34) -Labels @('agent:backlog')
+        Set-JourneyBoard
+        Add-FakeBoardItem -Issue 34 -Status 'Backlog'
+        Add-ImplementRun -Edits @{} -AlreadyMet
+        # The merged pull requests listing fails just after the close (#522 review).
+        $global:FakeGitHub.RefuseMergedList = $true
+
+        Invoke-Orchestration -IssueNumber 34 -From implement
+
+        # No retry, no failure: the round ends with the issue closed and one note.
+        (Get-FakeIssue 34).State | Should -Be 'CLOSED' -Because (Get-JourneyStory 34)
+        $headings = Get-FakeCommentHeadings 34
+        @($headings | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖🔁*' }) | Should -BeNullOrEmpty
+        @(Get-FakeComments 34 | Where-Object { $_.Body.StartsWith('🤖⏹ Closed without a merge') }).Count | Should -Be 1
+        Get-FakeStateLabel 34 | Should -Not -BeIn @('agent:failed', 'agent:shipped')
+
+        # The closed event's job repairs it and adds no second note.
+        $global:FakeGitHub.RefuseMergedList = $false
+        Complete-ClosedIssue -IssueNumber 34 | Should -Not -BeNullOrEmpty
+        Get-FakeStateLabel 34 | Should -BeNullOrEmpty
+        (Get-FakeBoardItem 34).status | Should -Be 'Shipped'
+        @(Get-FakeComments 34 | Where-Object { $_.Body.StartsWith('🤖⏹ Closed without a merge') }).Count | Should -Be 1
         Assert-JourneyClean
     }
 

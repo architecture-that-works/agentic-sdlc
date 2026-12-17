@@ -113,7 +113,7 @@ flowchart LR
     D -- your comment --> R
     R -- nothing open --> B([agent:backlog])
     R -- split into child issues --> P([agent:split])
-    P -- last child closes --> S
+    P -- last child closes --> C([closed without a merge: no label, Shipped lane])
     B -- starts automatically --> I([implement → review → ship])
     I -- failed attempt, up to 3 --> I
     I -- merged --> S([agent:shipped])
@@ -133,7 +133,8 @@ flowchart LR
 | `agent:failed` | stopped after 3 failed attempts, each listed in the issue's **Attempts** section | fix it hands-on or explain what to change, then comment — any comment (e.g. `retry`) starts a new round of 3 attempts |
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
 | `agent:split` | not building it: the issue was split into child issues, and the children are built instead (§ After a split) | nothing; work on the children |
-| `agent:shipped` | done: merged and closed | nothing |
+| `agent:shipped` | done: its pull request merged and the issue closed — `agent:shipped` alone means a merged PR | nothing |
+| no `agent:*` or `human:*` label, closed, in the Shipped lane | done without a merge: you closed it by hand (completed, not planned or duplicate), or it was already built and the orchestrator closed it. Its labels are cleared, it moves to Shipped, and one `🤖⏹ Closed without a merge` note gives GitHub's close reason (or the orchestrator's own), who closed it and that no pull request was merged. The hourly check repairs a close the event missed; nothing here starts a run | nothing — reopen it to start again |
 
 - **Your comment is the trigger.** Only comments from the people it acts for count (§ Who the
   orchestrator acts for), and never the orchestrator's own: in a workflow it writes as its GitHub App, a bot, and no bot's
@@ -168,10 +169,12 @@ child issues, each ending with `Parent: #N`. The parent records the child number
 - **A comment on the parent starts nothing.** It is acknowledged (`· comment noted`). Put
   guidance on the child it concerns.
 - **The parent closes by itself.** Once its last child is closed — shipped, or closed by you
-  as completed or not planned — the recovery pass sets `agent:shipped`, closes the parent as
-  completed, and posts one note listing each child with how it closed. The pass runs hourly,
-  after every implement run and after every closed feature-branch pull request. While any child
-  is open the parent is left as it is.
+  as completed, not planned or duplicate — the recovery pass closes the parent as completed.
+  No pull request of its own merged, so it ends like any issue closed without a merge: no
+  `agent:*` or `human:*` label, the Shipped lane, and one `🤖⏹ Closed without a merge` note
+  whose reason lists each child with how it closed. The pass runs hourly, after every
+  implement run and after every closed feature-branch pull request. While any child is open
+  the parent is left as it is.
 
 **A parent split before this change** sits at `agent:backlog` with no `children` in its carrier,
 and the queue would build it whole. Recognise it by its planned readiness `plan-decomposition`

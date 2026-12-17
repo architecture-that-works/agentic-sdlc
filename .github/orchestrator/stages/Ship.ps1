@@ -562,7 +562,8 @@ function Complete-Ship {
 # orchestrator (gh pr merge, bypassing Invoke-Ship), or one closed unmerged. This is the
 # single deterministic backstop: whatever merged the PR, the issue must still reach
 # agent:shipped / Shipped. Merged: ships it. Closed unmerged: agent:failed at review,
-# so the owner's comment saying what should change starts the next attempt (Restart-FailedIssue).
+# so the owner's comment saying what should change starts the next attempt (Restart-FailedIssue)
+# — unless the issue is closed, which then keeps the closed-without-merge shape (Complete-ClosedIssue).
 #
 # The only skip is an issue already agent:shipped. That is not a "was this held" check
 # — it is an idempotency guard against the race with Invoke-Ship's own in-process
@@ -587,6 +588,13 @@ function Complete-HeldPR {
 
     if ($Merged) {
         Complete-Ship -IssueNumber $issue -PRNumber $PRNumber -How 'merged'
+        return
+    }
+    # An issue the owner already closed has no next attempt: no agent:failed and no
+    # retry comment, which could never route on a closed issue (#522).
+    if ((Get-IssueClose -IssueNumber $issue).state -eq 'closed') {
+        $null = Complete-ClosedIssue -IssueNumber $issue
+        Write-Log "PR #$PRNumber closed unmerged; issue #$issue is closed — left without a state label." -Color DarkGray
         return
     }
     Set-AgentFailedState -IssueNumber $issue -FailedAt 'review' -Reason "PR #$PRNumber was closed without merging."
