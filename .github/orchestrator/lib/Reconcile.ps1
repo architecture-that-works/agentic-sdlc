@@ -34,6 +34,11 @@
     recovery does not wait on the schedule alone. The same pass reports each implement
     run that was cancelled while it waited in the queue, on its issue.
 
+    A closed issue is never re-entered. One closed without a merged pull request ends
+    with no state label, in the Shipped lane, with one close note (Complete-ClosedIssue,
+    #522): orchestrator.yml's issue-closed job calls it on the close, and the same pass
+    repairs any closed issue that event missed.
+
     Loaded after lib/GitHub.ps1 — it needs the carrier, labels, comments and
     Resume-PausedIssues.
 #>
@@ -79,10 +84,7 @@ function Restart-Issue {
     # Not ready: refine → architect → plan has to run before agent:backlog can be
     # granted. Clear any stale state label first — a refine run starts only from
     # the labels StartsRun allows (Test-RunMayStart), and from none.
-    foreach ($stale in @(Get-IssueLabel -IssueNumber $IssueNumber |
-                         Where-Object { $StateLabels.Contains($_) })) {
-        Set-IssueLabel -Number $IssueNumber -Remove $stale
-    }
+    Clear-StateLabels -IssueNumber $IssueNumber
     $out = gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
         --field stage=refine --field issue_number=$IssueNumber 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
@@ -163,6 +165,125 @@ function Start-ImplementRun {
     $why = if ($Reason) { " ($Reason)" } else { '' }
     Add-Comment -Number $IssueNumber -Body "· re-dispatching implement$why"
     return 'implement'
+}
+
+# ── A closed issue (#522) ─────────────────────────────────────────────────────
+
+# The one handler for a closed issue: orchestrator.yml's issue-closed job, the
+# reconciliation pass, a pull request closed unmerged on a closed issue and the
+# orchestrator's own close all reach it. An issue closed without a merged pull request
+# loses every state label and gets none, moves to the Shipped lane, and gets one close
+# note (Format-CloseNote) unless it has one since its last reopen. Left alone: an open
+# issue, a pull request, an issue whose feature/<n>-* pull request merged (the pr-closed
+# job ships it), an issue that never entered the orchestrator's flow (no state label,
+# not on the board), and one that is already clean. Idempotent.
+#
+# -MergedIssues is Get-MergedFeatureIssues when the caller read it already (one read per
+# reconciliation pass). -WhatIf changes nothing. Returns a reconciliation row (Action
+# closed-cleared, or would-close-clear with -WhatIf), or nothing when it left the issue alone.
+function Complete-ClosedIssue {
+    param([Parameter(Mandatory)][int]$IssueNumber, [object]$MergedIssues = $null, [switch]$WhatIf)
+
+    $issue = Get-IssueClose -IssueNumber $IssueNumber
+    if ($issue.state -ne 'closed' -or $issue.pull_request) { return }
+    if ($null -eq $MergedIssues) { $MergedIssues = @(Get-MergedFeatureIssues) }
+    if (@($MergedIssues) -contains $IssueNumber) {
+        Write-Log "  #$IssueNumber closed with a merged pull request — the pr-closed job ships it." -Color DarkGray
+        return
+    }
+
+    $labels  = @($issue.labels | Where-Object { $StateLabels.Contains($_) })
+    $onBoard = (Get-BoardSettings).ProjectNumber -gt 0 -and [bool](Get-ProjectItemId -IssueNumber $IssueNumber)
+    if ($labels.Count -eq 0 -and -not $onBoard) { return }
+    $shipped = $onBoard -and (Get-ProjectStatus -IssueNumber $IssueNumber) -eq 'Shipped'
+    $noted   = Test-CloseNote -IssueNumber $IssueNumber
+    if ($labels.Count -eq 0 -and (-not $onBoard -or $shipped) -and $noted) { return }
+
+    $row = [pscustomobject]@{
+        Number      = $IssueNumber
+        Label       = if ($labels.Count -gt 0) { $labels -join ', ' } else { '(none)' }
+        Holder      = 'none'
+        Recovery    = 'none'
+        IdleMinutes = '—'
+        Verdict     = 'closed'
+        Action      = 'would-close-clear'
+    }
+    if ($WhatIf) {
+        Write-Log "  [WhatIf] #$IssueNumber closed at $($row.Label) — would clear it and move it to Shipped." -Color DarkGray
+        return $row
+    }
+
+    Clear-StateLabels -IssueNumber $IssueNumber
+    if ($onBoard -and -not $shipped) {
+        Move-ToLane -IssueNumber $IssueNumber -OptionId (Get-LaneOptionId -LaneName 'Shipped') -LaneName 'Shipped'
+    }
+    if (-not $noted) {
+        $reason = "$($issue.state_reason)"
+        $words  = if ($KanbanCloseReasons.ContainsKey($reason)) { $KanbanCloseReasons[$reason] } else { 'none given' }
+        Add-Comment -Number $IssueNumber -Body (Format-CloseNote -Reason $words -ClosedBy "$($issue.closed_by)")
+    }
+    Write-Log "  ⏹ #$IssueNumber closed without a merge — labels cleared, Shipped lane." -Color Green
+    $row.Action = 'closed-cleared'
+    return $row
+}
+
+# The orchestrator's own close of an issue that needs no pull request: the close note
+# with its own -Reason, posted before the close so the closed event finds it, then the
+# close itself and the same clean-up as any closed issue. A retry after a failed close
+# finds the note already there and posts no second one. Once the issue is closed the
+# clean-up never fails the caller: the closed event and reconciliation both repair it.
+function Close-WithoutMerge {
+    param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][string]$Reason)
+    if (-not (Test-CloseNote -IssueNumber $IssueNumber)) {
+        Add-Comment -Number $IssueNumber -Body (Format-CloseNote -Reason $Reason -ClosedBy 'the orchestrator')
+    }
+    $out = gh issue close $IssueNumber --repo $KanbanRepo --reason completed 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not close issue #${IssueNumber}: $($out.Trim())" }
+    try { $null = Complete-ClosedIssue -IssueNumber $IssueNumber }
+    catch { Write-Log "  ⚠️ #$IssueNumber closed; its clean-up is left to the closed event: $($_.Exception.Message)" -Color Yellow }
+}
+
+# The closed issues reconciliation repairs: every closed issue that carries a state
+# label (one REST list per label of $StateLabels), and every issue on the board outside
+# Shipped that is not among -OpenNumbers. Complete-ClosedIssue reads each again and
+# decides; an issue it repaired drops out of these lists, so the pass converges.
+function Get-ClosedStrayIssue {
+    param([int[]]$OpenNumbers = @())
+
+    $found = [System.Collections.Generic.SortedSet[int]]::new()
+    foreach ($label in $StateLabels.Keys) {
+        $raw = gh api --paginate "repos/$KanbanRepo/issues?state=closed&labels=$([uri]::EscapeDataString($label))&per_page=100" `
+            --jq '.[] | select(.pull_request == null) | .number' 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "Could not list the closed issues at ${label}: $($raw.Trim())" }
+        foreach ($n in @($raw -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d+$' })) { $null = $found.Add([int]$n) }
+    }
+    if ((Get-BoardSettings).ProjectNumber -gt 0) {
+        foreach ($item in @(Get-AllProjectItems | Where-Object { $_ })) {
+            $content = $item.content
+            if (-not $content -or $content.repository -ne $KanbanRepo -or -not $content.number) { continue }
+            if ($content.PSObject.Properties['type'] -and "$($content.type)" -ne 'Issue') { continue }
+            if ($item.PSObject.Properties['status'] -and "$($item.status)" -eq 'Shipped') { continue }
+            if ($OpenNumbers -contains [int]$content.number) { continue }
+            $null = $found.Add([int]$content.number)
+        }
+    }
+    return @($found)
+}
+
+# The closed-issue half of a reconciliation pass: each stray closed issue through
+# Complete-ClosedIssue, never re-entered and never counted against MaxReconcile. The
+# issues whose feature branch merged are read once, and only when there is a stray. One
+# issue that fails is logged and does not stop the others. Returns the rows it acted on.
+function Repair-ClosedIssues {
+    param([object[]]$OpenRows = @(), [switch]$WhatIf)
+
+    $stray = @(Get-ClosedStrayIssue -OpenNumbers @($OpenRows | ForEach-Object { [int]$_.Number }))
+    if ($stray.Count -eq 0) { return }
+    $merged = @(Get-MergedFeatureIssues)
+    foreach ($n in @($stray | Where-Object { $merged -notcontains $_ })) {
+        try { Complete-ClosedIssue -IssueNumber $n -MergedIssues $merged -WhatIf:$WhatIf }
+        catch { Write-Log "  ⚠️ Closed issue #$n not repaired this pass: $($_.Exception.Message)" -Color Yellow }
+    }
 }
 
 # ── Liveness ──────────────────────────────────────────────────────────────────
@@ -461,7 +582,14 @@ function Invoke-ReconcilePass {
         $acted.Add($row)
     }
 
-    Write-ReconcileSummary -Rows $rows -Acted $acted.ToArray() -Mode $(if ($WhatIf) { 'survey' } else { 'actions' })
+    # Closed issues still carrying a state label or resting outside Shipped (#522). A
+    # failed read here leaves the open issues' work above standing.
+    $closed = @()
+    try { $closed = @(Repair-ClosedIssues -OpenRows $rows -WhatIf:$WhatIf) }
+    catch { Write-Log "  ⚠️ Could not repair the closed issues this pass: $($_.Exception.Message)" -Color Yellow }
+    foreach ($row in $closed) { $acted.Add($row) }
+
+    Write-ReconcileSummary -Rows (@($rows) + $closed) -Acted $acted.ToArray() -Mode $(if ($WhatIf) { 'survey' } else { 'actions' })
     return $acted.ToArray()
 }
 
@@ -523,7 +651,7 @@ function Write-ReconcileSummary {
     if (@($Rows).Count -eq 0) {
         $null = $sb.AppendLine('No open issues.')
     } else {
-        $null = $sb.AppendLine("$(@($Acted).Count) of $(@($Rows).Count) open issue(s) needed reconciling.")
+        $null = $sb.AppendLine("$(@($Acted).Count) of $(@($Rows).Count) issue(s) needed reconciling (the open issues, and the closed ones repaired).")
         $null = $sb.AppendLine()
         $null = $sb.AppendLine('| Issue | State | Holder | Idle (min) | Verdict | Action |')
         $null = $sb.AppendLine('|---|---|---|---|---|---|')

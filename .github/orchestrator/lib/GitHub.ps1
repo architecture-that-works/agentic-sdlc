@@ -864,6 +864,80 @@ function Add-ShippedStopComment {
     Add-Comment -Number $IssueNumber -Body "🤖⏹ Stopped — issue already shipped$which; this round pushes nothing more and opens no pull request."
 }
 
+# ── A closed issue without a merge (#522) ─────────────────────────────────────
+# An issue closed with no merged pull request carries no state label, rests in the
+# Shipped lane and has one close note. agent:shipped alone means a merged PR.
+
+# Removes every state label the issue carries and sets none. Not a transition into a
+# state (Set-AgentState): a closed issue, or one refine is about to claim again, is in
+# no state. Which labels are the orchestrator's is the key set of $StateLabels.
+function Clear-StateLabels {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    foreach ($stale in @(Get-IssueLabel -IssueNumber $IssueNumber | Where-Object { $StateLabels.Contains($_) })) {
+        Set-IssueLabel -Number $IssueNumber -Remove $stale
+    }
+}
+
+# The issue's close as REST gives it: state (open | closed), state_reason (completed |
+# not_planned | duplicate | null), closed_by (the closer's login), pull_request (true
+# for a pull request) and labels. Read from the fields, never from text. Throws on a
+# failed read.
+$KanbanIssueCloseJq = '{state: .state, state_reason: .state_reason, closed_by: .closed_by.login, pull_request: (.pull_request != null), labels: [.labels[].name]}'
+
+function Get-IssueClose {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    $raw = gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq $KanbanIssueCloseJq 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not read issue #${IssueNumber}: $($raw.Trim())" }
+    return $raw | ConvertFrom-Json
+}
+
+# The issues that have a merged pull request on their feature/<n>-* branch, as Complete-HeldPR
+# names an issue's branch: the numbers, from one REST listing of the closed pull requests
+# of this repository (a fork's branch is not the issue's). Throws on a failed read — a
+# closed issue must never lose agent:shipped because its merge could not be read.
+function Get-MergedFeatureIssues {
+    $raw = gh api --paginate "repos/$KanbanRepo/pulls?state=closed&per_page=100" `
+        --jq '.[] | select(.merged_at != null and .head.repo.full_name == .base.repo.full_name) | .head.ref' 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not list the merged pull requests: $($raw.Trim())" }
+    return @($raw -split '\r?\n' | Where-Object { $_ -match '^feature/(\d+)-' } | ForEach-Object { [int]($_ -replace '^feature/(\d+)-.*$', '$1') } | Sort-Object -Unique)
+}
+
+# The one heading of the close note — how the handler, reconciliation and the
+# orchestrator's own close recognise a note already posted.
+$KanbanCloseNoteHeading = '🤖⏹ Closed without a merge'
+
+# GitHub's close reasons (state_reason) in words.
+$KanbanCloseReasons = @{ completed = 'completed'; not_planned = 'not planned'; duplicate = 'duplicate' }
+
+# The close note: why the issue closed (-Reason: GitHub's close reason in words, or the
+# orchestrator's own), who closed it, and that no pull request was merged.
+function Format-CloseNote {
+    param([Parameter(Mandatory)][string]$Reason, [string]$ClosedBy = '')
+    $by = if ($ClosedBy) { "``$ClosedBy``" } else { 'unknown' }
+    return ("$KanbanCloseNoteHeading`n`n- Reason: $Reason`n- Closed by: $by`n" +
+        "- No pull request was merged, so this issue carries no ``agent:*`` or ``human:*`` label and rests in the Shipped lane.")
+}
+
+# True when the orchestrator already posted the close note since the issue was last
+# reopened (or ever, when it never was). The orchestrator's own close posts the note just
+# before it closes the issue, so the window opens at the reopen, not at the close. A
+# failed read throws: better no repair this pass than a second note.
+function Test-CloseNote {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    $raw = gh api --paginate "repos/$KanbanRepo/issues/$IssueNumber/events?per_page=100" `
+        --jq '.[] | select(.event == "reopened") | .created_at' 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not read the events of #${IssueNumber}: $($raw.Trim())" }
+    $reopened = @($raw -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object) | Select-Object -Last 1
+    $since = if ($reopened) { [datetimeoffset]::Parse($reopened, [cultureinfo]::InvariantCulture).UtcDateTime } else { [datetime]::MinValue }
+    return @(Read-IssueComments -IssueNumber $IssueNumber | Where-Object {
+        # ConvertFrom-Json turns the timestamp into a [datetime] already.
+        $at = if ($_.created_at -is [datetime]) { $_.created_at.ToUniversalTime() }
+              else { [datetimeoffset]::Parse("$($_.created_at)", [cultureinfo]::InvariantCulture).UtcDateTime }
+        "$($_.body)".StartsWith($KanbanCloseNoteHeading) -and $at -ge $since -and
+            (Test-OrchestratorAuthor -Login "$($_.login)" -Type "$($_.type)" -Association "$($_.association)" -Body "$($_.body)")
+    }).Count -gt 0
+}
+
 # ── Draft until released (#377) ───────────────────────────────────────────────
 # GitHub refuses to merge a draft, so a draft is the workflow's work in progress and
 # a PR marked ready is the one to merge. A private repository on a plan without

@@ -130,7 +130,8 @@ flowchart LR
 | `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) — set by ship, replacing `agent:reviewing` | merge the PR — the issue then ships on its own; or comment on the issue — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
 | `agent:failed` | stopped after 3 failed attempts, each listed in the issue's **Attempts** section | fix it hands-on or explain what to change, then comment — any comment (e.g. `retry`) starts a new round of 3 attempts |
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
-| `agent:shipped` | done: merged and closed | nothing |
+| `agent:shipped` | done: its pull request merged and the issue closed — `agent:shipped` alone means a merged PR | nothing |
+| no `agent:*` or `human:*` label, closed, in the Shipped lane | done without a merge: you closed it by hand (completed, not planned or duplicate), or it was already built and the orchestrator closed it. Its labels are cleared, it moves to Shipped, and one `🤖⏹ Closed without a merge` note gives GitHub's close reason (or the orchestrator's own), who closed it and that no pull request was merged. The hourly check repairs a close the event missed; nothing here starts a run | nothing — reopen it to start again |
 
 - **Your comment is the trigger.** Only comments from the people it acts for count (§ Who the
   orchestrator acts for), and never the orchestrator's own: in a workflow it writes as its GitHub App, a bot, and no bot's

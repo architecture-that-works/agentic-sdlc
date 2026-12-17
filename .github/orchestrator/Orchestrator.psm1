@@ -352,10 +352,11 @@ function Invoke-Orchestration {
                 $ended = Get-StageOutcome -Outcome $implemented.Outcome
 
                 if ($ended.Follows -eq 'close') {
-                    # No diff against the default branch: the work already landed. Shipped.
+                    # No diff against the default branch: the work already landed, and no
+                    # pull request merged — so no agent:shipped, which means a merge (#522).
                     Reset-AttemptCount -IssueNumber $IssueNumber
-                    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:shipped'
-                    gh issue close $IssueNumber --repo $ctx.Repo --reason completed 2>&1 | Out-Null
+                    Close-WithoutMerge -IssueNumber $IssueNumber -Reason ('already implemented — existing code already meets ' +
+                        'every acceptance criterion, so no pull request was needed')
                     Write-Log "🎉 Issue #$IssueNumber complete — already implemented; closed without PR." -Color Green
                     return
                 }

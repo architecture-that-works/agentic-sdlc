@@ -31,8 +31,10 @@ name: Orchestrator
 #   any feature/{n}-* PR closes                 → reconciles the issue regardless of who
 #                                                  merged it: merged → agent:shipped +
 #                                                  a comment, nothing pushed; closed unmerged →
-#                                                  agent:failed, your comment retries. Skipped
-#                                                  only if the issue is already terminal. Then
+#                                                  agent:failed, your comment retries (on a
+#                                                  closed issue: no label, as when it closed).
+#                                                  Skipped only if the issue is already
+#                                                  terminal. Then
 #                                                  the recovery pass (as the hourly one, no
 #                                                  paused resume) runs whatever happened
 #   any feature/{n}-* PR merges                 → conflict check: every other held PR
@@ -41,11 +43,17 @@ name: Orchestrator
 #                                                  (implement → review → ship, which holds it
 #                                                  again) with one comment naming the merge; a
 #                                                  clean one is left alone (#374, #518)
+#   issue closed                                → a closed issue without a merged PR loses
+#                                                  every agent:*/human:* label, moves to the
+#                                                  Shipped lane and gets one close note; one
+#                                                  closed by a merged PR is left to pr-closed.
+#                                                  No engine, no model token (#522)
 #   hourly schedule                             → reconcile: re-enter any agent-held state
 #                                                  nothing is working on, and resume
 #                                                  agent:paused once the Claude usage limit
 #                                                  has reset (max 5 h pause). Never touches a
-#                                                  state a human holds
+#                                                  state a human holds. Also repairs a closed
+#                                                  issue the close event missed
 #   workflow_dispatch stage=refine, issue 0     → refine every issue with no agent:* label
 #   workflow_dispatch stage=implement / ship    → manual override for one issue (ship: your
 #                                                  dispatch is the approval)
@@ -60,11 +68,12 @@ name: Orchestrator
 
 # Each run is named for the job its trigger starts and the issue it works on:
 # `refine #12 <title>`, `implement #12 <title>` (any label added), `comment #12 <title>`,
-# `pr-closed #34` (the pull request), `reconcile` (the schedule), and `<stage> #<n>` for a
+# `closed #12 <title>` (the issue closed), `pr-closed #34` (the pull request), `reconcile` (the schedule), and `<stage> #<n>` for a
 # run started by hand.
 run-name: >-
   ${{
   github.event_name == 'issues' && github.event.action == 'opened' && format('refine #{0} {1}', github.event.issue.number, github.event.issue.title)
+  || github.event_name == 'issues' && github.event.action == 'closed' && format('closed #{0} {1}', github.event.issue.number, github.event.issue.title)
   || github.event_name == 'issues' && format('implement #{0} {1}', github.event.issue.number, github.event.issue.title)
   || github.event_name == 'issue_comment' && format('comment #{0} {1}', github.event.issue.number, github.event.issue.title)
   || github.event_name == 'pull_request' && format('pr-closed #{0}', github.event.pull_request.number)
@@ -74,7 +83,7 @@ run-name: >-
 
 on:
   issues:
-    types: [opened, labeled]
+    types: [opened, labeled, closed]
   issue_comment:
     types: [created]
   pull_request:
@@ -442,6 +451,58 @@ jobs:
           if ($issue -le 0) { throw "stage=ship needs an issue number." }
           git fetch --quiet origin '+refs/heads/*:refs/remotes/origin/*'
           $null = Invoke-Ship -IssueNumber $issue -PRNumber (Resolve-PR -IssueNumber $issue)
+
+  # ── Issue closed — no state label, Shipped lane, one close note (#522) ──────
+  # Every closed issue lands here. Complete-ClosedIssue leaves one closed by a merged
+  # feature-branch PR to pr-closed, and one that never entered the flow alone; any other
+  # loses its state labels, moves to Shipped and gets one note naming why it closed. The
+  # label removal emits `unlabeled` and the note is the App's comment on a closed issue:
+  # neither starts a run. No engine and no model token.
+  issue-closed:
+    name: Clear a closed issue
+    if: github.event_name == 'issues' && github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: issue-closed-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    env:
+      KANBAN_ISSUE: ${{ github.event.issue.number }}
+    steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
+      # Credential-free checkout, for Import-Module: this job only reads the issue, removes
+      # labels, moves the board item and posts one comment through gh — it never pushes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Clear the closed issue
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
+          $row = Complete-ClosedIssue -IssueNumber ([int]$env:KANBAN_ISSUE)
+          if ($row) { Write-Output "#$($row.Number): $($row.Action) (was $($row.Label))." } else { Write-Output "#$($env:KANBAN_ISSUE): nothing to clear." }
 
   # ── Feature-branch PR closed — reconcile the issue no matter who merged it ───
   pr-closed:
