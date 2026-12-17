@@ -445,10 +445,11 @@ Describe 'Refine journey' {
         # Once every child is closed, the recovery pass closes the parent with one note.
         foreach ($child in $created) { Close-FakeIssue -Number $child.Number }
         $null = Invoke-Reconciliation -AfterRun
-        Get-FakeStateLabel 13 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 13)
+        Get-FakeStateLabel 13 | Should -BeNullOrEmpty -Because (Get-JourneyStory 13)
         (Get-FakeIssue 13).State | Should -Be 'CLOSED'
-        $done = @(Get-FakeComments 13 | Where-Object { $_.Body -like '🤖✅ Done — every child issue of this split is closed*' })
+        $done = @(Get-FakeComments 13 | Where-Object { $_.Body -like '🤖⏹ Closed without a merge*' })
         $done.Count | Should -Be 1
+        $done[0].Body | Should -Match 'every child is now closed'
         foreach ($child in $created) { $done[0].Body | Should -Match ([regex]::Escape("#$($child.Number) — $($child.Title) (completed)")) }
         Assert-JourneyClean
     }

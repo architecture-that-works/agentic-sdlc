@@ -246,8 +246,9 @@ Describe 'Recovery journey' {
             Close-FakeIssue -Number 91
             Set-FakeIssueIdle -Number 90 -Minutes ($stuckAfter * 10)
 
-            $survey = @(Invoke-Reconciliation -WhatIf)
-            $acted  = @(Invoke-Reconciliation)
+            # The closed child is the closed-issue repair's (#522); only the parent is asserted.
+            $survey = @(Invoke-Reconciliation -WhatIf | Where-Object Number -eq 90)
+            $acted  = @(Invoke-Reconciliation | Where-Object Number -eq 90)
 
             $survey | Should -BeNullOrEmpty -Because 'a parent that waits on its children installs no engine in the hourly job'
             $acted | Should -BeNullOrEmpty
@@ -266,30 +267,67 @@ Describe 'Recovery journey' {
             Assert-JourneyClean
         }
 
+        It 'resolves an unnamed implement run to the lowest queued child in the workflow''s own resolve step' {
+            # The step's script, as orchestrator.yml runs it. Import-Module is shadowed: the
+            # module is loaded already, on the fake GitHub. Get-NextQueuedIssue answers an
+            # [int], where the named issue is a string; both must reach the step's output.
+            $yml   = Get-Content (Join-Path $PSScriptRoot '../../.github/workflows/orchestrator.yml')
+            $at    = [array]::FindIndex($yml, [Predicate[string]] { param($l) $l -match '^\s+- name: Resolve backlog issue$' })
+            $at | Should -BeGreaterThan -1
+            $run   = [array]::FindIndex($yml, $at, [Predicate[string]] { param($l) $l -match '^\s+run: \|$' })
+            $lines = @($yml[($run + 1)..($yml.Count - 1)] | ForEach-Object { $_ } | Select-Object -First 200)
+            $end   = [array]::FindIndex([string[]]$lines, [Predicate[string]] { param($l) $l.Trim() -and $l -notmatch '^ {10}' })
+            $stepCode = ($lines[0..($end - 1)] | ForEach-Object { $_ -replace '^ {10}', '' }) -join "`n"
+            Close-FakeIssue -Number 91
+
+            $saved = @{ TRIGGERED_ISSUE = $env:TRIGGERED_ISSUE; GITHUB_OUTPUT = $env:GITHUB_OUTPUT; GITHUB_WORKSPACE = $env:GITHUB_WORKSPACE }
+            $out   = Join-Path ([IO.Path]::GetTempPath()) "resolve-$([guid]::NewGuid()).txt"
+            try {
+                $env:GITHUB_OUTPUT = $out; $env:GITHUB_WORKSPACE = [IO.Path]::GetTempPath()
+                $resolved = foreach ($triggered in '0', '91') {
+                    $env:TRIGGERED_ISSUE = $triggered
+                    Remove-Item $out -ErrorAction Ignore
+                    & ([scriptblock]::Create("`$ErrorActionPreference = 'Stop'; function Import-Module {}`n$stepCode")) | Out-Null
+                    (Get-Content $out -Raw).Trim()
+                }
+            } finally {
+                foreach ($name in $saved.Keys) { if ($null -eq $saved[$name]) { Remove-Item "env:$name" -ErrorAction Ignore } else { Set-Item "env:$name" -Value $saved[$name] } }
+                Remove-Item $out -ErrorAction Ignore
+            }
+
+            $resolved | Should -Be @('issue_number=93', 'issue_number=91')
+            Assert-JourneyClean
+        }
+
         It 'closes the parent once its last child closes, with one note naming every child and how it closed' {
+            Set-JourneyBoard
+            Add-FakeBoardItem -Issue 90 -Status 'Backlog'
             Close-FakeIssue -Number 91
             Close-FakeIssue -Number 92 -Reason not_planned
             $null = Invoke-Reconciliation -AfterRun
             Get-FakeStateLabel 90 | Should -Be 'agent:split' -Because 'one child is still open'
 
-            Close-FakeIssue -Number 93
-            $survey = @(Invoke-Reconciliation -WhatIf)
+            Close-FakeIssue -Number 93 -Reason duplicate
+            $survey = @(Invoke-Reconciliation -WhatIf | Where-Object Number -eq 90)
             "$($survey.Number) $($survey.Action)" | Should -Be '90 would-close-split'
             (Get-FakeIssue 90).State | Should -Be 'OPEN' -Because 'the survey changes nothing'
 
-            $acted = @(Invoke-Reconciliation)
+            $acted = @(Invoke-Reconciliation | Where-Object Number -eq 90)
             $null  = Invoke-Reconciliation
 
+            # No pull request of its own merged: closed without a merge (#522) — no state
+            # label, the Shipped lane, and one close note whose reason names every child.
             "$($acted.Number) $($acted.Action)" | Should -Be '90 closed-split'
-            Get-FakeStateLabel 90 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 90)
+            Get-FakeStateLabel 90 | Should -BeNullOrEmpty -Because (Get-JourneyStory 90)
             (Get-FakeIssue 90).State | Should -Be 'CLOSED'
             (Get-FakeIssue 90).StateReason | Should -Be 'completed'
-            $notes = @(Get-FakeComments 90)
-            $notes.Count | Should -Be 1
-            $notes[0].Body | Should -BeLike '🤖✅ Done — every child issue of this split is closed*'
-            $notes[0].Body | Should -Match ([regex]::Escape('#91 — Greet on the home page (completed)'))
-            $notes[0].Body | Should -Match ([regex]::Escape('#92 — Greet on the about page (not planned)'))
-            $notes[0].Body | Should -Match ([regex]::Escape('#93 — Greet on the contact page (completed)'))
+            (Get-FakeBoardItem 90).status | Should -Be 'Shipped'
+            @(Get-FakeCommentHeadings 90) | Should -Be @('🤖⏹ Closed without a merge')
+            $note = (Get-FakeComments 90)[0].Body
+            $note | Should -Match 'split into child issues, and every child is now closed'
+            $note | Should -Match ([regex]::Escape('#91 — Greet on the home page (completed)'))
+            $note | Should -Match ([regex]::Escape('#92 — Greet on the about page (not planned)'))
+            $note | Should -Match ([regex]::Escape('#93 — Greet on the contact page (duplicate)'))
             Assert-JourneyClean
         }
     }

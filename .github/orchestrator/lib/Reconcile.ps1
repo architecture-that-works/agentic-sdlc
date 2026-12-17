@@ -633,9 +633,11 @@ function Get-NextQueuedIssue {
 # A parent the plan split into child issues (agent:split, Recovery 'children') closes
 # when its last child closes (#523). Reads the children from the carrier's `children` and
 # each child's state over REST. While any child is open nothing changes — no comment, no
-# reconcile count. Once all are closed: agent:shipped, closed as completed, and one signal
-# comment naming every child with its close reason. Returns 'closed', 'waiting' (a child is
-# open), or under -WhatIf 'would-close' / 'waiting'. Throws when a child cannot be read.
+# reconcile count. Once all are closed it is closed as completed through Close-WithoutMerge
+# (#522): no pull request of its own merged, so it ends with no state label, in the Shipped
+# lane, with one close note whose reason names every child and how it closed. The note goes
+# out before the close and a retry posts no second one. Returns 'closed', 'waiting' (a child
+# is open), or under -WhatIf 'would-close' / 'waiting'. Throws when a child cannot be read.
 function Close-SplitParent {
     param([Parameter(Mandatory)][int]$IssueNumber, [switch]$WhatIf)
 
@@ -656,14 +658,10 @@ function Close-SplitParent {
     if ($WhatIf) { return 'would-close' }
 
     $lines = foreach ($c in $read) {
-        $reason = if ($c.Reason -eq 'not_planned') { 'not planned' } else { 'completed' }
-        "- #$($c.Number) — $($c.Title) ($reason)"
+        $reason = if ($KanbanCloseReasons.ContainsKey($c.Reason)) { $KanbanCloseReasons[$c.Reason] } else { 'completed' }
+        "  - #$($c.Number) — $($c.Title) ($reason)"
     }
-    # Closed first: a close that fails leaves the parent at agent:split, so the next pass tries again.
-    $out = gh issue close $IssueNumber --repo $KanbanRepo --reason completed 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw "Could not close split parent #${IssueNumber}: $($out.Trim())" }
-    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:shipped'
-    Add-Comment -Number $IssueNumber -Body ("🤖✅ Done — every child issue of this split is closed, so this issue is closed too.`n`n" + ($lines -join "`n"))
+    Close-WithoutMerge -IssueNumber $IssueNumber -Reason ("split into child issues, and every child is now closed:`n" + ($lines -join "`n"))
     Write-Log "  ✅ #$IssueNumber — every child closed; split parent closed." -Color Green
     return 'closed'
 }
