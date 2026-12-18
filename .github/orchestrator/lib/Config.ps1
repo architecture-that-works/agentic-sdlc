@@ -158,7 +158,7 @@ $OrchestratorConfig = @{
     #
     # An empty list is fail-safe, not fatal: with no allowlist every path is a
     # proposal and every PR is held. The one absolute bar is the secrets denylist in
-    # Get-PathClass (.env, *.key, *.pem, *secret*), which Invoke-CommitAndPR never stages.
+    # Get-PathClass (its Denied flag), which Invoke-CommitAndPR never stages.
     # Matched with -like against changed relative paths (same operator as GovernancePaths).
     WritablePaths = @(
         'src/*', 'tests/*', 'docs/*', '.agents/skills/*',
