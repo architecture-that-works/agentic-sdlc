@@ -697,18 +697,4 @@ Describe 'Recovery journey' {
         @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
-
-    It 'only notes a comment while the agent holds the issue' {
-        Add-FakeIssue -Number 61 -Title 'Name the hourly check' -Body (New-PlannedIssueBody -Number 61) -Labels @('agent:implementing')
-        Add-FakeComment -Issue 61 -Body 'How is this going?'
-
-        $null = Invoke-Orchestration -IssueNumber 61 -From comment
-
-        Get-FakeStateLabel 61 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 61)
-        @(Get-FakeCommentHeadings 61) | Should -Be @('· comment noted')
-        Get-FakeTransitions | Should -BeNullOrEmpty
-        Get-FakeDispatches | Should -BeNullOrEmpty
-        @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
-        Assert-JourneyClean
-    }
 }

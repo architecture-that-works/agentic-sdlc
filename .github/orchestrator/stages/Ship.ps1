@@ -290,7 +290,7 @@ function Test-MergeInProgress {
 
 # ── Hold announcement ─────────────────────────────────────────────────────────
 
-# The PR's changed paths that match GovernancePaths ($OrchestratorConfig).
+# The PR's changed paths, read from its diff.
 function Get-PRPath {
     param([Parameter(Mandatory)][int]$PRNumber)
     $files = @(gh pr diff $PRNumber --repo $KanbanRepo --name-only 2>$null | Where-Object { "$_".Trim() })
@@ -298,12 +298,10 @@ function Get-PRPath {
     return @($files | ForEach-Object { "$_".Trim() })
 }
 
+# The PR's changed paths that are governance files (Get-PathClass).
 function Get-GovernanceFiles {
     param([Parameter(Mandatory)][int]$PRNumber)
-    return @(Get-PRPath -PRNumber $PRNumber | Where-Object {
-        $f = $_
-        @($OrchestratorConfig.GovernancePaths | Where-Object { $f -like $_ }).Count -gt 0
-    })
+    return @(Get-PRPath -PRNumber $PRNumber | Where-Object { (Get-PathClass -Path $_).Governance })
 }
 
 # Files the PR changes that sit outside the agent write allowlist — the "proposal"

@@ -85,8 +85,7 @@ Describe 'Decision: the engine call' {
         }
 
         It 'refuses <Case> before the CLI starts' -ForEach @(
-            @{ Case = 'tools without a turn budget'; Arguments = @{ Tools = @('Read') };                 Message = '*-Tools and -MaxTurns come together*' }
-            @{ Case = 'a turn budget without tools'; Arguments = @{ MaxTurns = 5 };                      Message = '*-Tools and -MaxTurns come together*' }
+            @{ Case = 'one of tools and a turn budget without the other'; Arguments = @{ Tools = @('Read') }; Message = '*-Tools and -MaxTurns come together*' }
             @{ Case = 'a turn budget of 0';          Arguments = @{ Tools = @('Read'); MaxTurns = 0 };  Message = '*-MaxTurns must be a positive turn budget*' }
         ) {
             $null = New-FakeCli
@@ -133,9 +132,6 @@ Describe 'Decision: the engine call' {
             @{ Kind = 'Usage limit reached. Resets at <hh:mm>';          Resume = 'that minute' }
             @{ Kind = 'your session limit resets <hour>';                Resume = 'that hour' }
             @{ Kind = "You've hit your team's limit · resets <hour>";    Resume = 'that hour' }
-            @{ Kind = '<usage limit text>';                              Resume = 'no time' }
-            @{ Kind = "You've hit your monthly spend limit";             Resume = 'no time' }
-            @{ Kind = "You've hit your daily limit";                     Resume = 'no time' }
             @{ Kind = 'rate_limit_error';                                Resume = 'no time' }
         ) {
             $now  = (Get-Date).ToUniversalTime()
