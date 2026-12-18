@@ -130,7 +130,9 @@ def setup_logging(profile: str | None = None) -> None:
     if _is_configured:
         return
 
-    active_profile = _active_profile(profile, settings.log_profile)
+    active_profile = profile or settings.log_profile
+    if active_profile not in _PROFILE_LEVELS:
+        active_profile = "PRD"
 
     for handler in _logger.handlers[:]:
         _logger.removeHandler(handler)
@@ -163,21 +165,6 @@ def setup_logging(profile: str | None = None) -> None:
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
     _is_configured = True
-
-
-def _active_profile(profile: str | None, configured: str) -> str:
-    """The profile in force: ``profile``, else ``configured``; PRD when it is unknown."""
-    active = profile or configured
-    return active if active in _PROFILE_LEVELS else "PRD"
-
-
-def _record_of(level: str | LogLevel, message: str) -> tuple[LogLevel, int, str]:
-    """The LogLevel ``level`` names (INFO when none), and the level number and text
-    ``message`` is logged with at it."""
-    named = LogLevel(level) if level in LogLevel else LogLevel.INFO
-    if named in _STAGE_LEVELS:
-        return named, STAGE, f"{STAGE_EMOJI[named]} {message}"
-    return named, logging.getLevelName(named.upper()), message
 
 
 def _ensure_setup() -> None:
@@ -218,7 +205,17 @@ def f_log(
     """
     _ensure_setup()
 
-    level, log_level, formatted = _record_of(level, message)
+    try:
+        level = LogLevel(level)
+    except ValueError:
+        level = LogLevel.INFO
+
+    if level in _STAGE_LEVELS:
+        log_level = STAGE
+        formatted = f"{STAGE_EMOJI[level]} {message}"
+    else:
+        log_level = logging.getLevelName(level.upper())
+        formatted = message
 
     if sep_before is not None:
         _logger.log(log_level, sep_before * settings.log_separator_width)

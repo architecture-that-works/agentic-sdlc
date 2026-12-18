@@ -1,5 +1,4 @@
 import json
-from collections.abc import Iterable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from importlib.metadata import (
     Distribution,
@@ -20,50 +19,27 @@ _PACKAGE = (__spec__.name if __spec__ else __name__).partition(".")[0]
 _PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 
-def _editable_dir(direct_url: str | None) -> Path | None:
-    """The folder a direct_url.json text points at, if it records an editable install
-    of a local folder; unresolved."""
-    if not direct_url:
+def _editable_from(dist: Distribution) -> Path | None:
+    """The folder an editable install of ``dist`` points at, if it is one."""
+    raw = dist.read_text("direct_url.json")
+    if not raw:
         return None
-    info = json.loads(direct_url)
+    info = json.loads(raw)
     url = urlparse(info.get("url", ""))
     if url.scheme != "file" or not info.get("dir_info", {}).get("editable"):
         return None
-    return Path(url2pathname(url.path))
-
-
-def _editable_from(dist: Distribution) -> Path | None:
-    """The folder an editable install of ``dist`` points at, if it is one."""
-    folder = _editable_dir(dist.read_text("direct_url.json"))
-    return folder.resolve() if folder is not None else None
-
-
-def _first_own(
-    provided: Iterable[Distribution],
-    installs: Iterable[tuple[Distribution, Path | None]],
-    project_dir: Path,
-) -> Distribution | None:
-    """The project's distribution: the first that holds the package, else the first
-    install that is an editable install of ``project_dir``, taken in order."""
-    for dist in provided:
-        return dist
-    for dist, folder in installs:
-        if folder == project_dir:
-            return dist
-    return None
+    return Path(url2pathname(url.path)).resolve()
 
 
 def _own_distribution() -> Distribution:
     """The installed distribution that provides this package: one whose files hold it,
     or the editable install of the project folder it lives in (uv sync)."""
-    own = _first_own(
-        (distribution(name) for name in packages_distributions().get(_PACKAGE, [])),
-        ((dist, _editable_from(dist)) for dist in distributions()),
-        _PROJECT_DIR,
-    )
-    if own is None:
-        raise PackageNotFoundError(_PACKAGE)
-    return own
+    for name in packages_distributions().get(_PACKAGE, []):
+        return distribution(name)
+    for dist in distributions():
+        if _editable_from(dist) == _PROJECT_DIR:
+            return dist
+    raise PackageNotFoundError(_PACKAGE)
 
 
 def _identity() -> tuple[str, str]:
