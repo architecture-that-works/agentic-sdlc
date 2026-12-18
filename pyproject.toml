@@ -27,6 +27,10 @@ markers = [
     "eval: runs one stage's instructions on a stored case and checks the outcome in code; calls Claude (run with -m eval)",
 ]
 
+[tool.coverage.run]
+# C tracer: Python 3.14's default sys.monitoring core does not record dynamic (per-test) contexts.
+core = "ctrace"
+
 [tool.ruff.lint]
 extend-select = ["C90", "PLR0913", "PLR0915"]
 
