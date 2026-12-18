@@ -54,15 +54,14 @@ $CoverageFloor = 83
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 
-# The per-test budgets, read from the one place they are stated: the Test budgets table of
-# tests/journeys/README.md. Each row gives { Runner; Folder; Seconds }; an empty Folder is
-# every test of that runner.
-function Read-TestBudgets {
-    param([Parameter(Mandatory)][string]$Guide)
-    if (-not (Test-Path -LiteralPath $Guide)) { return @() }
+# The per-test budgets, parsed from the lines of the one place they are stated: the Test
+# budgets table of tests/journeys/README.md. Pure: lines in, rows out. Each row gives
+# { Runner; Folder; Seconds }; an empty Folder is every test of that runner.
+function ConvertFrom-TestBudgetTable {
+    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines = @())
     $state = 'before'   # before the Test budgets lead, in its table, or past it
     $seenRow = $false
-    $budgets = foreach ($line in Get-Content -LiteralPath $Guide) {
+    $budgets = foreach ($line in $Lines) {
         if ($state -eq 'before') { if ($line -match '^\*\*Test budgets\*\*') { $state = 'in' }; continue }
         if ($state -eq 'past') { continue }
         if ($line -notmatch '^\|' -and $line.Trim() -and $seenRow) { $state = 'past'; continue }
@@ -92,7 +91,7 @@ function Get-TestBudget {
 function Format-OutlierReport {
     param([Parameter(Mandatory)][string]$Runner, [double]$Seconds, [object[]]$Tests = @(), [bool]$BudgetsRead = $true)
     $lines = @('Outliers  {0}  {1:N1}s' -f $Runner, $Seconds)
-    $over = @($Tests | Where-Object { $null -ne $_.Budget -and $_.Seconds -gt $_.Budget } | Sort-Object Seconds -Descending)
+    $over = @($Tests | Where-Object { $null -ne $_.Budget -and [math]::Round($_.Seconds, 2) -gt $_.Budget } | Sort-Object Seconds -Descending)
     if (-not $BudgetsRead)       { $lines += '    no budgets read' }
     elseif ($Tests.Count -eq 0)  { $lines += '    no test times measured' }
     elseif ($over.Count -eq 0)   { $lines += '    no outliers' }
@@ -110,7 +109,8 @@ function Get-PesterBlockTests {
     foreach ($child in @($Block.Blocks | Where-Object { $_ })) { Get-PesterBlockTests -Block $child -File $File }
 }
 
-$budgets = Read-TestBudgets -Guide (Join-Path $root 'tests/journeys/README.md')
+$guide = Join-Path $root 'tests/journeys/README.md'
+$budgets = if (Test-Path -LiteralPath $guide) { @(ConvertFrom-TestBudgetTable -Lines (Get-Content -LiteralPath $guide)) } else { @() }
 $pytestTests = @()
 $pesterTests = @()
 
