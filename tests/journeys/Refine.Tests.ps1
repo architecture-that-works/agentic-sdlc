@@ -5,7 +5,8 @@
     open, a refine the owner starts by hand on a failed issue, an owner's hold from the
     start, an engine that breaks while it reads a reply, a body reshaped to the issue template, an epic split into child issues
     that ends at agent:split and closes with its last child, a split run again or that creates no child, a
-    plan read from its checked answer and proposing paths outside the writable ones, a plan
+    plan read from its checked answer and proposing paths outside the writable ones, its Docs
+    read subsection (entries, "none", an off-site link), a plan
     that ends without a checked answer, the questioning's tools and turn
     budget, and the outsider's issue. Enters only through Invoke-Orchestration
     (-From refine | comment) and asserts what the owner sees: the label, the comments,
@@ -540,6 +541,51 @@ Describe 'Refine journey' {
         (Get-CarrierState 22).readiness.planned.done | Should -Not -BeTrue
         @((Get-CarrierState 22).proposed_paths) | Should -BeNullOrEmpty
         Get-FakeCommentHeadings 22 | Should -Not -Contain '· planned — implementation plan written to issue body'
+        Assert-JourneyClean
+    }
+
+    It 'writes the Docs read entries of the checked plan as a subsection of the Implementation Plan' {
+        $docsHost = 'docs.pydantic.dev'
+        @(Get-OrchestratorSetting -Name AllowedWebDomains) | Should -Contain $docsHost -Because 'the journey needs an approved documentation site'
+        $url   = "https://$docsHost/2.16/concepts/pydantic_settings/"
+        $entry = [pscustomobject]@{ package = 'pydantic-settings'; version = '2.16.4'; url = $url; practice = 'Declare the setting as a typed field.' }
+        Add-FakeIssue -Number 26 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer -DocsRead ([pscustomobject]@{ entries = @($entry) }))
+
+        $null = Invoke-Orchestration -IssueNumber 26 -From refine
+
+        Get-FakeStateLabel 26 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 26)
+        (Get-FakeIssue 26).Body | Should -Match ([regex]::Escape("### Docs read`n`n- pydantic-settings 2.16.4 — $url — Declare the setting as a typed field."))
+        (Get-FakeEngineCalls -Task Plan)[0].Prompt | Should -Match 'from the approved documentation sites only'
+        Assert-JourneyClean
+    }
+
+    It 'writes "none" and its reason as the Docs read subsection when no package needed reading' {
+        Add-FakeIssue -Number 27 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer -DocsRead ([pscustomobject]@{ none_reason = 'A text change; no package is involved.' }))
+
+        $null = Invoke-Orchestration -IssueNumber 27 -From refine
+
+        Get-FakeStateLabel 27 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 27)
+        (Get-FakeIssue 27).Body | Should -Match ([regex]::Escape("### Docs read`n`nnone — A text change; no package is involved."))
+        Assert-JourneyClean
+    }
+
+    It 'fails a plan whose Docs read link is not on an approved documentation site, and writes no plan' {
+        $retries = Get-OrchestratorSetting -Name MaxRetries
+        $entry   = [pscustomobject]@{ package = 'pydantic-settings'; version = 'latest'; url = 'https://example.org/settings'; practice = 'Use typed fields.' }
+        Add-FakeIssue -Number 28 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        foreach ($i in 1..$retries) { Add-EngineResult -Task Plan -Answer (New-PlanAnswer -DocsRead ([pscustomobject]@{ entries = @($entry) })) }
+
+        $null = Invoke-Orchestration -IssueNumber 28 -From refine
+
+        Get-FakeStateLabel 28 | Should -Be 'agent:failed' -Because (Get-JourneyStory 28)
+        (Get-FakeComments 28)[-1].Body | Should -Match "Docs read link host 'example\.org' is not an approved documentation site"
+        (Get-FakeIssue 28).Body | Should -Not -Match '## Implementation Plan'
+        (Get-CarrierState 28).readiness.planned.done | Should -Not -BeTrue
         Assert-JourneyClean
     }
 

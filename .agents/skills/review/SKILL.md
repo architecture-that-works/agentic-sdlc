@@ -37,6 +37,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 - The linked issue — acceptance criteria, owner comments, signal history (test output, the implementation's `Left undone:` / `Issues discovered:` lines, prior rejections)
 - `TEMPLATE.md` § Architectural Constraints (inherited) and `CONTEXT.md` (the project's own) — the constraints for Senior Architect enforcement
 - Blast-radius report from `architect` (if available)
+- The `### Docs read` list in the issue's Implementation Plan — the docs practices the change follows
 
 ## Primary Outputs
 
@@ -63,7 +64,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 5. **Speed** — big slowdowns are problems; small wins are suggestions.
 6. **Lean** — code that breaks the shared coding principles (`.agents/skills/implement/REFERENCE.md` § Coding Principles): dead code, a helper the repo already has (name the path), stdlib doing the same, an abstraction with one implementation, near-copies that must change together, a function doing several unrelated jobs. Simpler code chosen by those rules is not lean debt.
 
-Plus the governance checks — the constraints in `TEMPLATE.md` and `CONTEXT.md`, internal mocks, Module Map rows, secrets, test traceability. The severity of each is in REFERENCE § Finding categories.
+Plus the governance checks — the constraints in `TEMPLATE.md` and `CONTEXT.md`, internal mocks, Module Map rows, secrets, test traceability, and each `### Docs read` practice — one the code does not follow is a numbered finding. The severity of each is in REFERENCE § Finding categories.
 
 ### Step 3 — Check before you report
 

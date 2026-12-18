@@ -2,7 +2,8 @@
 # of every package and component the template uses, plus pypi.org as the only general
 # reference site (least privilege). A component the template adds brings its documentation
 # site here in the same change.
-# Two readers: the AFK agents' web tool (one fetch rule per host), and intake's interactive
+# Three readers: the AFK agents' web tool (one fetch rule per host), the plan stage, which
+# fails a plan whose Docs read link is on another host, and intake's interactive
 # web search, which passes these hosts as its allowed domains and fetches only from them.
 # One bare host per line; a host matches exactly as written (no wildcards, no
 # subdomains). Blank lines and lines starting with # are ignored. An empty list

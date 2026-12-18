@@ -1,6 +1,6 @@
 {
   "title": "Plan answer",
-  "description": "The implementation plan of an issue below the epic size: the plan written to the issue body, and the paths it creates or changes.",
+  "description": "The implementation plan of an issue below the epic size: the plan written to the issue body, the paths it creates or changes, and the package docs read for it.",
   "type": "object",
   "properties": {
     "plan_markdown": {
@@ -12,8 +12,43 @@
       "type": "array",
       "items": { "type": "string" },
       "description": "Every relative repository path the plan creates or changes: a file found in the repository, or one the plan creates. Those outside the write allowlist are named in the Proposal comment."
+    },
+    "docs_read": {
+      "description": "The official docs read for the plan, written under the Implementation Plan as its 'Docs read' subsection. Exactly one shape: 'entries' (one per package new to the repository or central to the change), or 'none_reason' when no package qualifies and nothing was read.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "entries": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "package": { "type": "string", "minLength": 1, "description": "The package or component whose docs were read." },
+                  "version": { "type": "string", "minLength": 1, "description": "The docs version read: the version uv.lock pins when the site versions its docs, otherwise the literal 'latest'." },
+                  "url": { "type": "string", "minLength": 1, "description": "The page read, on a host of the approved documentation sites (.github/allowed-web-domains.txt)." },
+                  "practice": { "type": "string", "minLength": 1, "description": "The practice from that page the change follows, in one line." }
+                },
+                "required": ["package", "version", "url", "practice"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["entries"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "none_reason": { "type": "string", "minLength": 1, "description": "One line: why no package's docs needed reading." }
+          },
+          "required": ["none_reason"],
+          "additionalProperties": false
+        }
+      ]
     }
   },
-  "required": ["plan_markdown", "paths_to_modify"],
+  "required": ["plan_markdown", "paths_to_modify", "docs_read"],
   "additionalProperties": false
 }

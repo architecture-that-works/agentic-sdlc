@@ -37,6 +37,7 @@ through its callers).
 ## Required Inputs
 
 - GitHub Issue with acceptance criteria or testing decisions from the Lean PRD
+- The `### Docs read` list in the issue's Implementation Plan — follow each practice at the version named. A practice deliberately not followed goes under `left_undone` with the reason
 - Existing test suite (read before writing new tests)
 
 ## Primary Outputs

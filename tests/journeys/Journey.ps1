@@ -261,9 +261,10 @@ function New-AnswerCheckAnswer {
 function New-PlanAnswer {
     param(
         [string]$Plan = "1. Read the name from the query.`n2. Put it in the greeting.`n3. Test both.",
-        [string[]]$Paths = @('src/main.py', 'tests/app/test_main.py')
+        [string[]]$Paths = @('src/main.py', 'tests/app/test_main.py'),
+        $DocsRead = [pscustomobject]@{ none_reason = 'No package is new or central to this change.' }
     )
-    return [pscustomobject]@{ plan_markdown = $Plan; paths_to_modify = @($Paths) }
+    return [pscustomobject]@{ plan_markdown = $Plan; paths_to_modify = @($Paths); docs_read = $DocsRead }
 }
 
 # The files a build journey's repository starts from: a README and a glossary.

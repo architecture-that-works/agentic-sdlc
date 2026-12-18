@@ -39,6 +39,18 @@ Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Bri
 - Lean PRD published as a GitHub Issue
 - Decomposed child issues, unlabelled — refine labels them
 - `.out-of-scope.md` entries for explicitly deferred concepts
+- For an issue below the epic size: the Implementation Plan, and its `docs_read` field (§ Docs read)
+
+## Docs read
+
+The implementation plan of an issue below the epic size records which official docs it was built from, so implement follows them and review checks the code against them.
+
+- **Which packages:** each package that is new to the repository or central to the change. When none qualifies, read nothing and give `none_reason` — one line saying why. Small issues pay no extra reading.
+- **Where:** only the hosts in `.github/allowed-web-domains.txt`, with the web tool. The orchestrator fails the plan when an entry's link is on any other host.
+- **Which version:** the one `uv.lock` pins, where the site versions its docs. Otherwise `latest` — an unversioned site, or a component outside `uv.lock` (Pester, Docker).
+- **What to record:** per entry `package`, `version`, `url` (the page read) and `practice` (the one practice from it the change follows). No quoted or cached page text.
+- **Who writes it:** the orchestrator renders `### Docs read` under the plan from the checked `docs_read` field — `- <package> <version> — <url> — <practice>` per entry, or `none — <reason>`. Do not repeat it in `plan_markdown`.
+- **Epics:** no Docs read — PRD synthesis has no tools; each child issue gets its own plan and Docs read.
 
 ## Core Pattern
 
