@@ -49,11 +49,9 @@ jobs:
       # orchestrator's decision tables and journeys in Pester (hosted runners ship pwsh and
       # Pester 5; the command prints the version it ran on).
       # Budget: about twice the run time the command's summary prints. The step-level
-      # timeout guards the suite's own runtime, independent of install/cache cost. The
-      # Pester run includes the end-to-end project journey, which runs this command once
-      # more in a copy of the repository set up as a project, so it takes about twice as long.
+      # timeout guards the suite's own runtime, independent of install/cache cost.
       - run: pwsh -NoProfile -File .github/orchestrator/test.ps1
-        timeout-minutes: 12
+        timeout-minutes: 8
 
   audit:
     runs-on: ubuntu-latest
