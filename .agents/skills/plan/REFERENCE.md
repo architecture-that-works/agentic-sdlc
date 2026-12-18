@@ -70,9 +70,10 @@ Format: "X — deferred because Y."
 
 ### Sizing rules
 
-Estimate with the Fibonacci scale in the `ISSUES.md` header — the single sizing scale. A
-decomposed child issue is at most 8 points; one that cannot be split below that means the PRD
-tracer bullet is too wide — narrow it.
+Size with the Fibonacci scale, `$EstimatePoints` in `.github/orchestrator/lib/Config.ps1` — the
+single sizing scale; refine sets each child's estimate on the board. A decomposed child issue
+is at most 8 points; one that cannot be split below that means the PRD tracer bullet is too
+wide — narrow it.
 
 ### `human:*` labels — decision rubric
 

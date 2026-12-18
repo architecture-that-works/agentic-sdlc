@@ -37,7 +37,8 @@ function Invoke-Refine {
     $template = Get-IssueTemplate
 
     # Determine what needs work: the body is missing a heading when it lacks **<Name>**.
-    $missing         = @(@(Get-IssueHeadings).Name | Where-Object { "$($issue.body)" -notmatch [regex]::Escape("**$_**") })
+    $headings        = @(Get-IssueHeadings)
+    $missing         = @($headings.Name | Where-Object { "$($issue.body)" -notmatch [regex]::Escape("**$_**") })
     $needsBodyRefine = $missing.Count -gt 0
 
     # Short-circuit: a prior pass that completed refinement posts a "· refined —" comment
@@ -121,19 +122,10 @@ Return ONLY valid JSON — no markdown fences, no explanation:
 
         $json = $raw.Trim()
         if ($json -match '(?s)```(?:json)?\s*(\{.+\})\s*```') { $json = $Matches[1] }
-        $parsed = $json | ConvertFrom-Json -ErrorAction SilentlyContinue
+        # ConvertFrom-Json throws on text that is no JSON at all, whatever -ErrorAction says.
+        $parsed = try { $json | ConvertFrom-Json -ErrorAction Stop } catch { $null }
         if (-not $parsed) {
             Write-Log "  ⚠️ Refine: could not parse structured-output response — falling through to the questioning." -Color Yellow
-        }
-
-        if ($parsed -and $needsBodyRefine -and $parsed.body) {
-            $tmp = New-TemporaryFile
-            try {
-                $parsed.body.Trim() | Out-File $tmp.FullName -Encoding utf8
-                gh issue edit $Number --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-Null
-            } finally {
-                Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
-            }
         }
 
         # Only a value on its scale is set; anything else the engine replies is dropped.
@@ -152,8 +144,27 @@ Return ONLY valid JSON — no markdown fences, no explanation:
         if ($newPriority) { Set-ProjectPriority -IssueNumber $Number -Priority $newPriority }
     }
 
+    # Refine is the one gate for the issue format, however the issue was opened (#539):
+    # the engine's body when it gave one, otherwise the current body, gets every template
+    # heading it still lacks (Add-MissingIssueHeadings, with the placeholder line) and is
+    # written once, before the questioning reads it.
+    $bodyStructured = $false
+    if ($needsBodyRefine) {
+        $bodyStructured = [bool]($parsed -and $parsed.body)
+        $newBody = if ($bodyStructured) { "$($parsed.body)".Trim() } else { "$($issue.body)".Trim() }
+        $newBody = Add-MissingIssueHeadings -Body $newBody -Headings $headings
+        $tmp = New-TemporaryFile
+        try {
+            $newBody | Out-File $tmp.FullName -Encoding utf8
+            gh issue edit $Number --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-Null
+        } finally {
+            Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
+        }
+    }
+
     $changes = @()
-    if ($needsBodyRefine -and $parsed -and $parsed.body) { $changes += 'body structured' }
+    if ($bodyStructured) { $changes += 'body structured' }
+    elseif ($needsBodyRefine) { $changes += 'headings added' }
     if ($null -ne $newEstimate)                          { $changes += "estimate=$newEstimate" }
     if ($newPriority)                                    { $changes += "priority=$newPriority" }
 

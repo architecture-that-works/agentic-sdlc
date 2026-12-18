@@ -508,17 +508,18 @@ function Get-LaneVariables {
 }
 
 # ── The issue attribute scales — the one definition of each ────────────────
-# Priority, highest first: the Priority field setup creates, the PRIORITY: values
-# sync accepts, the list refine offers and the rule plan's child issues follow. A
+# Priority, highest first: the Priority field setup creates and the list refine
+# offers and sets on the board for every issue, plan's child issues included. A
 # board option off this scale (an old P0) is never offered, set or read; its
 # KANBAN_PRIORITY_OPT_<value> variable holds the board's option id.
 $PriorityScale = @('P1', 'P2', 'P3', 'P4')
 
 # Estimate, in story points (Fibonacci), smallest first — the one estimate table. One
-# row per value: what it means (the guide refine's call gives the model, which cannot
-# read ISSUES.md) and implement's turn budget for it (Get-ImplementMaxTurns).
-# $EstimateScale, the values alone, is read from it: the ESTIMATE: values sync
-# accepts, the values refine may assign and the rule plan's child issues follow.
+# row per value: what it means (the guide refine's call gives the model, which has no
+# tools to read this file) and implement's turn budget for it (Get-ImplementMaxTurns).
+# $EstimateScale, the values alone, is read from it: the Estimate field setup creates,
+# the values refine may assign on the board, and plan's DecomposeThreshold is one of
+# them. The orchestrator guide's § Estimate and priority explains both scales.
 $EstimatePoints = @(
     [pscustomobject]@{ Points = 1;  Meaning = 'trivial single-file';                MaxTurns = 60 }
     [pscustomobject]@{ Points = 2;  Meaning = 'small bounded';                      MaxTurns = 70 }
@@ -530,7 +531,7 @@ $EstimatePoints = @(
 )
 $EstimateScale = @($EstimatePoints | ForEach-Object { $_.Points })
 
-# The scales, read by setup.ps1 and sync.ps1: a copy each call, so a caller cannot change them.
+# The scales, read by setup.ps1: a copy each call, so a caller cannot change them.
 function Get-PriorityScale { return @($PriorityScale) }
 function Get-EstimateScale { return @($EstimateScale) }
 
