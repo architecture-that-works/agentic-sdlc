@@ -63,6 +63,10 @@ Describe 'Decision: the model of a task' {
         @(Get-FakeCliCalls).Count | Should -Be $tasks.Count
     }
 
+    It '<Task> is judgement on wide work: the complex tier' -ForEach @(@{ Task = 'Architect' }) {
+        (Get-OrchestratorSetting -Name TaskTiers)[$Task] | Should -Be 'complex'
+    }
+
     It 'a task with no tier stops the call, naming TaskTiers.<Task>' -ForEach @(@{ Task = 'Deploy' }) {
         { Invoke-EngineAtSeam @{ Task = $Task; Prompt = 'p'; Label = $Task } } | Should -Throw "*task '$Task' has no tier — fill TaskTiers.$Task*"
         Get-FakeCliCalls | Should -BeNullOrEmpty

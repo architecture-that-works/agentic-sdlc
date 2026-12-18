@@ -291,6 +291,26 @@ function New-PlanAnswer {
     return [pscustomobject]@{ plan_markdown = $Plan; paths_to_modify = @($Paths); docs_read = $DocsRead }
 }
 
+# The architect's checked answer (.agents/skills/architect/answer.schema.json), as the
+# engine hands it back: scripted with Add-EngineResult -Task Architect -Answer. By default
+# one placement with one function to reuse, and one purpose risk.
+function New-ArchitectAnswer {
+    param(
+        [object[]]$Placements = @([pscustomobject]@{
+            logic          = 'Read the name from the query'
+            module_map_row = 'main'
+            file           = 'src/main.py'
+            reuse          = @([pscustomobject]@{ function = 'parse_qs'; path = 'src/utils/m_query.py' })
+        }),
+        [object[]]$PurposeRisks = @([pscustomobject]@{
+            file           = 'src/main.py'
+            second_purpose = 'Building the greeting text beside the HTTP handling'
+            proposed_split = 'A greeting function in src/greeting/'
+        })
+    )
+    return [pscustomobject]@{ placements = @($Placements); purpose_risks = @($PurposeRisks) }
+}
+
 # The files a build journey's repository starts from: a README and a glossary.
 function Get-JourneyFiles {
     return @{ 'README.md' = "# Sandbox`n"; 'CONTEXT.md' = (Get-GlossaryText) }
@@ -325,6 +345,7 @@ function Add-ImplementRun {
         [string[]]$Implemented = @(),
         [string[]]$LeftUndone = @(),
         [string[]]$IssuesDiscovered = @(),
+        [object[]]$PlacementDeviations = $null,
         [switch]$AlreadyMet
     )
     $paths = @($Edits.Keys | Sort-Object)
@@ -338,18 +359,23 @@ function Add-ImplementRun {
         $Implemented = @("Changed $($paths -join ', ')")
     }
     Add-EngineResult -Task $Task -Edits $Edits -ToolCalls $calls -RefusedEdits $RefusedEdits -During $During `
-        -Answer (New-ClosingNote -Implemented $Implemented -LeftUndone $LeftUndone -IssuesDiscovered $IssuesDiscovered -AlreadyMet:$AlreadyMet)
+        -Answer (New-ClosingNote -Implemented $Implemented -LeftUndone $LeftUndone -IssuesDiscovered $IssuesDiscovered `
+            -PlacementDeviations $PlacementDeviations -AlreadyMet:$AlreadyMet)
     if ($Message) { Add-EngineResult -Task CommitMessage -Reply $Message }
 }
 
 # The implement task's checked answer: the closing note's three lists and its
-# already_met flag, as the engine returns it for .agents/skills/implement/answer.schema.json.
+# already_met flag, as the engine returns it for .agents/skills/implement/answer.schema.json;
+# with -PlacementDeviations, the optional placement_deviations list (left out otherwise).
 function New-ClosingNote {
-    param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(), [switch]$AlreadyMet)
-    return @{
+    param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(),
+        [object[]]$PlacementDeviations = $null, [switch]$AlreadyMet)
+    $note = @{
         implemented = @($Implemented); left_undone = @($LeftUndone); issues_discovered = @($IssuesDiscovered)
         already_met = [bool]$AlreadyMet
     }
+    if ($null -ne $PlacementDeviations) { $note['placement_deviations'] = @($PlacementDeviations) }
+    return $note
 }
 
 # One queued issue through one implement → review → ship round of the orchestrator: the

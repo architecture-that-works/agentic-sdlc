@@ -13,11 +13,11 @@ Prevents structural drift and unplanned side-effects by making the dependency to
 
 ## Scope
 
-**Owns:** Dependency graph generation and visualisation, circular dependency and layer-violation detection, deep/shallow module identification, fragility and coupling metric interpretation, blast-radius computation, GitHub Issue cross-reference loop, refactoring demand enforcement, the standalone repo audit.
+**Owns:** Placement of an issue's new logic (which Module Map row and file own it, what it reuses, which file's purpose it would blur), dependency graph generation and visualisation, circular dependency and layer-violation detection, deep/shallow module identification, fragility and coupling metric interpretation, blast-radius computation, GitHub Issue cross-reference loop, refactoring demand enforcement, the standalone repo audit.
 
 **Does not own:** Domain model design decisions (→ `refine`), judging a single change (→ `review`), infrastructure, deployment topology and CI/CD configuration (`.github/workflows/`).
 
-**Interfaces with:** `refine` — topology validates the boundaries declared in `CONTEXT.md`, or in `TEMPLATE.md` for template-owned paths. `plan` — blast-radius findings gate scope decisions in the Lean PRD. `review` — blast-radius report is posted as a PR comment for reviewer visibility; the repo audit reuses `review`'s finding categories and severities.
+**Interfaces with:** `refine` — topology validates the boundaries declared in `CONTEXT.md`, or in `TEMPLATE.md` for template-owned paths. `plan` — blast-radius findings gate scope decisions in the Lean PRD, and `paths_to_modify` follows Architecture Impact § Placement. `implement` — puts logic where § Placement says, or records a `placement_deviations` item (owning row and reason) in its answer. `review` — logic placed against § Placement, or a file that takes on a second purpose, is a BLOCK finding unless review accepts the deviation's reason. `review` — blast-radius report is posted as a PR comment for reviewer visibility; the repo audit reuses `review`'s finding categories and severities.
 
 ## When to Use
 
@@ -31,12 +31,14 @@ Prevents structural drift and unplanned side-effects by making the dependency to
 
 ## Required Inputs
 
-- Current codebase
+- Current codebase — `src/` and `.github/orchestrator/` alike
+- The issue (orchestrated): its title, body and owner comments
 - `CONTEXT.md` bounded contexts (defines the layer boundaries to validate against); `TEMPLATE.md`'s for template-owned paths
 - PR diff or list of proposed changed modules
 
 ## Primary Outputs
 
+- Placement (orchestrated): the checked answer of [answer.schema.json](answer.schema.json) — `placements[]` and `purpose_risks[]` — rendered by the orchestrator into the issue's Architecture Impact section
 - Dependency graph (written to filesystem — never loaded into context in full)
 - Blast-radius report (posted as a PR comment via `gh pr comment`)
 - List of blocked / at-risk / safe modules
@@ -44,6 +46,29 @@ Prevents structural drift and unplanned side-effects by making the dependency to
 - Repo audit: at most 20 ranked findings; each one but the small suggestions written as an ISSUES.md block
 
 ## Core Pattern
+
+### Placement (orchestrated)
+
+The architect stage (`.github/orchestrator/stages/Architect.ps1`) makes one judgement call per issue, before plan, over the whole repository: the application in `src/` and the PowerShell orchestrator in `.github/orchestrator/`. Its fan-in figures — computed only over `src/`'s Python, and only above five files — are one input; the Module Maps decide.
+
+1. **Read the maps first.** The Module Map and Issue-Type Index of `CONTEXT.md` (the project's paths) and `TEMPLATE.md` (the template-owned paths), then the files the rows name.
+2. **Place each piece of new logic.** Name the Module Map row (its Module name) that owns it and the file it goes in — the file whose one purpose it shares. A new file only under the row that owns it.
+3. **Reuse before writing.** Name every existing function the logic should call instead of writing again, with its path.
+4. **Name purpose risks.** A file the change would give a second purpose — a second reason to change — goes in `purpose_risks` with that purpose and a proposed split. Empty when none; never invented.
+5. **Rule of Three.** Consolidate similar code only on the third repeat, or earlier when two functions are clearly one concept (they change for the same reason). Below that, name the function to reuse rather than propose a shared helper. No duplicate-code tool is run.
+
+The orchestrator renders the answer's fields — never free text — under the fan-in lines:
+
+```
+**Placement:**
+- <logic> → <Module Map row>, `<file>`, reuse: <function> (`<path>`) | none
+**Purpose risks:**
+- `<file>` — <second purpose> — split: <proposed split>        (or: **Purpose risks:** none)
+```
+
+**Failure reads `unknown`, never clean.** A call that ends without a checked answer (an error, the turn budget, no answer) writes `**Placement:** unknown` and `**Purpose risks:** unknown`, posts a 🤖⚠️ comment naming the cause, and still marks the issue architected; plan then places by the Module Map. A failed fan-in analysis writes `unknown` the same way. A usage limit pauses the stage instead. The At-risk / Safe / Recommendation lines stay fan-in-derived.
+
+Existing misplaced code is realigned by its own issues, not by placement: placement decides only where the issue's *new* logic lives.
 
 ### Dependency Analysis
 
@@ -103,6 +128,8 @@ Audit like the senior developer who just inherited the repo and will be paged wh
 
 | Signal | Action |
 |---|---|
+| New logic in an issue | One placement: owning row, file, reuse; purpose risks |
+| Placement call ended without an answer | `unknown` + 🤖⚠️ comment — never `none` |
 | Circular dependency | Block — do not proceed |
 | Layer boundary violation | Block — flag in blast-radius report |
 | Shallow module detected | Trigger REFACTOR phase in `implement` |
@@ -113,6 +140,12 @@ Audit like the senior developer who just inherited the repo and will be paged wh
 **Context sensitivity:** Medium. Graph outputs go to filesystem; only summary metrics enter context. Safe to run in Transition Zone if raw outputs are offloaded.
 
 ## Common Mistakes
+
+**Placing by proximity.**
+New logic goes in the file whose Module Map row owns it, not the file nearest the call site. A file that gains a second reason to change is a purpose risk, named with its split.
+
+**Extracting a shared helper on the second copy.**
+Two similar functions stay apart until a third appears — unless they are one concept and change for the same reason. Say "reuse X" instead.
 
 **Loading raw graph output into context.**
 Dependency graphs can be thousands of lines. Write to disk, read only the summary. Loading the full graph pushes the session into Transition Zone.

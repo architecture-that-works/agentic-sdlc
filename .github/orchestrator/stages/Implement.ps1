@@ -100,6 +100,17 @@ function Get-ClosingNote {
         throw "Implement produced no checked answer: 'already_met' is not a boolean"
     }
     $note['AlreadyMet'] = $met
+    # Optional: logic placed against Architecture Impact § Placement, each with its
+    # owning Module Map row and reason, for review to accept or reject.
+    $deviations = @()
+    if (& $has 'placement_deviations') {
+        $value = $Answer.placement_deviations
+        if ($value -isnot [System.Collections.IList]) {
+            throw "Implement produced no checked answer: 'placement_deviations' is not a list"
+        }
+        $deviations = @($value | Where-Object { $null -ne $_ })
+    }
+    $note['PlacementDeviations'] = $deviations
     return $note
 }
 
@@ -231,7 +242,10 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
    that already failed. The branch may already hold earlier work; build on it.
 1. Read AGENTS.md, CONTEXT.md and TEMPLATE.md first to understand the project boundaries and constraints (TEMPLATE.md: its Architectural Constraints, and the rest when the work touches a template-owned path).
 2. Read the relevant parts of the codebase before writing any code.
-3. Implement every requirement listed in the issue body completely.
+3. Implement every requirement listed in the issue body completely. Put each piece of new logic in
+   the file the issue's Architecture Impact § Placement names, reusing the functions it names. Logic
+   you place in another file goes in your answer's ``placement_deviations`` with its owning Module Map
+   row and the reason; review accepts or rejects that reason.
 4. Follow all conventions in AGENTS.md. The skill files in ``.agents/skills/`` are your constraint documents — locate the relevant skill via the Skills index in AGENTS.md, then read its SKILL.md (and REFERENCE.md / EXAMPLES.md if linked) before implementing.
 5. After implementation run the tests of what you changed (a test, a test file or a folder) with ``uv run pytest <target>``, and run ``uv run ruff check``. Do not run the whole suite: the orchestrator runs it after you finish.
 6. If the tests you ran fail, diagnose and fix the root cause before stopping.
@@ -310,6 +324,7 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
             Implemented      = $note.Implemented
             LeftUndone       = $note.LeftUndone
             IssuesDiscovered = $note.IssuesDiscovered
+            PlacementDeviations = $note.PlacementDeviations
             AlreadyMet       = $note.AlreadyMet
             PhaseOneCommands = @()
             AgentsMdRead     = $proc.agentsMdRead
@@ -363,6 +378,7 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
         Implemented      = $note.Implemented
         LeftUndone       = $note.LeftUndone
         IssuesDiscovered = $note.IssuesDiscovered
+        PlacementDeviations = $note.PlacementDeviations
         AlreadyMet       = $note.AlreadyMet
         PhaseOneCommands = $phaseOneCommands
         AgentsMdRead     = $proc.agentsMdRead
@@ -380,14 +396,14 @@ function Invoke-CommitAndPR {
     # the rest of its work on the branch for the owner, without a PR or a review.
     #
     # The PR description is filled from the pull request template (#375) with the
-    # round's facts: the closing note's three lists and every command run — those
+    # round's facts: the closing note's three lists, its placement deviations and every command run — those
     # before this step (-PriorCommands) and this step's own. The template is read and
     # checked before anything is staged, so a broken one stops the round before any
     # commit or push; it is filled after the push, so Validation lists the push too.
     param(
         [int]$Number, [string]$Title, [string]$Branch, [switch]$NoPR,
         [string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(),
-        [array]$PriorCommands = @()
+        [array]$PlacementDeviations = @(), [array]$PriorCommands = @()
     )
     Write-Log "  Phase 2 — Commit $(if ($NoPR) { '+ push (no PR)' } else { '+ PR' }) for issue #$Number" -Color Yellow
 
@@ -522,7 +538,7 @@ function Invoke-CommitAndPR {
     Assert-NotShipped -IssueNumber $Number
     $body = Format-PullRequestBody -Template $prTemplate -Number $Number `
         -Implemented $Implemented -LeftUndone $LeftUndone -IssuesDiscovered $IssuesDiscovered `
-        -Commands (@($PriorCommands) + $commands.ToArray())
+        -PlacementDeviations $PlacementDeviations -Commands (@($PriorCommands) + $commands.ToArray())
     $existing = gh pr list --head $Branch --json url --limit 1 | ConvertFrom-Json
     $notDraft = $false
     $tmp = New-TemporaryFile
@@ -722,7 +738,8 @@ function Invoke-Implement {
 
         $commitResult = Invoke-CommitAndPR -Number $IssueNumber -Title $meta.title -Branch $branch `
             -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
-            -IssuesDiscovered $devResult.IssuesDiscovered -PriorCommands @($devResult.PhaseOneCommands)
+            -IssuesDiscovered $devResult.IssuesDiscovered -PlacementDeviations @($devResult.PlacementDeviations) `
+            -PriorCommands @($devResult.PhaseOneCommands)
         $prUrl        = $commitResult.PrUrl
 
         # The unified 🤖 Implementation comment with five dense lines.

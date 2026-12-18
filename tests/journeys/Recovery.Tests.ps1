@@ -2,7 +2,7 @@
 <#
     Recovery journeys — how the workflow gets a stalled issue moving again: an issue
     whose label claims work nobody is doing, a spent usage allowance (at the start of a
-    run, or while refine, implement, review or the answer check runs) and the resume that follows,
+    run, or while refine, architect, implement, review or the answer check runs) and the resume that follows,
     an owner's comment on a failed issue or on one the agent holds, and a parent split
     into child issues, which the queue never takes and the pass closes with its last child.
 
@@ -502,6 +502,21 @@ Describe 'Recovery journey' {
         (Get-CarrierState 70).approval_required | Should -BeTrue
         @(Get-FakeEngineCalls).Task | Should -Be @('EngineCheck', 'EngineCheck')
         Get-FakeDispatches | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'pauses at architect when its placement call meets the usage limit, and writes no unknown placement' {
+        Add-FakeIssue -Number 73 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Outcome usage_limit
+
+        $null = Invoke-Orchestration -IssueNumber 73 -From refine
+
+        Assert-Paused 73 -LastCall Architect
+        (Get-FakeIssue 73).Body | Should -Not -Match '## Architecture Impact'
+        @(Get-FakeCommentHeadings 73 | Where-Object { $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty -Because 'a pause is not an unknown placement'
+        (Get-CarrierState 73).readiness.architected.done | Should -Not -BeTrue
+        Get-FakeEngineCalls -Task Plan | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 
