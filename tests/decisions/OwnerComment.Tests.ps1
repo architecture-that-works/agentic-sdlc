@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
     Decision table — what an owner's comment leads to, by the state label the issue
-    is in. One row per state; each row enters through Invoke-Orchestration -From comment
+    is in. One row per class of state; each row enters through Invoke-Orchestration -From comment
     and asserts what the owner sees: the comment the orchestrator answers with, whether the
     label stays, and that no model was called. Then the states whose comment starts
     something: a retry of a failed issue, and a revision of a held pull request.
@@ -20,14 +20,12 @@ Describe 'Decision: an owner comment' {
     BeforeEach { $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" }
     AfterEach { Stop-Journey $script:repo }
 
-    It 'on <Label> is answered with <Answer>' -ForEach @(
-        @{ Label = 'agent:backlog';      Answer = '· comment noted' }
-        @{ Label = 'agent:implementing'; Answer = '· comment noted' }
-        @{ Label = 'agent:reviewing';    Answer = '· comment noted' }
+    It 'on <Class> (<Label>) is answered with <Answer>' -ForEach @(
+        @{ Class = 'a label whose run is queued or under way'; Label = 'agent:implementing'; Answer = '· comment noted' }
         # A parent split into child issues: the comment never starts a run of it (#523).
-        @{ Label = 'agent:split';        Answer = '· comment noted' }
-        @{ Label = 'agent:shipped';      Answer = 'nothing' }
-        @{ Label = 'human:approval';     Answer = '· no open PR found for this issue — comment noted, but no revision started' }
+        @{ Class = 'a split parent';                           Label = 'agent:split';        Answer = '· comment noted' }
+        @{ Class = 'the terminal label';                       Label = 'agent:shipped';      Answer = 'nothing' }
+        @{ Class = 'a held pull request that is gone';         Label = 'human:approval';     Answer = '· no open PR found for this issue — comment noted, but no revision started' }
     ) {
         Add-FakeIssue -Number 30 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 30) -Labels @($Label)
         Add-FakeComment -Issue 30 -Body 'How is this going?'

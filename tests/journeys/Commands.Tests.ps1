@@ -210,8 +210,9 @@ Describe 'Command journey: sync' {
         Assert-FakeGitHubClean
     }
 
+    # The refusals come before the dry run's branch, so a run and a dry run are one class:
+    # each refusal has one row, and the rows between them take both modes.
     It 'refuses an ISSUE line outside a fenced block in <Mode>, naming it, and creates nothing' -ForEach @(
-        @{ Mode = 'a run';     DryRun = $false }
         @{ Mode = 'a dry run'; DryRun = $true }
     ) {
         $issues = New-IssuesFile -Blocks (New-IssueBlock -Title 'Greet the visitor by name'), "ISSUE: Say goodbye`n$(New-IssueBody)`nEND_ISSUE"
@@ -230,7 +231,6 @@ Describe 'Command journey: sync' {
 
     It 'refuses every block in <Mode> when one lacks a heading of the issue template, and creates nothing' -ForEach @(
         @{ Mode = 'a run';     DryRun = $false }
-        @{ Mode = 'a dry run'; DryRun = $true }
     ) {
         $complete = New-IssueBlock -Title 'Greet the visitor by name'
         $partial  = New-IssueBlock -Title 'Say goodbye' -Body "**Goal**: The visitor is seen off.`n**Description**: Nobody says goodbye today."
@@ -252,8 +252,6 @@ Describe 'Command journey: sync' {
 
     It 'refuses every block in <Mode> when one gives <Header>, naming the block, the value and the allowed values, and creates nothing' -ForEach @(
         @{ Mode = 'a run';     DryRun = $false; Header = 'PRIORITY: P0'; Line = "'Say goodbye' has PRIORITY 'P0' — allowed: P1, P2, P3, P4" }
-        @{ Mode = 'a dry run'; DryRun = $true;  Header = 'PRIORITY: P0'; Line = "'Say goodbye' has PRIORITY 'P0' — allowed: P1, P2, P3, P4" }
-        @{ Mode = 'a run';     DryRun = $false; Header = 'ESTIMATE: 4';  Line = "'Say goodbye' has ESTIMATE '4' — allowed: 1, 2, 3, 5, 8, 13, 21" }
         @{ Mode = 'a dry run'; DryRun = $true;  Header = 'ESTIMATE: 4';  Line = "'Say goodbye' has ESTIMATE '4' — allowed: 1, 2, 3, 5, 8, 13, 21" }
     ) {
         $good   = New-IssueBlock -Title 'Greet the visitor by name' -Header "ESTIMATE: 3`nPRIORITY: P1"
@@ -727,26 +725,11 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Assert-FakeGitHubClean
     }
 
-    It 'the template-update Command lists a template row left in a CONTEXT.md within its budget, and claims no failing check' {
-        $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw) + "`nA newer template.`n"
-        # The project's own CONTEXT.md, with one template constraint not yet removed.
-        $context = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../CONTEXT.md') -Raw) -replace '(?m)^(## Glossary)', "- **UV only** — never ``pip install``.`n`n`$1"
-        $null = Start-ProjectBehindTemplate -Name 'Projects: one template row left' -TemplateFiles @{ '.github/orchestrator/README.md' = $guide } -ProjectFiles @{ 'CONTEXT.md' = $context }
-
-        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
-
-        $run.Exit | Should -Be 0 -Because $run.Output
-        $pr = (Get-UpdatePullRequests)[0]
-        $pr.Body | Should -Match '(?m)^- Architectural Constraints — UV only$'
-        @([regex]::Matches($pr.Body, '(?m)^- [^`].* — ')) | Should -HaveCount 1 -Because 'only the one template row is left'
-        $pr.Body | Should -Match 'with a commit on the `template-update` branch'
-        $pr.Body | Should -Not -Match 'context-budget check fails' -Because 'CONTEXT.md is within its budget, so the check passes'
-        Assert-FakeGitHubClean
-    }
-
     It 'the template-update Command rebuilds its own branch when the template moves on again, and leaves a branch with a person''s commit alone' {
         $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw)
-        $null = Start-ProjectBehindTemplate -Name 'Projects: the template moves on again' -TemplateFiles @{ '.github/orchestrator/README.md' = "$guide`nA newer template.`n" }
+        # The project's own CONTEXT.md, within its budget, with one template constraint not yet removed.
+        $context = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../CONTEXT.md') -Raw) -replace '(?m)^(## Glossary)', "- **UV only** — never ``pip install``.`n`n`$1"
+        $null = Start-ProjectBehindTemplate -Name 'Projects: the template moves on again' -TemplateFiles @{ '.github/orchestrator/README.md' = "$guide`nA newer template.`n" } -ProjectFiles @{ 'CONTEXT.md' = $context }
         $first = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
         $first.Exit | Should -Be 0 -Because $first.Output
         $pr = (Get-UpdatePullRequests)[0]
@@ -762,7 +745,10 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Get-RemoteCommits -Repo $script:repo -Branch 'template-update' | Should -Be @($pr.Title) -Because 'the branch is rebuilt as one commit'
         Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Be @('.github/checks/check-renewed.ps1', '.github/orchestrator/README.md')
         $pr.Body | Should -Match ([regex]::Escape('- `.github/checks/check-renewed.ps1` — added'))
-        $pr.Body | Should -Match ([regex]::Escape("``CONTEXT.md`` holds no template rows — none left to remove.")) -Because 'the project''s CONTEXT.md holds only its own rows'
+        $pr.Body | Should -Match '(?m)^- Architectural Constraints — UV only$'
+        @([regex]::Matches($pr.Body, '(?m)^- [^`].* — ')) | Should -HaveCount 1 -Because 'only the one template row is left'
+        $pr.Body | Should -Match 'with a commit on the `template-update` branch'
+        $pr.Body | Should -Not -Match 'context-budget check fails' -Because 'CONTEXT.md is within its budget, so the check passes'
 
         # A person edits CONTEXT.md on the branch; the template moves on again.
         $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-update' -Message 'docs: remove the template rows from CONTEXT.md' -Files @{ 'CONTEXT.md' = "# CONTEXT.md, by hand`n" }
@@ -812,6 +798,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             $files | Should -Contain $path
         }
         $prs[0].Body | Should -Match ([regex]::Escape('- `template-owned.md` — added')) -Because 'a path the template newly owns is taken like any template-owned file'
+        $prs[0].Body | Should -Match ([regex]::Escape("``CONTEXT.md`` holds no template rows — none left to remove.")) -Because 'the project''s CONTEXT.md holds only its own rows'
 
         # On the branch's tree the new check passes, and the template's checks name no
         # missing file: only a CONTEXT.md budget verdict could still fail there.

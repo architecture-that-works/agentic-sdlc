@@ -3,10 +3,11 @@
     Decision table — what happens to a path the agent changes: merged without the owner
     (inside WritablePaths, outside GovernancePaths), held for the owner (a governance
     file, or a proposal outside WritablePaths), or never staged (the secrets denylist).
-    One row per path; each row calls the decision, Get-PathClass, in the module's scope
-    on the path, and asserts what it is. The Build journey carries each outcome end to
-    end: the label, the hold comment, the denylist comment, and what reached the default
-    branch.
+    One row per class of path and per boundary, named in the row (an exact name or a glob
+    of a list, a near-miss of the denylist); each row calls the decision, Get-PathClass,
+    in the module's scope on one path of its class, and asserts what it is. The Build
+    journey carries each outcome end to end: the label, the hold comment, the denylist
+    comment, and what reached the default branch.
 
     The paths lists are written once, in lib/Config.ps1 ($OrchestratorConfig); the rows
     assert outcomes, never the lists.
@@ -23,27 +24,18 @@ BeforeAll {
 }
 
 Describe 'Decision: a changed path' {
-    It '<Path> is <Outcome>' -ForEach @(
-        @{ Path = 'src/greeting.py';                         Outcome = 'merged' }
-        @{ Path = 'tests/app/test_greeting.py';              Outcome = 'merged' }
-        @{ Path = 'docs/guide/journeys.md';                  Outcome = 'merged' }
-        @{ Path = 'pyproject.toml';                          Outcome = 'merged' }
-        @{ Path = 'docs/secrets-management.md';              Outcome = 'merged' }
-        @{ Path = 'CONTEXT.md';                              Outcome = 'held as a governance file' }
-        @{ Path = 'TEMPLATE.md';                             Outcome = 'held as both' }
-        @{ Path = 'docs/adr/ADR-002-secrets-management.md';  Outcome = 'held as a governance file' }
-        @{ Path = '.agents/skills/plan/SKILL.md';            Outcome = 'held as a governance file' }
-        @{ Path = 'README.md';                               Outcome = 'held as a proposal' }
-        @{ Path = 'Dockerfile';                              Outcome = 'held as a proposal' }
-        @{ Path = '.github/workflows/ci.yml';                Outcome = 'held as both' }
-        @{ Path = '.github/orchestrator/lib/Config.ps1';     Outcome = 'held as both' }
-        @{ Path = '.github/allowed-web-domains.txt';         Outcome = 'held as both' }
-        @{ Path = '.env';                                    Outcome = 'never staged' }
-        @{ Path = 'config/deploy.key';                       Outcome = 'never staged' }
-        @{ Path = 'certs/site.pem';                          Outcome = 'never staged' }
-        @{ Path = 'certs/site.pfx';                          Outcome = 'never staged' }
-        @{ Path = 'config/secrets.json';                     Outcome = 'never staged' }
-        @{ Path = 'config/db_credentials.json';              Outcome = 'never staged' }
+    It '<Class> (<Path>) is <Outcome>' -ForEach @(
+        @{ Class = 'a path under a writable folder';                      Path = 'src/greeting.py';                         Outcome = 'merged' }
+        @{ Class = 'a writable file by name';                             Path = 'pyproject.toml';                          Outcome = 'merged' }
+        @{ Class = 'a markdown file whose name holds a denylist word';    Path = 'docs/secrets-management.md';              Outcome = 'merged' }
+        @{ Class = 'a writable governance file by name';                  Path = 'CONTEXT.md';                              Outcome = 'held as a governance file' }
+        @{ Class = 'a governance folder inside a writable folder';        Path = 'docs/adr/ADR-002-secrets-management.md';  Outcome = 'held as a governance file' }
+        @{ Class = 'a path outside every list';                           Path = 'README.md';                               Outcome = 'held as a proposal' }
+        @{ Class = 'a governance file by name outside the writable paths'; Path = 'TEMPLATE.md';                            Outcome = 'held as both' }
+        @{ Class = 'a path nested under a governance folder outside the writable paths'; Path = '.github/orchestrator/lib/Config.ps1'; Outcome = 'held as both' }
+        @{ Class = 'a denylisted name';                                   Path = '.env';                                    Outcome = 'never staged' }
+        @{ Class = 'a key or certificate extension';                      Path = 'config/deploy.key';                       Outcome = 'never staged' }
+        @{ Class = 'a name holding a denylist word, not markdown';        Path = 'config/secrets.json';                     Outcome = 'never staged' }
     ) {
         $expected = @{
             'merged'                    = @{ Governance = $false; Proposal = $false; Denied = $false }

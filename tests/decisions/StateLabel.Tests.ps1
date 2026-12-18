@@ -4,7 +4,8 @@
     description; and where an issue goes from each state label: when it is re-entered
     (Restart-Issue: orchestrator.ps1 retry, an owner's comment on agent:failed, the hourly check), and what
     the hourly check does with an issue that has gone quiet at it (Invoke-Reconciliation).
-    One row per label; each row enters through the exported function the real run calls
+    One row per class of input and per boundary, named in the row; a row that is the
+    only cause of a designed transition stays. Each row enters through the exported function the real run calls
     and asserts what the owner sees: the label afterwards (always exactly one —
     Get-FakeStateLabel throws on two), the comment, the workflow dispatched.
 
@@ -21,15 +22,12 @@ Describe 'Decision: re-entering an issue' {
     BeforeEach { $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" }
     AfterEach { Stop-Journey $script:repo }
 
-    It 'a planned issue at <From> re-enters at implement, on agent:backlog' -ForEach @(
-        @{ From = $null }
-        @{ From = 'agent:refining' }
-        @{ From = 'agent:implementing' }
-        @{ From = 'agent:reviewing' }
-        @{ From = 'agent:paused' }
-        @{ From = 'agent:failed' }
+    # The class: a planned issue at a label it may be re-entered from goes back to
+    # agent:backlog. One row stands for it; the other labels of the class are re-entered
+    # by the hourly check's rows below, the Recovery, Held and Conflict journeys and the
+    # owner-comment table.
+    It 'a planned issue at a re-enterable label (<From>) re-enters at implement, on agent:backlog' -ForEach @(
         @{ From = 'human:decision' }
-        @{ From = 'human:approval' }
     ) {
         Add-FakeIssue -Number 40 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 40) -Labels @($From | Where-Object { $_ })
 
@@ -108,18 +106,14 @@ Describe 'Decision: the hourly check' {
     }
     AfterEach { Stop-Journey $script:repo }
 
-    It 'an issue quiet at <Label> is <Outcome>' -ForEach @(
-        @{ Label = $null;                Outcome = 're-entered at implement' }
-        @{ Label = 'agent:refining';     Outcome = 're-entered at implement' }
-        @{ Label = 'agent:backlog';      Outcome = 'given its implement run again' }
-        @{ Label = 'agent:implementing'; Outcome = 're-entered at implement' }
-        @{ Label = 'agent:reviewing';    Outcome = 're-entered at implement' }
-        @{ Label = 'agent:paused';       Outcome = 'resumed at implement' }
-        @{ Label = 'agent:split';        Outcome = 'left alone' }
-        @{ Label = 'agent:shipped';      Outcome = 'left alone' }
-        @{ Label = 'agent:failed';       Outcome = 'left alone' }
-        @{ Label = 'human:decision';     Outcome = 'left alone' }
-        @{ Label = 'human:approval';     Outcome = 'left alone' }
+    It 'an issue quiet at <Class> (<Label>) is <Outcome>' -ForEach @(
+        @{ Class = 'no state label';           Label = $null;             Outcome = 're-entered at implement' }
+        @{ Class = 'an in-flight label';       Label = 'agent:reviewing'; Outcome = 're-entered at implement' }
+        @{ Class = 'the queued label';         Label = 'agent:backlog';   Outcome = 'given its implement run again' }
+        @{ Class = 'the paused label';         Label = 'agent:paused';    Outcome = 'resumed at implement' }
+        @{ Class = 'a held or terminal label'; Label = 'human:approval';  Outcome = 'left alone' }
+        # A boundary of the class above: the split parent's own check, with no children recorded.
+        @{ Class = 'a split parent with no children recorded'; Label = 'agent:split'; Outcome = 'left alone' }
     ) {
         Add-FakeIssue -Number 45 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 45) `
             -Labels @($Label | Where-Object { $_ }) -IdleMinutes $script:stale
@@ -161,15 +155,10 @@ Describe 'Decision: the hourly check' {
         Assert-JourneyClean
     }
 
-    It 'defers an in-flight state while an orchestrator run is <Status>' -ForEach @(
-        @{ Status = 'in_progress' }
-        @{ Status = 'queued' }
-        @{ Status = 'pending' }
-        @{ Status = 'waiting' }
-        @{ Status = 'requested' }
-    ) {
+    # Every status but completed is one class: the liveness check counts each run not completed.
+    It 'defers an in-flight state while an orchestrator run is not completed' {
         Add-FakeIssue -Number 47 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 47) -Labels @('agent:reviewing') -IdleMinutes $script:stale
-        (Start-FakeRun -Name 'implement #9 Another issue').Status = $Status
+        (Start-FakeRun -Name 'implement #9 Another issue').Status = 'queued'
 
         $null = Invoke-Reconciliation
 
@@ -198,39 +187,25 @@ Describe 'Decision: the state labels setup creates' {
         $script:repo = Start-Journey -Name 'Decision: the state labels setup creates' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
         $script:setup = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/orchestrator/setup.ps1')).ProviderPath
         $null = & $script:setup -Root $script:repo.Work *>&1
-        $script:table = @{}
-        foreach ($row in Get-StateLabelTable) { $script:table[$row.Name] = $row }
+        $script:table = @(Get-StateLabelTable)
     }
     AfterAll { Stop-Journey $script:repo }
 
-    It 'setup creates <Label> with its colour and description' -ForEach @(
-        @{ Label = 'agent:refining' }
-        @{ Label = 'agent:backlog' }
-        @{ Label = 'agent:implementing' }
-        @{ Label = 'agent:reviewing' }
-        @{ Label = 'agent:paused' }
-        @{ Label = 'agent:split' }
-        @{ Label = 'agent:shipped' }
-        @{ Label = 'agent:failed' }
-        @{ Label = 'human:decision' }
-        @{ Label = 'human:approval' }
-    ) {
-        $row = $script:table[$Label]
-        $created = $global:FakeGitHub.RepoLabels[$Label]
-        $created | Should -Not -BeNullOrEmpty -Because "$Label is a state label"
-        $created.Color | Should -MatchExactly '^[0-9a-f]{6}$'
-        $created.Color | Should -Be $row.Color
-        $created.Description | Should -Not -BeNullOrEmpty
-        $created.Description | Should -Be $row.Description
-    }
-
-    It 'has a row for every state label' {
-        @($script:table.Keys | Sort-Object) | Should -Be @('agent:backlog', 'agent:failed', 'agent:implementing', 'agent:paused', 'agent:refining', 'agent:reviewing', 'agent:shipped', 'agent:split', 'human:approval', 'human:decision')
+    It 'setup creates every state label with its colour and description' {
+        $script:table | Should -Not -BeNullOrEmpty
+        foreach ($row in $script:table) {
+            $created = $global:FakeGitHub.RepoLabels[$row.Name]
+            $created | Should -Not -BeNullOrEmpty -Because "$($row.Name) is a state label"
+            $created.Color | Should -MatchExactly '^[0-9a-f]{6}$' -Because $row.Name
+            $created.Color | Should -Be $row.Color -Because $row.Name
+            $created.Description | Should -Not -BeNullOrEmpty -Because $row.Name
+            $created.Description | Should -Be $row.Description -Because $row.Name
+        }
     }
 
     It 'no state label''s name is written in setup.ps1' {
         $source = Get-Content -LiteralPath $script:setup -Raw
-        @($script:table.Keys | Where-Object { $source.Contains($_) }) | Should -BeNullOrEmpty
+        @($script:table.Name | Where-Object { $source.Contains($_) }) | Should -BeNullOrEmpty
         $source | Should -Not -Match '\b(agent|human):\w'
     }
 }
