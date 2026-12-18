@@ -21,10 +21,8 @@ Describe 'Decision: check-no-graphql' {
 
     It '<Case> — exit <Exit>' -ForEach @(
         @{ Case = 'the slug from the run context'; Exit = 0; Files = @{} }
-        @{ Case = 'gh repo view in a stage'; Exit = 1; Line = '.github/orchestrator/stages/Ship.ps1:2: repo view is a GraphQL call'
+        @{ Case = 'gh repo view in an orchestrator script'; Exit = 1; Line = '.github/orchestrator/stages/Ship.ps1:2: repo view is a GraphQL call'
            Files = @{ '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`n`$b = gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name'`n" } }
-        @{ Case = 'gh repo view in a Command'; Exit = 1; Line = '.github/orchestrator/sync.ps1:2: repo view is a GraphQL call'
-           Files = @{ '.github/orchestrator/sync.ps1' = "#Requires -Version 7.0`n`$Repo = gh repo view --json nameWithOwner --jq '.nameWithOwner'`n" } }
         @{ Case = 'gh repo view in a workflow'; Exit = 1; Line = '.github/workflows/orchestrator.yml:4: repo view is a GraphQL call'
            Files = @{ '.github/workflows/orchestrator.yml' = "jobs:`n  run:`n    steps:`n      - run: gh repo view --json defaultBranchRef`n" } }
         @{ Case = 'the guarded last-resort fallback in Config.ps1'; Exit = 0

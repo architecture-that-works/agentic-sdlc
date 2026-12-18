@@ -44,24 +44,23 @@ Describe 'Decision: the model of a task' {
         Stop-Journey $script:repo
     }
 
-    It '<Task> runs on its tier''s model' -ForEach @(
-        @{ Task = 'Refine' }
-        @{ Task = 'Plan' }
-        @{ Task = 'ImplementLarge' }
-        @{ Task = 'ImplementSmall' }
-        @{ Task = 'Review' }
-        @{ Task = 'CommitMessage' }
-        @{ Task = 'EngineCheck' }
-    ) {
+    # One row over every task of TaskTiers: the task list is read from the settings table.
+    It 'every task runs on its tier''s model' {
         $engine = Get-OrchestratorSetting -Name Engine
-        $tier   = (Get-OrchestratorSetting -Name TaskTiers)[$Task]
-        $model  = (Get-OrchestratorSetting -Name Engines)[$engine][$tier]
-        $tier  | Should -BeIn @('routine', 'standard', 'complex')
-        $model | Should -Not -BeNullOrEmpty
+        $tiers  = Get-OrchestratorSetting -Name TaskTiers
+        $tasks  = @($tiers.Keys | Sort-Object)
+        $tasks | Should -Not -BeNullOrEmpty
+        foreach ($task in $tasks) {
+            $tier  = $tiers[$task]
+            $model = (Get-OrchestratorSetting -Name Engines)[$engine][$tier]
+            $tier  | Should -BeIn @('routine', 'standard', 'complex') -Because $task
+            $model | Should -Not -BeNullOrEmpty -Because $task
 
-        $null = Invoke-EngineAtSeam @{ Task = $Task; Prompt = 'p'; Label = $Task }
+            $null = Invoke-EngineAtSeam @{ Task = $task; Prompt = 'p'; Label = $task }
 
-        Get-FakeCliFlag (Get-FakeCliCalls)[0] '--model' | Should -Be $model
+            Get-FakeCliFlag @(Get-FakeCliCalls)[-1] '--model' | Should -Be $model -Because "$task runs on the $tier tier"
+        }
+        @(Get-FakeCliCalls).Count | Should -Be $tasks.Count
     }
 
     It 'a task with no tier stops the call, naming TaskTiers.<Task>' -ForEach @(@{ Task = 'Deploy' }) {
@@ -128,7 +127,6 @@ Describe 'Decision: the implement task' {
         @{ Case = 'not set';                         Offset = $null; Task = 'ImplementSmall' }
         @{ Case = 'one below ImplementLargeFrom';    Offset = -1;    Task = 'ImplementSmall' }
         @{ Case = 'of ImplementLargeFrom';           Offset = 0;     Task = 'ImplementLarge' }
-        @{ Case = 'well above ImplementLargeFrom';   Offset = 5;     Task = 'ImplementLarge' }
     ) {
         # No estimate on the board reads as 0 (Get-IssueEstimate).
         $estimate = if ($null -ne $Offset) { (Get-OrchestratorSetting -Name ImplementLargeFrom) + $Offset } else { 0 }

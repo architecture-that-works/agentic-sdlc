@@ -63,8 +63,10 @@ and its heading, or a · noise line), the pull request's state, draft flag and t
 was pushed to the remote. Nothing in a journey reaches into a private function.
 
 A **decision table** is a Pester 5 file in `tests/decisions/`, named after one decision the
-orchestrator makes. Each row is one input — a changed path, say — and the outcome of the
-decision for it, each row one test result. **A decision table calls the function that makes
+orchestrator makes. Each row is one class of input or one boundary — a path under a writable
+folder, say — named in the row, and the outcome of the decision for it, each row one test
+result. Two inputs with one entry point and one outcome are one row, unless a row is the only
+cause of a designed transition. **A decision table calls the function that makes
 the decision, in the module's scope, with in-memory inputs: no git repository and no
 implement → review → ship round; a journey enters only through the public surface and asserts
 only what the owner sees.** The call is Pester's `InModuleScope Orchestrator -Parameters

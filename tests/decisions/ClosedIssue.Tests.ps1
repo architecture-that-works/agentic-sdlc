@@ -12,17 +12,18 @@
     pr-closed job: it keeps agent:shipped and gets no close note. An issue that never
     entered the flow (no state label, not on the board) is left alone.
 
-    One row per starting label, lane and close reason; each enters through the exported
-    function the workflow calls.
+    One row per close reason and per boundary (agent:shipped without a merge, no state
+    label); any other state label and lane is the same class. Each row enters through the
+    exported function the workflow calls.
 #>
 
 BeforeDiscovery {
+    # The state label and lane are one class (any of them is cleared the same way); the
+    # rows vary GitHub's close reason, and add the boundaries of agent:shipped without a
+    # merge and of no state label.
     $script:Rows = @(
         @{ Label = 'human:decision';     Lane = 'Backlog';      Reason = 'not_planned'; Words = 'not planned' }
-        @{ Label = 'agent:backlog';      Lane = 'Backlog';      Reason = 'completed';   Words = 'completed' }
-        @{ Label = 'agent:failed';       Lane = 'Backlog';      Reason = 'not_planned'; Words = 'not planned' }
         @{ Label = 'agent:failed';       Lane = 'Backlog';      Reason = 'duplicate';   Words = 'duplicate' }
-        @{ Label = 'agent:implementing'; Lane = 'Implementing'; Reason = 'not_planned'; Words = 'not planned' }
         @{ Label = 'human:approval';     Lane = 'Review';       Reason = 'completed';   Words = 'completed' }
         # agent:shipped with no merged pull request: the orchestrator's old close of an issue it found already built.
         @{ Label = 'agent:shipped';      Lane = 'Shipped';      Reason = 'completed';   Words = 'completed' }
