@@ -81,6 +81,26 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
 
 ---
 
+## Test Strategy
+
+The one statement of how every test is chosen — application tests and the orchestrator's alike.
+Other documents cite this section by path (`.agents/skills/implement/REFERENCE.md` § Test
+Strategy) and do not restate it. Each issue adds the fewest tests that prove its behaviour, so
+the suite grows with the behaviour, not with the issue count.
+
+1. **Test each behaviour at the lowest level that can catch its bug** — module behaviour first,
+   then integration between modules, then one smoke test.
+2. **One case per class of input and one per boundary.** Two inputs that take the same path to
+   the same outcome are one case.
+3. **A new case is a row in an existing table before it is a new test** — a pytest `parametrize`
+   entry or a Pester `-ForEach` row. A new test, or a new test file, is only for new behaviour.
+4. **Delete a test that only repeats what another test already proves.**
+
+The strategy refines *Tests follow behaviour* (`TEMPLATE.md`): a test is named after its
+behaviour, and a source file needs no test file of its own.
+
+---
+
 ## Red Phase — Full Decision Tree
 
 ### Pre-conditions
@@ -233,13 +253,18 @@ exemption in one sentence, the line should be tested instead.
 
 ## Acceptance Criteria Traceability — Full Rules
 
-Every test function must trace to a testing decision in the Lean PRD or a user story in the
-GitHub Issue. The tracing is checked during `review`:
+Each acceptance criterion is covered by a test, existing or new, at the lowest level that can
+catch it (§ Test Strategy). The tracing is checked during `review`:
 
 1. Read the acceptance criteria in the GitHub Issue.
-2. For each criterion, find the test that verifies it. If no test covers a criterion, that
-   criterion is in RED — add the test before declaring any phase GREEN.
-3. If a test cannot be traced to any criterion, it is one of:
+2. For each criterion, find what proves it:
+   - An existing test already proves it — it needs no new test. Name that test in the closing
+     note's `implemented` list (or `already_met` when nothing changed).
+   - A docs or config criterion — it is verified by the check or lint gate that guards it, not
+     by a test.
+   - Otherwise — write the test, as a row in an existing table where one fits, before declaring
+     that criterion GREEN.
+3. If a test the change adds or touches cannot be traced to any criterion, it is one of:
    - Implementation detail masquerading as a test — delete it.
    - An undiscovered acceptance criterion — add it to the issue before keeping the test.
 

@@ -40,6 +40,9 @@ unnoticed. The measured values are in the command's output; each limit is set in
 
 ## Journeys and decision tables
 
+Whether a test is a journey, a row in a decision table, or neither follows
+`.agents/skills/implement/REFERENCE.md` § Test Strategy.
+
 The orchestrator is tested the way an issue travels through it. A **journey** is a Pester 5
 file in `tests/journeys/`, named after the path it follows, and holds the cases of that path;
 which journey follows which path is in the Module Map and the Issue-Type → Files Index of

@@ -437,7 +437,10 @@ TASK:
    signature, CLI command, schema or event), never by its source path — even
    when the issue itself names the file. A command run from a script is named
    by what it does ("the hand-run implement command", "the full test run"),
-   never by the script's file name.
+   never by the script's file name. Each interface's testability note names,
+   by behaviour and with no path, the existing test or table that gains rows,
+   and proposes a new test only for new behaviour (the test strategy in
+   .agents/skills/implement/REFERENCE.md § Test Strategy).
 4. Before answering, scan every agent_brief field for source-code paths
    (src/, tests/, .github/, *.py, *.ps1) — a bare script name such as
    orchestrator.ps1 or test.ps1 included — and rewrite each one in contract terms.

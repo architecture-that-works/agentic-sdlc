@@ -7,6 +7,12 @@ Tests follow behaviour: a journey per path an issue takes, a table per decision 
 orchestrator makes, the application by what it does. A source file needs no test file of
 its own; a test is named after the behaviour it holds.
 
+## Test strategy
+
+Which tests a change adds, at what level, and when a case is a row rather than a new test is
+stated once, for every test in every project, in `.agents/skills/implement/REFERENCE.md`
+§ Test Strategy. This guide does not restate it; it holds only this project's additions.
+
 ## The map
 
 One folder per kind of test. Each folder of the repository, and where it is tested:
@@ -137,7 +143,8 @@ def test_log_level_from_profile(profile, level, monkeypatch):
     ...
 ```
 
-Avoid copy-pasting similar test functions — parametrize instead.
+Avoid copy-pasting similar test functions — parametrize instead; a new case is a row in an
+existing table before it is a new test (`.agents/skills/implement/REFERENCE.md` § Test Strategy).
 
 ## The local gate
 

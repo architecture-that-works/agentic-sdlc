@@ -65,7 +65,10 @@ Write the Agent Brief only after Phases 1–3 are complete. Rules:
 - Describe system behaviour through contracts: request/response schemas, event types, state
   transitions.
 - Never reference file paths, line numbers, or module names — those are volatile.
-- Every interface entry must include: inputs, outputs, error states, and a testability note.
+- Every interface entry must include: inputs, outputs, error states, and a testability note. The
+  note names, by the behaviour it holds and never by path, the existing test or decision table
+  that gains rows, and proposes a new test only for new behaviour
+  (`.agents/skills/implement/REFERENCE.md` § Test Strategy).
 - Tracer bullet: identify the single narrowest vertical slice that proves all layers are
   connected end-to-end.
 
@@ -160,7 +163,7 @@ Store in `docs/adr/ADR-NNN-kebab-title.md`.
 **Input:** <schema / contract>
 **Output:** <schema / contract>
 **Error States:** <list>
-**Testability:** <what makes this interface unit-testable>
+**Testability:** <the existing test or table, named by the behaviour it holds, that gains rows — or the new test new behaviour needs>
 
 ## Constraints
 <List architectural constraints that apply to this feature.>
