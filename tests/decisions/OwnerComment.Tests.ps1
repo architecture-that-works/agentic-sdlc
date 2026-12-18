@@ -149,6 +149,37 @@ Describe 'Decision: owner feedback on a pull request' {
             Assert-JourneyClean
         }
 
+        It 'a comment on a whole file is headed by its path alone' {
+            $id = Add-FakeReview -PR $pr.Number -State COMMENTED -Comments @(
+                @{ Path = 'README.md'; Line = $null; OriginalLine = $null; Body = 'Name the sandbox.' }
+            )
+
+            Invoke-Orchestration -IssueNumber 33 -From comment -PRNumber $pr.Number -ReviewId $id | Should -BeTrue
+
+            $block = Get-OwnerBlock 33
+            $block | Should -Match ([regex]::Escape("]`nREADME.md`nName the sandbox."))
+            $block | Should -Not -Match ([regex]::Escape('README.md:'))
+            Assert-JourneyClean
+        }
+
+        It 'a review on an issue renamed since its branch was made still queues a revision' {
+            (Get-FakeIssueRecord -Number 33).Title = 'Name every decision'
+            $id = Add-FakeReview -PR $pr.Number -State CHANGES_REQUESTED -Body 'Call it a decision table.'
+
+            Invoke-Orchestration -IssueNumber 33 -From comment -PRNumber $pr.Number -ReviewId $id | Should -BeTrue
+
+            Get-FakeStateLabel 33 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 33)
+            @(Get-FakeCommentHeadings 33)[-1] | Should -Be $Revision
+            Assert-JourneyClean
+        }
+
+        It 'an Approve review''s inline comments never reach the prompt' {
+            $null = Add-FakeReview -PR $pr.Number -State APPROVED -Comments @(@{ Path = 'CONTEXT.md'; Line = 7; Body = 'Nice wording.' })
+
+            Get-OwnerBlock 33 | Should -Not -Match 'Nice wording'
+            Assert-JourneyClean
+        }
+
         It '<Kind> starts nothing, posts nothing and never reaches the prompt' -ForEach @(
             @{ Kind = 'an Approve review';      State = 'APPROVED';          Login = 'owner';     Type = 'User'; Association = 'OWNER' }
             @{ Kind = 'a bot''s review';         State = 'CHANGES_REQUESTED'; Login = 'lint[bot]'; Type = 'Bot';  Association = 'NONE' }
@@ -215,5 +246,66 @@ Describe 'Decision: owner feedback on a pull request' {
 
         Resolve-PRIssue -PRNumber 34 | Should -Be $Issue
         Assert-JourneyClean
+    }
+}
+
+# The pure rules behind the rows above, without the fake GitHub.
+Describe 'Decision: which pull request feedback counts' {
+    BeforeAll {
+        $script:Mod = Get-Module Orchestrator
+        $script:Repo = 'owner/sandbox'
+    }
+
+    It 'a pull request in state <State> from <HeadRepo> on <Ref> belongs to issue <Issue>' -ForEach @(
+        @{ State = 'open';   HeadRepo = 'owner/sandbox';    Ref = 'feature/33-name';  Issue = 33 }
+        @{ State = 'closed'; HeadRepo = 'owner/sandbox';    Ref = 'feature/33-name';  Issue = 0 }
+        @{ State = 'open';   HeadRepo = 'stranger/sandbox'; Ref = 'feature/33-name';  Issue = 0 }
+        @{ State = 'open';   HeadRepo = '';                 Ref = 'feature/33-name';  Issue = 0 }
+        @{ State = 'open';   HeadRepo = 'owner/sandbox';    Ref = 'dependabot/pip/x'; Issue = 0 }
+    ) {
+        & $Mod { param($s, $h, $r, $repo) Get-PRHeadIssue -State $s -HeadRepo $h -Ref $r -Repo $repo } $State $HeadRepo $Ref $Repo | Should -Be $Issue
+    }
+
+    It 'a <State> review by <Association> with body ''<Body>'' and <Inline> inline comments counts: <Counts>' -ForEach @(
+        @{ State = 'CHANGES_REQUESTED'; Association = 'OWNER';       Type = 'User'; Body = 'Fix it.'; Inline = 0; Counts = $true }
+        @{ State = 'COMMENTED';         Association = 'COLLABORATOR'; Type = 'User'; Body = '';        Inline = 1; Counts = $true }
+        @{ State = 'COMMENTED';         Association = 'OWNER';       Type = 'User'; Body = '  ';      Inline = 0; Counts = $false }
+        @{ State = 'APPROVED';          Association = 'OWNER';       Type = 'User'; Body = 'LGTM';    Inline = 1; Counts = $false }
+        @{ State = 'DISMISSED';         Association = 'OWNER';       Type = 'User'; Body = 'Fix it.'; Inline = 0; Counts = $false }
+        @{ State = 'PENDING';           Association = 'OWNER';       Type = 'User'; Body = 'Fix it.'; Inline = 0; Counts = $false }
+        @{ State = 'CHANGES_REQUESTED'; Association = 'CONTRIBUTOR'; Type = 'User'; Body = 'Fix it.'; Inline = 0; Counts = $false }
+        @{ State = 'CHANGES_REQUESTED'; Association = 'NONE';        Type = 'Bot';  Body = 'Fix it.'; Inline = 0; Counts = $false }
+    ) {
+        $review = [pscustomobject]@{ id = 1; state = $State; login = 'someone'; type = $Type; association = $Association; created_at = '2026-12-18T10:00:00Z'; body = $Body }
+        & $Mod { param($r, $n) Test-ReviewFeedback -Review $r -InlineCount $n } $review $Inline | Should -Be $Counts
+    }
+
+    It 'a missing review does not count' {
+        & $Mod { Test-ReviewFeedback -Review $null -InlineCount 3 } | Should -BeFalse
+    }
+
+    It 'the feedback entries keep only counting reviews, and an inline comment''s line falls back to original_line' {
+        $who = @{ login = 'someone'; type = 'User'; association = 'OWNER'; created_at = '2026-12-18T10:00:00Z' }
+        $reviews = @(
+            [pscustomobject](@{ id = 1; state = 'CHANGES_REQUESTED'; body = 'Rename it.' } + $who)
+            [pscustomobject](@{ id = 2; state = 'DISMISSED';         body = 'Old ask.' } + $who)
+            [pscustomobject](@{ id = 3; state = 'APPROVED';          body = 'LGTM' } + $who)
+        )
+        $inline = @(
+            [pscustomobject](@{ review_id = 1; body = 'Here.';   path = 'a.md'; line = $null; original_line = 4 } + $who)
+            [pscustomobject](@{ review_id = 3; body = 'Nice.';   path = 'b.md'; line = 2;     original_line = 2 } + $who)
+        )
+        $entries = & $Mod { param($r, $i) Select-PRFeedback -Talk @() -Reviews $r -Inline $i } $reviews $inline
+
+        @($entries.body) | Should -Be @('Rename it.', 'Here.')
+        @($entries)[1].line | Should -Be 4
+    }
+
+    It 'an entry is headed by <Header>' -ForEach @(
+        @{ Entry = [pscustomobject]@{ body = 'x' };                             Header = '' }
+        @{ Entry = [pscustomobject]@{ body = 'x'; path = 'a.md'; line = 7 };     Header = "`na.md:7" }
+        @{ Entry = [pscustomobject]@{ body = 'x'; path = 'a.md'; line = $null }; Header = "`na.md" }
+    ) {
+        & $Mod { param($e) Format-FeedbackWhere -Entry $e } $Entry | Should -Be $Header
     }
 }

@@ -533,8 +533,7 @@ function Format-OwnerComments {
     $comments = @(Get-OwnerComments -IssueNumber $IssueNumber -WithPR)
     if ($comments.Count -eq 0) { return '' }
     $lines = $comments | ForEach-Object {
-        $where = if ($_.PSObject.Properties['path'] -and $_.path) { "`n$($_.path):$($_.line)" } else { '' }
-        "[$($_.login), $($_.created_at)]$where`n$($_.body)"
+        "[$($_.login), $($_.created_at)]$(Format-FeedbackWhere -Entry $_)`n$($_.body)"
     }
     return "`nOWNER COMMENTS (oldest first — the issue owner's decisions, context and instructions; " +
            "they take precedence over earlier agent output):`n" + ($lines -join "`n---`n") + "`n"
@@ -554,10 +553,75 @@ function Get-BranchIssue {
     return 0
 }
 
-# The issue an open pull request of this repository belongs to: n for an open PR whose
-# head is the branch feature/<n>-… in this repository, 0 for any other — closed or merged,
-# a fork's, Dependabot's, template-update. Read over REST: the issue_comment payload has
-# no head. Throws on a failed read.
+# Decision: the issue a pull request belongs to, from its REST fields — n for an open PR
+# whose head is the branch feature/<n>-… in repository -Repo, 0 for any other: closed or
+# merged, a fork's, Dependabot's, template-update.
+function Get-PRHeadIssue {
+    param([string]$State, [string]$HeadRepo, [string]$Ref, [Parameter(Mandatory)][string]$Repo)
+    if ($State -ne 'open' -or $HeadRepo -ne $Repo) { return 0 }
+    return Get-BranchIssue -Branch $Ref
+}
+
+# Decision: whether a review's state makes it feedback. Only a Comment or a Request changes
+# review counts: an Approve never does (the owner's merge stays the one approval), nor does
+# a dismissed or a pending one. The one copy of that rule, for routing and for the prompt.
+function Test-FeedbackReviewState {
+    param([string]$State)
+    return $State -in @('COMMENTED', 'CHANGES_REQUESTED')
+}
+
+# Decision: whether a review is feedback the router acts on — a counting state
+# (Test-FeedbackReviewState), written by the owner (Test-OwnerAuthor: no bot, no outsider,
+# not the orchestrator's own review), and with a body or at least one inline comment
+# (-InlineCount). A missing review ($null) is not.
+function Test-ReviewFeedback {
+    param($Review, [int]$InlineCount = 0)
+    if (-not $Review) { return $false }
+    if (-not (Test-FeedbackReviewState -State "$($Review.state)")) { return $false }
+    if (-not (Test-OwnerAuthor -Comment $Review)) { return $false }
+    return [bool]("$($Review.body)".Trim()) -or $InlineCount -gt 0
+}
+
+# Decision: the owner's feedback entries from a pull request's conversation comments
+# (-Talk), reviews (-Reviews) and inline comments (-Inline), each as Read-IssueComments and
+# Read-PRList give them. A review counts with a body in a counting state
+# (Test-FeedbackReviewState); an inline comment counts unless its review is in a state that
+# does not count (an Approve's inline comments are not feedback either). Every entry is by
+# the owner (Test-OwnerAuthor). Entries as Get-OwnerComments gives them; an inline one
+# carries path and line — original_line when line is null, $null for a whole-file comment.
+# Bodies verbatim.
+function Select-PRFeedback {
+    param([object[]]$Talk = @(), [object[]]$Reviews = @(), [object[]]$Inline = @())
+    $silent = @($Reviews | Where-Object { -not (Test-FeedbackReviewState -State "$($_.state)") } | ForEach-Object { [long]$_.id })
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($c in $Talk) {
+        if (Test-OwnerAuthor -Comment $c) { $entries.Add([pscustomobject]@{ login = $c.login; created_at = $c.created_at; body = $c.body }) }
+    }
+    foreach ($r in $Reviews) {
+        if ((Test-FeedbackReviewState -State "$($r.state)") -and "$($r.body)".Trim() -and (Test-OwnerAuthor -Comment $r)) {
+            $entries.Add([pscustomobject]@{ login = $r.login; created_at = $r.created_at; body = $r.body })
+        }
+    }
+    foreach ($c in $Inline) {
+        if ($null -ne $c.review_id -and [long]$c.review_id -in $silent) { continue }
+        if (-not (Test-OwnerAuthor -Comment $c)) { continue }
+        $line = if ($null -ne $c.line) { $c.line } else { $c.original_line }
+        $entries.Add([pscustomobject]@{ login = $c.login; created_at = $c.created_at; body = $c.body; path = $c.path; line = $line })
+    }
+    return @($entries)
+}
+
+# Decision: the header an owner-comments entry is shown under — '' for a comment, the
+# path for a whole-file inline comment, path:line for one on a line.
+function Format-FeedbackWhere {
+    param([Parameter(Mandatory)]$Entry)
+    if (-not ($Entry.PSObject.Properties['path'] -and $Entry.path)) { return '' }
+    if ($Entry.PSObject.Properties['line'] -and $null -ne $Entry.line -and "$($Entry.line)") { return "`n$($Entry.path):$($Entry.line)" }
+    return "`n$($Entry.path)"
+}
+
+# The issue an open pull request of this repository belongs to (Get-PRHeadIssue). Read over
+# REST: the issue_comment payload has no head. Throws on a failed read.
 $KanbanPRHeadJq = '{state: .state, ref: .head.ref, repo: .head.repo.full_name}'
 
 function Resolve-PRIssue {
@@ -565,8 +629,7 @@ function Resolve-PRIssue {
     $raw = gh api "repos/$KanbanRepo/pulls/$PRNumber" --jq $KanbanPRHeadJq 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "Could not read pull request #${PRNumber}: $($raw.Trim())" }
     $pr = $raw | ConvertFrom-Json
-    if ("$($pr.state)" -ne 'open' -or "$($pr.repo)" -ne $KanbanRepo) { return 0 }
-    return Get-BranchIssue -Branch "$($pr.ref)"
+    return Get-PRHeadIssue -State "$($pr.state)" -HeadRepo "$($pr.repo)" -Ref "$($pr.ref)" -Repo $KanbanRepo
 }
 
 # Every review of a pull request, oldest first, across every page: { id; state; login;
@@ -586,17 +649,14 @@ function Read-PRList {
     return @($out | Where-Object { "$_".Trim() } | ForEach-Object { "$_" | ConvertFrom-Json })
 }
 
-# True when review -ReviewId on pull request -PRNumber is feedback the router acts on: not
-# an Approve (the owner's merge stays the one approval), written by the owner
-# (Test-OwnerAuthor — no bot, no outsider, not the orchestrator's own review), and with a
-# body or at least one inline comment. The dispatched run checks again what the relay's
-# gate checked, from REST: the relay ran a workflow the pull request may have changed.
+# True when review -ReviewId on pull request -PRNumber is feedback the router acts on
+# (Test-ReviewFeedback). The dispatched run checks again what the relay's gate checked,
+# from REST: the relay ran a workflow the pull request may have changed.
 function Test-PRFeedback {
     param([Parameter(Mandatory)][int]$PRNumber, [Parameter(Mandatory)][long]$ReviewId)
     $review = @(Read-PRList -Path "pulls/$PRNumber/reviews" -Jq $KanbanReviewsJq | Where-Object { [long]$_.id -eq $ReviewId }) | Select-Object -First 1
-    if (-not $review -or "$($review.state)" -eq 'APPROVED' -or -not (Test-OwnerAuthor -Comment $review)) { return $false }
-    if ("$($review.body)".Trim()) { return $true }
-    return @(Read-PRList -Path "pulls/$PRNumber/comments" -Jq $KanbanReviewCommentsJq | Where-Object { [long]$_.review_id -eq $ReviewId }).Count -gt 0
+    $inline = @(Read-PRList -Path "pulls/$PRNumber/comments" -Jq $KanbanReviewCommentsJq | Where-Object { [long]$_.review_id -eq $ReviewId })
+    return Test-ReviewFeedback -Review $review -InlineCount $inline.Count
 }
 
 # The number of issue -IssueNumber's open feature pull request in this repository; 0 when
@@ -609,33 +669,22 @@ function Get-IssuePR {
     return $(if ($pr) { [int]$pr.number } else { 0 })
 }
 
-# The owner's feedback on the issue's open feature pull request: its conversation
-# comments, the bodies of its reviews that are not an Approve, and the inline comments on
-# its diff, each by the owner (Test-OwnerAuthor). Entries as Get-OwnerComments gives them;
-# an inline one carries path and line (original_line when line is null). Bodies verbatim.
-# A failed read is logged and gives none: a prompt is built without it.
+# The owner's feedback on the issue's open feature pull request (Select-PRFeedback): its
+# conversation comments, reviews and inline comments, read over REST. A failed read is
+# logged and gives none: a prompt is built without it.
 function Get-PRFeedback {
     param([Parameter(Mandatory)][int]$IssueNumber)
     try {
         $pr = Get-IssuePR -IssueNumber $IssueNumber
         if ($pr -eq 0) { return @() }
         $talk    = @(Read-IssueComments -IssueNumber $pr)
-        $reviews = @(Read-PRList -Path "pulls/$pr/reviews" -Jq $KanbanReviewsJq | Where-Object { "$($_.state)" -ne 'APPROVED' -and "$($_.body)".Trim() })
+        $reviews = @(Read-PRList -Path "pulls/$pr/reviews" -Jq $KanbanReviewsJq)
         $inline  = @(Read-PRList -Path "pulls/$pr/comments" -Jq $KanbanReviewCommentsJq)
     } catch {
         Write-Log "  ⚠️ $($_.Exception.Message)" -Color Yellow
         return @()
     }
-    $entries = foreach ($c in @($talk) + $reviews) {
-        if (Test-OwnerAuthor -Comment $c) { [pscustomobject]@{ login = $c.login; created_at = $c.created_at; body = $c.body } }
-    }
-    $entries = @($entries) + @(foreach ($c in $inline) {
-        if (Test-OwnerAuthor -Comment $c) {
-            $line = if ($null -ne $c.line) { $c.line } else { $c.original_line }
-            [pscustomobject]@{ login = $c.login; created_at = $c.created_at; body = $c.body; path = $c.path; line = $line }
-        }
-    })
-    return @($entries | Where-Object { $_ })
+    return @(Select-PRFeedback -Talk $talk -Reviews $reviews -Inline $inline)
 }
 
 # The orchestrator's own signal comments on an issue, oldest first: comments that start with

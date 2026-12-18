@@ -200,9 +200,9 @@ function Invoke-Orchestration {
                     return $stage
                 }
                 'revise' {
-                    $branch = Get-BranchName -Number $IssueNumber -Title $meta.title
-                    $prList = gh pr list --head $branch --repo $ctx.Repo --json number --limit 1 2>$null | ConvertFrom-Json
-                    if ($null -eq $prList -or $prList.Count -eq 0) {
+                    # Found by the branch rule (Get-IssuePR), not the title: a renamed issue
+                    # still finds the PR that pr-resolve routed its feedback from.
+                    if ((Get-IssuePR -IssueNumber $IssueNumber) -eq 0) {
                         Add-Comment -Number $IssueNumber -Body "· no open PR found for this issue — comment noted, but no revision started"
                         & $linkPR
                         return $false
