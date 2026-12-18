@@ -12,8 +12,9 @@ name: Orchestrator
 # token lasts an hour and is never renewed: a run that outlasts it fails on its next GitHub
 # call and takes the usual failure path.
 #
-# The issue is the interface. Every trigger is an issue event — or any feature-branch
-# PR closing; the dispatch inputs are for backfill and manual overrides.
+# The issue is the interface. Every trigger is an issue event — or a feature-branch PR
+# closing, or the owner's feedback on one; the dispatch inputs are for backfill, manual
+# overrides and the review relay.
 #
 #   issue opened by the owner, a collaborator   → refine (refine → architect → plan); an
 #     or the orchestrator's App                    outsider's or another bot's issue is
@@ -29,6 +30,22 @@ name: Orchestrator
 #                                                  agent-held states, agent:split →
 #                                                    '· comment noted' ack
 #                                                  no label → refine an un-refined issue
+#   owner comment on an open feature/{n}-* PR   → pr-resolve finds issue n over REST (open,
+#     (same filters as the issue comment)          head in this repository), then pr-feedback
+#                                                  routes it as an owner comment on issue n:
+#                                                  the same router, every record on the issue,
+#                                                  one '· Feedback routed to #n' line on the PR
+#                                                  (human:approval → a revision round on the
+#                                                  same PR) (#537)
+#   review submitted on an open feature/{n}-*   → pr-review-relay, which holds no secret and
+#     PR: Comment or Request changes, by the       no checkout, dispatches stage=feedback on
+#     owner or a collaborator, not a bot           the default branch; that run checks the
+#                                                  review again over REST and routes it as
+#                                                  above. An Approve starts nothing. Inline
+#                                                  comments are part of their review: no
+#                                                  trigger of their own; the round reads them
+#                                                  with path and line. A Dependabot, template-
+#                                                  update, fork or closed PR is ignored
 #   any feature/{n}-* PR closes                 → reconciles the issue regardless of who
 #                                                  merged it: merged → agent:shipped +
 #                                                  a comment, nothing pushed; closed unmerged →
@@ -70,15 +87,19 @@ name: Orchestrator
 
 # Each run is named for the job its trigger starts and the issue it works on:
 # `refine #12 <title>`, `implement #12 <title>` (any label added), `comment #12 <title>`,
-# `closed #12 <title>` (the issue closed), `pr-closed #34` (the pull request), `reconcile` (the schedule), and `<stage> #<n>` for a
-# run started by hand.
+# `pr-comment #34 <title>` and `pr-review #34` (feedback on pull request 34), `feedback #34`
+# (the review relay's dispatch), `closed #12 <title>` (the issue closed), `pr-closed #34`
+# (the pull request), `reconcile` (the schedule), and `<stage> #<n>` for a run started by hand.
 run-name: >-
   ${{
   github.event_name == 'issues' && github.event.action == 'opened' && format('refine #{0} {1}', github.event.issue.number, github.event.issue.title)
   || github.event_name == 'issues' && github.event.action == 'closed' && format('closed #{0} {1}', github.event.issue.number, github.event.issue.title)
   || github.event_name == 'issues' && format('implement #{0} {1}', github.event.issue.number, github.event.issue.title)
+  || github.event_name == 'issue_comment' && github.event.issue.pull_request && format('pr-comment #{0} {1}', github.event.issue.number, github.event.issue.title)
   || github.event_name == 'issue_comment' && format('comment #{0} {1}', github.event.issue.number, github.event.issue.title)
+  || github.event_name == 'pull_request_review' && format('pr-review #{0}', github.event.pull_request.number)
   || github.event_name == 'pull_request' && format('pr-closed #{0}', github.event.pull_request.number)
+  || github.event_name == 'workflow_dispatch' && inputs.stage == 'feedback' && format('feedback #{0}', inputs.pr_number)
   || github.event_name == 'workflow_dispatch' && format('{0} #{1}', inputs.stage, inputs.issue_number)
   || 'reconcile'
   }}
@@ -90,6 +111,10 @@ on:
     types: [created]
   pull_request:
     types: [closed]
+  # Runs on the PR's merge ref (refs/pull/<n>/merge), so a held PR could change this
+  # workflow: only the secret-free pr-review-relay job runs on it (#537).
+  pull_request_review:
+    types: [submitted]
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
@@ -100,11 +125,21 @@ on:
         default: '0'
         type: string
       stage:
-        description: Stage to run
+        description: Stage to run (feedback is the review relay's, with pr_number and review_id)
         required: true
         type: choice
         default: refine
-        options: [refine, implement, ship]
+        options: [refine, implement, ship, feedback]
+      pr_number:
+        description: Pull request number (stage=feedback)
+        required: false
+        default: '0'
+        type: string
+      review_id:
+        description: Review id (stage=feedback)
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -212,7 +247,8 @@ jobs:
           }
 
   # ── Comment (central router) — owner comment on any open issue ───────────────
-  # The sole issue_comment consumer. Filters: open issue (not a PR), write-access
+  # The one consumer of comments on an issue; a comment on a pull request is
+  # pr-resolve's (#537). Filters: open issue (not a PR), write-access
   # author, never a bot (the orchestrator's App writes as one, so its own comments never
   # start a run), and not a person's orchestrator signal (🤖) or noise (·) comment, which
   # a hand-run orchestrator posts on that person's login. Reads the live state
@@ -287,6 +323,171 @@ jobs:
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           $null = Invoke-Orchestration -From comment -IssueNumber ([int]$env:KANBAN_ISSUE)
+
+  # ── PR review relay — a review on a feature PR, handed to the default branch ─
+  # pull_request_review runs the workflow of the PR's merge ref, which a held PR may have
+  # changed. So this job holds nothing worth taking: no App key, no Claude token, no
+  # checkout, and a run token that may only dispatch workflows. Its one step dispatches
+  # stage=feedback on the default branch, whose run checks the review again over REST
+  # (the gate below is only a cheap filter) and routes it. An Approve starts nothing:
+  # the owner's merge stays the one approval. Inline comments belong to their review and
+  # are read in the revision round with path and line, so they are no trigger (#537).
+  pr-review-relay:
+    name: Relay a pull request review
+    if: >-
+      github.event_name == 'pull_request_review' &&
+      github.event.pull_request.state == 'open' &&
+      github.event.review.state != 'approved' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'feature/') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association) &&
+      github.event.review.user.type != 'Bot' &&
+      !startsWith(github.event.review.body, '🤖') &&
+      !startsWith(github.event.review.body, '·')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch the orchestrator on the default branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_ID: ${{ github.event.review.id }}
+        run: |
+          gh workflow run orchestrator.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH" \
+            -f stage=feedback -f pr_number="$PR_NUMBER" -f review_id="$REVIEW_ID"
+
+  # ── PR resolve — which issue a pull request's feedback belongs to ─────────────
+  # A conversation comment on a PR (issue_comment always runs the default branch's
+  # workflow; the comment job's filters) or the review relay's dispatch. Resolve-PRIssue
+  # reads the PR's head over REST: issue n for an open PR on feature/<n>-… in this
+  # repository, 0 for any other (Dependabot, template-update, a fork, a closed PR), which
+  # ends the run here. A job of its own because pr-feedback's per-issue concurrency group
+  # needs n before it starts. Credential-free checkout of the default branch: it only reads.
+  pr-resolve:
+    name: Find the pull request's issue
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.stage == 'feedback') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request &&
+       github.event.issue.state == 'open' &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+       github.event.comment.user.type != 'Bot' &&
+       !startsWith(github.event.comment.body, '🤖') &&
+       !startsWith(github.event.comment.body, '·'))
+    runs-on: ubuntu-latest
+    outputs:
+      issue: ${{ steps.resolve.outputs.issue }}
+    env:
+      PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
+    steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Resolve the pull request's issue
+        id: resolve
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
+          $issue = Resolve-PRIssue -PRNumber ([int]$env:PR_NUMBER)
+          if ($issue -eq 0) { Write-Output "PR #$($env:PR_NUMBER) is no open feature/<n>- pull request of this repository — ignored." }
+          else { Write-Output "PR #$($env:PR_NUMBER) belongs to issue #$issue." }
+          "issue=$issue" >> $env:GITHUB_OUTPUT
+
+  # ── PR feedback — the owner's PR feedback, routed as a comment on its issue ───
+  # The comment router, unchanged (OnComment in $StateLabels): human:approval queues a
+  # revision round on the same PR at agent:backlog, whose label event starts the implement
+  # run that pushes. This job never pushes, so its checkout of the default branch keeps no
+  # credentials. Every record and acknowledgement goes on the issue; the PR gets one line.
+  # A review is checked again over REST before the engine is touched.
+  pr-feedback:
+    name: Route pull request feedback
+    needs: pr-resolve
+    if: needs.pr-resolve.outputs.issue != '' && needs.pr-resolve.outputs.issue != '0'
+    runs-on: ${{ vars.KANBAN_RUNNER_PROFILE == 'self-hosted' && fromJSON('["self-hosted","gha-project"]') || 'ubuntu-latest' }}
+    concurrency:
+      # The refine and comment jobs' group: never beside another run on the same issue.
+      group: refine-${{ needs.pr-resolve.outputs.issue }}
+      cancel-in-progress: false
+    env:
+      KANBAN_ISSUE: ${{ needs.pr-resolve.outputs.issue }}
+      PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
+      REVIEW_ID: ${{ inputs.review_id }}
+    steps:
+      # The sign-in (SECURITY.md § GitHub App) — see the header.
+      - name: Check the sign-in route
+        id: app-route
+        shell: bash
+        env:
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+        run: |
+          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
+            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
+            exit 1
+          fi
+
+      - name: Make the App's token for this repository
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
+        with:
+          enable-cache: true
+
+      - name: Install tooling (hosted runner)
+        if: vars.KANBAN_RUNNER_PROFILE != 'self-hosted'
+        shell: bash
+        run: |
+          sudo npm install -g @anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }}
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Route the feedback
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
+          # A conversation comment has no review id (0).
+          $null = Invoke-Orchestration -From comment -IssueNumber ([int]$env:KANBAN_ISSUE) -PRNumber ([int]$env:PR_NUMBER) -ReviewId ([long]"0$env:REVIEW_ID")
 
   # ── Implement (full run: implement → review loop → ship) ────────────────
   implement:
@@ -571,7 +772,7 @@ jobs:
           GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
-          $issue = if ($env:PR_BRANCH -match '^feature/(\d+)-') { [int]$Matches[1] } else { 0 }
+          $issue = Get-BranchIssue -Branch $env:PR_BRANCH
           $pending = $issue -gt 0 -and -not (Test-IssueShipped -IssueNumber $issue)
           "pending=$($pending.ToString().ToLower())" >> $env:GITHUB_OUTPUT
 

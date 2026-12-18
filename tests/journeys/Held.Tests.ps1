@@ -2,7 +2,8 @@
 <#
     Held journeys — a pull request held for the owner (human:approval), or left by a
     failed issue, and what the owner does with it. Enters as the workflow does: an owner comment through
-    Invoke-Orchestration -From comment, then the implement round it queued
+    Invoke-Orchestration -From comment (a review on the PR with -PRNumber and -ReviewId, as
+    the pr-feedback job passes them), then the implement round it queued
     (-From implement); a ship the owner runs by hand through Invoke-Ship and Resolve-PR,
     as the workflow's stage=ship job does; a merge or close of the PR through
     Complete-HeldPR, with the arguments the pull_request-closed step passes. Asserts
@@ -56,6 +57,43 @@ Describe 'Held journey' {
             $headings = Get-FakeCommentHeadings 50
             @($headings | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 2
             $headings[-1] | Should -Be '🤖⏸ Held for human approval'
+            Assert-JourneyClean
+        }
+
+        It 'starts a revision on the same pull request when the owner requests changes in a review on it' {
+            # The owner reviews the held PR: a body, and one inline comment with a suggestion.
+            $suggestion = "``````suggestion`n| Journey | A test that asserts only what the owner sees |`n``````"
+            $review = Add-FakeReview -PR $pr.Number -State CHANGES_REQUESTED -Body 'Please also say that a journey asserts only what the owner sees.' `
+                -Comments @(@{ Path = 'CONTEXT.md'; Line = 7; Body = $suggestion })
+
+            # The relay's dispatch, as the pr-feedback job routes it.
+            $routed = Invoke-Orchestration -IssueNumber 50 -From comment -PRNumber $pr.Number -ReviewId $review
+
+            $routed | Should -BeTrue
+            Get-FakeStateLabel 50 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 50)
+            (Get-CarrierState 50).approval_required | Should -BeTrue
+            (Get-FakeCommentHeadings 50)[-1] | Should -Be "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
+            @(Get-FakeCommentHeadings $pr.Number) | Should -Be @('· Feedback routed to #50, see the issue.')
+            @(Get-FakeRuns | ForEach-Object Name) | Should -Be @('implement #50 Name the journeys in the glossary')
+
+            # The queued implement run.
+            $revised = Get-GlossaryText -Rows "| Journey | A test that follows an issue through the orchestrator and asserts only what the owner sees |"
+            Add-ImplementRun -Edits @{ 'CONTEXT.md' = $revised } -Message 'docs(#50): say what a journey asserts'
+            Add-ReviewVerdict
+
+            Invoke-Orchestration -IssueNumber 50 -From implement
+
+            Get-FakeStateLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
+            @($global:FakeGitHub.PullRequests).Count | Should -Be 1
+            $pr.State | Should -Be 'OPEN'
+            Get-RemoteCommits $repo -Branch $pr.Head | Should -Be @('docs(#50): say what a journey asserts', 'docs(#50): name the journeys in the glossary')
+            # The round read the review and its inline comment, the suggestion verbatim.
+            $prompt = (Get-FakeEngineCalls -Task ImplementSmall)[-1].Prompt
+            $prompt | Should -Match 'Please also say that a journey asserts only what the owner sees\.'
+            $prompt | Should -Match ([regex]::Escape("CONTEXT.md:7`n$suggestion"))
+            # The record stays on the issue; the PR still has its one line.
+            @(Get-FakeCommentHeadings 50 | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 2
+            @(Get-FakeCommentHeadings $pr.Number) | Should -Be @('· Feedback routed to #50, see the issue.')
             Assert-JourneyClean
         }
 

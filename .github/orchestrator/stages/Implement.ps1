@@ -227,6 +227,9 @@ function Invoke-Develop {
         "`nISSUE SIGNAL HISTORY (agent decisions and outcomes — address all rejections and failures before finishing):`n$($signal.Trim())"
     } else { '' }
 
+    # The owner-comments block also holds the owner's feedback on the issue's open pull
+    # request (#537): a revision round reads the review that started it, and each inline
+    # comment under its path:line with its suggestion block verbatim.
     $prompt = @"
 You are implementing GitHub issue #$Number on branch $Branch in this repository.
 
