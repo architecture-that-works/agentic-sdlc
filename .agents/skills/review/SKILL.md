@@ -63,6 +63,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 4. **Missing test** — risky new logic (a branch, a parser, money, security, data writes, a bug fix) with no test that fails when it breaks. One good test, not coverage.
 5. **Speed** — big slowdowns are problems; small wins are suggestions.
 6. **Lean** — code that breaks the shared coding principles (`.agents/skills/implement/REFERENCE.md` § Coding Principles): dead code, a helper the repo already has (name the path), stdlib doing the same, an abstraction with one implementation, near-copies that must change together, a function doing several unrelated jobs. Simpler code chosen by those rules is not lean debt.
+7. **Decision mixed with I/O** — every function the PR adds or changes is either a pure decision or a thin edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4). The Case names the decision and the I/O call that share a function; the Fix names the pure function to extract.
 
 Plus the governance checks — the constraints in `TEMPLATE.md` and `CONTEXT.md`, internal mocks, Module Map rows, secrets, test traceability, and each `### Docs read` practice — one the code does not follow is a numbered finding. The severity of each is in REFERENCE § Finding categories.
 

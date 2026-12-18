@@ -158,7 +158,7 @@ $OrchestratorConfig = @{
     #
     # An empty list is fail-safe, not fatal: with no allowlist every path is a
     # proposal and every PR is held. The one absolute bar is the secrets denylist in
-    # Invoke-CommitAndPR (.env, *.key, *.pem, *secret*), which is never staged.
+    # Get-PathClass (its Denied flag), which Invoke-CommitAndPR never stages.
     # Matched with -like against changed relative paths (same operator as GovernancePaths).
     WritablePaths = @(
         'src/*', 'tests/*', 'docs/*', '.agents/skills/*',
@@ -260,6 +260,24 @@ function Get-UnwritablePaths {
         $p = "$_".Trim()
         $p -and @($writable | Where-Object { $p -like $_ }).Count -eq 0
     })
+}
+
+# What one changed path is, a pure decision over the settings — the one definition of
+# each half: Governance (it matches GovernancePaths: ship holds the PR), Proposal (it is
+# outside WritablePaths, Get-UnwritablePaths: ship holds the PR) and Denied (the secrets
+# denylist: the commit step never stages it). The denylist is read on the leaf: .env,
+# *.key, *.pem, *.pfx always; *secret* and *credential* unless it is a .md — a document
+# named after secrets is not a secret.
+function Get-PathClass {
+    param([Parameter(Mandatory)][string]$Path)
+    $leaf = Split-Path $Path -Leaf
+    $denied = @(@('.env', '*.key', '*.pem', '*.pfx') | Where-Object { $leaf -like $_ }).Count -gt 0 -or
+              ($leaf -notlike '*.md' -and @(@('*secret*', '*credential*') | Where-Object { $leaf -like $_ }).Count -gt 0)
+    return [pscustomobject]@{
+        Governance = @($OrchestratorConfig.GovernancePaths | Where-Object { $Path -like $_ }).Count -gt 0
+        Proposal   = @(Get-UnwritablePaths -Paths $Path).Count -gt 0
+        Denied     = $denied
+    }
 }
 
 # ── The board's settings (env, read when used) ────────────────────────────────
