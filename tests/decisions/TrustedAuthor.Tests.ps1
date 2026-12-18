@@ -41,6 +41,7 @@ Describe 'Decision: whose issue the orchestrator processes' {
         Add-FakeIssue -Number 20 -Title 'Greet the visitor by name' -Body (New-IssueBody) -AuthorAssociation $Association -Login $Login -Type $Type
         if ($Processed) {
             Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+            Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
             Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
         }
 

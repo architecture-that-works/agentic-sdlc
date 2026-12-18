@@ -1,0 +1,50 @@
+{
+  "title": "Architect answer",
+  "description": "Where the issue's new logic lives: for each piece of new logic the Module Map row and file that own it and the existing functions to reuse, and every file whose single purpose the change would blur. The orchestrator renders both lists into the issue's Architecture Impact section.",
+  "type": "object",
+  "properties": {
+    "placements": {
+      "type": "array",
+      "description": "One item per piece of new logic the issue adds.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "logic": { "type": "string", "minLength": 1, "description": "The new piece of logic, in one line." },
+          "module_map_row": { "type": "string", "minLength": 1, "description": "The Module name of the Module Map row (CONTEXT.md, or TEMPLATE.md for a template-owned path) that owns this logic." },
+          "file": { "type": "string", "minLength": 1, "description": "The relative repository path of the file that owns this logic: a file found in the repository, or one the change creates under the owning row." },
+          "reuse": {
+            "type": "array",
+            "description": "Existing functions this logic reuses instead of writing again; empty when none.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "function": { "type": "string", "minLength": 1, "description": "The existing function's name." },
+                "path": { "type": "string", "minLength": 1, "description": "The relative repository path of the file that defines it." }
+              },
+              "required": ["function", "path"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["logic", "module_map_row", "file", "reuse"],
+        "additionalProperties": false
+      }
+    },
+    "purpose_risks": {
+      "type": "array",
+      "description": "Every file whose one purpose the change would blur, each with a proposed split; empty when no file takes on a second purpose.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "file": { "type": "string", "minLength": 1, "description": "The relative repository path of the file at risk." },
+          "second_purpose": { "type": "string", "minLength": 1, "description": "The second purpose the change would give the file, in one line." },
+          "proposed_split": { "type": "string", "minLength": 1, "description": "Where the second purpose should live instead, in one line." }
+        },
+        "required": ["file", "second_purpose", "proposed_split"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["placements", "purpose_risks"],
+  "additionalProperties": false
+}

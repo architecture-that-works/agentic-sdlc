@@ -45,6 +45,7 @@ Describe 'Decision: the model of a task' {
 
     It '<Task> runs on its tier''s model' -ForEach @(
         @{ Task = 'Refine' }
+        @{ Task = 'Architect' }
         @{ Task = 'Plan' }
         @{ Task = 'ImplementLarge' }
         @{ Task = 'ImplementSmall' }
@@ -61,6 +62,10 @@ Describe 'Decision: the model of a task' {
         $null = Invoke-EngineAtSeam @{ Task = $Task; Prompt = 'p'; Label = $Task }
 
         Get-FakeCliFlag (Get-FakeCliCalls)[0] '--model' | Should -Be $model
+    }
+
+    It '<Task> is judgement on wide work: the complex tier' -ForEach @(@{ Task = 'Architect' }) {
+        (Get-OrchestratorSetting -Name TaskTiers)[$Task] | Should -Be 'complex'
     }
 
     It 'a task with no tier stops the call, naming TaskTiers.<Task>' -ForEach @(@{ Task = 'Deploy' }) {
