@@ -61,6 +61,12 @@
         # The owner merged or closed a PR held for approval (orchestrator.yml)
         'Complete-HeldPR'
 
+        # The one branch rule, feature/<n>-… → issue n (orchestrator.yml's pr-closed
+        # pre-check), and the issue of an open feature PR of this repository, 0 for any
+        # other — the pr-resolve job routes the owner's PR feedback to it (#537)
+        'Get-BranchIssue'
+        'Resolve-PRIssue'
+
         # An issue closed without a merge: no state label, Shipped lane, one close note
         # (orchestrator.yml issue-closed job; reconciliation calls it too, #522)
         'Complete-ClosedIssue'
