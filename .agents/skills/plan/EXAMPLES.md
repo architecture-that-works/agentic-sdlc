@@ -155,3 +155,44 @@ Plan session produces:
 - Multi-turn streaming and auth appended as `## ` sections to `.out-of-scope.md` in the implementing PR
 
 **Next:** `implement` session opens Issue #1 (tracer bullet) and enters the RED phase.
+
+---
+
+## Example 2: Docs read on an implementation plan
+
+An issue below the epic size asks for a new `.env` setting. `pydantic-settings` is central
+to the change, `uv.lock` pins it at 2.16.4, and its docs site is versioned, so plan reads that
+version's page on an approved host and answers:
+
+```json
+"docs_read": {
+  "entries": [
+    {
+      "package": "pydantic-settings",
+      "version": "2.16.4",
+      "url": "https://docs.pydantic.dev/2.16/concepts/pydantic_settings/",
+      "practice": "Declare the setting as a typed field on the Settings class; never read os.environ directly."
+    }
+  ]
+}
+```
+
+The orchestrator writes it under the plan:
+
+```markdown
+### Docs read
+
+- pydantic-settings 2.16.4 — https://docs.pydantic.dev/2.16/concepts/pydantic_settings/ — Declare the setting as a typed field on the Settings class; never read os.environ directly.
+```
+
+A typo fix in a docstring uses no package, so plan reads nothing:
+
+```json
+"docs_read": { "none_reason": "A docstring typo fix — no package is new or central to it." }
+```
+
+```markdown
+### Docs read
+
+none — A docstring typo fix — no package is new or central to it.
+```

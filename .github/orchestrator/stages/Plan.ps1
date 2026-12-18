@@ -511,6 +511,43 @@ function Invoke-PlanDecomposition {
     return [pscustomobject]@{ Outcome = 'split'; Children = @($created) }
 }
 
+# ── Docs read subsection ─────────────────────────────────────────────────────
+# Renders the `### Docs read` subsection of the Implementation Plan from the checked
+# answer's docs_read field (#528) — never from the model's markdown. Exactly one shape
+# holds: entries (one line each) or a none_reason. Every entry's link must be on a host
+# of the approved documentation sites (-ApprovedHosts, the AllowedWebDomains setting),
+# matched exactly as the site list writes it. Anything else throws, so the attempt fails
+# and is retried before a word is written to the issue.
+
+function Format-DocsReadSection {
+    param(
+        $DocsRead,
+        [string[]]$ApprovedHosts = @()
+    )
+    if ($null -eq $DocsRead) { throw "Plan: the engine's checked answer holds no docs_read." }
+    $entries = if ($DocsRead.PSObject.Properties['entries']) { @($DocsRead.entries | Where-Object { $_ }) } else { @() }
+    $reason  = if ($DocsRead.PSObject.Properties['none_reason']) { "$($DocsRead.none_reason)".Trim() } else { '' }
+    if (($entries.Count -gt 0) -eq [bool]$reason) {
+        throw "Plan: docs_read must hold either entries or a none_reason, exactly one of them."
+    }
+    if (-not $entries) { return "### Docs read`n`nnone — $reason" }
+
+    $lines = foreach ($e in $entries) {
+        $fields = foreach ($name in 'package', 'version', 'url', 'practice') {
+            $value = if ($e.PSObject.Properties[$name]) { "$($e.$name)".Trim() } else { '' }
+            if (-not $value) { throw "Plan: a docs_read entry has no $name." }
+            $value
+        }
+        $uri = $null
+        $docsHost = if ([uri]::TryCreate($fields[2], [System.UriKind]::Absolute, [ref]$uri)) { $uri.Host } else { $fields[2] }
+        if (-not ($ApprovedHosts | Where-Object { $_ -ieq $docsHost })) {
+            throw "Plan: Docs read link host '$docsHost' is not an approved documentation site."
+        }
+        "- $($fields[0]) $($fields[1]) — $($fields[2]) — $($fields[3])"
+    }
+    return "### Docs read`n`n$($lines -join "`n")"
+}
+
 # ── Plan (Backlog gate, third step) ───────────────────────────────────────────
 # Dispatches on issue size:
 #   * EPIC (estimate ≥ DecomposeThreshold) — too big to implement directly, so
@@ -554,11 +591,23 @@ Write an ordered implementation plan: the concrete steps an engineer (or coding
 agent) will take to satisfy every requirement and acceptance criterion, in order.
 Reference the files the plan changes. Keep it tight — 3 to 8 numbered steps, no preamble.
 
-Your answer has two fields, checked against the plan skill's answer.schema.json:
+Read the official docs of each package that is new to the repository or central to
+the change, with your web tool and from the approved documentation sites only (the
+hosts in .github/allowed-web-domains.txt). Read the docs version uv.lock pins where
+the site versions its docs; otherwise read the latest, which covers anything outside
+uv.lock. When no package qualifies, read nothing and say why in one line. Follow the
+plan skill's § Docs read.
+
+Your answer has three fields, checked against the plan skill's answer.schema.json:
 - ``plan_markdown``: the ordered implementation plan in markdown, no preamble.
 - ``paths_to_modify``: every relative repository path the plan creates or changes.
   Each path is a file you found in the repository, or one the plan creates —
   never a path you guessed.
+- ``docs_read``: either ``entries`` — one per package read, each with ``package``,
+  ``version`` (the uv.lock version, or ``latest``), ``url`` (the page, on an approved
+  host) and ``practice`` (the one practice from it the change follows) — or
+  ``none_reason``, one line, when no package qualifies. The orchestrator writes it
+  under the plan as its Docs read subsection; do not repeat it in ``plan_markdown``.
 "@
 
     $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/plan/answer.schema.json') |
@@ -580,7 +629,9 @@ Your answer has two fields, checked against the plan skill's answer.schema.json:
         throw "Plan: the engine's checked answer holds an empty plan_markdown."
     }
 
-    $section = "## Implementation Plan`n`n$planMd"
+    $docsRead = Format-DocsReadSection -DocsRead $result.docs_read -ApprovedHosts @($OrchestratorConfig.AllowedWebDomains)
+
+    $section = "## Implementation Plan`n`n$planMd`n`n$docsRead"
     $ok = Set-IssueBodySection -IssueNumber $Number `
         -BeginMarker $KanbanPlanBeginMarker -EndMarker $KanbanPlanEndMarker -Markdown $section
     if ($ok) { Write-Log "  Implementation Plan written to issue #$Number body." -Color DarkGray }

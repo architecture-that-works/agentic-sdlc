@@ -56,6 +56,8 @@ Any of:
 - A naming improvement when the current name is not wrong
 - `@pytest.mark.parametrize` without `ids`; a `conftest.py` fixture used by one module
 - Documentation missing where tests cover the behaviour
+- A `### Docs read` practice the code does not follow (or a departure from one declared under
+  `Left undone:`) — reported, but it never changes the verdict
 
 ### What is not a finding
 
