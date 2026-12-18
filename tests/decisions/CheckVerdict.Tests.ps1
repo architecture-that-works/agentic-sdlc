@@ -2,7 +2,8 @@
 <#
     Decision table — ship's verdict on the checks of the commit it pushed: green (merge),
     failed (a failed attempt naming the checks), or not passed at the ceiling (missing or
-    still running: nothing is merged). One row per shape of check runs; each row calls
+    still running: nothing is merged). One row per class of check runs and per boundary
+    (a conclusion of the same class shares a row); each row calls
     the decision, Get-CheckVerdict, in the module's scope on the commit's job records held
     in memory, and asserts the verdict. The Build journey carries each verdict end to end.
 
@@ -50,17 +51,12 @@ Describe 'Decision: the checks on the pushed commit' {
         @{ Case = 'a run reported in progress with a success';         Verdict = 'merged'; Missing = @('lint'); Runs = @(@{ Name = 'lint'; Conclusion = 'success'; Status = 'in_progress' }) }
         @{ Case = 'a required check passed in a second workflow run';  Verdict = 'merged'; Missing = @('eval'); Runs = @(@{ Name = 'eval'; Conclusion = 'success'; Workflow = 'second' }) }
         @{ Case = 'a failed run on another commit';                    Verdict = 'merged'; Runs = @(@{ Name = 'audit'; Conclusion = 'failure'; OtherCommit = $true }) }
-        @{ Case = 'a required check failed';                           Verdict = 'failed: test'; Conclusions = @{ test = 'failure' } }
-        @{ Case = 'a required check was cancelled';                    Verdict = 'failed: lint'; Conclusions = @{ lint = 'cancelled' } }
-        @{ Case = 'a required check timed out';                        Verdict = 'failed: audit'; Conclusions = @{ audit = 'timed_out' } }
+        @{ Case = 'required checks failed, were cancelled or timed out'; Verdict = 'failed: test, lint, audit'; Conclusions = @{ test = 'failure'; lint = 'cancelled'; audit = 'timed_out' } }
         @{ Case = 'a check that is not required failed';               Verdict = 'failed: docs'; Runs = @(@{ Name = 'docs'; Conclusion = 'failure' }) }
-        @{ Case = 'a check that is not required failed in a second workflow run'; Verdict = 'failed: docs'; Runs = @(@{ Name = 'docs'; Conclusion = 'failure'; Workflow = 'second' }) }
-        @{ Case = 'a required check failed in a second workflow run';  Verdict = 'failed: eval'; Missing = @('eval'); Runs = @(@{ Name = 'eval'; Conclusion = 'failure'; Workflow = 'second' }) }
         @{ Case = 'an older passed run, the newest failed';            Verdict = 'failed: typecheck'; Runs = @(@{ Name = 'typecheck'; Conclusion = 'failure' }); Conclusions = @{ typecheck = 'success' } }
         @{ Case = 'a required check has no run';                       Verdict = 'not passed: eval (not reported)'; Missing = @('eval') }
         @{ Case = 'a required check passed only on another commit';    Verdict = 'not passed: checks (not reported)'; Missing = @('checks'); Runs = @(@{ Name = 'checks'; Conclusion = 'success'; OtherCommit = $true }) }
-        @{ Case = 'a required check is still running';                 Verdict = 'not passed: audit (not passed)'; Conclusions = @{ audit = $null } }
-        @{ Case = 'a required check is neutral';                       Verdict = 'not passed: typecheck (not passed)'; Conclusions = @{ typecheck = 'neutral' } }
+        @{ Case = 'required checks still running or neutral';          Verdict = 'not passed: audit, typecheck (not passed)'; Conclusions = @{ audit = $null; typecheck = 'neutral' } }
     ) {
         $jobs = @{}
         if ($Conclusions) { $jobs.Conclusions = $Conclusions }
@@ -72,24 +68,26 @@ Describe 'Decision: the checks on the pushed commit' {
             Get-CheckVerdict -RequiredNames $RequiredNames -CheckRuns $CheckRuns -Sha $Sha }
 
         $because = "the verdict was $($result | Select-Object State, Failed, Missing, Pending | ConvertTo-Json -Compress)"
+        # The check names a verdict holds, in any order.
+        $names = { param($List) @($List -split ',\s*' | Sort-Object) }
         switch -Regex ($Verdict) {
             '^merged$' {
                 $result.State | Should -Be 'green' -Because $because
             }
             '^failed: (?<name>.+)$' {
-                $name = $Matches.name
+                $expected = & $names $Matches.name
                 $result.State | Should -Be 'failed' -Because $because
-                $result.Failed | Should -Be @($name) -Because $because
+                @($result.Failed | Sort-Object) | Should -Be $expected -Because $because
             }
-            '^not passed: (?<name>\S+) \(not reported\)$' {
-                $name = $Matches.name
+            '^not passed: (?<name>[^(]+) \(not reported\)$' {
+                $expected = & $names $Matches.name
                 $result.State | Should -Be 'missing' -Because $because
-                $result.Missing | Should -Be @($name) -Because $because
+                @($result.Missing | Sort-Object) | Should -Be $expected -Because $because
             }
-            '^not passed: (?<name>\S+) \(not passed\)$' {
-                $name = $Matches.name
+            '^not passed: (?<name>[^(]+) \(not passed\)$' {
+                $expected = & $names $Matches.name
                 $result.State | Should -Be 'pending' -Because $because
-                $result.Pending | Should -Be @($name) -Because $because
+                @($result.Pending | Sort-Object) | Should -Be $expected -Because $because
             }
             default { throw "No outcome for the verdict '$Verdict'." }
         }

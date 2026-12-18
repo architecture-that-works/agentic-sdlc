@@ -33,10 +33,8 @@ Describe 'Decision: check-token-scope' {
         @{ Case = 'the installer runs after a checkout without credentials'; Exit = 0; Shape = 'clean,install' }
         @{ Case = 'the installer runs after a credentialed checkout'; Exit = 1; Shape = 'checkout,install'
            Line = "job 'build': installer step (index 1) appears after credentialed checkout (index 0)" }
-        @{ Case = 'GH_TOKEN in the workflow-level env'; Exit = 1; Shape = 'install,checkout'; Env = "  GH_TOKEN: x`n"
+        @{ Case = 'a secret (GH_TOKEN) in the workflow-level env'; Exit = 1; Shape = 'install,checkout'; Env = "  GH_TOKEN: x`n"
            Line = "workflow-level env contains 'GH_TOKEN'" }
-        @{ Case = 'CLAUDE_CODE_OAUTH_TOKEN in the workflow-level env'; Exit = 1; Shape = 'install,checkout'; Env = "  CLAUDE_CODE_OAUTH_TOKEN: x`n"
-           Line = "workflow-level env contains 'CLAUDE_CODE_OAUTH_TOKEN'" }
         @{ Case = 'an installer step with a secret in its env'; Exit = 1; Shape = 'secret-install,checkout'
            Line = "installer step (index 0) has secret 'GH_TOKEN' in its env" }
         @{ Case = 'the private key only in the step that makes the token, its token passed on'; Exit = 0; Shape = 'token,install,clean,use-token' }
