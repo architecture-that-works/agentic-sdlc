@@ -64,6 +64,11 @@ function Invoke-Review {
 
     $issue            = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
     $diff             = gh pr diff $PRNumber 2>&1 | Out-String
+    # The PR description carries the implementing agent's placement deviations (its
+    # `Placement deviation:` items under Issues discovered), which
+    # review accepts or rejects against Architecture Impact § Placement.
+    $prDescription    = gh pr view $PRNumber --json body --jq '.body' 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { $prDescription = '(the pull request description could not be read)' }
     $changedFileCount = ([regex]::Matches($diff, '(?m)^diff --git')).Count
     $scaledTurns      = [Math]::Min($OrchestratorConfig.MaxTurns_Review_Cap, $OrchestratorConfig.MaxTurns_Review + $changedFileCount)
 
@@ -81,6 +86,9 @@ ISSUE TITLE: $($issue.title)
 ISSUE BODY (contains Acceptance Criteria):
 $($issue.body)
 $(Format-OwnerComments -IssueNumber $IssueNumber)
+PR DESCRIPTION:
+$($prDescription.Trim())
+
 PR DIFF:
 $diff
 $signalSection
@@ -96,6 +104,10 @@ Test and check results come from the signal history (look for robot emoji Tests 
   test run output (🤖✅ Tests Passing) and the implementation's ``Left undone:`` list — nothing
   left undone may be an acceptance criterion.
 - Check that the conventions in AGENTS.md and .agents/skills/ are followed.
+- Check placement against the issue's Architecture Impact § Placement and Purpose risks and the
+  PR description's ``Placement deviation:`` items, by the skill's § Step 2 placement check: logic in a file
+  other than its owning file, or a file that takes on a second purpose, is a BLOCK finding unless
+  a listed deviation's reason holds.
 - Lint and format are CI's job — report no style findings.
 
 Your answer has two fields, checked against the skill's answer.schema.json:
