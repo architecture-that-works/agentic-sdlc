@@ -12,8 +12,8 @@
     copy this repository's files into the journey's repository, let setup make the copy
     the project's own, run the template-update Command (update.ps1) against the template's
     stand-in — one pull request for a project behind its template, none when it is up to
-    date or not created from a template — and run the full test command and every check in
-    the copy.
+    date or not created from a template — and run pytest, every check and the page in the
+    copy, never Pester.
 
     Each Command runs in-process with the call operator against the fake GitHub, on the
     journey's temporary repository (-Root), and the journey asserts what the owner sees:
@@ -884,7 +884,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Assert-FakeGitHubClean
     }
 
-    It 'a copy set up as a project passes the full test command and every check' -Skip:([bool]$env:ORCHESTRATOR_PROJECT_COPY) {
+    It 'a copy set up as a project passes pytest, every check and shows its own page' {
         $script:repo = Start-ProjectCopy -Name 'Projects: a project passes its gates'
         Set-CreatedFromTemplate -Name 'end-to-end-project' -Description 'An end-to-end project'
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
@@ -892,14 +892,15 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: set up'
         $null = & git -C $script:repo.Work push --quiet origin HEAD 2>&1
 
-        # The copy runs on its own environment, and its own test run skips this journey.
-        $saved = @{ UV_PROJECT = $env:UV_PROJECT; ORCHESTRATOR_PROJECT_COPY = $env:ORCHESTRATOR_PROJECT_COPY }
+        # The copy runs on its own environment. It runs plain pytest — the outer full test
+        # run already gates the same src/ — and never Pester, which the outer run has done.
+        $saved = @{ UV_PROJECT = $env:UV_PROJECT }
         $results = @()
         try {
             $env:UV_PROJECT = $null
-            $env:ORCHESTRATOR_PROJECT_COPY = '1'
-            $out = & pwsh -NoProfile -File (Join-Path $script:repo.Work '.github/orchestrator/test.ps1') 2>&1
-            $results += [pscustomobject]@{ Name = 'test.ps1'; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
+            Push-Location -LiteralPath $script:repo.Work
+            try { $out = & uv run --project $script:repo.Work pytest 2>&1 } finally { Pop-Location }
+            $results += [pscustomobject]@{ Name = 'pytest'; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
             foreach ($check in Get-ChildItem -LiteralPath (Join-Path $script:repo.Work '.github/checks') -Filter 'check-*.ps1' | Sort-Object Name) {
                 $out = & pwsh -NoProfile -File $check.FullName 2>&1
                 $results += [pscustomobject]@{ Name = $check.Name; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
@@ -916,7 +917,6 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         }
 
         foreach ($result in $results) { $result.Exit | Should -Be 0 -Because "$($result.Name) in the project:`n$($result.Output)" }
-        $results[0].Output | Should -Match '(?m)^Pester  passed'
         $pageExit | Should -Be 0 -Because $page
         $page | Should -Match '<h1>end-to-end-project v\d' -Because 'the project''s page shows its own name, not the template''s'
     }
