@@ -18,7 +18,8 @@
     of the machine it runs on (the KANBAN_* variables, the repository owner) and the board
     the module read in an earlier journey, and sets the few settings a journey may
     lower (the required-checks ceiling); Stop-Journey puts them back and removes the
-    repo. A journey that needs a board states it: Set-JourneyBoard.
+    repo. A decision table's row that needs only the fakes starts with -NoRepo. A
+    journey that needs a board states it: Set-JourneyBoard.
 
     Not a test file (no .Tests.ps1): Pester never runs it on its own. No top-level
     param().
@@ -59,17 +60,23 @@ if (-not (Get-Module Orchestrator)) {
 #                          checks once, so "not passed at the ceiling" ends at once
 #   -RealEngine            leave Invoke-EngineTask unmocked: the engine adapter runs,
 #                          against whatever `claude` the table stands in
+#   -NoRepo                no git repository (-Files and -TestExit unused): the fakes and
+#                          the cleared settings only, for a decision table's row that
+#                          runs no round (the fake GitHub's comments in memory, the
+#                          engine at its seam); the orchestrator's log and lock still go
+#                          to a temporary folder
 function Start-Journey {
     param(
         [string]$Name = '',
         [hashtable]$Files = @{ 'README.md' = "# Sandbox`n" },
         [int[]]$TestExit = @(0),
         [int]$ChecksTimeoutSeconds = -1,
-        [switch]$RealEngine
+        [switch]$RealEngine,
+        [switch]$NoRepo
     )
     $global:OrchestratorJourneyStarts = 1 + [int]$global:OrchestratorJourneyStarts
-    $repo = New-FakeRepo -Files $Files -TestExit $TestExit
-    $null = New-FakeGitHub -Remote $repo.Remote -Journey $Name
+    $repo = if ($NoRepo) { New-JourneyLogFolder } else { New-FakeRepo -Files $Files -TestExit $TestExit }
+    $null = New-FakeGitHub -Remote "$($repo.Remote)" -Journey $Name
     $null = New-FakeEngine
     Install-FakeGitHub
     if (-not $RealEngine) { Install-FakeEngine }
@@ -106,7 +113,24 @@ function Stop-Journey {
     foreach ($n in $Repo.Machine.Keys) { [System.Environment]::SetEnvironmentVariable($n, $Repo.Machine[$n]) }
     Reset-JourneyBoardCache
     Set-OrchestratorSetting -Name RequiredChecksTimeoutSeconds -Value $Repo.ChecksTimeout
-    Remove-FakeRepo -Repo $Repo
+    if ($Repo.Remote) { Remove-FakeRepo -Repo $Repo } else { Remove-JourneyLogFolder -Folder $Repo }
+}
+
+# A temporary folder for the orchestrator's log and lock, for a start with no repository
+# (Start-Journey -NoRepo). Remove-JourneyLogFolder puts the module's own paths back.
+function New-JourneyLogFolder {
+    $module = Get-Module Orchestrator
+    $root   = Join-Path ([System.IO.Path]::GetTempPath()) "journey-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
+    $saved  = & $module { @{ Log = $KanbanLogFile; Lock = $OrchestratorLockFile } }
+    & $module { param($Log, $Lock) $script:KanbanLogFile = $Log; $script:OrchestratorLockFile = $Lock } `
+        (Join-Path $root 'logs/kanban.log') (Join-Path $root 'logs/orchestrator.lock')
+    return [pscustomobject]@{ Root = $root; Saved = $saved }
+}
+
+function Remove-JourneyLogFolder {
+    param([Parameter(Mandatory)]$Folder)
+    & (Get-Module Orchestrator) { param($Log, $Lock) $script:KanbanLogFile = $Log; $script:OrchestratorLockFile = $Lock } $Folder.Saved.Log $Folder.Saved.Lock
+    Remove-Item -LiteralPath $Folder.Root -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # States the fake GitHub's board (Get-FakeBoardSettings) in the process environment, as
