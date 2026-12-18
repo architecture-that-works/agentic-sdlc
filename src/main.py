@@ -52,16 +52,20 @@ def _identity() -> tuple[str, str]:
         return _PACKAGE, "v0.0.0"
 
 
+def _route(path: str, identity: tuple[str, str]) -> tuple[int, str, bytes]:
+    """The status, content type and body that answer a GET of ``path``."""
+    if path == "/":
+        name, version = identity
+        page = f"<html><body><h1>{name} {version}</h1></body></html>"
+        return 200, "text/html", page.encode()
+    if path == "/healthz":
+        return 200, "text/plain", b"ok"
+    return 404, "text/plain", b"Not Found"
+
+
 class HelloHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
-        if self.path == "/":
-            name, version = _identity()
-            body = f"<html><body><h1>{name} {version}</h1></body></html>".encode()
-            self._respond(200, "text/html", body)
-        elif self.path == "/healthz":
-            self._respond(200, "text/plain", b"ok")
-        else:
-            self._respond(404, "text/plain", b"Not Found")
+        self._respond(*_route(self.path, _identity()))
 
     def _respond(self, status: int, content_type: str, body: bytes) -> None:
         self.send_response(status)
