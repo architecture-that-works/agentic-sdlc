@@ -10,6 +10,15 @@
     (lib/Config.ps1): those are written once, there (TEMPLATE.md, "One definition").
     A comment that starts refine (human:decision, an unlabelled issue) is the Refine
     journey's.
+
+    Then the owner's feedback on the issue's pull request (#537), entering as the
+    pr-feedback job does: Invoke-Orchestration -From comment -PRNumber, with -ReviewId for
+    a review. A conversation comment, a Comment review and a Request changes review on a
+    held PR each queue a revision; an inline comment reaches the owner-comments block under
+    its path:line, its suggestion verbatim; an Approve, a bot's review and an outsider's
+    review start nothing and post nothing. On the other labels the outcome is the issue
+    comment's. Every row's record stays on the issue, and the PR gets at most one line.
+    Last, which pull request's feedback belongs to an issue at all (Resolve-PRIssue).
 #>
 
 BeforeAll {
@@ -83,6 +92,128 @@ Describe 'Decision: an owner comment' {
         # The label event is the implement run; no dispatch is made beside it.
         Get-FakeDispatches | Should -BeNullOrEmpty
         @(Get-FakeRuns | Select-Object -Skip $runs | ForEach-Object Name) | Should -Be @('implement #33 Name the decisions')
+        Assert-JourneyClean
+    }
+}
+
+Describe 'Decision: owner feedback on a pull request' {
+    BeforeAll {
+        $script:Link = '· Feedback routed to #33, see the issue.'
+        $script:Revision = "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
+        # The owner-comments block every stage prompt reads.
+        function Get-OwnerBlock { param([int]$Issue) & (Get-Module Orchestrator) { param($n) Format-OwnerComments -IssueNumber $n } $Issue }
+    }
+    BeforeEach {
+        $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -Files (Get-JourneyFiles)
+    }
+    AfterEach { Stop-Journey $script:repo }
+
+    Context 'on a held pull request' {
+        BeforeEach { $script:pr = New-HeldIssue -Number 33 -Title 'Name the decisions' -Row '| Decision | A table of outcomes |' }
+
+        It 'a <Kind> queues a revision, keeping the hold, and links the issue on the PR' -ForEach @(
+            @{ Kind = 'conversation comment' }
+            @{ Kind = 'Comment review';          State = 'COMMENTED' }
+            @{ Kind = 'Request changes review';  State = 'CHANGES_REQUESTED' }
+        ) {
+            $route = @{ IssueNumber = 33; From = 'comment'; PRNumber = $pr.Number }
+            if ($State) { $route.ReviewId = Add-FakeReview -PR $pr.Number -State $State -Body 'Call it a decision table.' }
+            else { Add-FakePrComment -PR $pr.Number -Body 'Call it a decision table.' }
+            $calls = @(Get-FakeEngineCalls).Count
+
+            Invoke-Orchestration @route | Should -BeTrue
+
+            Get-FakeStateLabel 33 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 33)
+            (Get-CarrierState 33).approval_required | Should -BeTrue
+            @(Get-FakeCommentHeadings 33)[-1] | Should -Be $Revision
+            @(Get-FakeCommentHeadings $pr.Number) | Should -Be @($Link)
+            @(Get-FakeEngineCalls | Select-Object -Skip $calls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
+            Get-OwnerBlock 33 | Should -Match 'Call it a decision table\.'
+            Assert-JourneyClean
+        }
+
+        It 'an inline comment reaches the owner-comments block under its path:line, its suggestion verbatim' {
+            $suggestion = "Plural, please.`n``````suggestion`n| Decisions | A table of outcomes |`n``````"
+            $id = Add-FakeReview -PR $pr.Number -State COMMENTED -Comments @(
+                @{ Path = 'CONTEXT.md'; Line = 7; Body = $suggestion }
+                @{ Path = 'README.md'; Line = $null; OriginalLine = 1; Body = 'Name the sandbox.' }
+            )
+
+            Invoke-Orchestration -IssueNumber 33 -From comment -PRNumber $pr.Number -ReviewId $id | Should -BeTrue
+
+            Get-FakeStateLabel 33 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 33)
+            $block = Get-OwnerBlock 33
+            $block | Should -Match ([regex]::Escape("CONTEXT.md:7`n$suggestion"))
+            # A line the diff no longer shows falls back to the line it was written on.
+            $block | Should -Match ([regex]::Escape("README.md:1`nName the sandbox."))
+            Assert-JourneyClean
+        }
+
+        It '<Kind> starts nothing, posts nothing and never reaches the prompt' -ForEach @(
+            @{ Kind = 'an Approve review';      State = 'APPROVED';          Login = 'owner';     Type = 'User'; Association = 'OWNER' }
+            @{ Kind = 'a bot''s review';         State = 'CHANGES_REQUESTED'; Login = 'lint[bot]'; Type = 'Bot';  Association = 'NONE' }
+            @{ Kind = 'an outsider''s review';   State = 'CHANGES_REQUESTED'; Login = 'stranger';  Type = 'User'; Association = 'CONTRIBUTOR' }
+        ) {
+            $id = Add-FakeReview -PR $pr.Number -State $State -Body 'Ship my change too.' -Login $Login -Type $Type -AuthorAssociation $Association
+            $comments = @(Get-FakeComments 33).Count
+            $calls = @(Get-FakeEngineCalls).Count
+
+            Invoke-Orchestration -IssueNumber 33 -From comment -PRNumber $pr.Number -ReviewId $id | Should -BeFalse
+
+            Get-FakeStateLabel 33 | Should -Be 'human:approval' -Because (Get-JourneyStory 33)
+            @(Get-FakeComments 33).Count | Should -Be $comments
+            Get-FakeComments $pr.Number | Should -BeNullOrEmpty
+            @(Get-FakeEngineCalls).Count | Should -Be $calls
+            Get-OwnerBlock 33 | Should -Not -Match 'Ship my change too'
+            Assert-JourneyClean
+        }
+
+        It 'an outsider''s or a bot''s PR comment never reaches the prompt' {
+            Add-FakePrComment -PR $pr.Number -Body 'Add my feature too.' -AuthorAssociation CONTRIBUTOR -Login 'stranger'
+            Add-FakePrComment -PR $pr.Number -Body 'Coverage dropped.' -AuthorAssociation NONE -Login 'cov[bot]' -Type Bot
+            Add-FakePrComment -PR $pr.Number -Body 'Keep the table short.'
+
+            $block = Get-OwnerBlock 33
+
+            $block | Should -Match 'Keep the table short\.'
+            $block | Should -Not -Match 'Add my feature too|Coverage dropped'
+            Assert-JourneyClean
+        }
+    }
+
+    It 'a PR comment on <Label> is answered on the issue with <Answer>' -ForEach @(
+        @{ Label = 'agent:backlog';      Answer = '· comment noted' }
+        @{ Label = 'agent:implementing'; Answer = '· comment noted' }
+        @{ Label = 'agent:reviewing';    Answer = '· comment noted' }
+        @{ Label = 'agent:shipped';      Answer = 'nothing' }
+    ) {
+        Add-FakeIssue -Number 33 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 33) -Labels @($Label)
+        $pr = Add-FakePullRequest -Number 34 -Head 'feature/33-name-decisions'
+        Add-FakePrComment -PR 34 -Body 'How is this going?'
+
+        $null = Invoke-Orchestration -IssueNumber 33 -From comment -PRNumber 34
+
+        $quiet = $Answer -eq 'nothing'
+        @(Get-FakeCommentHeadings 33) | Should -Be @(if (-not $quiet) { $Answer }) -Because (Get-JourneyStory 33)
+        @(Get-FakeCommentHeadings 34) | Should -Be @(if (-not $quiet) { $Link })
+        Get-FakeStateLabel 33 | Should -Be $Label
+        @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'a pull request from <Head> (<Why>) belongs to issue <Issue>' -ForEach @(
+        @{ Head = 'feature/33-name-decisions';     State = 'OPEN';   HeadRepo = '';               Why = 'open, this repository'; Issue = 33 }
+        @{ Head = 'dependabot/pip/ruff-0.9.0';     State = 'OPEN';   HeadRepo = '';               Why = 'Dependabot';            Issue = 0 }
+        @{ Head = 'template-update';               State = 'OPEN';   HeadRepo = '';               Why = 'the template update';   Issue = 0 }
+        @{ Head = 'feature/33-name-decisions';     State = 'OPEN';   HeadRepo = 'stranger/sandbox'; Why = 'a fork';              Issue = 0 }
+        @{ Head = 'feature/33-name-decisions';     State = 'CLOSED'; HeadRepo = '';               Why = 'closed';                Issue = 0 }
+        @{ Head = 'feature/33-name-decisions';     State = 'MERGED'; HeadRepo = '';               Why = 'merged';                Issue = 0 }
+    ) {
+        $fork = @{}
+        if ($HeadRepo) { $fork.HeadRepo = $HeadRepo }
+        $null = Add-FakePullRequest -Number 34 -Head $Head -State $State @fork
+
+        Resolve-PRIssue -PRNumber 34 | Should -Be $Issue
         Assert-JourneyClean
     }
 }

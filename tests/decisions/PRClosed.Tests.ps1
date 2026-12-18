@@ -8,6 +8,7 @@
     label afterwards and the last comment. A pull request closed unmerged on an issue the
     owner already closed has its own rows: the issue keeps the closed-without-merge shape
     (#522) — no agent:failed and no retry comment, which could never route on a closed issue.
+    Last, the one branch rule both read (Get-BranchIssue): which branch names an issue.
 
     The labels are read from $StateLabels (lib/Config.ps1), so a label added there
     gets its rows here without an edit. Every label change a row causes is checked
@@ -80,5 +81,21 @@ Describe 'Decision: a pull request closes' {
         @(Get-FakeCommentHeadings 80) | Should -Be @('🤖⏹ Closed without a merge')
         (Get-CarrierState 80).failed_at | Should -BeNullOrEmpty
         Assert-JourneyClean
+    }
+}
+
+Describe 'Decision: the issue a branch names' {
+    It '<Branch> names issue <Issue>' -ForEach @(
+        @{ Branch = 'feature/80-name-the-decisions'; Issue = 80 }
+        @{ Branch = 'feature/80-';                   Issue = 80 }
+        @{ Branch = 'feature/80';                    Issue = 0 }
+        @{ Branch = 'feature/name-the-decisions';    Issue = 0 }
+        @{ Branch = 'dependabot/pip/ruff-0.9.0';     Issue = 0 }
+        @{ Branch = 'template-update';               Issue = 0 }
+        @{ Branch = 'main';                          Issue = 0 }
+        @{ Branch = 'fix/feature/80-name';           Issue = 0 }
+        @{ Branch = '';                              Issue = 0 }
+    ) {
+        Get-BranchIssue -Branch $Branch | Should -Be $Issue
     }
 }

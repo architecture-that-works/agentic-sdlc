@@ -129,7 +129,7 @@ flowchart LR
 | no label | refining it (starts when the issue is opened) | nothing |
 | `human:decision` | waiting on questions listed in the issue, each with a recommended answer (A), two alternatives (B, C) and "other" | reply in a comment: `ok` accepts every recommendation; `1B`, `2C` or `2: your own words` answer one question |
 | `agent:backlog` → `agent:implementing` → `agent:reviewing` | building, reviewing and shipping it — `agent:backlog` starts it | nothing; comments you add are passed to the agent |
-| `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) — set by ship, replacing `agent:reviewing` | merge the PR — the issue then ships on its own; or comment on the issue — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
+| `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) — set by ship, replacing `agent:reviewing` | merge the PR — the issue then ships on its own; or comment on the issue or the PR, or review the PR (§ Feedback on a pull request) — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
 | `agent:failed` | stopped after 3 failed attempts, each listed in the issue's **Attempts** section | fix it hands-on or explain what to change, then comment — any comment (e.g. `retry`) starts a new round of 3 attempts |
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
 | `agent:split` | not building it: the issue was split into child issues, and the children are built instead (§ After a split) | nothing; work on the children |
@@ -152,6 +152,30 @@ flowchart LR
 [held PRs](../../../../issues?q=is%3Aopen+label%3Ahuman%3Aapproval+label%3Aagent%3Areviewing) ·
 [`agent:failed`](../../../../issues?q=is%3Aopen+label%3Aagent%3Afailed). To halt, override or roll back
 anything, see [`SECURITY.md` § Human Oversight](../../SECURITY.md#human-oversight).
+
+### Feedback on a pull request
+
+Review a held pull request where it lives: what you write on a `feature/<n>-…` pull request is an
+owner comment on issue n, routed by the same rules as a comment on the issue (#537).
+
+| On an open `feature/<n>-…` PR, you… | The orchestrator… |
+|---|---|
+| write a comment in its conversation | routes it as your comment on issue n: on `human:approval` a revision round changes the same PR; on another label it answers as it would on the issue |
+| submit a review — **Comment** or **Request changes** — with a body or inline comments | the same, once per review |
+| comment on a line of the diff (an inline comment) | reads it in the revision round under its `path:line`, a suggestion block word for word; it is part of its review, which is what starts the round |
+| submit an **Approve** review | nothing — merging the PR stays the one approval |
+
+- **The record stays on the issue.** Its acknowledgement, the round and the hold are on issue n;
+  the PR gets one line, `· Feedback routed to #n, see the issue.`
+- **Ignored:** a closed or merged PR, a Dependabot, `template-update` or fork PR, and any other
+  branch than `feature/<n>-…` in this repository; and feedback from a bot, from anyone outside
+  § Who the orchestrator acts for, or from the orchestrator itself (🤖/·). Edits, deletions and
+  dismissals of comments and reviews start nothing.
+- **A review never runs the PR's own workflow with a secret.** GitHub runs a review event on
+  the PR's merge ref, so a held PR could change the job it starts. That job, `pr-review-relay`,
+  holds no secret and no checkout: it only dispatches the orchestrator (`stage=feedback`) on the
+  default branch, which checks the review again over GitHub's API before it routes it. A PR
+  conversation comment always runs the default branch's workflow.
 
 ### After a split
 
