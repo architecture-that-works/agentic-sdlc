@@ -36,6 +36,9 @@ unnoticed. The measured values are in the command's output; each limit is set in
 | Complete state machine | a designed transition — an `AllowedFrom` entry of `$StateLabels` — was exercised by no table or journey | `$StateLabels` in `.github/orchestrator/lib/Config.ps1`, checked by `tests/journeys/StateMachine.Tests.ps1` |
 | Time budget | the run takes longer than the step allows | `timeout-minutes` of the step of the `test` job in `.github/workflows/ci.yml` that runs the command |
 
+The command's output ends with one outlier report per runner, pytest then Pester, each
+against the Test budgets in § Journeys and decision tables.
+
 ## Journeys and decision tables
 
 The orchestrator is tested the way an issue travels through it. A **journey** is a Pester 5
@@ -71,6 +74,20 @@ fakes.
 The engine call's table and the commit message's are the ones that enter below the public
 surface: every journey replaces Invoke-EngineTask with the fake engine, so their tables call
 the engine adapter at that seam, against the stand-in CLI.
+
+**Where a new test goes.** A new decision the orchestrator makes, or a new input to an
+existing one, is a row in a decision table. A new journey, or a new case in an existing
+journey, is only for a new path an issue takes through the orchestrator.
+
+**Test budgets** — the most one test result may take, measured as the command's outlier
+reports show it. The full test command reads this table and names every test over its budget; the
+report is information, not a gate.
+
+| Runner | Tests in | Budget a test |
+|---|---|---|
+| Pester | `tests/decisions/` | 0.2 s |
+| Pester | `tests/journeys/` | 3 s |
+| pytest | every test pytest runs | 1 s |
 
 The orchestrator has three outside seams — the `gh` command, the engine and the repository —
 and each has one fake in `tests/fakes/`; a fourth file stands in for the engine's CLI, below

@@ -917,6 +917,8 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
 
         foreach ($result in $results) { $result.Exit | Should -Be 0 -Because "$($result.Name) in the project:`n$($result.Output)" }
         $results[0].Output | Should -Match '(?m)^Pester  passed'
+        # The output ends with one outlier report per runner, pytest then Pester.
+        $results[0].Output | Should -Match '(?ms)^Outliers  pytest  [\d.]+s\r?\n.*^Outliers  Pester  [\d.]+s\r?\n(    no outliers|(    \d+\.\d{2}s  over [\d.]+ s  [^\r\n]+(\r?\n|\z))+)\s*\z'
         $pageExit | Should -Be 0 -Because $page
         $page | Should -Match '<h1>end-to-end-project v\d' -Because 'the project''s page shows its own name, not the template''s'
     }

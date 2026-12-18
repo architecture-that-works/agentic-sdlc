@@ -35,6 +35,13 @@
     Pester also the measured line coverage and the floor — and exits non-zero when
     either runner failed or the coverage is below the floor.
 
+    Its output ends with one outlier report per runner, pytest then Pester: a heading
+    line with the runner's total time, then every test that took longer than the budget
+    the Test budgets table of tests/journeys/README.md states for it, slowest first, or
+    `no outliers`. The times are read from fields — pytest's from a temporary JUnit XML
+    file it writes, Pester's from its result object. The reports are information only:
+    they print whether the run passed or failed and never change the exit code.
+
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/test.ps1
 #>
@@ -46,6 +53,66 @@ $ErrorActionPreference = 'Stop'
 $CoverageFloor = 83
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
+
+# The per-test budgets, read from the one place they are stated: the Test budgets table of
+# tests/journeys/README.md. Each row gives { Runner; Folder; Seconds }; an empty Folder is
+# every test of that runner.
+function Read-TestBudgets {
+    param([Parameter(Mandatory)][string]$Guide)
+    if (-not (Test-Path -LiteralPath $Guide)) { return @() }
+    $state = 'before'   # before the Test budgets lead, in its table, or past it
+    $seenRow = $false
+    $budgets = foreach ($line in Get-Content -LiteralPath $Guide) {
+        if ($state -eq 'before') { if ($line -match '^\*\*Test budgets\*\*') { $state = 'in' }; continue }
+        if ($state -eq 'past') { continue }
+        if ($line -notmatch '^\|' -and $line.Trim() -and $seenRow) { $state = 'past'; continue }
+        if ($line -match '^\|') { $seenRow = $true }
+        if ($line -match '^\|\s*([^|`]+?)\s*\|\s*([^|]+?)\s*\|\s*([\d.]+)\s*s\s*\|\s*$') {
+            $runner, $tests, $seconds = $Matches[1], $Matches[2], [double]$Matches[3]
+            $folder = if ($tests -match '`([^`]+)`') { $Matches[1] } else { '' }
+            [pscustomobject]@{ Runner = $runner; Folder = $folder; Seconds = $seconds }
+        }
+    }
+    return @($budgets)
+}
+
+# The budget of one test: the row of its runner whose folder holds its file, else the row
+# of its runner for every test; $null when the guide states none.
+function Get-TestBudget {
+    param([object[]]$Budgets, [string]$Runner, [string]$File)
+    $rows = @($Budgets | Where-Object { $_.Runner -eq $Runner })
+    $row = $rows | Where-Object { $_.Folder -and $File.Replace('\', '/').StartsWith($_.Folder) } | Select-Object -First 1
+    if (-not $row) { $row = $rows | Where-Object { -not $_.Folder } | Select-Object -First 1 }
+    if ($row) { return $row.Seconds }
+    return $null
+}
+
+# One runner's outlier report, as lines: a heading with the runner's total time, then each
+# test over its budget, slowest first. Any runner feeds it a list of { Name; Seconds; Budget }.
+function Format-OutlierReport {
+    param([Parameter(Mandatory)][string]$Runner, [double]$Seconds, [object[]]$Tests = @(), [bool]$BudgetsRead = $true)
+    $lines = @('Outliers  {0}  {1:N1}s' -f $Runner, $Seconds)
+    $over = @($Tests | Where-Object { $null -ne $_.Budget -and $_.Seconds -gt $_.Budget } | Sort-Object Seconds -Descending)
+    if (-not $BudgetsRead)       { $lines += '    no budgets read' }
+    elseif ($Tests.Count -eq 0)  { $lines += '    no test times measured' }
+    elseif ($over.Count -eq 0)   { $lines += '    no outliers' }
+    else { $lines += $over | ForEach-Object { '    {0:N2}s  over {1} s  {2}' -f $_.Seconds, $_.Budget, $_.Name } }
+    return $lines
+}
+
+# Every executed test of a Pester block, with the block names down to it.
+function Get-PesterBlockTests {
+    param([object]$Block, [string]$File)
+    foreach ($test in @($Block.Tests | Where-Object { $_ -and $_.Executed })) {
+        $path = @($test.Path | Select-Object -SkipLast 1) + @($test.ExpandedName)
+        [pscustomobject]@{ File = $File; Name = "$File > $($path -join ' > ')"; Seconds = $test.Duration.TotalSeconds }
+    }
+    foreach ($child in @($Block.Blocks | Where-Object { $_ })) { Get-PesterBlockTests -Block $child -File $File }
+}
+
+$budgets = Read-TestBudgets -Guide (Join-Path $root 'tests/journeys/README.md')
+$pytestTests = @()
+$pesterTests = @()
 
 # ── Pester 5 ──────────────────────────────────────────────────────────────────
 $journeys  = Join-Path $root 'tests/journeys'
@@ -64,9 +131,20 @@ try {
     # ── pytest ────────────────────────────────────────────────────────────────
     Write-Host '━━━ pytest' -ForegroundColor Cyan
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
-    & uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80
+    $junitFile = Join-Path ([System.IO.Path]::GetTempPath()) "pytest-junit-$PID.xml"
+    Remove-Item -LiteralPath $junitFile -ErrorAction SilentlyContinue
+    & uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80 "--junit-xml=$junitFile"
     $pytestExit = $LASTEXITCODE
     $pytestTime = $clock.Elapsed.TotalSeconds
+    # Each test's time from the JUnit XML pytest wrote (setup and teardown included).
+    if (Test-Path -LiteralPath $junitFile) {
+        $junit = [xml](Get-Content -LiteralPath $junitFile -Raw)
+        $pytestBudget = Get-TestBudget -Budgets $budgets -Runner 'pytest' -File ''
+        $pytestTests = @($junit.SelectNodes('//testcase') | ForEach-Object {
+            [pscustomobject]@{ Name = "$($_.classname)::$($_.name)"; Seconds = [double]$_.time; Budget = $pytestBudget }
+        })
+        Remove-Item -LiteralPath $junitFile -ErrorAction SilentlyContinue
+    }
 
     # ── Pester ────────────────────────────────────────────────────────────────
     $percent = 0   # no coverage measured is below any floor
@@ -104,6 +182,17 @@ try {
     Remove-Item -LiteralPath $coverageFile -ErrorAction SilentlyContinue
     $pesterPassed = $result -and $result.Result -eq 'Passed' -and $result.FailedCount -eq 0
 
+    # Each executed test's time from the result object, budgeted by the folder of its file.
+    if ($result) {
+        $pesterTests = @(foreach ($container in @($result.Containers)) {
+            $file = [System.IO.Path]::GetRelativePath($root, "$($container.Item)").Replace('\', '/')
+            foreach ($block in @($container.Blocks)) { Get-PesterBlockTests -Block $block -File $file }
+        }) | ForEach-Object {
+            [pscustomobject]@{ Name = $_.Name; Seconds = $_.Seconds; Budget = (Get-TestBudget -Budgets $budgets -Runner 'Pester' -File $_.File) }
+        }
+        $pesterTests = @($pesterTests)
+    }
+
     # Line coverage: of the lines holding a command, those where one ran.
     $coverage = 'no coverage measured'
     if ($result -and $result.CodeCoverage) {
@@ -131,5 +220,9 @@ Write-Output ('Pester  {0}  {1:N1}s  Pester {2}  {3}' -f (& $verdict ($pesterPas
 if (-not $covered) {
     Write-Output "        line coverage is below the floor of $CoverageFloor% (`$CoverageFloor in .github/orchestrator/test.ps1)"
 }
+# The outlier reports: information only, printed on pass and on fail, last.
+Write-Output ''
+Format-OutlierReport -Runner 'pytest' -Seconds $pytestTime -Tests $pytestTests -BudgetsRead ($budgets.Count -gt 0) | Write-Output
+Format-OutlierReport -Runner 'Pester' -Seconds $pesterTime -Tests $pesterTests -BudgetsRead ($budgets.Count -gt 0) | Write-Output
 if ($pytestExit -ne 0 -or -not $pesterPassed -or -not $covered) { exit 1 }
 exit 0
