@@ -19,6 +19,64 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
    `Left undone:` in the closing note, naming its follow-up issue — never as a marker comment in
    the code. Never deferred: validation at a trust boundary, error handling that prevents data
    loss, security.
+4. **Decisions are pure; I/O sits at the edges.** Covers Python in `src/` and the PowerShell
+   orchestrator in `.github/orchestrator/`. Every function is one of two kinds:
+   - **Decision** — takes inputs and returns an output, nothing else. It calls nothing that
+     reaches GitHub, the file system, a subprocess or the engine; it does not read the clock or
+     the environment (`.env`, `$env:`), and it does not log or write to the console. It takes
+     "now" and any setting as parameters. It may read the module's immutable config tables
+     (`$StateLabels`, the tiers, the path lists).
+   - **Edge** — does one effect and is named for it: `Get-`/`Set-`/`Add-`/`Write-`/`Invoke-` in
+     PowerShell, `read_`/`write_`/`send_` in Python. It may call one decision and switch on the
+     value it returns, and hold its own mechanics (retry, turning an error into an exception, a
+     guard for a missing input). It never builds a condition from raw data in-line — the test is
+     "does the condition compare raw data, or the name a decision returned?"
+
+   A class holds data or wraps exactly one external resource (the interface Dependency Inversion
+   asks for); a method that decides changes no script-scope or instance state.
+
+   PowerShell — before, the label choice hides inside the `gh` call:
+
+   ```powershell
+   function Set-IssueOutcome($Number, $Verdict) {
+       $label = if ($Verdict -eq 'approved') { 'agent:shipped' } else { 'agent:implementing' }
+       gh issue edit $Number --add-label $label
+   }
+   ```
+
+   After — the decision is pure and the edge only does the call:
+
+   ```powershell
+   function Get-OutcomeLabel([string]$Verdict) {
+       if ($Verdict -eq 'approved') { 'agent:shipped' } else { 'agent:implementing' }
+   }
+   function Set-IssueOutcome($Number, $Verdict) {
+       gh issue edit $Number --add-label (Get-OutcomeLabel $Verdict)
+   }
+   ```
+
+   Python — before, `do_GET` compares the path while it writes the response:
+
+   ```python
+   def do_GET(self) -> None:
+       if self.path == "/healthz":
+           self._respond(200, "text/plain", b"ok")
+       else:
+           self._respond(404, "text/plain", b"Not Found")
+   ```
+
+   After — `_route` decides, `do_GET` is the edge that writes what it returns:
+
+   ```python
+   def _route(path: str) -> tuple[int, str, bytes]:
+       if path == "/healthz":
+           return 200, "text/plain", b"ok"
+       return 404, "text/plain", b"Not Found"
+
+
+   def do_GET(self) -> None:
+       self._respond(*_route(self.path))
+   ```
 
 ---
 

@@ -153,6 +153,7 @@ Apply this checklist against every PR diff before generating findings:
 | Module Map completeness | Every new `src/<domain>/` has a Module Map row | BLOCK |
 | Circular dependency absence | No import cycle introduced (cross-check `architect` report) | BLOCK |
 | Mocking rule | Tests mock only at system boundaries | BLOCK |
+| Decision / I/O split | Every added or changed function is a pure decision or a thin edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4) | BLOCK |
 | Secret hygiene | No hardcoded credentials, API keys, tokens | BLOCK |
 | Test traceability | Every test traces to a PRD criterion or acceptance criterion | BLOCK |
 | Deep module | Public interface is minimal; no leaking implementation details | WARN |
