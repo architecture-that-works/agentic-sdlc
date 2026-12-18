@@ -747,7 +747,7 @@ function Resolve-DefaultBranch {
     if (-not $branch) {
         $symref = git symbolic-ref --short refs/remotes/origin/HEAD 2>$null
         if ($LASTEXITCODE -eq 0 -and $symref) {
-            $branch = ($symref -replace '^origin/', '').Trim()
+            $branch = Get-BranchFromOriginHead -SymRef $symref
         }
     }
     if (-not $branch) {
@@ -760,6 +760,12 @@ function Resolve-DefaultBranch {
         throw "Cannot resolve the default branch — set GITHUB_DEFAULT_BRANCH, configure an 'origin' remote, or check 'gh auth status'."
     }
     return "$branch".Trim()
+}
+
+# The branch the local origin/HEAD symref names (a decision): `origin/main` gives `main`.
+function Get-BranchFromOriginHead {
+    param([string]$SymRef)
+    return ($SymRef -replace '^origin/', '').Trim()
 }
 
 # The branch HEAD points at in the lines of `git ls-remote --symref` (a decision); '' when
