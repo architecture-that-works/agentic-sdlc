@@ -69,11 +69,13 @@ function Format-ChangedFiles {
 }
 
 # The closing note read from the implement run's checked answer (#418): its three
-# lists, every item kept, in answer order, and AlreadyMet — the agent's statement that
-# existing code already meets every acceptance criterion (#516). The fields are
+# lists, every item kept, in answer order, AlreadyMet — the agent's statement that
+# existing code already meets every acceptance criterion (#516) — and FollowUps, the
+# follow-up issues it proposes (#536), each { title, why, waits_on_owner }; the
+# orchestrator opens them after the merge, the agent never does. The fields are
 # described in .agents/skills/implement/answer.schema.json. Throws when the answer
-# lacks a list or the flag, so nothing is recorded as `none` — or as met — that the
-# agent did not say.
+# lacks a list, the flag or a well-formed follow-up, so nothing is recorded as `none`
+# — or as met — that the agent did not say.
 function Get-ClosingNote {
     param($Answer)
     $has = {
@@ -100,7 +102,33 @@ function Get-ClosingNote {
         throw "Implement produced no checked answer: 'already_met' is not a boolean"
     }
     $note['AlreadyMet'] = $met
+
+    $followUps = $null
+    if (& $has 'follow_ups') { $followUps = $Answer.follow_ups }
+    if ($followUps -isnot [System.Collections.IList]) {
+        throw "Implement produced no checked answer: 'follow_ups' is not a list"
+    }
+    $note['FollowUps'] = [object[]]@(foreach ($f in $followUps) {
+        $get   = { param($Name) if ($f -is [System.Collections.IDictionary]) { $f[$Name] } elseif ($null -ne $f) { $f.$Name } }
+        $title = "$(& $get 'title')".Trim()
+        $why   = "$(& $get 'why')".Trim()
+        $waits = & $get 'waits_on_owner'
+        if (-not $title -or -not $why -or $waits -isnot [bool]) {
+            throw "Implement produced no checked answer: a follow-up needs a title, a why and the boolean waits_on_owner"
+        }
+        [pscustomobject]@{ title = $title; why = $why; waits_on_owner = $waits }
+    })
     return $note
+}
+
+# The `Follow-ups:` section of the 🤖 Implementation record: each proposed follow-up by
+# title and whether it waits on the owner. They are opened after the merge, not now.
+function Format-FollowUpsSection {
+    param([object[]]$FollowUps = @())
+    $items = @($FollowUps | Where-Object { $_ } | ForEach-Object {
+        if ($_.waits_on_owner) { "$($_.title) — waits on the owner" } else { "$($_.title)" }
+    })
+    return Format-NoteSection -Label 'Follow-ups' -Items $items
 }
 
 # The 🤖 signal that holds an issue the implement run built nothing for (#516): an
@@ -141,6 +169,7 @@ function New-ImplementationRecord {
             "`n`n$(Format-NoteSection -Label 'Implemented' -Items $DevResult.Implemented)" +
             "`n$(Format-NoteSection -Label 'Left undone' -Items $DevResult.LeftUndone)" +
             "`n$(Format-NoteSection -Label 'Issues discovered' -Items $DevResult.IssuesDiscovered)" +
+            "`n$(Format-FollowUpsSection -FollowUps $DevResult.FollowUps)" +
             "`nCommands: $commandsLine" +
             "`nProcedure: $procedureLine"
     return @{ Body = $body; Commands = $commandsLine; Procedure = $procedureLine }
@@ -240,6 +269,9 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
    which says what each field holds. The orchestrator posts every item to the issue and the pull
    request; an empty list means none. Set ``already_met`` true only when existing code already
    meets every acceptance criterion, so no change was needed, as the schema describes.
+9. Never open, label or edit a GitHub issue, and never edit ``ISSUES.md``. Each follow-up issue
+   the work needs goes only in ``follow_ups`` — its title, why it is needed, and whether it waits
+   on the owner. The orchestrator opens them after the pull request merges.
 "@
 
     $sp       = Get-IssueEstimate -IssueNumber $Number
@@ -311,6 +343,7 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
             LeftUndone       = $note.LeftUndone
             IssuesDiscovered = $note.IssuesDiscovered
             AlreadyMet       = $note.AlreadyMet
+            FollowUps        = $note.FollowUps
             PhaseOneCommands = @()
             AgentsMdRead     = $proc.agentsMdRead
             ContextMdRead    = $proc.contextMdRead
@@ -364,6 +397,7 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
         LeftUndone       = $note.LeftUndone
         IssuesDiscovered = $note.IssuesDiscovered
         AlreadyMet       = $note.AlreadyMet
+        FollowUps        = $note.FollowUps
         PhaseOneCommands = $phaseOneCommands
         AgentsMdRead     = $proc.agentsMdRead
         ContextMdRead    = $proc.contextMdRead
@@ -433,6 +467,24 @@ function Invoke-CommitAndPR {
     if ($outOfBounds.Count -gt 0) {
         Write-Log "  $($outOfBounds.Count) changed path(s) outside the write allowlist — the PR will be held for approval." -Color Yellow
         foreach ($p in $outOfBounds) { Write-Log "    proposal: $p" -Color DarkGray }
+    }
+
+    # ISSUES.md is the owner's hand-written backlog, never a stand-in for follow-ups
+    # (#536): the run's change to it is reverted before anything is staged — restored
+    # from HEAD, or removed when the run created it — and named in one 🤖 signal.
+    $backlogPaths = @($changedPaths | Where-Object { (Get-PathClass -Path $_).Backlog })
+    foreach ($p in $backlogPaths) {
+        git cat-file -e "HEAD:$p" 2>$null
+        if ($LASTEXITCODE -eq 0) { git checkout HEAD -- $p 2>&1 | Out-Null }
+        else { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
+        Write-Log "  ISSUES.md change reverted: $p" -Color Yellow
+    }
+    $global:LASTEXITCODE = 0
+    if ($backlogPaths.Count -gt 0) {
+        $changedPaths = @($changedPaths | Where-Object { $backlogPaths -notcontains $_ })
+        Add-Comment -Number $Number -Body ("🤖 ISSUES.md change reverted`n`n" +
+            "The implement run changed ``ISSUES.md``, which an agent never edits, so the change was reverted before the commit. " +
+            "A follow-up issue goes in the closing note's ``follow_ups``; the orchestrator opens it after the pull request merges.")
     }
 
     # Stage every changed path. The secrets denylist below is the one absolute bar.
@@ -669,7 +721,7 @@ function Invoke-Implement {
             Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason $reason `
                 -Attempt $runAttempt -Max $maxR `
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
-                -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
+                -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
 
             Add-Comment -Number $IssueNumber -Body (Format-MarkersLeftComment -MarkerFiles $markerFiles -Branch $branch)
 
@@ -701,7 +753,7 @@ function Invoke-Implement {
             Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason $reason `
                 -Attempt $runAttempt -Max $maxR `
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
-                -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
+                -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
 
             Add-Comment -Number $IssueNumber -Body (Format-RefusalComment -RefusedFiles $refused -Branch $branch -PushNote $pushNote)
 
@@ -715,7 +767,7 @@ function Invoke-Implement {
             Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason 'Tests failed' `
                 -Attempt $runAttempt -Max $maxR `
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
-                -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
+                -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
 
             Stop-Stage -Outcome failed -AttemptRecorded -Message "Test suite failed after implementation for issue #$IssueNumber"
         }
@@ -740,7 +792,7 @@ function Invoke-Implement {
                 Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason '' `
                     -Attempt $runAttempt -Max $maxR `
                     -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
-                    -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
+                    -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
                 Add-Comment -Number $IssueNumber -Body ("🤖✅ Already Implemented`n`nThe implementing agent states that existing code " +
                     "already meets every acceptance criterion — branch ``$branch`` has no commits ahead of " +
                     "``$KanbanDefaultBranch`` and the tests pass. Closing without raising a PR.")
@@ -752,7 +804,7 @@ function Invoke-Implement {
             Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason $reason `
                 -Attempt $runAttempt -Max $maxR `
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
-                -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
+                -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
             Add-Comment -Number $IssueNumber -Body (Format-NothingBuiltComment -LeftUndone $leftUndone)
             Stop-Stage -Outcome blocked -AttemptRecorded -Message "Nothing was built for issue #$IssueNumber — the issue stays open."
         }
@@ -760,7 +812,7 @@ function Invoke-Implement {
         Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason '' `
             -Attempt $runAttempt -Max $maxR `
             -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
-            -IssuesDiscovered $devResult.IssuesDiscovered -Commands $record.Commands -Procedure $record.Procedure
+            -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
 
         Write-Log "✅ Implement complete — PR at $prUrl" -Color Green
         return [pscustomobject]@{ Outcome = 'done'; PrUrl = $prUrl }

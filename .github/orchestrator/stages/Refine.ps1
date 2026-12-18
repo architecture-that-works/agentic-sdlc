@@ -127,9 +127,11 @@ Return ONLY valid JSON — no markdown fences, no explanation:
         }
 
         if ($parsed -and $needsBodyRefine -and $parsed.body) {
+            # The owner-wait note outlives the rewrite: refine reads it below, and on any later run.
+            $newBody = Format-RefinedBody -Body $parsed.body -OriginalBody $issue.body
             $tmp = New-TemporaryFile
             try {
-                $parsed.body.Trim() | Out-File $tmp.FullName -Encoding utf8
+                $newBody | Out-File $tmp.FullName -Encoding utf8
                 gh issue edit $Number --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-Null
             } finally {
                 Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
@@ -171,6 +173,13 @@ Return ONLY valid JSON — no markdown fences, no explanation:
     Set-AgentBrief -IssueNumber $Number -Brief $questioningResult.agent_brief -PopulatedBy 'refine'
     $open    = @($questioningResult.open_questions)
     $decided = @($questioningResult.decided_questions)
+    # A follow-up that waits on the owner (#536) never reaches agent:backlog by itself:
+    # with nothing else open, its owner-wait note becomes the one open question.
+    # A wait the owner already answered is not asked again.
+    $known        = Get-IssueState -IssueNumber $Number
+    $answered     = if ($known) { @($known.decided_questions) } else { @() }
+    $waitQuestion = Get-OwnerWaitQuestion -Body $refreshed.body -Open $open -Decided (@($answered) + @($decided))
+    if ($waitQuestion) { $open = @($waitQuestion) }
     # Open questions stay IN this issue — the orchestrator renders them into the body
     # and asks the owner in a comment; no separate decision issues.
     Set-PlanningQuestions -IssueNumber $Number -Open $open -Decided $decided
@@ -181,6 +190,35 @@ Return ONLY valid JSON — no markdown fences, no explanation:
 
     Add-Comment -Number $Number -Body "· refined — $($changes -join ', ')"
     Write-Log "  Issue #$Number refined: $($changes -join ', ')" -Color Green
+}
+
+# The body the body refine writes: the model's rewrite, with the original's owner-wait
+# note (Format-OwnerWaitNote, lib/GitHub.ps1) appended when the rewrite dropped it.
+function Format-RefinedBody {
+    param([string]$Body, [string]$OriginalBody)
+    $reason = Get-OwnerWait -Body $OriginalBody
+    $text   = "$Body".Trim()
+    if ($null -eq $reason -or $null -ne (Get-OwnerWait -Body $text)) { return $text }
+    return "$text`n`n$(Format-OwnerWaitNote -Reason $reason)"
+}
+
+# The open question an owner-wait note asks when the questioning left nothing open, or
+# $null — no note, a question already open that stops the issue at human:decision, or
+# the same question already decided (-Decided). The recommended answer keeps the issue
+# waiting; the owner's reply releases it.
+function Get-OwnerWaitQuestion {
+    param([string]$Body, [object[]]$Open = @(), [object[]]$Decided = @())
+    $reason = Get-OwnerWait -Body $Body
+    if ($null -eq $reason -or @($Open | Where-Object { $_ }).Count -gt 0) { return $null }
+    $wait = if ($reason) { $reason.TrimEnd('.') } else { 'the owner confirms it before it is built' }
+    $text = "This follow-up waits on you: $wait. Is it met?"
+    if (@($Decided | Where-Object { $_ -and "$($_.text)" -eq $text }).Count -gt 0) { return $null }
+    return [pscustomobject]@{
+        text         = $text
+        raised_by    = 'refine'
+        decision     = 'Wait until the owner confirms it is met — because the issue says it waits on you'
+        alternatives = @('It is met now — build it as described', 'Close it — it is no longer needed')
+    }
 }
 
 # ── Asking the owner ──────────────────────────────────────────────────────────

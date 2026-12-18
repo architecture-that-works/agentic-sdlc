@@ -325,6 +325,7 @@ function Add-ImplementRun {
         [string[]]$Implemented = @(),
         [string[]]$LeftUndone = @(),
         [string[]]$IssuesDiscovered = @(),
+        [object[]]$FollowUps = @(),
         [switch]$AlreadyMet
     )
     $paths = @($Edits.Keys | Sort-Object)
@@ -338,17 +339,18 @@ function Add-ImplementRun {
         $Implemented = @("Changed $($paths -join ', ')")
     }
     Add-EngineResult -Task $Task -Edits $Edits -ToolCalls $calls -RefusedEdits $RefusedEdits -During $During `
-        -Answer (New-ClosingNote -Implemented $Implemented -LeftUndone $LeftUndone -IssuesDiscovered $IssuesDiscovered -AlreadyMet:$AlreadyMet)
+        -Answer (New-ClosingNote -Implemented $Implemented -LeftUndone $LeftUndone -IssuesDiscovered $IssuesDiscovered -FollowUps $FollowUps -AlreadyMet:$AlreadyMet)
     if ($Message) { Add-EngineResult -Task CommitMessage -Reply $Message }
 }
 
-# The implement task's checked answer: the closing note's three lists and its
-# already_met flag, as the engine returns it for .agents/skills/implement/answer.schema.json.
+# The implement task's checked answer: the closing note's three lists, its follow-ups
+# (each @{ title; why; waits_on_owner }) and its already_met flag, as the engine returns
+# it for .agents/skills/implement/answer.schema.json.
 function New-ClosingNote {
-    param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(), [switch]$AlreadyMet)
+    param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(), [object[]]$FollowUps = @(), [switch]$AlreadyMet)
     return @{
         implemented = @($Implemented); left_undone = @($LeftUndone); issues_discovered = @($IssuesDiscovered)
-        already_met = [bool]$AlreadyMet
+        follow_ups  = @($FollowUps); already_met = [bool]$AlreadyMet
     }
 }
 

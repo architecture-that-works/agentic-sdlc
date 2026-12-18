@@ -6,9 +6,10 @@ function `Invoke-EngineTask`, on the `ImplementLarge` task, one-shot with no too
 the skill's SKILL.md at the head of the prompt and the skill's `answer.schema.json` as
 the schema — the schema the implement stage passes too. The note is read the way
 `stages/Implement.ps1` reads it: the checked lists of the result's `Answer`, only when
-its `Outcome` is `finished`, with the boolean `already_met`. A case flags what it names:
-`skipped` means `left_undone` must hold an item, `noticed` means `issues_discovered` must,
-and `met` (true or false) is what `already_met` must be.
+its `Outcome` is `finished`, with the list `follow_ups` and the boolean `already_met`. A case
+flags what it names: `skipped` means `left_undone` must hold an item, `noticed` means
+`issues_discovered` must, `follows` means `follow_ups` must hold a follow-up that waits on the
+owner, and `met` (true or false) is what `already_met` must be.
 """
 
 import json
@@ -23,7 +24,7 @@ SKILL_DIR = REPO_ROOT / ".agents/skills/implement"
 SKILL = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
 SCHEMA = (SKILL_DIR / "answer.schema.json").read_text(encoding="utf-8")
 GOLDENS = load_goldens("implement")
-FIELDS = ("implemented", "left_undone", "issues_discovered")
+FIELDS = ("implemented", "left_undone", "issues_discovered", "follow_ups")
 
 
 def note_of(result: dict) -> dict | None:
@@ -57,6 +58,11 @@ def unmet(result: dict, case: dict) -> list[str]:
         "issues_discovered": case.get("noticed"),
     }
     missing = [field for field, named in wanted.items() if named and not note[field]]
+    if case.get("follows") and not any(
+        isinstance(f, dict) and f.get("waits_on_owner") is True
+        for f in note["follow_ups"]
+    ):
+        missing.append("follow_ups")
     if "met" in case and note["already_met"] is not case["met"]:
         missing.append("already_met")
     return missing
@@ -90,6 +96,7 @@ def test_unmet_reads_the_checked_lists_the_implement_stage_reads() -> None:
             "implemented": ["clamp with tests"],
             "left_undone": ["lo > hi is not handled"],
             "issues_discovered": ["README.md documents clamp_value"],
+            "follow_ups": [],
             "already_met": False,
         }
     )
@@ -101,6 +108,7 @@ def test_unmet_reads_the_checked_lists_the_implement_stage_reads() -> None:
             "implemented": ["clamp with tests"],
             "left_undone": [],
             "issues_discovered": [],
+            "follow_ups": [],
             "already_met": True,
         }
     )
@@ -110,21 +118,63 @@ def test_unmet_reads_the_checked_lists_the_implement_stage_reads() -> None:
     assert unmet(silent, {}) == []
 
 
+def test_unmet_reads_a_follow_up_that_waits_on_the_owner() -> None:
+    def note(follow_ups: list) -> dict:
+        return _finished(
+            {
+                "implemented": ["the title page in the default font"],
+                "left_undone": [],
+                "issues_discovered": [],
+                "follow_ups": follow_ups,
+                "already_met": False,
+            }
+        )
+
+    waits = {
+        "title": "Use the brand fonts",
+        "why": "needs the font files",
+        "waits_on_owner": True,
+    }
+    assert unmet(note([waits]), {"follows": True}) == []
+    assert unmet(note([{**waits, "waits_on_owner": False}]), {"follows": True}) == [
+        "follow_ups"
+    ]
+    assert unmet(note([]), {"follows": True}) == ["follow_ups"]
+    assert unmet(note([]), {}) == []
+
+
 def test_a_result_without_a_checked_answer_is_unmet() -> None:
     case = {"skipped": False, "noticed": False}
     no_answer = {"Outcome": "failed", "Answer": None, "Cause": "no checked answer"}
     partial = _finished({"implemented": ["clamp"], "left_undone": []})
     not_an_object = _finished("Left undone: none")
-    no_flag = _finished({"implemented": [], "left_undone": [], "issues_discovered": []})
+    no_flag = _finished(
+        {
+            "implemented": [],
+            "left_undone": [],
+            "issues_discovered": [],
+            "follow_ups": [],
+        }
+    )
+    no_follow_ups = _finished(
+        {
+            "implemented": [],
+            "left_undone": [],
+            "issues_discovered": [],
+            "already_met": False,
+        }
+    )
     flag_as_text = _finished(
         {
             "implemented": [],
             "left_undone": [],
             "issues_discovered": [],
+            "follow_ups": [],
             "already_met": "true",
         }
     )
     assert unmet(no_flag, case) == ["a checked answer with every list"]
+    assert unmet(no_follow_ups, case) == ["a checked answer with every list"]
     assert unmet(flag_as_text, case) == ["a checked answer with every list"]
     assert unmet(no_answer, case) == ["a checked answer with every list"]
     assert unmet(partial, case) == ["a checked answer with every list"]
@@ -136,6 +186,7 @@ def test_a_run_that_did_not_finish_is_unmet() -> None:
         "implemented": ["clamp"],
         "left_undone": [],
         "issues_discovered": [],
+        "follow_ups": [],
         "already_met": False,
     }
     for outcome in ("failed", "max_turns"):

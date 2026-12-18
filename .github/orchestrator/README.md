@@ -145,7 +145,16 @@ flowchart LR
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.
 - **Labels are the orchestrator's, not yours.** Write issues without labels. Refine sets
-  `agent:backlog`, `human:decision` or `agent:split`; ship sets `human:approval`.
+  `agent:backlog`, `human:decision` or `agent:split`; ship sets `human:approval`. Setup
+  creates only these state labels. A project set up before may still have `planning`,
+  `enhancement` and `bug`: no stage reads them, so delete them by hand under **Issues →
+  Labels** if you like. The orchestrator never deletes a label.
+- **No agent opens an issue.** The implementing agent proposes each follow-up in its closing
+  note: a title, why it is needed, and whether it waits on you. Once the pull request merges
+  (by the workflow or by you), the orchestrator opens each one without labels, ending with
+  `Parent: #N`, and posts one `🤖 Follow-ups opened` note on the parent. Plan's child issues are
+  opened the same way. A follow-up that waits on you carries a note that makes refine ask you
+  about it, so it stops at `human:decision` and is never queued by itself.
 
 **What needs you:**
 [`human:decision`](../../../../issues?q=is%3Aopen+label%3Ahuman%3Adecision) ·
