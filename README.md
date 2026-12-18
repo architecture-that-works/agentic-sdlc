@@ -30,8 +30,11 @@ open, the flow goes straight on to architect.
 
 ### 2. Architect
 
-Measures the blast radius of the change across `src/`. **Writes:** the Architecture Impact
-section (the modules at risk, the safe ones, a recommendation). **Waits:** never.
+Measures the blast radius of the change across `src/` and decides where its new logic lives,
+reading the whole repository. **Writes:** the Architecture Impact section (the modules at risk,
+the safe ones, a recommendation; for each piece of new logic its Module Map row, file and the
+functions to reuse; any file the change would give a second purpose). What could not be
+worked out reads `unknown`, never `none`. **Waits:** never.
 
 ### 3. Plan
 

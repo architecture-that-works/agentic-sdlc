@@ -87,6 +87,7 @@ $OrchestratorConfig = @{
     # Task → tier. A task is one named model call.
     TaskTiers = @{
         Refine         = 'complex'    # refine, its questioning, judging the answers to its questions
+        Architect      = 'complex'    # placement of new logic over the whole repository
         Plan           = 'complex'    # the plan, and splitting an epic into child issues
         ImplementLarge = 'complex'    # implement, estimate >= ImplementLargeFrom
         ImplementSmall = 'standard'   # implement, a smaller estimate or none
@@ -111,6 +112,7 @@ $OrchestratorConfig = @{
 
     # Turn budgets — other phases (flat)
     MaxTurns_Refine        = 40   # refine's questioning: reading CONTEXT, AGENTS, the skill, ADRs and sources takes turns
+    MaxTurns_Architect     = 40   # architect's placement reads both Module Maps, src/ and the orchestrator: the same repository as plan
     MaxTurns_Plan          = 40   # the plan reads the Module Map and the files it changes: the same repository as refine
     MaxTurns_Review        = 30   # read-only: inspect code + signal history, no writes; formula base
     MaxTurns_Review_Cap    = 90   # ceiling for the per-PR scaled formula (base + changed files)

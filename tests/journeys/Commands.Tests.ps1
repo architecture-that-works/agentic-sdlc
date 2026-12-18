@@ -1237,6 +1237,7 @@ Describe 'Command journey: start' {
                 decision = 'First name — because it reads friendlier'; alternatives = @('Full name — formal')
             }
             Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($question))
+            Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
             Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
             $null = Invoke-Orchestration -IssueNumber 1 -From refine
@@ -1245,6 +1246,7 @@ Describe 'Command journey: start' {
 
             Add-FakeComment -Issue 1 -Body 'First name, please.' -AuthorAssociation 'CONTRIBUTOR' -Login $creator
             Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @([ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }))
+            Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
             Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
             $null = Invoke-Orchestration -IssueNumber 1 -From comment
