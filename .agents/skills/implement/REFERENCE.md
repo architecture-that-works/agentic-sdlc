@@ -259,7 +259,7 @@ catch it (§ Test Strategy). The tracing is checked during `review`:
 1. Read the acceptance criteria in the GitHub Issue.
 2. For each criterion, find what proves it:
    - An existing test already proves it — it needs no new test. Name that test in the closing
-     note's `implemented` list (or `already_met` when nothing changed).
+     note's `implemented` list; when no criterion needed a change, set `already_met` to true.
    - A docs or config criterion — it is verified by the check or lint gate that guards it, not
      by a test.
    - Otherwise — write the test, as a row in an existing table where one fits, before declaring
