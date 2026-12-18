@@ -445,10 +445,7 @@ function Invoke-CommitAndPR {
 
     # Name them in the issue when they exist. Ship re-derives this from the PR diff —
     # the diff is the truth, and this is only the early warning.
-    $outOfBounds = @($changedPaths | Where-Object {
-        $p = $_
-        -not ($writablePaths | Where-Object { $p -like $_ })
-    })
+    $outOfBounds = @(Get-UnwritablePaths -Paths $changedPaths)
     if ($outOfBounds.Count -gt 0) {
         Write-Log "  $($outOfBounds.Count) changed path(s) outside the write allowlist — the PR will be held for approval." -Color Yellow
         foreach ($p in $outOfBounds) { Write-Log "    proposal: $p" -Color DarkGray }
@@ -459,20 +456,12 @@ function Invoke-CommitAndPR {
         git add -- $p 2>&1 | Out-Null
     }
 
-    # Guard: inspect staged additions/modifications (deletions excluded) against a denylist;
-    # unstage any match and report each dropped path in a 🤖 signal comment.
-    # .md files are never dropped by name pattern — a document named after secrets is not a secret.
-    # Extension-based patterns (.env, *.key, *.pem, *.pfx) remain unconditional for all extensions.
-    $denyPatterns  = @('.env', '*.key', '*.pem', '*.pfx')
-    $namePatterns  = @('*secret*', '*credential*')
+    # Guard: inspect staged additions/modifications (deletions excluded) against the secrets
+    # denylist (Get-PathClass); unstage any match and report each dropped path in a 🤖 signal comment.
     $unstagedPaths = @()
     $stagedAddMod  = @((git diff --staged --name-only --diff-filter=d -z 2>&1) -split [char]0 | Where-Object { $_ })
     foreach ($file in $stagedAddMod) {
-        $leaf    = Split-Path $file -Leaf
-        $blocked = $false
-        if ($denyPatterns | Where-Object { $leaf -like $_ }) { $blocked = $true }
-        elseif ($leaf -notlike '*.md' -and ($namePatterns | Where-Object { $leaf -like $_ })) { $blocked = $true }
-        if ($blocked) {
+        if ((Get-PathClass -Path $file).Denied) {
             git reset HEAD -- $file 2>&1 | Out-Null
             Write-Log "  WARNING: sensitive file unstaged from index: $file" -Color Red
             $unstagedPaths += $file

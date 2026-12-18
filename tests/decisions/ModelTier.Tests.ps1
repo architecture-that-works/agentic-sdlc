@@ -10,8 +10,9 @@
     it is written — never copied here.
 
     Then: the estimate on the board chooses the implement task (ImplementLarge from
-    ImplementLargeFrom story points, ImplementSmall below it and with no estimate),
-    entered through the orchestrator on a board the row states.
+    ImplementLargeFrom story points, ImplementSmall below it and with no estimate): each
+    row calls the decision, Get-ImplementTask, in the module's scope on the estimate. The
+    Build journey's merged case carries a board estimate to ImplementLarge end to end.
 #>
 
 BeforeAll {
@@ -34,7 +35,7 @@ BeforeAll {
 
 Describe 'Decision: the model of a task' {
     BeforeEach {
-        $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -RealEngine
+        $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -RealEngine -NoRepo
         $null = New-FakeCli -Attempts @(@{ Result = @{ subtype = 'success'; result = 'ok' } })
         Install-FakeCli
     }
@@ -128,27 +129,16 @@ Describe 'Decision: the engine the Engine setting names' {
 }
 
 Describe 'Decision: the implement task' {
-    BeforeEach { $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -Files (Get-JourneyFiles) }
-    AfterEach { Stop-Journey $script:repo }
-
     It 'an estimate <Case> runs <Task>' -ForEach @(
         @{ Case = 'not set';                         Offset = $null; Task = 'ImplementSmall' }
         @{ Case = 'one below ImplementLargeFrom';    Offset = -1;    Task = 'ImplementSmall' }
         @{ Case = 'of ImplementLargeFrom';           Offset = 0;     Task = 'ImplementLarge' }
         @{ Case = 'well above ImplementLargeFrom';   Offset = 5;     Task = 'ImplementLarge' }
     ) {
-        Set-JourneyBoard
-        $estimate = if ($null -ne $Offset) { (Get-OrchestratorSetting -Name ImplementLargeFrom) + $Offset } else { $null }
-        Add-FakeIssue -Number 81 -Title 'Describe the decisions' -Body (New-PlannedIssueBody -Number 81) -Labels @('agent:backlog')
-        Add-FakeBoardItem -Issue 81 -Status 'Backlog' -Estimate $estimate
-        Add-ImplementRun -Task $Task -Edits @{ 'docs/decisions.md' = "# Decisions`n" } -Message 'docs(#81): describe the decisions'
-        Add-ReviewVerdict
+        # No estimate on the board reads as 0 (Get-IssueEstimate).
+        $estimate = if ($null -ne $Offset) { (Get-OrchestratorSetting -Name ImplementLargeFrom) + $Offset } else { 0 }
 
-        Invoke-Orchestration -IssueNumber 81 -From implement
-
-        @(Get-FakeEngineCalls | Where-Object { $_.Task -like 'Implement*' } | ForEach-Object Task) | Should -Be @($Task) -Because (Get-JourneyStory 81)
-        Get-FakeStateLabel 81 | Should -Be 'agent:shipped'
-        (Get-FakeBoardItem 81).status | Should -Be 'Shipped'
-        Assert-JourneyClean
+        InModuleScope Orchestrator -Parameters @{ Estimate = $estimate } { param($Estimate) Get-ImplementTask -Estimate $Estimate } |
+            Should -Be $Task -Because "the estimate was $estimate"
     }
 }
