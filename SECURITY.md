@@ -266,8 +266,8 @@ model names for a while for that reason. So every agentic call (refine's questio
 review) may read pages from a short list of approved sites, and from no other site.
 
 - **The list:** `.github/allowed-web-domains.txt`, one bare host per line. It holds the official
-  documentation site of every package and component the template uses, plus `en.wikipedia.org`
-  and `pypi.org` as the only general reference sites (least privilege). A component the template
+  documentation site of every package and component the template uses, plus `pypi.org` as the
+  only general reference site (least privilege). A component the template
   adds brings its documentation site in the same change. Hosts match exactly — no wildcards, no
   subdomains — and `github.com` itself is not listed.
 - **AFK agents:** the list is read into the `AllowedWebDomains` setting in

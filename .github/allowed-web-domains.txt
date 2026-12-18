@@ -1,7 +1,7 @@
 # The web sites agents may read — the one list. It holds the official documentation site
-# of every package and component the template uses, plus en.wikipedia.org and pypi.org as
-# the only general reference sites (least privilege). A component the template adds brings
-# its documentation site here in the same change.
+# of every package and component the template uses, plus pypi.org as the only general
+# reference site (least privilege). A component the template adds brings its documentation
+# site here in the same change.
 # Two readers: the AFK agents' web tool (one fetch rule per host), and intake's interactive
 # web search, which passes these hosts as its allowed domains and fetches only from them.
 # One bare host per line; a host matches exactly as written (no wildcards, no
@@ -43,6 +43,5 @@ docs.docker.com
 containers.dev
 code.visualstudio.com
 
-# General reference (the only two; pypi.org also carries pip-audit's documentation)
-en.wikipedia.org
+# General reference (the only one; it also carries pip-audit's documentation)
 pypi.org
