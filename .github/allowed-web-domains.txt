@@ -1,4 +1,9 @@
-# The documentation sites the agents' web tool may read — the one list.
+# The web sites agents may read — the one list. It holds the official documentation site
+# of every package and component the template uses, plus pypi.org as the only general
+# reference site (least privilege). A component the template adds brings its documentation
+# site here in the same change.
+# Two readers: the AFK agents' web tool (one fetch rule per host), and intake's interactive
+# web search, which passes these hosts as its allowed domains and fetches only from them.
 # One bare host per line; a host matches exactly as written (no wildcards, no
 # subdomains). Blank lines and lines starting with # are ignored. An empty list
 # approves no site; a missing file stops the orchestrator.
@@ -12,7 +17,7 @@ docs.claude.com
 platform.claude.com
 code.claude.com
 
-# GitHub
+# GitHub (its official documentation only; github.com itself is not listed)
 docs.github.com
 cli.github.com
 
@@ -21,7 +26,22 @@ docs.astral.sh
 docs.python.org
 docs.pytest.org
 docs.pydantic.dev
+microsoft.github.io
+pytest-cov.readthedocs.io
+pre-commit.com
+msgpack-python.readthedocs.io
+pip.pypa.io
+hatch.pypa.io
+packaging.python.org
 
 # Template stack
 learn.microsoft.com
 pester.dev
+
+# Container and editor
+docs.docker.com
+containers.dev
+code.visualstudio.com
+
+# General reference (the only one; it also carries pip-audit's documentation)
+pypi.org

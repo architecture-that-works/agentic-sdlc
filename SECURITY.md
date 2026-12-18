@@ -263,13 +263,20 @@ and comments on the issue, which starts a new round that builds on the branch an
 
 An agent that works from memory gets current facts wrong — this repository carried outdated
 model names for a while for that reason. So every agentic call (refine's questioning, implement,
-review) may read pages from a short list of approved documentation sites, and from no other site.
+review) may read pages from a short list of approved sites, and from no other site.
 
-- **The list:** `.github/allowed-web-domains.txt`, one bare host per line, read into the
-  `AllowedWebDomains` setting in `.github/orchestrator/lib/Config.ps1`. The engine adapter
-  (`engines/Claude.ps1`) is its only reader: it gives an agentic call the web tool and
-  pre-approves one rule per host. Hosts match exactly — no wildcards, no subdomains. Web search
-  is never given, and a one-shot call has no tools at all.
+- **The list:** `.github/allowed-web-domains.txt`, one bare host per line. It holds the official
+  documentation site of every package and component the template uses, plus `pypi.org` as the
+  only general reference site (least privilege). A component the template
+  adds brings its documentation site in the same change. Hosts match exactly — no wildcards, no
+  subdomains — and `github.com` itself is not listed.
+- **AFK agents:** the list is read into the `AllowedWebDomains` setting in
+  `.github/orchestrator/lib/Config.ps1`. The engine adapter (`engines/Claude.ps1`) is the
+  orchestrator's only reader: it gives an agentic call the web tool and pre-approves one rule per
+  host. Web search is never given to an agentic call, and a one-shot call has no tools at all.
+- **Intake:** intake's interactive web search, in an owner's desktop or cloud session, passes
+  the same list's hosts as its allowed domains and fetches pages only from them
+  (`.agents/skills/intake/REFERENCE.md` § Research). It keeps no copy of the list.
 - **What it bounds:** the web tool only. A fetch of any other site is refused by the engine and
   the run goes on; a refused fetch is not a refused edit and does not end a round.
 - **What it does not bound:** the network. Implement's `Bash` tool runs on a runner with network
