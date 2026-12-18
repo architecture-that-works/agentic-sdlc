@@ -292,7 +292,7 @@ the orchestrator runs the stage files unattended. Each stage prevents a class of
 | Stage | Prevents |
 |---|---|
 | refine | Implementing before language and boundaries are agreed |
-| architect | Changes with an unknown blast radius |
+| architect | Changes with an unknown blast radius, and new logic landing in a file that does not own it |
 | plan | Coding without acceptance criteria, or re-proposing rejected ideas |
 | implement | Untested code and shallow module design (method: TDD) |
 | review | Regressions and principle violations reaching the merge |

@@ -552,8 +552,13 @@ $($issue.body)
 $(Format-OwnerComments -IssueNumber $Number)
 Before you plan, read the repository with your tools: first the Module Map and the
 Issue-Type Index of CONTEXT.md (the project's paths) and TEMPLATE.md (the
-template-owned paths), then the files you plan to change. Use the
-Architecture Impact section above if present.
+template-owned paths), then the files you plan to change.
+
+The Architecture Impact section above is binding where it places logic: for each
+line of its Placement list, ``paths_to_modify`` includes that line's owning file, and
+the plan never puts that logic in another file; reuse the functions it names. Plan a
+split for each file its Purpose risks list names. When Placement reads ``unknown``,
+place the logic by the Module Map yourself. Follow the plan skill's § Placement.
 
 Write an ordered implementation plan: the concrete steps an engineer (or coding
 agent) will take to satisfy every requirement and acceptance criterion, in order.

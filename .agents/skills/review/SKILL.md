@@ -37,6 +37,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 - The linked issue — acceptance criteria, owner comments, signal history (test output, the implementation's `Left undone:` / `Issues discovered:` lines, prior rejections)
 - `TEMPLATE.md` § Architectural Constraints (inherited) and `CONTEXT.md` (the project's own) — the constraints for Senior Architect enforcement
 - Blast-radius report from `architect` (if available)
+- The issue's Architecture Impact § Placement and § Purpose risks (from `architect`) and the PR description's `Placement deviation:` items under Issues discovered (from `implement`'s answer) — the placement check in Step 2
 - The `### Docs read` list in the issue's Implementation Plan — the docs practices the change follows
 
 ## Primary Outputs
@@ -64,6 +65,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 5. **Speed** — big slowdowns are problems; small wins are suggestions.
 6. **Lean** — code that breaks the shared coding principles (`.agents/skills/implement/REFERENCE.md` § Coding Principles): dead code, a helper the repo already has (name the path), stdlib doing the same, an abstraction with one implementation, near-copies that must change together, a function doing several unrelated jobs. Simpler code chosen by those rules is not lean debt.
 7. **Decision mixed with I/O** — every function the PR adds or changes is either a pure decision or a thin edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4). The Case names the decision and the I/O call that share a function; the Fix names the pure function to extract.
+8. **Placement** — logic the diff places in a file other than the owning file its Architecture Impact § Placement line names, or a file that takes on a second purpose (a Purpose risks file whose split was not followed, or any file given a second reason to change), is a **BLOCK** finding. The Case cites the placement line and the file the logic landed in; the Fix names the owning file or the split. A deviation listed as a `Placement deviation:` item in the PR's Issues discovered is judged on its reason: an accepted reason clears the finding (say so in the report), a rejected one keeps it BLOCK. Implement cannot waive it itself. When Placement reads `unknown`, or the issue has none, judge against the Module Maps instead.
 
 Plus the governance checks — the constraints in `TEMPLATE.md` and `CONTEXT.md`, internal mocks, Module Map rows, secrets, test traceability, and each `### Docs read` practice — one the code does not follow is a numbered finding. The severity of each is in REFERENCE § Finding categories.
 
@@ -118,7 +120,7 @@ Severity is the reviewer's internal rule for the verdict and the findings it nam
 
 | Severity | Holds | Gate | Resolution |
 |---|---|---|---|
-| BLOCK | bug, security, data loss, breaks at the expected load, a `TEMPLATE.md` or `CONTEXT.md` constraint, an unmet criterion | Merge prohibited | `implement` fixes it, or escalate |
+| BLOCK | bug, security, data loss, breaks at the expected load, a `TEMPLATE.md` or `CONTEXT.md` constraint, an unmet criterion, logic placed against Architecture Impact § Placement or a file given a second purpose (no accepted deviation) | Merge prohibited | `implement` fixes it, or escalate |
 | WARN | risky code without a test, real slowness, duplication, mixed jobs, code that should not exist | Fix, or waive with a one-line reason | Fix, or waiver inside the finding |
 | INFO | small speed-ups, shorter forms, naming | No gate | Noted |
 | Budget spent (3 rejections) | — | Merge prohibited | `agent:failed`; a human takes over |

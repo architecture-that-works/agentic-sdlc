@@ -146,8 +146,12 @@ function Format-NoteItems {
 
 # Pure: the pull request description built from the template. The template's sections
 # keep their order; under each goes its fact (a closing-note list as one `- <item>`
-# line per item; an empty one becomes `none`), and under
-# the Validation section one line per command, in the order run. The template's
+# line per item; an empty one becomes `none`), and under the Validation section one
+# line per command, in the order run. Each deviation from Architecture Impact
+# § Placement is one more Issues discovered item,
+# `- Placement deviation: <logic> → `<file>` (<row>): <reason>`, which review judges.
+# It is an item, not a section, so a template the running orchestrator cannot fill is
+# never needed to carry it (#535). The template's
 # `Closes #` line becomes `Closes #<Number>`, the last line. Throws on a level-2
 # heading it cannot fill, naming it, and on a template without a `Closes #` line.
 function Format-PullRequestBody {
@@ -157,13 +161,17 @@ function Format-PullRequestBody {
         [string[]]$Implemented = @(),
         [string[]]$LeftUndone = @(),
         [string[]]$IssuesDiscovered = @(),
+        [array]$PlacementDeviations = @(),
         [array]$Commands = @()
     )
     $commandLines = @($Commands | Where-Object { $_ } | ForEach-Object { "- ``$($_.Name)`` → $($_.Exit)" })
+    $deviations   = @($PlacementDeviations | Where-Object { $_ } | ForEach-Object {
+        "Placement deviation: $($_.logic) → ``$($_.file)`` ($($_.module_map_row)): $($_.reason)"
+    })
     $facts = @{
         Implemented      = Format-NoteItems -Items $Implemented
         LeftUndone       = Format-NoteItems -Items $LeftUndone
-        IssuesDiscovered = Format-NoteItems -Items $IssuesDiscovered
+        IssuesDiscovered = Format-NoteItems -Items (@($IssuesDiscovered) + $deviations)
         Commands         = ($commandLines -join "`n")
     }
 

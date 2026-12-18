@@ -29,6 +29,10 @@ Any of:
   collaborator; adds a `src/<domain>/` without a Module Map row; adds an unpinned or unvetted
   dependency; missing `Closes #N`; a bounded context owns logic `CONTEXT.md` or `TEMPLATE.md` says it does not;
   a test not traceable to an acceptance criterion
+- **Placement:** logic the diff places in a file other than the owning file its Architecture
+  Impact § Placement line names, or a file that takes on a second purpose — unless a
+  `Placement deviation:` item in the PR's Issues discovered gives a reason review accepts. No self-waiver by
+  implement: only review clears it
 
 ### WARN — fix, or waive with a one-line reason
 
@@ -151,6 +155,7 @@ Apply this checklist against every PR diff before generating findings:
 |----------|-------|----------------------|
 | Bounded context integrity | New logic belongs to the correct `Owns` context in `CONTEXT.md` (`TEMPLATE.md` for a template-owned path) | BLOCK |
 | Module Map completeness | Every new `src/<domain>/` has a Module Map row | BLOCK |
+| Placement | New logic sits in the file Architecture Impact § Placement names, and no file takes on a second purpose — or a `Placement deviation:` item in the PR gives a reason review accepts | BLOCK |
 | Circular dependency absence | No import cycle introduced (cross-check `architect` report) | BLOCK |
 | Mocking rule | Tests mock only at system boundaries | BLOCK |
 | Decision / I/O split | Every added or changed function is a pure decision or a thin edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4) | BLOCK |

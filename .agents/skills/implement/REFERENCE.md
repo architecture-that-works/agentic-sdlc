@@ -13,7 +13,8 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
 1. **Prefer simple over clever.** The most readable solution wins. Between two correct
    implementations, the simpler one is right. A one-liner that needs decoding is not simple.
 2. **No speculative abstractions.** Build exactly what a failing test requires. Extract to a helper
-   only once the pattern appears three times (Rule of Three — `TEMPLATE.md`). A helper with one
+   only once the pattern appears three times, or earlier when two copies are one concept that
+   changes for the same reason (Rule of Three — `TEMPLATE.md`). A helper with one
    caller and no domain name is inlined.
 3. **Declare what you defer.** A simplification the issue does not need resolved now goes under
    `Left undone:` in the closing note, naming its follow-up by its title in `follow_ups` — never
