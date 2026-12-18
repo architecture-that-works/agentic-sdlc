@@ -47,6 +47,7 @@ measured line coverage and the floor, and exits non-zero when either runner fail
 ```bash
 uv run pytest tests/app                                              # quick pass
 uv run pytest tests/app --cov=src --cov-report=term-missing --cov-fail-under=80
+uv run pytest tests/app --cov=src --cov-context=test                 # per-test coverage: each test recorded as its own context
 uv run pytest -x tests/app/test_main.py                              # one file, stop on first failure
 ```
 
