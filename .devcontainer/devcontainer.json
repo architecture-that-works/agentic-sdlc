@@ -1,6 +1,5 @@
 {
     "name": "Python Development",
-    // "dockerComposeFile": "docker-compose.devcontainer.yml",
     "image": "mcr.microsoft.com/devcontainers/python:3.14-bookworm",
     "features": {
         "ghcr.io/devcontainers/features/github-cli:1": {},

@@ -29,7 +29,6 @@ docs.pytest.org
 docs.pydantic.dev
 microsoft.github.io
 pytest-cov.readthedocs.io
-pre-commit.com
 msgpack-python.readthedocs.io
 pip.pypa.io
 hatch.pypa.io
