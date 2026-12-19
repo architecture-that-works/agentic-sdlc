@@ -90,10 +90,69 @@ Import-Settings -Root $Root
 # The run context gives the template's slug; the REST reads and the creation are the module's.
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
+# ── Decisions ─────────────────────────────────────────────────────────────────
+
+# Pure: the command that finishes a failed start — this Command with -Resume, the same
+# -Name, -Owner only when one was given, and the folder quoted when it holds a space or quote.
+function Get-ResumeCommand {
+    param([string]$Name, [string]$Owner = '', [string]$Folder)
+    $shown = if ($Folder -match "[\s'`"]") { "'$($Folder.Replace("'", "''"))'" } else { $Folder }
+    $given = if ($Owner) { " -Owner $Owner" } else { '' }
+    return "pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name $Name$given -Path $shown -Resume"
+}
+
+# Pure: why the folder stops a start before anything is created — a folder that is not
+# empty, unless -Resume, which finishes in the clone — or '' when it does not.
+function Get-FolderStop {
+    param([bool]$Resume, [bool]$Empty, [string]$Folder)
+    if (-not $Resume -and -not $Empty) { return "$Folder is not empty — clone into a new or empty folder" }
+    return ''
+}
+
+# Pure: why the folder's origin -Origin is not the new repository's clone address, or ''
+# when it is.
+function Get-CloneMismatch {
+    param([string]$Origin, [object]$Repository, [string]$Folder)
+    if ($Origin -ne $Repository.CloneUrl) { return "$Folder is not a clone of $($Repository.Slug) (its origin is '$Origin', not '$($Repository.CloneUrl)')" }
+    return ''
+}
+
+# Pure: the KANBAN_* names among -Names — this repository's settings, which never reach
+# the new repository's run context.
+function Select-KanbanKeys {
+    param([object[]]$Names = @())
+    return @($Names | Where-Object { "$_" -like 'KANBAN_*' })
+}
+
+# Pure: whether `git status --porcelain` printed anything — setup left changes to commit.
+# Read as PowerShell reads the lines it is given: no line, or one empty line, is none.
+function Test-SetupLeftChanges {
+    param([string[]]$StatusLines)
+    return [bool]$StatusLines
+}
+
+# Pure: whether `git rev-list --count` counted any commit to push.
+function Test-CommitsToPush {
+    param([string[]]$CountLines = @())
+    return [int]@($CountLines)[0] -gt 0
+}
+
+# Pure: the names in -Wanted that are not in -Readable, in -Wanted order.
+function Select-UnreadableNames {
+    param([string[]]$Wanted = @(), [string[]]$Readable = @())
+    return @($Wanted | Where-Object { $_ -notin $Readable })
+}
+
+# Pure: the names in -Names the -Saved environment did not hold — set during the run.
+function Select-AddedNames {
+    param([object[]]$Names = @(), [System.Collections.IDictionary]$Saved)
+    return @($Names | Where-Object { -not $Saved.Contains($_) })
+}
+
+# ── Edges ─────────────────────────────────────────────────────────────────────
+
 $Folder = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
-$Shown  = if ($Folder -match "[\s'`"]") { "'$($Folder.Replace("'", "''"))'" } else { $Folder }
-$Given  = if ($Owner) { " -Owner $Owner" } else { '' }
-$Finish = "pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name $Name$Given -Path $Shown -Resume"
+$Finish = Get-ResumeCommand -Name $Name -Owner $Owner -Folder $Folder
 
 function Test-EmptyFolder([string]$Dir) {
     return -not (Test-Path -LiteralPath $Dir) -or -not (Get-ChildItem -LiteralPath $Dir -Force | Select-Object -First 1)
@@ -106,9 +165,8 @@ function Stop-Start([string]$Message) {
 
 # ── Before anything is created ────────────────────────────────────────────────
 
-if (-not $Resume -and -not (Test-EmptyFolder $Folder)) {
-    Stop-Start "$Folder is not empty — clone into a new or empty folder"
-}
+$folderStop = Get-FolderStop -Resume:$Resume -Empty (Test-EmptyFolder $Folder) -Folder $Folder
+if ($folderStop) { Stop-Start $folderStop }
 $start = Get-ProjectStart -Name $Name -Owner $Owner -Resume:$Resume
 if ($start.Stop) { Stop-Start $start.Stop }
 
@@ -162,7 +220,8 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "git clone failed: $(($out | Out-String).Trim())" }
     } else {
         $origin = "$(& git -C $Folder remote get-url origin 2>$null)".Trim()
-        if ($origin -ne $repo.CloneUrl) { throw "$Folder is not a clone of $($repo.Slug) (its origin is '$origin', not '$($repo.CloneUrl)')" }
+        $mismatch = Get-CloneMismatch -Origin $origin -Repository $repo -Folder $Folder
+        if ($mismatch) { throw $mismatch }
         $null = Invoke-CloneGit @('config', '--local', '--replace-all', $GhCredentialKey, $GhCredentialValues[0])
         $null = Invoke-CloneGit @('config', '--local', '--add', $GhCredentialKey, $GhCredentialValues[1])
     }
@@ -176,7 +235,7 @@ try {
     }
 
     # The run context names the new repository; nothing of this repository's .env reaches it.
-    foreach ($n in @($Saved.Keys | Where-Object { "$_" -like 'KANBAN_*' })) { Remove-Item -LiteralPath "Env:$n" }
+    foreach ($n in @(Select-KanbanKeys -Names @($Saved.Keys))) { Remove-Item -LiteralPath "Env:$n" }
     $env:GITHUB_REPOSITORY     = $repo.Slug
     $env:GITHUB_DEFAULT_BRANCH = $repo.DefaultBranch
     Push-Location -LiteralPath $Folder -StackName StartProject
@@ -186,11 +245,11 @@ try {
     Invoke-SetupCommand "$PSScriptRoot/setup.ps1"
 
     $Step = @{ Number = 4; Name = 'commit and push' }
-    if (Invoke-CloneGit @('status', '--porcelain')) {
+    if (Test-SetupLeftChanges -StatusLines (Invoke-CloneGit @('status', '--porcelain'))) {
         $null = Invoke-CloneGit @('add', '-A')
         $null = Invoke-CloneGit @('commit', '--quiet', '-m', "chore: make $Name the project's own")
     }
-    if ([int]@(Invoke-CloneGit @('rev-list', '--count', "origin/$($repo.DefaultBranch)..HEAD"))[0] -gt 0) {
+    if (Test-CommitsToPush -CountLines @(Invoke-CloneGit @('rev-list', '--count', "origin/$($repo.DefaultBranch)..HEAD"))) {
         Write-Host "📤 Pushing the setup commit to $($repo.DefaultBranch)..." -ForegroundColor Cyan
         $null = Invoke-CloneGit @('push', '--quiet', 'origin', "HEAD:refs/heads/$($repo.DefaultBranch)")
     }
@@ -210,15 +269,15 @@ try {
 
     $Step = @{ Number = 7; Name = 'secrets' }
     $readable  = @(Get-RepositorySecretNames -Repo $repo.Slug)
-    $missing   = @(Get-OrchestratorSecretNames -Stored | Where-Object { $_ -notin $readable })
+    $missing   = @(Select-UnreadableNames -Wanted @(Get-OrchestratorSecretNames -Stored) -Readable $readable)
     $variables = @(Get-RepositoryVariableNames -Repo $repo.Slug)
-    $unset     = @(Get-OrchestratorVariableNames | Where-Object { $_ -notin $variables })
+    $unset     = @(Select-UnreadableNames -Wanted @(Get-OrchestratorVariableNames) -Readable $variables)
 } catch {
     $Failed = "$($_.Exception.Message)"
 } finally {
     if ($Pushed) { Pop-Location -StackName StartProject }
     $now = [Environment]::GetEnvironmentVariables('Process')
-    foreach ($n in @($now.Keys)) { if (-not $Saved.Contains($n)) { Remove-Item -LiteralPath "Env:$n" } }
+    foreach ($n in @(Select-AddedNames -Names @($now.Keys) -Saved $Saved)) { Remove-Item -LiteralPath "Env:$n" }
     foreach ($n in @($Saved.Keys)) { [Environment]::SetEnvironmentVariable($n, $Saved[$n]) }
 }
 

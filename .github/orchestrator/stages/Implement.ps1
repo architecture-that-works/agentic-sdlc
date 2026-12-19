@@ -20,6 +20,12 @@
     Invoke-Implement opens with a thin readiness re-check (belt-and-suspenders):
     it warns if an issue somehow reached Implementing without full alignment, but
     does not re-run alignment -- that belongs before the backlog.
+
+    Decisions are pure and I/O sits at the edges (.agents/skills/implement/REFERENCE.md
+    § Coding Principles 4). A decision's comment starts with "Decision:", and it sits
+    directly above the edge that calls it; it reaches no gh, git, file, engine, clock or
+    environment and logs nothing — the repository and the default branch come in as
+    parameters. Edges do the I/O and switch only on what a decision returned.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -31,32 +37,54 @@ $ErrorActionPreference = 'Stop'
 # never appears as an edit. Every path that differs from the commit the attempt
 # started from — commits made during the run, uncommitted changes, untracked files.
 # Rename detection is off, so a rename reads as one deleted and one added path.
-function Get-AttemptChangedFiles {
-    param([string]$BaseCommit)
+
+# Decision: the attempt's changed files — { path; change } in git's order, each path once —
+# from the NUL-separated output of `git diff --name-status -z` (-NameStatus) and of
+# `git ls-files --others -z` (-Untracked); an untracked file is 'added'.
+function ConvertFrom-AttemptDiff {
+    param([string]$NameStatus = '', [string]$Untracked = '')
     $files = [System.Collections.Generic.List[object]]::new()
     $seen  = [System.Collections.Generic.HashSet[string]]::new()
 
-    if ($BaseCommit) {
-        $tokens = @((git -c core.quotePath=false diff --name-status --no-renames -z $BaseCommit 2>$null) -join '' -split [char]0 |
-                    Where-Object { $_ })
-        for ($i = 0; $i + 1 -lt $tokens.Count; $i += 2) {
-            $change = switch -Regex ($tokens[$i]) {
-                '^A'    { 'added' }
-                '^D'    { 'deleted' }
-                default { 'changed' }   # M, T (and anything rename-free git reports)
-            }
-            $path = $tokens[$i + 1]
-            if ($seen.Add($path)) { $files.Add([pscustomobject]@{ path = $path; change = $change }) }
+    $tokens = @($NameStatus -split [char]0 | Where-Object { $_ })
+    for ($i = 0; $i + 1 -lt $tokens.Count; $i += 2) {
+        $change = switch -Regex ($tokens[$i]) {
+            '^A'    { 'added' }
+            '^D'    { 'deleted' }
+            default { 'changed' }   # M, T (and anything rename-free git reports)
         }
+        $path = $tokens[$i + 1]
+        if ($seen.Add($path)) { $files.Add([pscustomobject]@{ path = $path; change = $change }) }
     }
 
-    $untracked = @((git -c core.quotePath=false ls-files --others --exclude-standard -z 2>$null) -join '' -split [char]0 |
-                   Where-Object { $_ })
-    foreach ($path in $untracked) {
+    foreach ($path in @($Untracked -split [char]0 | Where-Object { $_ })) {
         if ($seen.Add($path)) { $files.Add([pscustomobject]@{ path = $path; change = 'added' }) }
     }
-    $global:LASTEXITCODE = 0
     return $files.ToArray()
+}
+
+# Edge: the files the attempt changed since -BaseCommit, read from git.
+function Get-AttemptChangedFiles {
+    param([string]$BaseCommit)
+    $nameStatus = ''
+    if ($BaseCommit) {
+        $nameStatus = (git -c core.quotePath=false diff --name-status --no-renames -z $BaseCommit 2>$null) -join ''
+    }
+    $untracked = (git -c core.quotePath=false ls-files --others --exclude-standard -z 2>$null) -join ''
+    $global:LASTEXITCODE = 0
+    return ConvertFrom-AttemptDiff -NameStatus $nameStatus -Untracked $untracked
+}
+
+# Decision: the attempt's changed files with each resolved conflict file (#367) not yet
+# listed added as 'changed' — the merge commit holds them, but they are the attempt's work.
+function Select-AttemptChangedFiles {
+    param([array]$ChangedFiles = @(), [string[]]$Conflicts = @())
+    $files  = @($ChangedFiles | Where-Object { $null -ne $_ })
+    $listed = @($files | ForEach-Object { $_.path })
+    foreach ($f in $Conflicts) {
+        if ($listed -notcontains $f) { $files += [pscustomobject]@{ path = $f; change = 'changed' } }
+    }
+    return $files
 }
 
 # The "Files changed" section of the 🤖 Implementation record, or '' when nothing did.
@@ -189,7 +217,7 @@ function New-ImplementationRecord {
 # The 🤖 signal that ends a round on a refused edit: each file, why a retry cannot
 # help, and what the owner does next. SECURITY.md § Protected paths explains it.
 function Format-RefusalComment {
-    param([string[]]$RefusedFiles, [string]$Branch, [string]$PushNote = '')
+    param([string[]]$RefusedFiles, [string]$Branch, [string]$PushNote = '', [string]$Repo, [string]$DefaultBranch)
     $list = ($RefusedFiles | ForEach-Object { "- ``$_`` — the engine protects this path" }) -join "`n"
     $body = "🤖❌ Engine refused an edit — needs you`n`n" +
             "The engine would not change these file(s). It protects them in an unattended run, whatever the " +
@@ -197,20 +225,20 @@ function Format-RefusalComment {
             "The change to these files is yours to make: commit it on branch ``$Branch``, then comment on this " +
             "issue — that starts a new round, which builds on the branch and opens the PR."
     if ($PushNote) { $body += "`n`n$PushNote" }
-    $body += "`n`nWhy: [SECURITY.md — Protected paths](https://github.com/$KanbanRepo/blob/$KanbanDefaultBranch/SECURITY.md#protected-paths)."
+    $body += "`n`nWhy: [SECURITY.md — Protected paths](https://github.com/$Repo/blob/$DefaultBranch/SECURITY.md#protected-paths)."
     return $body
 }
 
 # The 🤖 signal that ends a round on conflict markers left after the agent's turn
 # (#367): each file, and what the owner does next.
 function Format-MarkersLeftComment {
-    param([string[]]$MarkerFiles, [string]$Branch)
+    param([string[]]$MarkerFiles, [string]$Branch, [string]$DefaultBranch)
     $list = ($MarkerFiles | ForEach-Object { "- ``$_``" }) -join "`n"
     return "🤖❌ Conflict markers left — needs you`n`n" +
-           "Merging ``$KanbanDefaultBranch`` into ``$Branch`` conflicted, and after the agent's turn these file(s) " +
+           "Merging ``$DefaultBranch`` into ``$Branch`` conflicted, and after the agent's turn these file(s) " +
            "still hold conflict markers, so the merge was aborted, nothing was pushed and no retry was started:`n`n$list`n`n" +
            "Resolve these files on branch ``$Branch`` — with GitHub's conflict editor on the pull request, or by " +
-           "merging ``$KanbanDefaultBranch`` locally — then comment on this issue. That starts a new round with " +
+           "merging ``$DefaultBranch`` locally — then comment on this issue. That starts a new round with " +
            "your comment in the agent's instructions."
 }
 
@@ -219,14 +247,14 @@ function Format-MarkersLeftComment {
 # The MERGE CONFLICT section of the agent prompt (#367), '' when nothing conflicts.
 # It comes before the numbered instructions: settling the merge is the first task.
 function Format-ConflictInstructions {
-    param([string[]]$Conflicts)
+    param([string[]]$Conflicts, [string]$DefaultBranch)
     $files = @($Conflicts | Where-Object { $_ })
     if ($files.Count -eq 0) { return '' }
     $list = ($files | ForEach-Object { "- $_" }) -join "`n"
     return @"
 
 MERGE CONFLICT:
-The orchestrator merged $KanbanDefaultBranch into this branch, and these files conflict:
+The orchestrator merged $DefaultBranch into this branch, and these files conflict:
 $list
 Resolving these conflicts is your FIRST task, before anything else. In each file, keep what
 both sides changed — combine the two versions rather than choosing one — and remove every
@@ -237,37 +265,29 @@ merge, runs the tests and pushes. Conflict markers left in any of these files en
 "@
 }
 
-function Invoke-Develop {
-    param([int]$Number, [string]$Branch, [string]$BaseCommit = '', [string[]]$Conflicts = @())
-    Write-Log "  Phase 1 — Develop issue #$Number on $Branch" -Color Yellow
-    Move-ToLane -IssueNumber $Number -OptionId (Get-LaneOptionId -LaneName 'Implementing') -LaneName 'Implementing'
-    Add-Comment -Number $Number -Body "· branch checked out — starting"
-
-    if ((Get-ChildItem .agents/skills -Recurse -Filter *.md -ErrorAction SilentlyContinue).Count -eq 0) {
-        Write-Log "⚠️ Skills directory is empty — agent constraints will not be applied." -Color Yellow
-    }
-
-    $issue = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
-
-    # Retrieve all agent signal comments (🤖-prefixed) — full decision history for this issue.
-    # Includes review rejections, CI failures, prior implementation summaries, and errors.
-    $signal = (Get-SignalComments -IssueNumber $Number) -join "`n---`n"
+# Decision: the Develop prompt — the issue, the owner's comments (-OwnerComments, which also
+# hold the owner's feedback on the issue's open pull request, #537: a revision round reads the
+# review that started it, and each inline comment under its path:line with its suggestion block
+# verbatim), the 🤖 signal history (-SignalComments: review rejections, CI failures, prior
+# implementation summaries and errors) and the MERGE CONFLICT section (-ConflictInstructions).
+function Format-DevelopPrompt {
+    param(
+        [int]$Number, [string]$Branch, [string]$Title, [string]$Body,
+        [string]$OwnerComments = '', [string[]]$SignalComments = @(), [string]$ConflictInstructions = ''
+    )
+    $signal = $SignalComments -join "`n---`n"
     $signalSection = if ($signal.Trim()) {
         "`nISSUE SIGNAL HISTORY (agent decisions and outcomes — address all rejections and failures before finishing):`n$($signal.Trim())"
     } else { '' }
-
-    # The owner-comments block also holds the owner's feedback on the issue's open pull
-    # request (#537): a revision round reads the review that started it, and each inline
-    # comment under its path:line with its suggestion block verbatim.
-    $prompt = @"
+    return @"
 You are implementing GitHub issue #$Number on branch $Branch in this repository.
 
-ISSUE TITLE: $($issue.title)
+ISSUE TITLE: $Title
 
 ISSUE BODY:
-$($issue.body)
-$(Format-OwnerComments -IssueNumber $Number)$signalSection
-$(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
+$Body
+$OwnerComments$signalSection
+${ConflictInstructions}INSTRUCTIONS:
 0. If the issue body has an "Attempts" section, earlier attempts failed. Read each failure there
    and in the signal history (test output, review rejections, CI logs), find the root cause with the
    ``diagnosis`` skill (``.agents/skills/diagnosis/SKILL.md``), and fix it — do not repeat an approach
@@ -290,6 +310,51 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
    the work needs goes only in ``follow_ups`` — its title, why it is needed, and whether it waits
    on the owner. The orchestrator opens them after the pull request merges.
 "@
+}
+
+# Decision: the progress step a tool call marks — { Name; Comment } for Explored (a Read, Glob
+# or Grep), Writing (a Write or Edit of a file) or Tested (a Bash command running pytest), when
+# -Marked does not hold that step yet; else $null. The three steps never match the same call.
+function Get-ProgressStep {
+    param($Call, [hashtable]$Marked)
+    if ($Call.Name -in @('Read', 'Glob', 'Grep') -and -not $Marked.Explored) {
+        return [pscustomobject]@{ Name = 'Explored'; Comment = '· exploring codebase' }
+    }
+    if ($Call.Name -in @('Write', 'Edit') -and $Call.Input.file_path -and -not $Marked.Writing) {
+        return [pscustomobject]@{ Name = 'Writing'; Comment = '· writing implementation' }
+    }
+    if ($Call.Name -eq 'Bash' -and "$($Call.Input.command)" -match 'pytest' -and -not $Marked.Tested) {
+        return [pscustomobject]@{ Name = 'Tested'; Comment = '· running tests' }
+    }
+    return $null
+}
+
+# Decision: the 🤖 signal of the full test command — Tests Failing with its whole output, or
+# Tests Passing with its last four non-blank lines (one summary line per runner).
+function Format-TestResultComment {
+    param([string]$Output, $ExitCode)
+    if ($ExitCode -ne 0) {
+        return "🤖⚠️ Tests Failing`n`n$(Format-ErrorBlock -Raw $Output)"
+    }
+    $testSummary = (($Output -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last 4) -join "`n"
+    return "🤖✅ Tests Passing`n``````text`n$($testSummary.Trim())`n``````"
+}
+
+function Invoke-Develop {
+    param([int]$Number, [string]$Branch, [string]$BaseCommit = '', [string[]]$Conflicts = @())
+    Write-Log "  Phase 1 — Develop issue #$Number on $Branch" -Color Yellow
+    Move-ToLane -IssueNumber $Number -OptionId (Get-LaneOptionId -LaneName 'Implementing') -LaneName 'Implementing'
+    Add-Comment -Number $Number -Body "· branch checked out — starting"
+
+    if ((Get-ChildItem .agents/skills -Recurse -Filter *.md -ErrorAction SilentlyContinue).Count -eq 0) {
+        Write-Log "⚠️ Skills directory is empty — agent constraints will not be applied." -Color Yellow
+    }
+
+    $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+    $prompt = Format-DevelopPrompt -Number $Number -Branch $Branch -Title $issue.title -Body $issue.body `
+        -SignalComments @(Get-SignalComments -IssueNumber $Number) `
+        -OwnerComments (Format-OwnerComments -IssueNumber $Number) `
+        -ConflictInstructions (Format-ConflictInstructions -Conflicts $Conflicts -DefaultBranch $KanbanDefaultBranch)
 
     $sp       = Get-IssueEstimate -IssueNumber $Number
     $devTask  = Get-ImplementTask -Estimate $sp
@@ -306,17 +371,10 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
     $onToolCall = {
         param($call)
         $implementProgress.Calls.Add($call)
-        if ($call.Name -in @('Read', 'Glob', 'Grep') -and -not $implementProgress.Explored) {
-            $implementProgress.Explored = $true
-            Add-Comment -Number $Number -Body "· exploring codebase"
-        }
-        if ($call.Name -in @('Write', 'Edit') -and $call.Input.file_path -and -not $implementProgress.Writing) {
-            $implementProgress.Writing = $true
-            Add-Comment -Number $Number -Body "· writing implementation"
-        }
-        if ($call.Name -eq 'Bash' -and "$($call.Input.command)" -match 'pytest' -and -not $implementProgress.Tested) {
-            $implementProgress.Tested = $true
-            Add-Comment -Number $Number -Body "· running tests"
+        $step = Get-ProgressStep -Call $call -Marked $implementProgress
+        if ($step) {
+            $implementProgress[$step.Name] = $true
+            Add-Comment -Number $Number -Body $step.Comment
         }
     }
 
@@ -373,11 +431,7 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
     # What really changed (git) and what the engine refused (its result event).
     # The conflicted files the agent resolved are the attempt's work too, even though
     # the merge commit already holds them.
-    $changedFiles = @(Get-AttemptChangedFiles -BaseCommit $BaseCommit)
-    $listed       = @($changedFiles | ForEach-Object { $_.path })
-    foreach ($f in $conflicts) {
-        if ($listed -notcontains $f) { $changedFiles += [pscustomobject]@{ path = $f; change = 'changed' } }
-    }
+    $changedFiles = @(Select-AttemptChangedFiles -ChangedFiles @(Get-AttemptChangedFiles -BaseCommit $BaseCommit) -Conflicts $conflicts)
     $fileSection  = Format-ChangedFiles -ChangedFiles $changedFiles
     $refusedFiles = @($run.RefusedEdits)
     if ($refusedFiles.Count -gt 0) {
@@ -394,14 +448,8 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
     $testExit   = $LASTEXITCODE
     $phaseOneCommands = @([pscustomobject]@{ Name = 'test'; Exit = $testExit })
 
-    if ($testExit -ne 0) {
-        $errBlock = Format-ErrorBlock -Raw $testOutput
-        Add-Comment -Number $Number -Body "🤖⚠️ Tests Failing`n`n$errBlock"
-    } else {
-        $testSummary = (($testOutput -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last 4) -join "`n"
-        Add-Comment -Number $Number -Body "🤖✅ Tests Passing`n``````text`n$($testSummary.Trim())`n``````"
-        Write-Log "  Tests passing ✅" -Color Green
-    }
+    Add-Comment -Number $Number -Body (Format-TestResultComment -Output $testOutput -ExitCode $testExit)
+    if ($testExit -eq 0) { Write-Log "  Tests passing ✅" -Color Green }
 
     $proc = Get-ProcedureRecord -ToolCalls $toolCalls
 
@@ -426,6 +474,64 @@ $(Format-ConflictInstructions -Conflicts $Conflicts)INSTRUCTIONS:
 }
 
 # ── Phase 2: Commit + PR ──────────────────────────────────────────────────────
+
+# Decision: the changed paths in `git status --porcelain` lines — a rename's new side of ' -> '.
+function Get-PorcelainPaths {
+    param([object[]]$Lines = @())
+    return @($Lines |
+        Where-Object { $_.Trim() } |
+        ForEach-Object {
+            $entry = $_.Substring(3).Trim()
+            if ($entry -match ' -> ') { ($entry -split ' -> ')[1] } else { $entry }
+        } | Where-Object { $_ })
+}
+
+# Decision: the URL of the PR `gh pr create` opened — its last line that is a URL, else its
+# whole output.
+function Get-CreatedPRUrl {
+    param([string]$Output)
+    $prUrl = @($Output -split '\r?\n' | Where-Object { $_ -match '^\s*https?://' } | Select-Object -Last 1)[0]
+    if ($prUrl) { return $prUrl.Trim() }
+    return $Output.Trim()
+}
+
+# Decision: the '· PR opened' comment, with the warning that nothing stops a merge when the
+# repository opened it not as a draft (-NotDraft).
+function Format-PROpenedComment {
+    param([string]$PrUrl, [bool]$NotDraft)
+    $opened = "· PR opened — $PrUrl"
+    if ($NotDraft) {
+        $opened += "`n`nThis pull request is not a draft — the repository does not support drafts — so nothing " +
+                   "stops a merge before the workflow releases it. Merge it only once the workflow holds it for you."
+    }
+    return $opened
+}
+
+# Decision: the round has a change of its own to commit — `git diff --cached --name-only`
+# printed anything.
+function Test-StagedChange {
+    param($Staged)
+    return [bool]$Staged
+}
+
+# Decision: how a round with nothing staged ends, from the branch's commit count ahead of the
+# default branch — 'not-pushed' when nothing is ahead and no PR is wanted (-NoPR), 'nothing-ahead'
+# when nothing is ahead (GitHub refuses a PR with no commits between branches), else 'push-prior':
+# the commits the agent made during the run are pushed and go on to the PR.
+function Get-UnstagedRoundEnd {
+    param([int]$AheadCount, [bool]$NoPR)
+    if ($AheadCount -eq 0 -and $NoPR) { return 'not-pushed' }
+    if ($AheadCount -eq 0) { return 'nothing-ahead' }
+    return 'push-prior'
+}
+
+# Decision: what happens to the branch's PR — 'edit' rewrites the description of the one
+# `gh pr list` found, 'create' opens one.
+function Get-PRAction {
+    param($Existing)
+    if ($Existing.Count -gt 0) { return 'edit' }
+    return 'create'
+}
 
 function Invoke-CommitAndPR {
     # -NoPR commits and pushes only (#346): a round the engine's refusal ended keeps
@@ -472,12 +578,7 @@ function Invoke-CommitAndPR {
     }
 
     # Enumerate all changed paths before any git add.
-    $changedPaths = @(@(git status --porcelain 2>&1) |
-        Where-Object { $_.Trim() } |
-        ForEach-Object {
-            $entry = $_.Substring(3).Trim()
-            if ($entry -match ' -> ') { ($entry -split ' -> ')[1] } else { $entry }
-        } | Where-Object { $_ })
+    $changedPaths = @(Get-PorcelainPaths -Lines @(git status --porcelain 2>&1))
 
     # Name them in the issue when they exist. Ship re-derives this from the PR diff —
     # the diff is the truth, and this is only the early warning.
@@ -529,7 +630,7 @@ function Invoke-CommitAndPR {
     # The pull request's title is the first line of the message written for the commit
     # it is opened on (#417); without a new commit of this round, the fallback's.
     $prTitle = $null
-    if (git diff --cached --name-only 2>&1) {
+    if (Test-StagedChange -Staged (git diff --cached --name-only 2>&1)) {
         $diff    = git diff --staged 2>&1 | Out-String
         $message = (Get-CommitMessage -Diff $diff -Number $Number -Title $Title).Message
         $prTitle = @($message -split '\r?\n')[0]
@@ -553,8 +654,9 @@ function Invoke-CommitAndPR {
         $aheadCount = [int]((git rev-list --count "origin/${defaultBranch}..HEAD" 2>$null) | Out-String).Trim()
 
         # -NoPR: commits the agent made during the run still need the push below (#346).
-        if ($aheadCount -eq 0 -and $NoPR) { return @{ PrUrl = $null; Commands = $commands.ToArray(); Pushed = $false } }
-        if ($aheadCount -eq 0) {
+        $unstagedEnd = Get-UnstagedRoundEnd -AheadCount $aheadCount -NoPR $NoPR.IsPresent
+        if ($unstagedEnd -eq 'not-pushed') { return @{ PrUrl = $null; Commands = $commands.ToArray(); Pushed = $false } }
+        if ($unstagedEnd -eq 'nothing-ahead') {
             Write-Log "  Branch has no commits ahead of $defaultBranch — nothing to push or PR." -Color DarkGray
             return @{ PrUrl = $null; Commands = $commands.ToArray(); NothingAhead = $true }
         }
@@ -598,7 +700,7 @@ function Invoke-CommitAndPR {
     $tmp = New-TemporaryFile
     try {
         $body | Out-File $tmp.FullName -Encoding utf8
-        if ($existing.Count -gt 0) {
+        if ((Get-PRAction -Existing $existing) -eq 'edit') {
             # A later round rewrites the description from its own facts (#375) and
             # leaves the title as it is (#417).
             $prUrl = $existing[0].url
@@ -618,24 +720,83 @@ function Invoke-CommitAndPR {
                 $createOut = gh @createArgs 2>&1 | Out-String
             }
             if ($LASTEXITCODE -ne 0) { throw "PR creation failed for issue #${Number}:`n$($createOut.Trim())" }
-            $prUrl = @($createOut -split '\r?\n' | Where-Object { $_ -match '^\s*https?://' } | Select-Object -Last 1)[0]
-            $prUrl = if ($prUrl) { $prUrl.Trim() } else { $createOut.Trim() }
+            $prUrl = Get-CreatedPRUrl -Output $createOut
             Write-Log "  PR created: $prUrl" -Color Green
         }
     } finally {
         Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
     }
 
-    $opened = "· PR opened — $prUrl"
-    if ($notDraft) {
-        $opened += "`n`nThis pull request is not a draft — the repository does not support drafts — so nothing " +
-                   "stops a merge before the workflow releases it. Merge it only once the workflow holds it for you."
-    }
-    Add-Comment -Number $Number -Body $opened
+    Add-Comment -Number $Number -Body (Format-PROpenedComment -PrUrl $prUrl -NotDraft $notDraft)
     return @{ PrUrl = $prUrl; Commands = $commands.ToArray() }
 }
 
 # ── Orchestrator entry point ──────────────────────────────────────────────────
+
+# Decision: the open PRs in `gh pr list --json` output — none when the output is not a JSON list.
+function ConvertFrom-PRList {
+    param([string]$Raw)
+    if ($Raw.StartsWith('[')) { return @($Raw | ConvertFrom-Json) }
+    return @()
+}
+
+# Decision: the branch's open PR goes back to draft — it is listed and marked ready for review.
+function Test-PRToDraft {
+    param([object[]]$OpenPR = @())
+    return [bool]($OpenPR.Count -gt 0 -and $OpenPR[0].PSObject.Properties['isDraft'] -and -not $OpenPR[0].isDraft)
+}
+
+# Decision: how the round starts — 'conflicts' when merging the default branch conflicted (the
+# agent runs even when a PR exists and the run is not forced: review must never start on a
+# half-merged tree), 'skip' when a PR exists and the run is not forced, else 'build'.
+function Get-RoundStart {
+    param([string[]]$Conflicts = @(), [object[]]$OpenPR = @(), [bool]$Force)
+    if (@($Conflicts | Where-Object { $_ }).Count -gt 0) { return 'conflicts' }
+    if (-not $Force -and $OpenPR.Count -gt 0) { return 'skip' }
+    return 'build'
+}
+
+# Decision: the number of this attempt — one past the carrier's attempt_count, else 1.
+function Get-NextAttempt {
+    param($State)
+    if ($State -and $State.PSObject.Properties['attempt_count']) { return [int]$State.attempt_count + 1 }
+    return 1
+}
+
+# Decision: how the round ends — { Name; Items }. From the Develop result alone: 'markers-left'
+# (Items: the files still holding conflict markers), 'refused' (Items: the files the engine
+# refused to edit) or 'tests-failed', else 'done' — the round goes on to the commit. With the
+# commit's result (-CommitResult) too, a branch with nothing ahead of the default branch is
+# 'already-implemented' when the closing note states existing code meets every criterion and
+# left nothing undone, else 'nothing-built' (Items: what it left undone).
+function Get-RoundEnding {
+    param([hashtable]$DevResult, [hashtable]$CommitResult)
+    $ending = { param($Name, $Items = @()) [pscustomobject]@{ Name = $Name; Items = [string[]]@($Items) } }
+    $markerFiles = @($DevResult.MarkerFiles | Where-Object { $_ })
+    if ($markerFiles.Count -gt 0) { return & $ending 'markers-left' $markerFiles }
+    $refused = @($DevResult.RefusedFiles | Where-Object { $_ })
+    if ($refused.Count -gt 0) { return & $ending 'refused' $refused }
+    if (-not $DevResult.TestsPassed) { return & $ending 'tests-failed' }
+    if ($CommitResult -and $CommitResult.NothingAhead) {
+        $leftUndone = @($DevResult.LeftUndone | Where-Object { $_ })
+        if ($DevResult.AlreadyMet -eq $true -and $leftUndone.Count -eq 0) { return & $ending 'already-implemented' }
+        return & $ending 'nothing-built' $leftUndone
+    }
+    return & $ending 'done'
+}
+
+# Decision: the issue's feature branch is still needed — the checked-out branch is not it.
+function Test-NeedsFeatureBranch {
+    param($Current, $Expected)
+    return [bool]($Current -ne $Expected)
+}
+
+# Decision: the branch can take the default branch — `git status --porcelain` printed nothing,
+# so git merge will not refuse over local changes.
+function Test-CanUpdateBranch {
+    param($Porcelain)
+    return -not $Porcelain
+}
 
 function Invoke-Implement {
     param([int]$IssueNumber = 0, [switch]$Force)
@@ -660,7 +821,7 @@ function Invoke-Implement {
     $expectedBranch = Get-BranchName -Number $IssueNumber -Title $meta.title
     $branch         = git rev-parse --abbrev-ref HEAD
 
-    if ($branch -ne $expectedBranch) {
+    if (Test-NeedsFeatureBranch -Current $branch -Expected $expectedBranch) {
         Write-Log "  Creating feature branch for issue #$IssueNumber..." -Color DarkGray
         Add-Comment -Number $IssueNumber -Body "· picked up — branch ``$expectedBranch``"
         $branch = New-FeatureBranch -Number $IssueNumber -Title $meta.title
@@ -671,8 +832,8 @@ function Invoke-Implement {
     # holds the PR for the owner or merges it. Every entry, so a PR opened ready before
     # drafts existed, or a held PR under revision, is covered too.
     $prRaw  = "$(gh pr list --head $branch --json number,url,isDraft --limit 1 2>$null)".Trim()
-    $openPR = if ($prRaw.StartsWith('[')) { @($prRaw | ConvertFrom-Json) } else { @() }
-    if ($openPR.Count -gt 0 -and $openPR[0].PSObject.Properties['isDraft'] -and -not $openPR[0].isDraft) {
+    $openPR = @(ConvertFrom-PRList -Raw $prRaw)
+    if (Test-PRToDraft -OpenPR $openPR) {
         Write-Log "  PR #$($openPR[0].number) is ready for review — back to draft while the workflow works on it." -Color DarkGray
         $null = Set-PRReady -PRNumber $openPR[0].number -Undo
     }
@@ -695,21 +856,20 @@ function Invoke-Implement {
     $conflicts = @()
     if (Test-RemoteBranch -Branch $branch) {
         $dirtyTree = git status --porcelain 2>$null
-        if ($dirtyTree) {
-            Write-Log "  Working tree has uncommitted changes — skipping the update from $KanbanDefaultBranch (ship will still merge it)." -Color Yellow
-        } else {
+        if (Test-CanUpdateBranch -Porcelain $dirtyTree) {
             $update    = Update-Branch -IssueNumber $IssueNumber -Branch $branch
             $conflicts = @($update.Conflicts | Where-Object { $_ })
+        } else {
+            Write-Log "  Working tree has uncommitted changes — skipping the update from $KanbanDefaultBranch (ship will still merge it)." -Color Yellow
         }
     }
 
-    if ($conflicts.Count -gt 0) {
-        # The agent runs even when a PR exists and the run is not forced: review must
-        # never start on a half-merged tree.
+    $start = Get-RoundStart -Conflicts $conflicts -OpenPR $openPR -Force $Force.IsPresent
+    if ($start -eq 'conflicts') {
         $list = ($conflicts | ForEach-Object { "- ``$_``" }) -join "`n"
         Add-Comment -Number $IssueNumber -Body ("🤖⚠️ Merge conflict with $KanbanDefaultBranch — the agent resolves it first`n`n" +
             "Merging ``$KanbanDefaultBranch`` into ``$branch`` conflicts in:`n`n$list")
-    } elseif (-not $Force -and $openPR.Count -gt 0) {
+    } elseif ($start -eq 'skip') {
         Write-Log "  PR #$($openPR[0].number) already exists — skipping implement." -Color DarkGray
         return [pscustomobject]@{ Outcome = 'done'; PrUrl = $openPR[0].url }
     }
@@ -721,12 +881,12 @@ function Invoke-Implement {
     try {
         $devResult = Invoke-Develop -Number $IssueNumber -Branch $branch -BaseCommit $headBefore -Conflicts $conflicts
 
-        $stateForAttempt = Get-IssueState -IssueNumber $IssueNumber
-        $runAttempt      = if ($stateForAttempt -and $stateForAttempt.PSObject.Properties['attempt_count']) { [int]$stateForAttempt.attempt_count + 1 } else { 1 }
-        $maxR            = $OrchestratorConfig.MaxRetries
+        $runAttempt = Get-NextAttempt -State (Get-IssueState -IssueNumber $IssueNumber)
+        $maxR       = $OrchestratorConfig.MaxRetries
 
-        $markerFiles = @($devResult.MarkerFiles | Where-Object { $_ })
-        if ($markerFiles.Count -gt 0) {
+        $ending = Get-RoundEnding -DevResult $devResult
+        if ($ending.Name -eq 'markers-left') {
+            $markerFiles = $ending.Items
             # Conflict markers left after the agent's turn (#367). The same merge retried
             # unchanged would end the same way, so the round ends here, like a refused
             # edit. The merge is aborted and nothing is pushed: a commit with markers
@@ -741,13 +901,13 @@ function Invoke-Implement {
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
                 -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
 
-            Add-Comment -Number $IssueNumber -Body (Format-MarkersLeftComment -MarkerFiles $markerFiles -Branch $branch)
+            Add-Comment -Number $IssueNumber -Body (Format-MarkersLeftComment -MarkerFiles $markerFiles -Branch $branch -DefaultBranch $KanbanDefaultBranch)
 
             Stop-Stage -Outcome blocked -AttemptRecorded -Message $reason
         }
 
-        $refused = @($devResult.RefusedFiles | Where-Object { $_ })
-        if ($refused.Count -gt 0) {
+        if ($ending.Name -eq 'refused') {
+            $refused = $ending.Items
             # The engine refused an edit to a path it protects (#346). The refusal is a
             # property of the path, not of the attempt, so the round ends here, before
             # the tests-failed retry and without a review. The rest of the work is
@@ -773,12 +933,12 @@ function Invoke-Implement {
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
                 -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
 
-            Add-Comment -Number $IssueNumber -Body (Format-RefusalComment -RefusedFiles $refused -Branch $branch -PushNote $pushNote)
+            Add-Comment -Number $IssueNumber -Body (Format-RefusalComment -RefusedFiles $refused -Branch $branch -PushNote $pushNote -Repo $KanbanRepo -DefaultBranch $KanbanDefaultBranch)
 
             Stop-Stage -Outcome blocked -AttemptRecorded -Message $reason
         }
 
-        if (-not $devResult.TestsPassed) {
+        if ($ending.Name -eq 'tests-failed') {
             # Post a partial Implementation comment, then end on 'failed' for a retry.
             $record = New-ImplementationRecord -DevResult $devResult -Commands @($devResult.PhaseOneCommands)
             Add-Comment -Number $IssueNumber -Body $record.Body
@@ -800,31 +960,31 @@ function Invoke-Implement {
         $record = New-ImplementationRecord -DevResult $devResult -Commands (@($devResult.PhaseOneCommands) + @($commitResult.Commands))
         Add-Comment -Number $IssueNumber -Body $record.Body
 
-        if ($commitResult.NothingAhead) {
+        $ending = Get-RoundEnding -DevResult $devResult -CommitResult $commitResult
+        if ($ending.Name -eq 'already-implemented') {
             # The branch has no commits ahead of the default branch (#516). That only
             # shows nothing changed; the closing note's fields say why. Closed as done
             # only when the agent states existing code meets every criterion and left
             # nothing undone — otherwise held at once, as a retry of the same input
             # would end the same way.
-            $leftUndone = @($devResult.LeftUndone | Where-Object { $_ })
-            if ($devResult.AlreadyMet -eq $true -and $leftUndone.Count -eq 0) {
-                Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason '' `
-                    -Attempt $runAttempt -Max $maxR `
-                    -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
-                    -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
-                Add-Comment -Number $IssueNumber -Body ("🤖✅ Already Implemented`n`nThe implementing agent states that existing code " +
-                    "already meets every acceptance criterion — branch ``$branch`` has no commits ahead of " +
-                    "``$KanbanDefaultBranch`` and the tests pass. Closing without raising a PR.")
-                Write-Log "✅ Implement complete — issue already satisfied; no PR needed." -Color Green
-                return [pscustomobject]@{ Outcome = 'no_change'; PrUrl = $null }
-            }
+            Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason '' `
+                -Attempt $runAttempt -Max $maxR `
+                -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
+                -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
+            Add-Comment -Number $IssueNumber -Body ("🤖✅ Already Implemented`n`nThe implementing agent states that existing code " +
+                "already meets every acceptance criterion — branch ``$branch`` has no commits ahead of " +
+                "``$KanbanDefaultBranch`` and the tests pass. Closing without raising a PR.")
+            Write-Log "✅ Implement complete — issue already satisfied; no PR needed." -Color Green
+            return [pscustomobject]@{ Outcome = 'no_change'; PrUrl = $null }
+        }
 
+        if ($ending.Name -eq 'nothing-built') {
             $reason = 'Nothing was built'
             Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason $reason `
                 -Attempt $runAttempt -Max $maxR `
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
                 -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
-            Add-Comment -Number $IssueNumber -Body (Format-NothingBuiltComment -LeftUndone $leftUndone)
+            Add-Comment -Number $IssueNumber -Body (Format-NothingBuiltComment -LeftUndone $ending.Items)
             Stop-Stage -Outcome blocked -AttemptRecorded -Message "Nothing was built for issue #$IssueNumber — the issue stays open."
         }
 
