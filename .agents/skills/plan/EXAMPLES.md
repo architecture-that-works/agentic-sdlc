@@ -66,9 +66,9 @@ No Claude integration yet — proves SSE framing only.
 - Error response: HTTP 400 if q missing; `data: error <message>` on Claude failure
 
 **Testing Decisions**
-- Unit: mock Claude SDK; assert emitted event sequence matches expected token list
-- Integration: real HTTP request; assert SSE event sequence via client parser
-- Acceptance: GET /stream?q=hello returns ≥ 1 data: events followed by data: [DONE]
+- Event framing (module): the server's request-routing table gains rows for /stream with and without q; a new test for the token-to-event framing, new behaviour, with the Claude SDK mocked at its boundary
+- Stream end to end (integration): one new test — a real HTTP request reads ≥ 1 data: event followed by data: [DONE]
+- No new smoke test: the existing health-check smoke test already proves the server starts
 
 **Out of Scope**
 - Multi-turn streaming — deferred: single call first
@@ -79,11 +79,11 @@ No Claude integration yet — proves SSE framing only.
 
 ### Step 3 — Decompose into child issues
 
-Each child is a `title`, its `sections` (one per heading of the issue template), an `estimate`,
-a `priority` and the `needs_owner` hint — never a label, and never an issue plan opens itself. The
-orchestrator opens every child through its one issue-opening function, `New-AgentIssue`
-(`lib/GitHub.ps1`): a title and a body only, ending with `Parent: #<n>`. Refine runs on each
-child when it opens, like any issue. A child with `needs_owner` gets a planner note in its body,
+Each child is a `title`, its `sections` (one per heading of the issue template) and the
+`needs_owner` hint — never a label, estimate or priority (refine sizes each child), and never
+an issue plan opens itself. The orchestrator opens every child through its one issue-opening
+function, `New-AgentIssue` (`lib/GitHub.ps1`): a title and a body only, ending with
+`Parent: #<n>`. Refine runs on each child when it opens, like any issue. A child with `needs_owner` gets a planner note in its body,
 so refine checks the decision with the owner.
 
 ```json
@@ -91,8 +91,6 @@ so refine checks the decision with the owner.
   {
     "title": "feat(streaming): tracer bullet — GET /stream returns SSE token sequence",
     "needs_owner": false,
-    "estimate": 2,
-    "priority": "P2",
     "sections": {
       "Goal": "Prove the full SSE pipe works end-to-end with hardcoded tokens.",
       "Description": "Implement the minimal GET /stream endpoint that streams three hardcoded tokens and emits data: [DONE]. No Claude integration yet — validates SSE framing only.",
@@ -111,8 +109,6 @@ so refine checks the decision with the owner.
   {
     "title": "feat(streaming): integrate Claude streaming SDK into GET /stream",
     "needs_owner": false,
-    "estimate": 3,
-    "priority": "P2",
     "sections": {
       "Goal": "Replace hardcoded tokens with a real Claude completion stream.",
       "Description": "Wire the Claude SDK streaming call into the tracer-bullet endpoint. The API key is read from Settings.",
@@ -132,8 +128,6 @@ so refine checks the decision with the owner.
   {
     "title": "test(streaming): end-to-end integration test for GET /stream",
     "needs_owner": true,
-    "estimate": 2,
-    "priority": "P3",
     "sections": {
       "Goal": "Verify the SSE endpoint against a real HTTP client.",
       "Description": "An integration test makes a real HTTP request to a running server and parses the SSE event stream. It needs a real Claude API key in CI, which only the owner can provide.",

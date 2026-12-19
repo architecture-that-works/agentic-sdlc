@@ -111,7 +111,7 @@ New context: src/streaming/ — owns SSE lifecycle and Claude streaming adapter.
 **Input:** query param `q` (string, max 1 000 chars, required)
 **Output:** `Content-Type: text/event-stream`; each event: `data: <token>\n\n`; terminal: `data: [DONE]\n\n`
 **Error States:** HTTP 400 if `q` absent; `data: error <message>\n\n` then close on Claude failure
-**Testability:** mock Claude SDK; assert emitted event sequence matches expected token list
+**Testability:** the request-routing table gains rows for `/stream` with and without `q`; token-to-event framing is new behaviour, so one new test, with the Claude SDK mocked at its boundary
 
 ## Constraints
 - Standard Library First (`TEMPLATE.md` constraint): use http.server + manual write; no FastAPI

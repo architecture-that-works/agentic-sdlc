@@ -490,13 +490,24 @@ function Read-IssueComments {
     } | Where-Object { $_ })
 }
 
+# The one answer to "is this the owner's text?", for an issue comment, a pull request
+# comment, a review or an inline review comment, from the author's REST fields: a person
+# (not a bot) in TrustedAuthors, and not the orchestrator itself (Test-OrchestratorAuthor).
+# Anything else — any bot, anyone without write access — never reaches an agent prompt.
+function Test-OwnerAuthor {
+    param([Parameter(Mandatory)]$Comment)
+    return "$($Comment.type)" -ne 'Bot' -and "$($Comment.association)" -in $OrchestratorConfig.TrustedAuthors -and
+        -not (Test-OrchestratorAuthor -Login "$($Comment.login)" -Type "$($Comment.type)" -Association "$($Comment.association)" -Body "$($Comment.body)")
+}
+
 # Comments written by a person with write access — the owner's answers and
-# guidance. Excluded: the orchestrator's own comments (Test-OrchestratorAuthor), any
-# bot, and anyone without write access, whose text must never reach an agent prompt.
-# -Since as Read-IssueComments. -Strict throws on a failed read instead of returning
-# nothing, for callers that must not mistake "could not read" for "no comments".
+# guidance (Test-OwnerAuthor). -Since as Read-IssueComments. -Strict throws on a failed
+# read instead of returning nothing, for callers that must not mistake "could not read"
+# for "no comments". -WithPR adds the owner's feedback on the issue's open feature pull
+# request (Get-PRFeedback), merged oldest first; each entry is { login; created_at; body },
+# and an inline review comment also carries path and line.
 function Get-OwnerComments {
-    param([Parameter(Mandatory)][int]$IssueNumber, [object]$Since = $null, [switch]$Strict)
+    param([Parameter(Mandatory)][int]$IssueNumber, [object]$Since = $null, [switch]$Strict, [switch]$WithPR)
 
     try { $comments = Read-IssueComments -IssueNumber $IssueNumber -Since $Since }
     catch {
@@ -504,22 +515,176 @@ function Get-OwnerComments {
         Write-Log "  ⚠️ $($_.Exception.Message)" -Color Yellow
         return @()
     }
-    return @($comments | Where-Object {
-        $_.type -ne 'Bot' -and $_.association -in $OrchestratorConfig.TrustedAuthors -and
-            -not (Test-OrchestratorAuthor -Login $_.login -Type $_.type -Association $_.association -Body $_.body)
-    } | ForEach-Object { [pscustomobject]@{ login = $_.login; created_at = $_.created_at; body = $_.body } })
+    $owner = @($comments | Where-Object { Test-OwnerAuthor -Comment $_ } |
+        ForEach-Object { [pscustomobject]@{ login = $_.login; created_at = $_.created_at; body = $_.body } })
+    if (-not $WithPR) { return $owner }
+    $feedback = @(Get-PRFeedback -IssueNumber $IssueNumber)
+    if ($feedback.Count -eq 0) { return $owner }
+    return @(@($owner) + $feedback | Sort-Object { [datetime]$_.created_at })
 }
 
-# The owner's comments as a prompt block ('' when there are none). Every stage
-# that writes or judges the work reads it, so context or guidance written in a
-# comment reaches the agent without editing the issue body.
+# The owner's comments, and their feedback on the issue's open pull request, as a prompt
+# block ('' when there are none). Every stage that writes or judges the work reads it, so
+# context or guidance written in a comment, a review or on a line of the diff reaches the
+# agent without editing the issue body. An inline comment is headed by its path:line, and
+# every body is copied verbatim, so a suggestion block arrives unchanged.
 function Format-OwnerComments {
     param([Parameter(Mandatory)][int]$IssueNumber)
-    $comments = @(Get-OwnerComments -IssueNumber $IssueNumber)
+    $comments = @(Get-OwnerComments -IssueNumber $IssueNumber -WithPR)
     if ($comments.Count -eq 0) { return '' }
-    $lines = $comments | ForEach-Object { "[$($_.login), $($_.created_at)]`n$($_.body)" }
+    $lines = $comments | ForEach-Object {
+        "[$($_.login), $($_.created_at)]$(Format-FeedbackWhere -Entry $_)`n$($_.body)"
+    }
     return "`nOWNER COMMENTS (oldest first — the issue owner's decisions, context and instructions; " +
            "they take precedence over earlier agent output):`n" + ($lines -join "`n---`n") + "`n"
+}
+
+# ── Feedback on a pull request (#537) ─────────────────────────────────────────
+# The owner reviews a held pull request where it lives. Its conversation comments, its
+# reviews and the inline comments on its diff are owner comments on its issue: routed by
+# the comment router (Invoke-Orchestration -From comment -PRNumber) and read into the
+# owner-comments block. Every result comes from REST fields, never from the text.
+
+# The one copy of the branch rule: feature/<n>-… is issue n's branch (Get-BranchName
+# builds it). 0 for any other branch — Dependabot's, template-update, main.
+function Get-BranchIssue {
+    param([string]$Branch)
+    if ("$Branch" -match '^feature/(\d+)-') { return [int]$Matches[1] }
+    return 0
+}
+
+# Decision: the issue a pull request belongs to, from its REST fields — n for an open PR
+# whose head is the branch feature/<n>-… in repository -Repo, 0 for any other: closed or
+# merged, a fork's, Dependabot's, template-update.
+function Get-PRHeadIssue {
+    param([string]$State, [string]$HeadRepo, [string]$Ref, [Parameter(Mandatory)][string]$Repo)
+    if ($State -ne 'open' -or $HeadRepo -ne $Repo) { return 0 }
+    return Get-BranchIssue -Branch $Ref
+}
+
+# Decision: whether a review's state makes it feedback. Only a Comment or a Request changes
+# review counts: an Approve never does (the owner's merge stays the one approval), nor does
+# a dismissed or a pending one. The one copy of that rule, for routing and for the prompt.
+function Test-FeedbackReviewState {
+    param([string]$State)
+    return $State -in @('COMMENTED', 'CHANGES_REQUESTED')
+}
+
+# Decision: whether a review is feedback the router acts on — a counting state
+# (Test-FeedbackReviewState), written by the owner (Test-OwnerAuthor: no bot, no outsider,
+# not the orchestrator's own review), and with a body or at least one inline comment
+# (-InlineCount). A missing review ($null) is not.
+function Test-ReviewFeedback {
+    param($Review, [int]$InlineCount = 0)
+    if (-not $Review) { return $false }
+    if (-not (Test-FeedbackReviewState -State "$($Review.state)")) { return $false }
+    if (-not (Test-OwnerAuthor -Comment $Review)) { return $false }
+    return [bool]("$($Review.body)".Trim()) -or $InlineCount -gt 0
+}
+
+# Decision: the owner's feedback entries from a pull request's conversation comments
+# (-Talk), reviews (-Reviews) and inline comments (-Inline), each as Read-IssueComments and
+# Read-PRList give them. A review counts with a body in a counting state
+# (Test-FeedbackReviewState); an inline comment counts unless its review is in a state that
+# does not count (an Approve's inline comments are not feedback either). Every entry is by
+# the owner (Test-OwnerAuthor). Entries as Get-OwnerComments gives them; an inline one
+# carries path and line — original_line when line is null, $null for a whole-file comment.
+# Bodies verbatim.
+function Select-PRFeedback {
+    param([object[]]$Talk = @(), [object[]]$Reviews = @(), [object[]]$Inline = @())
+    $silent = @($Reviews | Where-Object { -not (Test-FeedbackReviewState -State "$($_.state)") } | ForEach-Object { [long]$_.id })
+    $entries = [System.Collections.Generic.List[object]]::new()
+    foreach ($c in $Talk) {
+        if (Test-OwnerAuthor -Comment $c) { $entries.Add([pscustomobject]@{ login = $c.login; created_at = $c.created_at; body = $c.body }) }
+    }
+    foreach ($r in $Reviews) {
+        if ((Test-FeedbackReviewState -State "$($r.state)") -and "$($r.body)".Trim() -and (Test-OwnerAuthor -Comment $r)) {
+            $entries.Add([pscustomobject]@{ login = $r.login; created_at = $r.created_at; body = $r.body })
+        }
+    }
+    foreach ($c in $Inline) {
+        if ($null -ne $c.review_id -and [long]$c.review_id -in $silent) { continue }
+        if (-not (Test-OwnerAuthor -Comment $c)) { continue }
+        $line = if ($null -ne $c.line) { $c.line } else { $c.original_line }
+        $entries.Add([pscustomobject]@{ login = $c.login; created_at = $c.created_at; body = $c.body; path = $c.path; line = $line })
+    }
+    return @($entries)
+}
+
+# Decision: the header an owner-comments entry is shown under — '' for a comment, the
+# path for a whole-file inline comment, path:line for one on a line.
+function Format-FeedbackWhere {
+    param([Parameter(Mandatory)]$Entry)
+    if (-not ($Entry.PSObject.Properties['path'] -and $Entry.path)) { return '' }
+    if ($Entry.PSObject.Properties['line'] -and $null -ne $Entry.line -and "$($Entry.line)") { return "`n$($Entry.path):$($Entry.line)" }
+    return "`n$($Entry.path)"
+}
+
+# The issue an open pull request of this repository belongs to (Get-PRHeadIssue). Read over
+# REST: the issue_comment payload has no head. Throws on a failed read.
+$KanbanPRHeadJq = '{state: .state, ref: .head.ref, repo: .head.repo.full_name}'
+
+function Resolve-PRIssue {
+    param([Parameter(Mandatory)][int]$PRNumber)
+    $raw = gh api "repos/$KanbanRepo/pulls/$PRNumber" --jq $KanbanPRHeadJq 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not read pull request #${PRNumber}: $($raw.Trim())" }
+    $pr = $raw | ConvertFrom-Json
+    return Get-PRHeadIssue -State "$($pr.state)" -HeadRepo "$($pr.repo)" -Ref "$($pr.ref)" -Repo $KanbanRepo
+}
+
+# Every review of a pull request, oldest first, across every page: { id; state; login;
+# type; association; created_at (submitted); body }. state is APPROVED, CHANGES_REQUESTED,
+# COMMENTED, … as REST gives it. Throws on a failed read.
+$KanbanReviewsJq = '.[] | {id: .id, state: .state, login: .user.login, type: .user.type, association: .author_association, created_at: .submitted_at, body: .body} | @json'
+
+# Every inline comment on a pull request's diff, oldest first, across every page:
+# { review_id; login; type; association; created_at; body; path; line; original_line }.
+# line is null on a line the diff no longer shows; original_line is where it was written.
+$KanbanReviewCommentsJq = '.[] | {review_id: .pull_request_review_id, login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body, path: .path, line: .line, original_line: .original_line} | @json'
+
+function Read-PRList {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Jq)
+    $out = gh api --paginate "repos/$KanbanRepo/$Path`?per_page=100" --jq $Jq 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Could not read $($Path): $(($out | Out-String).Trim())" }
+    return @($out | Where-Object { "$_".Trim() } | ForEach-Object { "$_" | ConvertFrom-Json })
+}
+
+# True when review -ReviewId on pull request -PRNumber is feedback the router acts on
+# (Test-ReviewFeedback). The dispatched run checks again what the relay's gate checked,
+# from REST: the relay ran a workflow the pull request may have changed.
+function Test-PRFeedback {
+    param([Parameter(Mandatory)][int]$PRNumber, [Parameter(Mandatory)][long]$ReviewId)
+    $review = @(Read-PRList -Path "pulls/$PRNumber/reviews" -Jq $KanbanReviewsJq | Where-Object { [long]$_.id -eq $ReviewId }) | Select-Object -First 1
+    $inline = @(Read-PRList -Path "pulls/$PRNumber/comments" -Jq $KanbanReviewCommentsJq | Where-Object { [long]$_.review_id -eq $ReviewId })
+    return Test-ReviewFeedback -Review $review -InlineCount $inline.Count
+}
+
+# The number of issue -IssueNumber's open feature pull request in this repository; 0 when
+# it has none. Found by the branch rule (Get-BranchIssue), not by the title.
+function Get-IssuePR {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    $raw = gh pr list --repo $KanbanRepo --state open --limit 200 --json number,headRefName,isCrossRepository 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not list the open pull requests:`n$($raw.Trim())" }
+    $pr = @($raw | ConvertFrom-Json | Where-Object { -not $_.isCrossRepository -and (Get-BranchIssue -Branch $_.headRefName) -eq $IssueNumber }) | Select-Object -First 1
+    return $(if ($pr) { [int]$pr.number } else { 0 })
+}
+
+# The owner's feedback on the issue's open feature pull request (Select-PRFeedback): its
+# conversation comments, reviews and inline comments, read over REST. A failed read is
+# logged and gives none: a prompt is built without it.
+function Get-PRFeedback {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    try {
+        $pr = Get-IssuePR -IssueNumber $IssueNumber
+        if ($pr -eq 0) { return @() }
+        $talk    = @(Read-IssueComments -IssueNumber $pr)
+        $reviews = @(Read-PRList -Path "pulls/$pr/reviews" -Jq $KanbanReviewsJq)
+        $inline  = @(Read-PRList -Path "pulls/$pr/comments" -Jq $KanbanReviewCommentsJq)
+    } catch {
+        Write-Log "  ⚠️ $($_.Exception.Message)" -Color Yellow
+        return @()
+    }
+    return @(Select-PRFeedback -Talk $talk -Reviews $reviews -Inline $inline)
 }
 
 # The orchestrator's own signal comments on an issue, oldest first: comments that start with
@@ -910,7 +1075,7 @@ function Get-MergedFeatureIssues {
     $raw = gh api --paginate "repos/$KanbanRepo/pulls?state=closed&per_page=100" `
         --jq '.[] | select(.merged_at != null and .head.repo.full_name == .base.repo.full_name) | .head.ref' 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "Could not list the merged pull requests: $($raw.Trim())" }
-    return @($raw -split '\r?\n' | Where-Object { $_ -match '^feature/(\d+)-' } | ForEach-Object { [int]($_ -replace '^feature/(\d+)-.*$', '$1') } | Sort-Object -Unique)
+    return @($raw -split '\r?\n' | ForEach-Object { Get-BranchIssue -Branch $_.Trim() } | Where-Object { $_ -gt 0 } | Sort-Object -Unique)
 }
 
 # The one heading of the close note — how the handler, reconciliation and the
@@ -976,8 +1141,9 @@ function Set-PRReady {
 
 # ── Comment helper ────────────────────────────────────────────────────────────
 
+# -PullRequest posts on pull request -Number's conversation instead of an issue's.
 function Add-Comment {
-    param([int]$Number, [string]$Body)
+    param([int]$Number, [string]$Body, [switch]$PullRequest)
     # Every orchestrator comment starts with 🤖 (signal) or · (noise). In a workflow the
     # orchestrator posts as its GitHub App and is recognised by that author; run by hand it
     # posts on the person's own gh login, and then this prefix is what tells its comments
@@ -993,7 +1159,8 @@ function Add-Comment {
     $tmp = New-TemporaryFile
     try {
         $Body | Out-File $tmp.FullName -Encoding utf8
-        $out = gh issue comment $Number --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-String
+        $kind = if ($PullRequest) { 'pr' } else { 'issue' }
+        $out = gh $kind comment $Number --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) {
             Write-Log "  ⚠️ Failed to post comment on #${Number}: $($out.Trim())" -Color Yellow
         }
@@ -1122,9 +1289,7 @@ function Get-BranchName {
 }
 
 function Get-CurrentIssueNumber {
-    $branch = git rev-parse --abbrev-ref HEAD 2>$null
-    if ($branch -match 'feature/(\d+)') { return [int]$Matches[1] }
-    return 0
+    return Get-BranchIssue -Branch "$(git rev-parse --abbrev-ref HEAD 2>$null)"
 }
 
 # True when origin already carries this branch. Used to distinguish "first run for
@@ -1381,9 +1546,9 @@ function Move-ToLane {
     }
 }
 
-# An issue opened in the GitHub UI or through the API never went through
-# `sync.ps1`, so it is not on the board: every lane move would skip it and refine
-# could not set its estimate. Add it once, and record it in the item cache so the
+# An issue opened in the GitHub UI or through the API (intake, plan's child issues)
+# is not on the board: every lane move would skip it and refine could not set its
+# estimate. Add it once, and record it in the item cache so the
 # same pass sees it (with empty estimate/priority, which refine then fills in).
 # It lands in Backlog — not started: being refined, or waiting on the owner — so it
 # is never an item without a Status, which board views can hide.

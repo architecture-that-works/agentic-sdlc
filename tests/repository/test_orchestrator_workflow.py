@@ -18,7 +18,11 @@ JOBS = (
     "issue-closed",
     "conflict-rounds",
     "reconcile",
+    "pr-resolve",
+    "pr-feedback",
 )
+# The one job that signs in as nobody: it runs the PR's own workflow, so it holds no secret.
+RELAY = "pr-review-relay"
 TOKEN_ACTION = re.compile(
     r"uses: actions/create-github-app-token@[0-9a-f]{40} # v\d+\.\d+\.\d+$",
     re.MULTILINE,
@@ -56,7 +60,17 @@ def test_each_run_is_named_for_its_stage():
     """The Actions list reads like the state machine: a run is named for the job its
     trigger starts and the issue it works on, not only the issue's title (#442)."""
     run_name = _run_name()
-    for stage in ("refine", "implement", "comment", "closed", "pr-closed", "reconcile"):
+    for stage in (
+        "refine",
+        "implement",
+        "comment",
+        "pr-comment",
+        "pr-review",
+        "feedback",
+        "closed",
+        "pr-closed",
+        "reconcile",
+    ):
         assert f"'{stage}" in run_name, stage
     assert "github.event.issue.number" in run_name
     assert "github.event.pull_request.number" in run_name
@@ -116,7 +130,7 @@ def test_owner_comment_re_refines_or_retries():
 
 def test_no_decision_child_issues():
     text = WORKFLOW.read_text(encoding="utf-8")
-    assert "options: [refine, implement, ship]" in text
+    assert "options: [refine, implement, ship, feedback]" in text
 
 
 def test_a_closed_issue_is_cleared_without_the_model():
@@ -445,6 +459,8 @@ def test_no_step_reads_a_stored_github_token():
     secrets, and every GH_TOKEN and credentialed checkout reads the token step's output."""
     code = _code(WORKFLOW.read_text(encoding="utf-8"))
     assert "secrets.GH_TOKEN" not in code
+    # The relay's run token may only dispatch a workflow (its own test, below).
+    code = code.replace(_code(_job(RELAY)), "")
     tokens = re.findall(r"^\s+(?:GH_TOKEN|token): (.+)$", code, re.MULTILINE)
     assert tokens
     assert set(tokens) == {"${{ steps.app-token.outputs.token }}"}
@@ -454,3 +470,93 @@ def test_no_step_reads_a_stored_github_token():
                 assert "GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}" in step, (
                     f"{name}: {step.splitlines()[0]}"
                 )
+
+
+def test_feedback_on_a_feature_pr_is_routed_as_an_owner_comment():
+    """The owner reviews a held PR where it lives (#537): a conversation comment on a PR
+    and a submitted review start a route; an inline comment belongs to its review, so
+    pull_request_review_comment is no trigger. The comment job still ignores PR comments:
+    pr-resolve takes them, with the comment job's author filters."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert re.search(r"pull_request_review:\s*\n\s*types: \[submitted\]", text)
+    assert "pull_request_review_comment" not in _code(text)
+    assert "!github.event.issue.pull_request" in _job("comment")
+    resolve = _job("pr-resolve")
+    for guard in (
+        "(github.event_name == 'workflow_dispatch' && inputs.stage == 'feedback')",
+        "github.event.issue.pull_request &&",
+        "github.event.issue.state == 'open'",
+        '["OWNER","MEMBER","COLLABORATOR"]',
+        "github.event.comment.user.type != 'Bot'",
+        "!startsWith(github.event.comment.body, '🤖')",
+        "!startsWith(github.event.comment.body, '·')",
+    ):
+        assert guard in resolve, guard
+    assert "Resolve-PRIssue -PRNumber" in resolve
+    feedback = _job("pr-feedback")
+    assert "needs: pr-resolve" in feedback
+    assert "needs.pr-resolve.outputs.issue != '0'" in feedback
+    assert (
+        "Invoke-Orchestration -From comment -IssueNumber ([int]$env:KANBAN_ISSUE) "
+        "-PRNumber ([int]$env:PR_NUMBER) -ReviewId" in feedback
+    )
+
+
+def test_a_review_only_relays_to_the_default_branch():
+    """pull_request_review runs the workflow of the PR's merge ref, which a held PR may
+    have changed. The job it starts holds no secret, no App token and no checkout, and
+    its run token may only dispatch: it dispatches stage=feedback on the default branch.
+    An Approve, a bot's, an outsider's or an orchestrator review never dispatches, nor
+    does one on a Dependabot, template-update, fork or closed PR."""
+    relay = _job(RELAY)
+    code = _code(relay)
+    for guard in (
+        "github.event_name == 'pull_request_review'",
+        "github.event.pull_request.state == 'open'",
+        "github.event.review.state != 'approved'",
+        "github.event.pull_request.head.repo.full_name == github.repository",
+        "startsWith(github.event.pull_request.head.ref, 'feature/')",
+        '\'["OWNER","MEMBER","COLLABORATOR"]\'), github.event.review.author_association)',
+        "github.event.review.user.type != 'Bot'",
+        "!startsWith(github.event.review.body, '🤖')",
+        "!startsWith(github.event.review.body, '·')",
+    ):
+        assert guard in code, guard
+    assert "secrets." not in code
+    assert "app-token" not in code
+    assert "actions/checkout" not in code
+    assert "Orchestrator.psd1" not in code
+    assert re.search(r"permissions:\s*\n\s*actions: write\s*\n\s*steps:", code)
+    assert len(_steps(relay)) == 1
+    assert "GH_TOKEN: ${{ github.token }}" in code
+    assert "DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}" in code
+    assert (
+        'gh workflow run orchestrator.yml --repo "$GITHUB_REPOSITORY" --ref "$DEFAULT_BRANCH"'
+        in code
+    )
+    assert "-f stage=feedback" in code
+    assert "REVIEW_ID: ${{ github.event.review.id }}" in code
+
+
+def test_pr_feedback_runs_the_default_branchs_orchestrator_without_credentials():
+    """Both jobs that handle PR feedback check out the default branch, never the PR's
+    merge ref, keep no credentials (neither pushes: a revision is queued at
+    agent:backlog, whose label event starts the implement run), and import the
+    orchestrator from that checkout. pr-feedback joins the issue's refine group, so it
+    never runs beside a refine or a comment of the same issue."""
+    for name in ("pr-resolve", "pr-feedback"):
+        job = _code(_job(name))
+        checkouts = job.count("actions/checkout@")
+        assert checkouts == 1, name
+        assert "ref: ${{ github.event.repository.default_branch }}" in job, name
+        assert job.count("persist-credentials: false") == checkouts, name
+        imports = re.findall(r"Import-Module (.+)$", job, re.MULTILINE)
+        assert imports == [
+            '"$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force'
+        ], name
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in _job("pr-resolve")
+    group = re.search(
+        r"concurrency:\s*\n\s*group: (.+)$", _code(_job("pr-feedback")), re.MULTILINE
+    )
+    assert group and group.group(1) == "refine-${{ needs.pr-resolve.outputs.issue }}"
+    assert "cancel-in-progress: false" in _job("pr-feedback")

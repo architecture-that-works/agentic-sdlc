@@ -5,8 +5,8 @@
     Import-Module exposes the functions declared in Orchestrator.psd1; the private
     $Kanban* variables and module-internal functions stay in module scope, so the
     dot-source scope leak that once ran the orchestrator against issue #0 is impossible
-    by construction. The runnables beside it (orchestrator.ps1, setup.ps1, sync.ps1,
-    protect.ps1) and orchestrator.yml import it and call
+    by construction. The runnables beside it (orchestrator.ps1, setup.ps1, start.ps1,
+    protect.ps1, update.ps1) and orchestrator.yml import it and call
     Get-OrchestratorContext and Invoke-Orchestration.
 
     Load order (dependencies first):
@@ -64,6 +64,13 @@ if ($EngineAdapter.Count -ne 1) {
 #                    otherwise asks in the issue and labels it human:decision. A plan that
 #                    split the issue into child issues ends it at agent:split instead
 #   -From implement  implement -> review -> ship
+#   -From comment    the comment router: an owner comment on the issue, read by the live
+#                    state label (OnComment in $StateLabels). -PRNumber: the owner's
+#                    feedback on the issue's pull request instead (#537) — the same router,
+#                    every record and acknowledgement on the issue, and one line on the PR
+#                    linking it. -ReviewId: that feedback is a review, checked over REST
+#                    first (Test-PRFeedback); an Approve, a bot's or an outsider's review
+#                    starts nothing and posts nothing
 #
 # A stage tells the orchestrator how it ended in one field — a name from $StageOutcomes
 # (lib/Config.ps1), on what it returns or on the error it raises (Stop-Stage) — and
@@ -92,10 +99,21 @@ function Stop-RunAtDoor {
 }
 
 function Invoke-Orchestration {
-    param([int]$IssueNumber, [ValidateSet('refine','implement','comment')] [string]$From = 'implement', [switch]$Force)
+    param([int]$IssueNumber, [ValidateSet('refine','implement','comment')] [string]$From = 'implement', [switch]$Force,
+          [int]$PRNumber = 0, [long]$ReviewId = 0)
 
     $ctx = Get-OrchestratorContext               # run context: repo, default branch
     $MaxRetries = $OrchestratorConfig.MaxRetries # attempts per round — the settings table, lib/Config.ps1
+
+    # Feedback on a pull request (#537) is an owner comment: only the comment router takes it.
+    if (($PRNumber -or $ReviewId) -and $From -ne 'comment') { throw "-PRNumber and -ReviewId go with -From comment only." }
+    if ($ReviewId -and -not $PRNumber) { throw "-ReviewId needs the -PRNumber it was submitted on." }
+    if ($ReviewId -and -not (Test-PRFeedback -PRNumber $PRNumber -ReviewId $ReviewId)) {
+        Write-Log "  Review $ReviewId on PR #$PRNumber is an Approve, empty, or not the owner's — nothing to route." -Color DarkGray
+        return $false
+    }
+    # The one line the pull request gets: the record and acknowledgement stay on the issue.
+    $linkPR = { if ($PRNumber) { Add-Comment -Number $PRNumber -PullRequest -Body "· Feedback routed to #$IssueNumber, see the issue." } }
 
     # Trusted authors only (#312) — before the engine is touched. Covers what the
     # workflow's own author check cannot: the refine backfill and an owner comment on
@@ -170,6 +188,7 @@ function Invoke-Orchestration {
                     $start = Test-RunMayStart -IssueNumber $IssueNumber -Run refine
                     if (-not $start.Allowed) { return (Stop-RunAtDoor -IssueNumber $IssueNumber -Run refine -Label $start.Label -Closed:$start.Closed) }
                     $From = 'refine'
+                    & $linkPR
                     # fall through to the refine block below
                 }
                 'retry' {
@@ -177,13 +196,15 @@ function Invoke-Orchestration {
                     if (-not $stage) {
                         Add-Comment -Number $IssueNumber -Body "🤖⚠️ Could not restart issue #$IssueNumber — see the warning above."
                     }
+                    & $linkPR
                     return $stage
                 }
                 'revise' {
-                    $branch = Get-BranchName -Number $IssueNumber -Title $meta.title
-                    $prList = gh pr list --head $branch --repo $ctx.Repo --json number --limit 1 2>$null | ConvertFrom-Json
-                    if ($null -eq $prList -or $prList.Count -eq 0) {
+                    # Found by the branch rule (Get-IssuePR), not the title: a renamed issue
+                    # still finds the PR that pr-resolve routed its feedback from.
+                    if ((Get-IssuePR -IssueNumber $IssueNumber) -eq 0) {
                         Add-Comment -Number $IssueNumber -Body "· no open PR found for this issue — comment noted, but no revision started"
+                        & $linkPR
                         return $false
                     }
                     # Queued at agent:backlog: its label event starts the implement run, and
@@ -192,10 +213,12 @@ function Invoke-Orchestration {
                     # agent:backlog, where the drain picks it up (#518).
                     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'
                     Add-Comment -Number $IssueNumber -Body "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
+                    & $linkPR
                     return $true
                 }
                 'ack' {
                     Add-Comment -Number $IssueNumber -Body "· comment noted"
+                    & $linkPR
                     return $true
                 }
                 default {

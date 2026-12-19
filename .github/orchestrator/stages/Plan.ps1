@@ -27,11 +27,12 @@
          children[] array sized >= 3.
       3. PRD published into the parent issue body section (AGENT-PRD markers); a
          signal comment announces it for downstream agents and humans.
-      4. Child-issue emission -- an ESTIMATE:/PRIORITY: header + one section per
-         issue-template heading. children[0] is the tracer bullet; every child is
-         opened through New-AgentIssue (lib/GitHub.ps1) -- title and body only, no
-         label -- and its number recorded in the parent's carrier (`children`); the
-         parent then ends at agent:split and is never built itself (#523).
+      4. Child-issue emission -- one section per issue-template heading; no label,
+         estimate or priority line (refine sizes children). children[0] is the tracer
+         bullet; every child is opened through New-AgentIssue (lib/GitHub.ps1) -- title
+         and body only, no label, ending with the Parent footer -- and its number
+         recorded in the parent's carrier (`children`); the parent then ends at
+         agent:split and is never built itself (#523).
       5. Heuristic:
            * wide blast OR open_questions[] non-empty -> the child needs the owner
          A child may opt UP via the synthesised PRD's needs_owner; never down. Needing
@@ -151,10 +152,12 @@ function Test-PlanNeedsOwner {
 }
 
 # ── Child-issue body ─────────────────────────────────────────────────────────
-# Returns the body string for one child issue — header fields first, then one
-# section per heading of the issue template (Get-IssueHeadings, lib/Util.ps1), in
-# template order and in the style the template writes it. No heading is spelled
-# here: the template is the one place they are written (#369).
+# Returns the body string for one child issue: one section per heading of the issue
+# template (Get-IssueHeadings, lib/Util.ps1), in template order and in the style the
+# template writes it (Format-HeadingBlock, lib/Util.ps1). No heading is spelled here:
+# the template is the one place they are written (#369). Nothing else goes above the
+# headings — no label, estimate or priority line: refine sizes a child on the board
+# like any other issue (#539).
 #
 # -Sections maps heading name → value (a hashtable, or the planner's JSON object).
 # A list heading takes an array of strings, an inline heading a string. A heading
@@ -162,62 +165,31 @@ function Test-PlanNeedsOwner {
 
 function Format-ChildIssue {
     param(
-        [int]$Estimate = 0,
-        [string]$Priority,
         $Sections = @{},
         [string]$Footer = ''
     )
-    $placeholder = '_(populated by plan synthesis)_'
-    $sb = [System.Text.StringBuilder]::new()
-    if ($Estimate -gt 0) { $null = $sb.AppendLine("ESTIMATE: $Estimate") }
-    if ($Priority)       { $null = $sb.AppendLine("PRIORITY: $Priority") }
-    if ($sb.Length -gt 0) { $null = $sb.AppendLine() }
-    foreach ($heading in @(Get-IssueHeadings)) {
+    $blocks = foreach ($heading in @(Get-IssueHeadings)) {
         $value = $null
         if ($Sections -is [System.Collections.IDictionary]) {
             if ($Sections.Contains($heading.Name)) { $value = $Sections[$heading.Name] }
         } elseif ($Sections -and $Sections.PSObject.Properties[$heading.Name]) {
             $value = $Sections.PSObject.Properties[$heading.Name].Value
         }
-        $items = @(@($value) | Where-Object { $null -ne $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() })
-
-        if ($heading.Style -eq 'inline') {
-            $text = if ($items.Count -gt 0) { $items -join ' ' } else { $placeholder }
-            $null = $sb.AppendLine("**$($heading.Name)**: $text")
-            continue
-        }
-        $null = $sb.AppendLine("**$($heading.Name)**:")
-        if ($items.Count -eq 0) { $items = @($placeholder) }
-        $i = 1
-        foreach ($item in $items) {
-            $line = switch ($heading.Style) {
-                'numbered' { "$i. $item" }
-                'checkbox' { "- [ ] $item" }
-                default    { "- $item" }
-            }
-            $null = $sb.AppendLine($line)
-            $i++
-        }
+        Format-HeadingBlock -Heading $heading -Items @(@($value) | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })
     }
-    if ($Footer) {
-        $null = $sb.AppendLine()
-        $null = $sb.AppendLine($Footer.Trim())
-    }
-    return $sb.ToString().TrimEnd()
+    $body = @($blocks) -join "`n"
+    if ($Footer) { $body += "`n`n$($Footer.Trim())" }
+    return $body.TrimEnd()
 }
 
-# The body of one child issue from the planner's child object: its estimate, priority
-# and sections, and the advisory planner note when it needs the owner. New-AgentIssue
+# The body of one child issue from the planner's child object: its sections, and the
+# advisory planner note when it needs the owner. New-AgentIssue
 # adds the `Parent: #<n>` line.
 function Format-PlanChildBody {
     param([Parameter(Mandatory)][pscustomobject]$Child, [bool]$NeedsOwner = $false)
     $sections = if ($Child.PSObject.Properties['sections'] -and $Child.sections) { $Child.sections } else { @{} }
-    $estimate = 0
-    if ($Child.PSObject.Properties['estimate'] -and $null -ne $Child.estimate) { try { $estimate = [int]$Child.estimate } catch { $estimate = 0 } }
-    $priority = ''
-    if ($Child.PSObject.Properties['priority'] -and $Child.priority) { $priority = "$($Child.priority)" }
     $note = if ($NeedsOwner) { '_Planner note: wide blast radius or open questions — refine should confirm the decisions with the owner._' } else { '' }
-    return Format-ChildIssue -Estimate $estimate -Priority $priority -Sections $sections -Footer $note
+    return Format-ChildIssue -Sections $sections -Footer $note
 }
 
 # ── Lean PRD body section ───────────────────────────────────────────────────
@@ -327,14 +299,12 @@ Return ONLY valid JSON — no fences, no prose — matching this shape:
   "user_stories": ["<As a ..., I want ..., so that ...>", "<...>", "<...>"],
   "tracer_bullet": "<single narrowest vertical slice that proves the pipe end-to-end>",
   "implementation_decisions": ["<schema/contract only — no file paths>"],
-  "testing_decisions": ["<unit/integration/acceptance per touched module>"],
+  "testing_decisions": ["<per behaviour: the existing table or test that gains rows, at the lowest level that can catch the bug; a new test only for new behaviour>"],
   "out_of_scope": ["<X — deferred because Y>"],
   "children": [
     {
       "title": "<short, action-oriented child issue title>",
       "needs_owner": false,
-      "estimate": 2,
-      "priority": "P3",
       "sections": {
 $sectionShape
       }
@@ -351,9 +321,8 @@ Rules:
   (UX, credentials, business call); otherwise false. Never name a label: the
   orchestrator opens every child without one. It may upgrade needs_owner based on
   the blast-radius heuristic; it never downgrades.
-- Estimates are one of $($EstimateScale -join '/') (Fibonacci). Use $($OrchestratorConfig.DecomposeThreshold) or more only when
-  the child needs decomposition itself — prefer breaking it further.
-- Priorities are $($PriorityScale -join ', '), $($PriorityScale[0]) the highest. Use P3 unless the child is explicitly higher.
+- Keep each child small enough to build without decomposing it again: an issue sized
+  $($OrchestratorConfig.DecomposeThreshold) story points or more is split. Refine sizes and prioritises every child.
 "@
 
     $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'PRD synthesis'
@@ -562,7 +531,9 @@ place the logic by the Module Map yourself. Follow the plan skill's § Placement
 
 Write an ordered implementation plan: the concrete steps an engineer (or coding
 agent) will take to satisfy every requirement and acceptance criterion, in order.
-Reference the files the plan changes. Keep it tight — 3 to 8 numbered steps, no preamble.
+Reference the files the plan changes. Name the existing test file or table that gains rows;
+add a test file only for new behaviour (.agents/skills/implement/REFERENCE.md § Test Strategy).
+Keep it tight — 3 to 8 numbered steps, no preamble.
 
 Read the official docs of each package that is new to the repository or central to
 the change, with your web tool and from the approved documentation sites only (the
