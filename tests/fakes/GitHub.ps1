@@ -87,6 +87,10 @@
     where it would otherwise read as an outsider (CONTRIBUTOR, NONE, …) — a private
     organization member is such an outsider until made one.
 
+    RefuseRefineRead makes refine's issue read (`issue view --json title,body,comments`)
+    fail with HTTP 502. The carrier read (body) and the architect and plan reads
+    (title,body) still answer. Each Start-Journey resets it.
+
     Who writes: an issue, a comment, a pull request or a merge the orchestrator makes is
     the login's (OWNER, a user), as on a person's own gh login, until Set-FakeAppIdentity
     names a GitHub App: from then on it is the App's bot account, '<slug>[bot]' of type
@@ -176,6 +180,7 @@ function New-FakeGitHub {
         RefuseMergedList = $false     # the merged pull requests listing (pulls?state=closed) fails (HTTP 502)
         RefuseBoard    = $false       # every board item listing (gh project item-list) fails
         RefusePrReady  = $false       # every `gh pr ready` (and `--undo`) fails (HTTP 502)
+        RefuseRefineRead = $false     # refine's issue read (`issue view --json title,body,comments`) fails (HTTP 502)
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
@@ -1350,7 +1355,11 @@ function Invoke-FakeGhRoute {
         '^issue view$' {
             $issue = $fake.Issues[$Pos[2]]
             if (-not $issue) { Stop-FakeGh 1 "GraphQL: Could not resolve to an issue or pull request with the number of $($Pos[2])." }
-            $json = ConvertTo-FakeIssueJson -Issue $issue -Fields ("$($Flags['--json'])" -split ',')
+            $fields = "$($Flags['--json'])" -split ','
+            if ($fake.RefuseRefineRead -and (@('title', 'body', 'comments') | Where-Object { $fields -notcontains $_ }).Count -eq 0) {
+                Stop-FakeGh 1 'gh: Server Error (HTTP 502)'
+            }
+            $json = ConvertTo-FakeIssueJson -Issue $issue -Fields $fields
             if ($jq) { return Select-FakeJqField -Object $json -Jq $jq }
             return ($json | ConvertTo-Json -Depth 8 -Compress)
         }
