@@ -37,12 +37,21 @@ $ErrorActionPreference = 'Stop'
 # lowercase ('claude') and the file PascalCase (Claude.ps1), and the runners' file
 # system is case-sensitive, so the setting is matched to the adapter files by name,
 # ignoring case, and the file found is loaded by its own name. No adapter, no module.
-$EngineAdapter = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'engines') -Filter '*.ps1' -File |
-    Where-Object { $_.BaseName -ieq "$($OrchestratorConfig.Engine)" })
-if ($EngineAdapter.Count -ne 1) {
-    throw "The Engine setting '$($OrchestratorConfig.Engine)' (lib/Config.ps1) names no engine adapter in .github/orchestrator/engines/ — add engines/<Name>.ps1 or set Engine to an engine that has one."
+
+# Decision: the one adapter base name the Engine setting names, matched ignoring case.
+# Throws when no adapter, or more than one, matches.
+function Select-EngineAdapterName {
+    param([string[]]$BaseNames, [string]$Engine)
+    $match = @($BaseNames | Where-Object { $_ -ieq $Engine })
+    if ($match.Count -ne 1) {
+        throw "The Engine setting '$Engine' (lib/Config.ps1) names no engine adapter in .github/orchestrator/engines/ — add engines/<Name>.ps1 or set Engine to an engine that has one."
+    }
+    return $match[0]
 }
-. $EngineAdapter[0].FullName
+
+$EngineAdapters    = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'engines') -Filter '*.ps1' -File)
+$EngineAdapterName = Select-EngineAdapterName -BaseNames @($EngineAdapters.BaseName) -Engine "$($OrchestratorConfig.Engine)"
+. @($EngineAdapters | Where-Object { $_.BaseName -ceq $EngineAdapterName })[0].FullName
 
 . "$PSScriptRoot\lib\Reconcile.ps1"
 
@@ -83,37 +92,534 @@ if ($EngineAdapter.Count -ne 1) {
 # Orchestrator.psd1 FunctionsToExport, which is data rather than logic and lets
 # PowerShell resolve commands without loading the module.
 
+# Every function below is a pure decision, a thin edge or a composing edge
+# (.agents/skills/implement/REFERENCE.md § Coding Principles 4). A decision's comment
+# starts with "Decision:" and it sits above the edge that calls it (the attempt budget,
+# shared by both loops, above both); it reaches
+# no gh, git, file, clock or environment and logs nothing. Invoke-Orchestration and its
+# path edges (Invoke-CommentRoute, Invoke-RefinePath, Invoke-ImplementRound,
+# Invoke-ReturnToDefaultBranch) compose: they run edges and decisions in a fixed order
+# and branch only on the names a decision returned.
+
+# Decision: what a run the start rule refused logs — { Message; CheckShipped }.
+# CheckShipped: an implement run on an open issue also asks whether it shipped.
+function Get-DoorDecision {
+    param([int]$IssueNumber, [string]$Run, [string]$Label, [bool]$Closed)
+    if ($Closed) {
+        return [pscustomobject]@{
+            Message      = "  ⏹ Issue #$IssueNumber is closed — a $Run run does not start on it."
+            CheckShipped = $false
+        }
+    }
+    $which = if ($Label) { $Label } else { 'no state label' }
+    return [pscustomobject]@{
+        Message      = "  ⏹ Issue #$IssueNumber carries $which — a $Run run does not start from it (StartsRun, lib/Config.ps1)."
+        CheckShipped = $Run -eq 'implement'
+    }
+}
+
 # A run the start rule refused: one log line naming the label, and nothing else —
 # no label, no attempt, no carrier write, no engine call, no error. An implement run
 # on a shipped issue also posts the shipped stop line. Returns $false.
 function Stop-RunAtDoor {
     param([int]$IssueNumber, [string]$Run, [string]$Label, [switch]$Closed)
-    if ($Closed) {
-        Write-Log "  ⏹ Issue #$IssueNumber is closed — a $Run run does not start on it." -Color Yellow
-        return $false
-    }
-    $which = if ($Label) { $Label } else { 'no state label' }
-    Write-Log "  ⏹ Issue #$IssueNumber carries $which — a $Run run does not start from it (StartsRun, lib/Config.ps1)." -Color Yellow
-    if ($Run -eq 'implement' -and (Test-IssueShipped -IssueNumber $IssueNumber)) { Add-ShippedStopComment -IssueNumber $IssueNumber }
+    $door = Get-DoorDecision -IssueNumber $IssueNumber -Run $Run -Label $Label -Closed $Closed.IsPresent
+    Write-Log $door.Message -Color Yellow
+    if ($door.CheckShipped -and (Test-IssueShipped -IssueNumber $IssueNumber)) { Add-ShippedStopComment -IssueNumber $IssueNumber }
     return $false
 }
+
+# Decision: throws when the parameters do not go together. Feedback on a pull request
+# (#537) is an owner comment: only the comment router takes it.
+function Assert-OrchestrationParameters {
+    param([string]$From, [int]$PRNumber, [long]$ReviewId)
+    if (($PRNumber -or $ReviewId) -and $From -ne 'comment') { throw "-PRNumber and -ReviewId go with -From comment only." }
+    if ($ReviewId -and -not $PRNumber) { throw "-ReviewId needs the -PRNumber it was submitted on." }
+}
+
+# Decision: the first round attempt and whether the round is a retry — { Count; Retrying },
+# read from the carrier. Any recorded attempt makes it a retry: a revision an owner's
+# comment started, a conflict round and a retry all re-implement on the existing branch
+# and PR, with the owner's comments in the prompt, instead of skipping on the open PR.
+function Get-AttemptStart {
+    param($State = $null)
+    $count = if ($State -and $State.PSObject.Properties['attempt_count']) { [int]$State.attempt_count } else { 0 }
+    return [pscustomobject]@{
+        Count    = $count
+        Retrying = $count -gt 0 -or @($State.attempts | Where-Object { $_ }).Count -gt 0
+    }
+}
+
+# Decision: what a failed attempt leaves of the round's budget — 'exhausted' or 'retry'.
+function Get-AttemptVerdict {
+    param([int]$Attempt, [int]$MaxRetries)
+    if ($Attempt -ge $MaxRetries) { return 'exhausted' }
+    return 'retry'
+}
+
+# ── comment router — central dispatch for every owner comment ─────────────────
+
+# Decision: the live state label among -Labels and its route — { Label; OnComment }:
+# the first $StateLabels key the issue carries, and its OnComment; 'refine' when it
+# carries none.
+function Get-CommentRoute {
+    param($Labels = @())
+    $label     = @($Labels | Where-Object { $StateLabels.Contains($_) }) | Select-Object -First 1
+    $onComment = if ($label -and $StateLabels.Contains($label)) { $StateLabels[$label].OnComment } else { 'refine' }
+    return [pscustomobject]@{ Label = $label; OnComment = $onComment }
+}
+
+# Reads the live state label and routes via OnComment in $StateLabels. A comment that
+# goes on to refine sets $Run.Path to 'refine'; every other route ends the run here.
+function Invoke-CommentRoute {
+    param([int]$IssueNumber, [int]$PRNumber, [hashtable]$Run)
+    # The one line the pull request gets: the record and acknowledgement stay on the issue.
+    $linkPR = { if ($PRNumber) { Add-Comment -Number $PRNumber -PullRequest -Body "· Feedback routed to #$IssueNumber, see the issue." } }
+
+    $route = Get-CommentRoute -Labels @(Get-IssueLabel -IssueNumber $IssueNumber)
+    Write-Log "  Comment router: label='$($route.Label)' → OnComment='$($route.OnComment)'" -Color DarkGray
+
+    switch ($route.OnComment) {
+        'refine' {
+            $start = Test-RunMayStart -IssueNumber $IssueNumber -Run refine
+            if (-not $start.Allowed) { return (Stop-RunAtDoor -IssueNumber $IssueNumber -Run refine -Label $start.Label -Closed:$start.Closed) }
+            $Run.Path = 'refine'
+            & $linkPR
+        }
+        'retry' {
+            $stage = Restart-Issue -IssueNumber $IssueNumber -Reason 'owner comment'
+            if (-not $stage) {
+                Add-Comment -Number $IssueNumber -Body "🤖⚠️ Could not restart issue #$IssueNumber — see the warning above."
+            }
+            & $linkPR
+            return $stage
+        }
+        'revise' {
+            # Found by the branch rule (Get-IssuePR), not the title: a renamed issue
+            # still finds the PR that pr-resolve routed its feedback from.
+            if ((Get-IssuePR -IssueNumber $IssueNumber) -eq 0) {
+                Add-Comment -Number $IssueNumber -Body "· no open PR found for this issue — comment noted, but no revision started"
+                & $linkPR
+                return $false
+            }
+            # Queued at agent:backlog: its label event starts the implement run, and
+            # the hold moves into the carrier (approval_required), so ship holds the
+            # PR again. A pending run the queue replaces leaves the issue at
+            # agent:backlog, where the drain picks it up (#518).
+            Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'
+            Add-Comment -Number $IssueNumber -Body "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
+            & $linkPR
+            return $true
+        }
+        'ack' {
+            Add-Comment -Number $IssueNumber -Body "· comment noted"
+            & $linkPR
+            return $true
+        }
+        default {
+            Write-Log "  Comment on #$IssueNumber in state '$($route.Label)' — skipped (OnComment='')." -Color DarkGray
+            return $true
+        }
+    }
+}
+
+# ── refine path — refine -> architect -> plan ─────────────────────────────────
+
+# Decision: the issue is open.
+function Test-IssueOpen {
+    param([string]$State)
+    return $State -eq 'OPEN'
+}
+
+# Decision: the issue carries the owner's human:approval label.
+function Test-ApprovalLabel {
+    param($Labels = @())
+    return @($Labels) -contains 'human:approval'
+}
+
+# Decision: a planned issue — on human:approval, that is a PR held for the owner's merge.
+function Test-HeldForMerge {
+    param($State = $null)
+    return [bool]($State -and $State.readiness.planned.done)
+}
+
+# Decision: the issue is refined and still has open questions.
+function Test-WaitsOnDecisions {
+    param($State = $null)
+    return [bool]($State -and $State.readiness.refined.done -and
+                  @($State.open_questions | Where-Object { $_ }).Count -gt 0)
+}
+
+# Decision: the open questions were already asked (the carrier's questions_asked_at).
+function Test-QuestionsAsked {
+    param($State = $null)
+    return [bool]($State.PSObject.Properties['questions_asked_at'] -and $State.questions_asked_at)
+}
+
+# Decision: what the answer check found — 'pause' (its outcome's Follows), 'error' (the
+# check failed), 'no-reply' (no new owner comment to judge), 'open' (questions remain)
+# or 'answered'.
+function Get-AnswerCheckVerdict {
+    param($Check, [string]$Follows)
+    if ($Follows -eq 'pause')     { return 'pause' }
+    if ($Check.Error)             { return 'error' }
+    if (-not $Check.Evaluated)    { return 'no-reply' }
+    if ($Check.Open -gt 0)        { return 'open' }
+    return 'answered'
+}
+
+# Decision: the outcome plan ended on — the one it returned, or 'done' when it returned none.
+function Get-PlanOutcome {
+    param($Planned = $null)
+    if ($Planned) { return "$($Planned.Outcome)" }
+    return 'done'
+}
+
+# -From refine: refine -> architect -> plan. Grants agent:backlog when nothing waits on
+# the owner, asks in the issue otherwise, and ends a split issue at agent:split.
+function Invoke-RefinePath {
+    param([int]$IssueNumber, $Meta, [hashtable]$Run)
+    $MaxRetries = $OrchestratorConfig.MaxRetries # attempts per round — the settings table, lib/Config.ps1
+
+    Write-Log "━━━ Orchestrator (Refine): issue #$IssueNumber — $($Meta.title)" -Color Cyan
+    $labels = @($Meta.labels.name)
+    if (-not (Test-IssueOpen -State $Meta.state)) {
+        Write-Log "  Issue #$IssueNumber is $($Meta.state) — skipping alignment." -Color DarkGray
+        return $false
+    }
+
+    # A planned issue on human:approval is a PR held for the owner's merge: it
+    # carries no agent:* label (#225), and a comment on it must not re-plan it.
+    # An owner's human:approval on a new, unplanned issue is a hold request and
+    # is refined as usual (Set-AgentState keeps the request in the carrier).
+    if (Test-ApprovalLabel -Labels $labels) {
+        if (Test-HeldForMerge -State (Get-IssueState -IssueNumber $IssueNumber)) {
+            Write-Log "  Issue #$IssueNumber is held for the owner's merge — skipping alignment." -Color DarkGray
+            return $false
+        }
+    }
+
+    $null = Add-IssueToBoard -IssueNumber $IssueNumber
+
+    # The owner's reply first. An issue that is refined and waiting on decisions
+    # only needs its new comments judged against the open questions. With no new
+    # owner comment no model is called, but the issue is left at human:decision:
+    # a pause or a retry may have cleared the label, or stopped the run between
+    # recording the questions and asking them. Whether they were asked is read
+    # from the carrier's questions_asked_at — never asked: the first ask posts
+    # them; already asked: the label only, so no second copy is posted.
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if (Test-WaitsOnDecisions -State $state) {
+        $check   = Invoke-AnswerCheck -IssueNumber $IssueNumber
+        $verdict = Get-AnswerCheckVerdict -Check $check -Follows (Get-StageOutcome -Outcome $check.Outcome).Follows
+        switch ($verdict) {
+            'pause' {
+                Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $check.ResumeAt)
+                return $false
+            }
+            'error' {
+                Add-Comment -Number $IssueNumber -Body "🤖⚠️ Could not check your reply — comment again to retry.`n``````text`n$($check.Error)`n``````"
+                return $false
+            }
+            'no-reply' {
+                Write-Log "⏸ Issue #$IssueNumber waits on $($check.Open) decision(s); no new reply from the owner." -Color Yellow
+                if (Test-QuestionsAsked -State $state) {
+                    Set-AgentState -IssueNumber $IssueNumber -Label 'human:decision'
+                } else {
+                    Request-Decisions -IssueNumber $IssueNumber -Answered 0
+                }
+                return $false
+            }
+            'open' {
+                Request-Decisions -IssueNumber $IssueNumber -Answered $check.Answered
+                return $false
+            }
+        }
+        # Every question answered: go on, so architect and plan re-run with the
+        # decisions (refine itself short-circuits — the Agent Brief exists).
+    }
+
+    # Mark the issue as being actively refined so the board shows work in
+    # progress. Set only here — after all early returns — so a no-op pass
+    # (no new reply, partial answers) leaves the label unchanged.
+    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:refining'
+
+    # Refine failures (model or tool errors) get the same attempt budget as
+    # implementation, recorded in the issue the same way.
+    $attempt = (Get-AttemptStart -State $state).Count
+    $planned = $null
+    while ($true) {
+        try {
+            $Run.Stage = 'refine'
+            Invoke-Refine    -Number      $IssueNumber
+            $Run.Stage = 'architect'
+            Invoke-Architect -IssueNumber $IssueNumber
+            $Run.Stage = 'plan'
+            $planned = @(Invoke-Plan -Number $IssueNumber) |
+                Where-Object { $_ -and $_.PSObject.Properties['Outcome'] } | Select-Object -Last 1
+            break
+        } catch {
+            # How the stage ended, and what follows, from $StageOutcomes.
+            $ended  = Get-StageOutcome -ErrorRecord $_
+            $reason = $ended.Reason
+            if ($ended.Follows -eq 'pause') {
+                Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $ended.ResumeAt)
+                return $false
+            }
+            if ($ended.Follows -ne 'retry') {
+                # No refine, architect or plan step ends any other way; one that
+                # does is the orchestrator's error, in Invoke-Orchestration.
+                throw
+            }
+            # A failure before the agent ran, the same as the attempt before it,
+            # would only repeat: the round ends at once (#565).
+            $prev   = if ($ended.BeforeAgent) { Get-PreviousAttemptReason -State (Get-IssueState -IssueNumber $IssueNumber) } else { '' }
+            $repeat = Get-RepeatDecision -BeforeAgent $ended.BeforeAgent -Reason $reason -PreviousReason $prev
+            $attempt++
+            if (-not $ended.AttemptRecorded) {
+                Add-FailedAttempt -IssueNumber $IssueNumber -Stage $Run.Stage -Reason $reason -Attempt $attempt -Max $MaxRetries
+            }
+            if ($repeat -eq 'stop') {
+                Stop-RepeatedRound -IssueNumber $IssueNumber -Stage $Run.Stage -Reason $reason
+                return $false
+            }
+            if ((Get-AttemptVerdict -Attempt $attempt -MaxRetries $MaxRetries) -eq 'exhausted') {
+                Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Run.Stage -Reason $reason
+                Add-Comment -Number $IssueNumber -Body "🤖❌ Refine failed after $attempt attempts at $($Run.Stage) — needs you. Every attempt is listed in the issue's **Attempts** section; comment on this issue to retry.`n``````text`n$reason`n``````"
+                Write-Log "❌ Alignment error for issue #$IssueNumber : $reason" -Color Red
+                return $false
+            }
+            Write-Log "  🔁 Refine attempt $attempt/$MaxRetries failed at $($Run.Stage) — retrying." -Color Yellow
+        }
+    }
+    Reset-AttemptCount -IssueNumber $IssueNumber
+
+    $state = Get-IssueState -IssueNumber $IssueNumber
+
+    # Split into child issues (#523): the children are refined and built, the
+    # parent never is — it ends at agent:split, never agent:backlog, and the
+    # recovery pass closes it once its last child closes.
+    if ((Get-StageOutcome -Outcome (Get-PlanOutcome -Planned $planned)).Follows -eq 'split') {
+        Set-DecisionSection -IssueNumber $IssueNumber -State $state
+        Set-AgentState -IssueNumber $IssueNumber -Label 'agent:split'
+        $list = (@($planned.Children) | ForEach-Object { "- #$_" }) -join "`n"
+        Add-Comment -Number $IssueNumber -Body ("🤖🧩 Split — this issue is tracked by its child issues and is never built itself.`n`n$list`n`n" +
+            "Each child is refined, answered and built on its own. This issue closes when its last child closes (``agent:split``).")
+        Write-Log "🧩 Issue #$IssueNumber split into $(@($planned.Children).Count) child issue(s) — agent:split." -Color Green
+        return $true
+    }
+
+    if (Test-Readiness -State $state) {
+        Set-DecisionSection -IssueNumber $IssueNumber -State $state
+        Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'   # replaces human:decision
+        Add-Comment -Number $IssueNumber -Body "🤖✅ Ready — refined, architected and planned, with nothing waiting on you. Implementation starts automatically (agent:backlog)."
+        Write-Log "✅ Issue #$IssueNumber aligned — agent:backlog granted." -Color Green
+        return $true
+    }
+
+    Request-Decisions -IssueNumber $IssueNumber
+    Write-Log "⏸ Issue #$IssueNumber NOT aligned — waiting on the owner's decision(s)." -Color Yellow
+    return $false
+}
+
+# ── implement round — implement -> review -> ship ─────────────────────────────
+
+# Decision: git stash's output says it saved the working tree (anything but 'No local changes').
+function Test-StashSaved {
+    param($Output)
+    return [bool]($Output -notmatch 'No local changes')
+}
+
+# Decision: the first non-blank line of a failure reason ($null when it has none).
+function Get-FirstReasonLine {
+    param([string]$Reason)
+    return ($Reason -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 1)
+}
+
+# Decision: what ship did — 'held' when it held the issue at human:approval rather than
+# merging (Invoke-Ship returned $false), otherwise 'merged'.
+function Get-ShipReport {
+    param($Merged)
+    if ($false -eq $Merged) { return 'held' }
+    return 'merged'
+}
+
+# -From implement: one round of implement -> review -> ship. One budget of $MaxRetries
+# attempts per round covers every failure after agent:backlog — an implement error,
+# failing tests, a review rejection, red CI on the PR, a merge conflict found in ship.
+# A failed attempt is recorded in the issue (Add-FailedAttempt) and the next one
+# re-implements on top of the existing branch with that history in its prompt. The
+# count lives in the issue, so a lost runner resumes the round rather than restarting it.
+function Invoke-ImplementRound {
+    param([int]$IssueNumber, $Meta, [switch]$Force, [hashtable]$Run)
+    $MaxRetries = $OrchestratorConfig.MaxRetries # attempts per round — the settings table, lib/Config.ps1
+
+    Write-Log "━━━ Orchestrator (Implement): issue #$IssueNumber — $($Meta.title)" -Color Cyan
+
+    # ── backlog → implementing ────────────────────────────────────────────
+    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
+
+    $stashOut    = git stash 2>&1
+    $Run.Stashed = Test-StashSaved -Output $stashOut
+
+    $start    = Get-AttemptStart -State (Get-IssueState -IssueNumber $IssueNumber)
+    $attempt  = $start.Count
+    $retrying = $start.Retrying
+
+    while ($true) {
+        $Run.Stage = 'implement'
+        try {
+            $implemented = @(Invoke-Implement -IssueNumber $IssueNumber -Force:($Force -or $retrying)) |
+                Where-Object { $_ -and $_.PSObject.Properties['Outcome'] } | Select-Object -Last 1
+            $ended = Get-StageOutcome -Outcome $implemented.Outcome
+
+            if ($ended.Follows -eq 'close') {
+                # No diff against the default branch: the work already landed, and no
+                # pull request merged — so no agent:shipped, which means a merge (#522).
+                Reset-AttemptCount -IssueNumber $IssueNumber
+                Close-WithoutMerge -IssueNumber $IssueNumber -Reason ('already implemented — existing code already meets ' +
+                    'every acceptance criterion, so no pull request was needed')
+                Write-Log "🎉 Issue #$IssueNumber complete — already implemented; closed without PR." -Color Green
+                return
+            }
+
+            $branch = Get-BranchName -Number $IssueNumber -Title $Meta.title
+            Assert-NotShipped -IssueNumber $IssueNumber
+            $prList = gh pr list --head $branch --json number --limit 1 | ConvertFrom-Json
+            if ($prList.Count -eq 0) { throw "No PR found for branch $branch after implement stage." }
+            $prNum = $prList[0].number
+
+            # A rejected review ends the stage on 'failed' (Stop-Stage): the catch
+            # below counts the attempt and retries.
+            $Run.Stage = 'review'
+            $null = Invoke-Review -IssueNumber $IssueNumber -PRNumber $prNum
+
+            $Run.Stage = 'ship'
+            $merged = Invoke-Ship -IssueNumber $IssueNumber -PRNumber $prNum
+            Reset-AttemptCount -IssueNumber $IssueNumber
+
+            # Report a hold at human:approval honestly.
+            switch (Get-ShipReport -Merged $merged) {
+                'held'   { Write-Log "⏸ Issue #$IssueNumber implemented and held at review — merge PR #$prNum to complete." -Color Yellow }
+                'merged' { Write-Log "🎉 Issue #$IssueNumber complete." -Color Green }
+            }
+            return
+        } catch {
+            # How the stage ended, and what follows, from $StageOutcomes alone.
+            $ended  = Get-StageOutcome -ErrorRecord $_
+            $reason = $ended.Reason
+            # A spent usage allowance is not the agent's failure: pause, count
+            # nothing, ask the engine nothing more.
+            if ($ended.Follows -eq 'pause') {
+                Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $ended.ResumeAt)
+                return
+            }
+            # The issue shipped — its PR was merged by hand mid-round (#377). Not a
+            # failure: say so once and stop. No label (agent:shipped is terminal and
+            # no state allows a move from it), no attempt, no retry, nothing pushed.
+            # The label is also read after any other failure, so a retry never
+            # starts for it.
+            if ($ended.Follows -eq 'stop' -or (Test-IssueShipped -IssueNumber $IssueNumber)) {
+                Add-ShippedStopComment -IssueNumber $IssueNumber
+                Write-Log "⏹ Issue #$IssueNumber already shipped — round stopped." -Color Yellow
+                return
+            }
+            # The round ends at once: a review that used its turn budget would end the
+            # same way on the same budget; an edit the engine refuses (#346) or conflict
+            # markers left in a merged file (#367) are not changed by a retry either —
+            # the owner's comment starts a new round that carries their guidance. A
+            # stage that already told the owner posted its own comment (no Advice).
+            if ($ended.Follows -eq 'fail') {
+                Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Run.Stage -Reason $reason
+                if ($ended.Advice) {
+                    $errBlock = Format-ErrorBlock -Raw $reason
+                    Add-Comment -Number $IssueNumber -Body "🤖❌ Failed — needs you`n`n$errBlock`n`n$($ended.Advice)"
+                }
+                Write-Log "⛔ Issue #$IssueNumber — $reason" -Color Red
+                return
+            }
+            if ($ended.Follows -ne 'retry') { throw }
+            # A failure before the implementing agent ran, the same as the attempt
+            # before it in this round, would only repeat: the round ends at once
+            # (#565). A failure after the agent keeps every attempt.
+            $prev   = if ($ended.BeforeAgent) { Get-PreviousAttemptReason -State (Get-IssueState -IssueNumber $IssueNumber) } else { '' }
+            $repeat = Get-RepeatDecision -BeforeAgent $ended.BeforeAgent -Reason $reason -PreviousReason $prev
+            $attempt++
+            # A stage that recorded the attempt itself (the five-field record) is not
+            # recorded again: a second entry would duplicate the same run number.
+            if (-not $ended.AttemptRecorded) {
+                Add-FailedAttempt -IssueNumber $IssueNumber -Stage $Run.Stage -Reason $reason -Attempt $attempt -Max $MaxRetries
+            }
+            if ($repeat -eq 'stop') {
+                Stop-RepeatedRound -IssueNumber $IssueNumber -Stage $Run.Stage -Reason $reason
+                return
+            }
+            if ((Get-AttemptVerdict -Attempt $attempt -MaxRetries $MaxRetries) -eq 'exhausted') {
+                Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Run.Stage -Reason $reason
+                $errBlock = Format-ErrorBlock -Raw $reason
+                Add-Comment -Number $IssueNumber -Body ("🤖❌ Failed after $attempt attempts — needs you`n`n" +
+                    "The last attempt failed at **$($Run.Stage)**:`n`n$errBlock`n`n" +
+                    "Every attempt is listed in the issue's **Attempts** section. Fix it hands-on, or explain what " +
+                    "should change, then comment on this issue (for example ""retry"", or your guidance) — that " +
+                    "starts a new round of $MaxRetries attempts with your comment in the agent's instructions.")
+                Write-Log "⛔ Issue #$IssueNumber failed after $attempt attempts at $($Run.Stage)." -Color Red
+                return
+            }
+            $first = Get-FirstReasonLine -Reason "$reason"
+            Add-Comment -Number $IssueNumber -Body "🤖🔁 Attempt $attempt/$MaxRetries failed at **$($Run.Stage)** — $first`n`nRetrying: the next attempt re-implements with this failure in context."
+            Write-Log "  🔁 Attempt $attempt/$MaxRetries failed at $($Run.Stage) — retrying." -Color Yellow
+            $retrying = $true
+            Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
+        }
+    }
+}
+
+# ── return to the default branch ──────────────────────────────────────────────
+
+# Decision: the run ended on a branch other than the default one.
+function Test-MustLeaveBranch {
+    param($Current, $Default)
+    return [bool]($Current -and $Current -ne $Default)
+}
+
+# Decision: git status --porcelain listed a change.
+function Test-WorktreeDirty {
+    param($Status)
+    return [bool]$Status
+}
+
+# Always return to a clean, origin-synced default branch so the next issue starts fresh.
+# The stash the implement round saved comes back first.
+function Invoke-ReturnToDefaultBranch {
+    param([int]$IssueNumber, $DefaultBranch, [bool]$Stashed)
+    if ($Stashed) { git stash pop 2>&1 | Out-Null }
+
+    $curr = git rev-parse --abbrev-ref HEAD 2>$null
+    if (Test-MustLeaveBranch -Current $curr -Default $DefaultBranch) {
+        if (Test-WorktreeDirty -Status (git status --porcelain 2>$null)) {
+            git stash push --include-untracked --quiet `
+                -m "auto: pre-branch-switch from issue #$IssueNumber orchestrator" 2>$null
+        }
+        Write-Log "  ↩ Returning to $DefaultBranch (feature branch '$curr' preserved for human review)." -Color DarkGray
+        git checkout --quiet $DefaultBranch 2>$null
+    }
+    git fetch --quiet origin $DefaultBranch 2>$null
+    git reset --hard --quiet "origin/$DefaultBranch" 2>$null
+}
+
+# ── the orchestrator ──────────────────────────────────────────────────────────
 
 function Invoke-Orchestration {
     param([int]$IssueNumber, [ValidateSet('refine','implement','comment')] [string]$From = 'implement', [switch]$Force,
           [int]$PRNumber = 0, [long]$ReviewId = 0)
 
     $ctx = Get-OrchestratorContext               # run context: repo, default branch
-    $MaxRetries = $OrchestratorConfig.MaxRetries # attempts per round — the settings table, lib/Config.ps1
 
-    # Feedback on a pull request (#537) is an owner comment: only the comment router takes it.
-    if (($PRNumber -or $ReviewId) -and $From -ne 'comment') { throw "-PRNumber and -ReviewId go with -From comment only." }
-    if ($ReviewId -and -not $PRNumber) { throw "-ReviewId needs the -PRNumber it was submitted on." }
+    Assert-OrchestrationParameters -From $From -PRNumber $PRNumber -ReviewId $ReviewId
     if ($ReviewId -and -not (Test-PRFeedback -PRNumber $PRNumber -ReviewId $ReviewId)) {
         Write-Log "  Review $ReviewId on PR #$PRNumber is an Approve, empty, or not the owner's — nothing to route." -Color DarkGray
         return $false
     }
-    # The one line the pull request gets: the record and acknowledgement stay on the issue.
-    $linkPR = { if ($PRNumber) { Add-Comment -Number $PRNumber -PullRequest -Body "· Feedback routed to #$IssueNumber, see the issue." } }
 
     # Trusted authors only (#312) — before the engine is touched. Covers what the
     # workflow's own author check cannot: the refine backfill and an owner comment on
@@ -129,7 +635,7 @@ function Invoke-Orchestration {
     # The start rule (#424) — StartsRun in $StateLabels, the one place that says from
     # which label a refine or an implement run may start. Asked before the engine, the
     # lock or any label: a run that may not start changes nothing and ends in no error.
-    # A comment's run is known only once the router reads the label; it asks below.
+    # A comment's run is known only once the router reads the label; it asks there.
     if ($From -ne 'comment') {
         $start = Test-RunMayStart -IssueNumber $IssueNumber -Run $From
         if ($start.ReEntry) {
@@ -164,343 +670,24 @@ function Invoke-Orchestration {
         return
     }
 
-    $stashed = $false
-    $currentStage = $From
+    # Shared with the path edges: the path taken, the stage running (the error below
+    # names it) and whether the implement round stashed the working tree.
+    $run = @{ Path = $From; Stage = $From; Stashed = $false }
 
     try {
         $meta = gh issue view $IssueNumber --repo $ctx.Repo --json title,labels,state | ConvertFrom-Json
 
-        # ── comment router — central dispatch for every owner comment ─────────
-        # Reads the live state label and routes via OnComment in $StateLabels.
-        # Runs before refine/implement so the comment job in orchestrator.yml has one entry point.
-        if ($From -eq 'comment') {
-            $liveLabels   = @(Get-IssueLabel -IssueNumber $IssueNumber)
-            $currentLabel = @($liveLabels | Where-Object { $StateLabels.Contains($_) }) | Select-Object -First 1
-            $onComment    = if ($currentLabel -and $StateLabels.Contains($currentLabel)) {
-                $StateLabels[$currentLabel].OnComment
-            } else {
-                'refine'
-            }
-            Write-Log "  Comment router: label='$currentLabel' → OnComment='$onComment'" -Color DarkGray
-
-            switch ($onComment) {
-                'refine' {
-                    $start = Test-RunMayStart -IssueNumber $IssueNumber -Run refine
-                    if (-not $start.Allowed) { return (Stop-RunAtDoor -IssueNumber $IssueNumber -Run refine -Label $start.Label -Closed:$start.Closed) }
-                    $From = 'refine'
-                    & $linkPR
-                    # fall through to the refine block below
-                }
-                'retry' {
-                    $stage = Restart-Issue -IssueNumber $IssueNumber -Reason 'owner comment'
-                    if (-not $stage) {
-                        Add-Comment -Number $IssueNumber -Body "🤖⚠️ Could not restart issue #$IssueNumber — see the warning above."
-                    }
-                    & $linkPR
-                    return $stage
-                }
-                'revise' {
-                    # Found by the branch rule (Get-IssuePR), not the title: a renamed issue
-                    # still finds the PR that pr-resolve routed its feedback from.
-                    if ((Get-IssuePR -IssueNumber $IssueNumber) -eq 0) {
-                        Add-Comment -Number $IssueNumber -Body "· no open PR found for this issue — comment noted, but no revision started"
-                        & $linkPR
-                        return $false
-                    }
-                    # Queued at agent:backlog: its label event starts the implement run, and
-                    # the hold moves into the carrier (approval_required), so ship holds the
-                    # PR again. A pending run the queue replaces leaves the issue at
-                    # agent:backlog, where the drain picks it up (#518).
-                    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'
-                    Add-Comment -Number $IssueNumber -Body "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
-                    & $linkPR
-                    return $true
-                }
-                'ack' {
-                    Add-Comment -Number $IssueNumber -Body "· comment noted"
-                    & $linkPR
-                    return $true
-                }
-                default {
-                    Write-Log "  Comment on #$IssueNumber in state '$currentLabel' — skipped (OnComment='')." -Color DarkGray
-                    return $true
-                }
-            }
+        # Each path's output is the run's output; a path that ends the run ends it here.
+        # The comment router runs first, so the comment job in orchestrator.yml has one entry point.
+        if ($run.Path -eq 'comment') {
+            Invoke-CommentRoute -IssueNumber $IssueNumber -PRNumber $PRNumber -Run $run
+            if ($run.Path -ne 'refine') { return }
         }
-
-        if ($From -eq 'refine') {
-            Write-Log "━━━ Orchestrator (Refine): issue #$IssueNumber — $($meta.title)" -Color Cyan
-            $labels = @($meta.labels.name)
-            if ($meta.state -ne 'OPEN') {
-                Write-Log "  Issue #$IssueNumber is $($meta.state) — skipping alignment." -Color DarkGray
-                return $false
-            }
-
-            # A planned issue on human:approval is a PR held for the owner's merge: it
-            # carries no agent:* label (#225), and a comment on it must not re-plan it.
-            # An owner's human:approval on a new, unplanned issue is a hold request and
-            # is refined as usual (Set-AgentState keeps the request in the carrier).
-            if ($labels -contains 'human:approval') {
-                $held = Get-IssueState -IssueNumber $IssueNumber
-                if ($held -and $held.readiness.planned.done) {
-                    Write-Log "  Issue #$IssueNumber is held for the owner's merge — skipping alignment." -Color DarkGray
-                    return $false
-                }
-            }
-
-            $null = Add-IssueToBoard -IssueNumber $IssueNumber
-
-            # The owner's reply first. An issue that is refined and waiting on decisions
-            # only needs its new comments judged against the open questions. With no new
-            # owner comment no model is called, but the issue is left at human:decision:
-            # a pause or a retry may have cleared the label, or stopped the run between
-            # recording the questions and asking them. Whether they were asked is read
-            # from the carrier's questions_asked_at — never asked: the first ask posts
-            # them; already asked: the label only, so no second copy is posted.
-            $state   = Get-IssueState -IssueNumber $IssueNumber
-            $waiting = $state -and $state.readiness.refined.done -and
-                       @($state.open_questions | Where-Object { $_ }).Count -gt 0
-            if ($waiting) {
-                $check = Invoke-AnswerCheck -IssueNumber $IssueNumber
-                $ended = Get-StageOutcome -Outcome $check.Outcome
-                if ($ended.Follows -eq 'pause') {
-                    Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $check.ResumeAt)
-                    return $false
-                }
-                if ($check.Error) {
-                    Add-Comment -Number $IssueNumber -Body "🤖⚠️ Could not check your reply — comment again to retry.`n``````text`n$($check.Error)`n``````"
-                    return $false
-                }
-                if (-not $check.Evaluated) {
-                    Write-Log "⏸ Issue #$IssueNumber waits on $($check.Open) decision(s); no new reply from the owner." -Color Yellow
-                    if ($state.PSObject.Properties['questions_asked_at'] -and $state.questions_asked_at) {
-                        Set-AgentState -IssueNumber $IssueNumber -Label 'human:decision'
-                    } else {
-                        Request-Decisions -IssueNumber $IssueNumber -Answered 0
-                    }
-                    return $false
-                }
-                if ($check.Open -gt 0) {
-                    Request-Decisions -IssueNumber $IssueNumber -Answered $check.Answered
-                    return $false
-                }
-                # Every question answered: fall through, so architect and plan re-run with
-                # the decisions (refine itself short-circuits — the Agent Brief exists).
-            }
-
-            # Mark the issue as being actively refined so the board shows work in
-            # progress. Set only here — after all early returns — so a no-op pass
-            # (no new reply, partial answers) leaves the label unchanged.
-            Set-AgentState -IssueNumber $IssueNumber -Label 'agent:refining'
-
-            # Refine failures (model or tool errors) get the same attempt budget as
-            # implementation, recorded in the issue the same way.
-            $attempt = if ($state -and $state.PSObject.Properties['attempt_count']) { [int]$state.attempt_count } else { 0 }
-            $planned = $null
-            while ($true) {
-                try {
-                    $currentStage = 'refine'
-                    Invoke-Refine    -Number      $IssueNumber
-                    $currentStage = 'architect'
-                    Invoke-Architect -IssueNumber $IssueNumber
-                    $currentStage = 'plan'
-                    $planned = @(Invoke-Plan -Number $IssueNumber) |
-                        Where-Object { $_ -and $_.PSObject.Properties['Outcome'] } | Select-Object -Last 1
-                    break
-                } catch {
-                    # How the stage ended, and what follows, from $StageOutcomes.
-                    $ended  = Get-StageOutcome -ErrorRecord $_
-                    $reason = $ended.Reason
-                    if ($ended.Follows -eq 'pause') {
-                        Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $ended.ResumeAt)
-                        return $false
-                    }
-                    if ($ended.Follows -ne 'retry') {
-                        # No refine, architect or plan step ends any other way; one that
-                        # does is the orchestrator's error, below.
-                        throw
-                    }
-                    # A failure before the agent ran, the same as the attempt before it,
-                    # would only repeat: the round ends at once (#565).
-                    $prev   = if ($ended.BeforeAgent) { Get-PreviousAttemptReason -State (Get-IssueState -IssueNumber $IssueNumber) } else { '' }
-                    $repeat = Get-RepeatDecision -BeforeAgent $ended.BeforeAgent -Reason $reason -PreviousReason $prev
-                    $attempt++
-                    if (-not $ended.AttemptRecorded) {
-                        Add-FailedAttempt -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason -Attempt $attempt -Max $MaxRetries
-                    }
-                    if ($repeat -eq 'stop') {
-                        Stop-RepeatedRound -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason
-                        return $false
-                    }
-                    if ($attempt -ge $MaxRetries) {
-                        Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $reason
-                        Add-Comment -Number $IssueNumber -Body "🤖❌ Refine failed after $attempt attempts at $currentStage — needs you. Every attempt is listed in the issue's **Attempts** section; comment on this issue to retry.`n``````text`n$reason`n``````"
-                        Write-Log "❌ Alignment error for issue #$IssueNumber : $reason" -Color Red
-                        return $false
-                    }
-                    Write-Log "  🔁 Refine attempt $attempt/$MaxRetries failed at $currentStage — retrying." -Color Yellow
-                }
-            }
-            Reset-AttemptCount -IssueNumber $IssueNumber
-
-            $state = Get-IssueState -IssueNumber $IssueNumber
-
-            # Split into child issues (#523): the children are refined and built, the
-            # parent never is — it ends at agent:split, never agent:backlog, and the
-            # recovery pass closes it once its last child closes.
-            $outcome = if ($planned) { "$($planned.Outcome)" } else { 'done' }
-            if ((Get-StageOutcome -Outcome $outcome).Follows -eq 'split') {
-                Set-DecisionSection -IssueNumber $IssueNumber -State $state
-                Set-AgentState -IssueNumber $IssueNumber -Label 'agent:split'
-                $list = (@($planned.Children) | ForEach-Object { "- #$_" }) -join "`n"
-                Add-Comment -Number $IssueNumber -Body ("🤖🧩 Split — this issue is tracked by its child issues and is never built itself.`n`n$list`n`n" +
-                    "Each child is refined, answered and built on its own. This issue closes when its last child closes (``agent:split``).")
-                Write-Log "🧩 Issue #$IssueNumber split into $(@($planned.Children).Count) child issue(s) — agent:split." -Color Green
-                return $true
-            }
-
-            if (Test-Readiness -State $state) {
-                Set-DecisionSection -IssueNumber $IssueNumber -State $state
-                Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'   # replaces human:decision
-                Add-Comment -Number $IssueNumber -Body "🤖✅ Ready — refined, architected and planned, with nothing waiting on you. Implementation starts automatically (agent:backlog)."
-                Write-Log "✅ Issue #$IssueNumber aligned — agent:backlog granted." -Color Green
-                return $true
-            }
-
-            Request-Decisions -IssueNumber $IssueNumber
-            Write-Log "⏸ Issue #$IssueNumber NOT aligned — waiting on the owner's decision(s)." -Color Yellow
-            return $false
+        if ($run.Path -eq 'refine') {
+            Invoke-RefinePath -IssueNumber $IssueNumber -Meta $meta -Run $run
+            return
         }
-
-        Write-Log "━━━ Orchestrator (Implement): issue #$IssueNumber — $($meta.title)" -Color Cyan
-
-        # ── backlog → implementing ────────────────────────────────────────────
-        Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
-
-        $stashOut = git stash 2>&1
-        $stashed  = $stashOut -notmatch 'No local changes'
-
-        # One budget of $MaxRetries attempts per round covers every failure after
-        # agent:backlog — an implement error, failing tests, a review rejection, red CI
-        # on the PR, a merge conflict found in ship. A failed attempt is recorded in the issue
-        # (Add-FailedAttempt) and the next one re-implements on top of the existing
-        # branch with that history in its prompt. The count lives in the issue, so a
-        # lost runner resumes the round rather than restarting it.
-        $state    = Get-IssueState -IssueNumber $IssueNumber
-        $attempt  = if ($state -and $state.PSObject.Properties['attempt_count']) { [int]$state.attempt_count } else { 0 }
-        # Any recorded attempt forces the round: a revision an owner's comment started, a
-        # conflict round and a retry all re-implement on the existing branch and PR, with
-        # the owner's comments in the prompt, instead of skipping on the open PR.
-        $retrying = $attempt -gt 0 -or @($state.attempts | Where-Object { $_ }).Count -gt 0
-
-        while ($true) {
-            $currentStage = 'implement'
-            try {
-                $implemented = @(Invoke-Implement -IssueNumber $IssueNumber -Force:($Force -or $retrying)) |
-                    Where-Object { $_ -and $_.PSObject.Properties['Outcome'] } | Select-Object -Last 1
-                $ended = Get-StageOutcome -Outcome $implemented.Outcome
-
-                if ($ended.Follows -eq 'close') {
-                    # No diff against the default branch: the work already landed, and no
-                    # pull request merged — so no agent:shipped, which means a merge (#522).
-                    Reset-AttemptCount -IssueNumber $IssueNumber
-                    Close-WithoutMerge -IssueNumber $IssueNumber -Reason ('already implemented — existing code already meets ' +
-                        'every acceptance criterion, so no pull request was needed')
-                    Write-Log "🎉 Issue #$IssueNumber complete — already implemented; closed without PR." -Color Green
-                    return
-                }
-
-                $branch = Get-BranchName -Number $IssueNumber -Title $meta.title
-                Assert-NotShipped -IssueNumber $IssueNumber
-                $prList = gh pr list --head $branch --json number --limit 1 | ConvertFrom-Json
-                if ($prList.Count -eq 0) { throw "No PR found for branch $branch after implement stage." }
-                $prNum = $prList[0].number
-
-                # A rejected review ends the stage on 'failed' (Stop-Stage): the catch
-                # below counts the attempt and retries.
-                $currentStage = 'review'
-                $null = Invoke-Review -IssueNumber $IssueNumber -PRNumber $prNum
-
-                $currentStage = 'ship'
-                $merged = Invoke-Ship -IssueNumber $IssueNumber -PRNumber $prNum
-                Reset-AttemptCount -IssueNumber $IssueNumber
-
-                # Invoke-Ship returns $false when it holds the issue at human:approval
-                # rather than merging — report that honestly.
-                if ($false -eq $merged) {
-                    Write-Log "⏸ Issue #$IssueNumber implemented and held at review — merge PR #$prNum to complete." -Color Yellow
-                } else {
-                    Write-Log "🎉 Issue #$IssueNumber complete." -Color Green
-                }
-                return
-            } catch {
-                # How the stage ended, and what follows, from $StageOutcomes alone.
-                $ended  = Get-StageOutcome -ErrorRecord $_
-                $reason = $ended.Reason
-                # A spent usage allowance is not the agent's failure: pause, count
-                # nothing, ask the engine nothing more.
-                if ($ended.Follows -eq 'pause') {
-                    Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $ended.ResumeAt)
-                    return
-                }
-                # The issue shipped — its PR was merged by hand mid-round (#377). Not a
-                # failure: say so once and stop. No label (agent:shipped is terminal and
-                # no state allows a move from it), no attempt, no retry, nothing pushed.
-                # The label is also read after any other failure, so a retry never
-                # starts for it.
-                if ($ended.Follows -eq 'stop' -or (Test-IssueShipped -IssueNumber $IssueNumber)) {
-                    Add-ShippedStopComment -IssueNumber $IssueNumber
-                    Write-Log "⏹ Issue #$IssueNumber already shipped — round stopped." -Color Yellow
-                    return
-                }
-                # The round ends at once: a review that used its turn budget would end the
-                # same way on the same budget; an edit the engine refuses (#346) or conflict
-                # markers left in a merged file (#367) are not changed by a retry either —
-                # the owner's comment starts a new round that carries their guidance. A
-                # stage that already told the owner posted its own comment (no Advice).
-                if ($ended.Follows -eq 'fail') {
-                    Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $reason
-                    if ($ended.Advice) {
-                        $errBlock = Format-ErrorBlock -Raw $reason
-                        Add-Comment -Number $IssueNumber -Body "🤖❌ Failed — needs you`n`n$errBlock`n`n$($ended.Advice)"
-                    }
-                    Write-Log "⛔ Issue #$IssueNumber — $reason" -Color Red
-                    return
-                }
-                if ($ended.Follows -ne 'retry') { throw }
-                # A failure before the implementing agent ran, the same as the attempt
-                # before it in this round, would only repeat: the round ends at once
-                # (#565). A failure after the agent keeps every attempt.
-                $prev   = if ($ended.BeforeAgent) { Get-PreviousAttemptReason -State (Get-IssueState -IssueNumber $IssueNumber) } else { '' }
-                $repeat = Get-RepeatDecision -BeforeAgent $ended.BeforeAgent -Reason $reason -PreviousReason $prev
-                $attempt++
-                # A stage that recorded the attempt itself (the five-field record) is not
-                # recorded again: a second entry would duplicate the same run number.
-                if (-not $ended.AttemptRecorded) {
-                    Add-FailedAttempt -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason -Attempt $attempt -Max $MaxRetries
-                }
-                if ($repeat -eq 'stop') {
-                    Stop-RepeatedRound -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason
-                    return
-                }
-                if ($attempt -ge $MaxRetries) {
-                    Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $reason
-                    $errBlock = Format-ErrorBlock -Raw $reason
-                    Add-Comment -Number $IssueNumber -Body ("🤖❌ Failed after $attempt attempts — needs you`n`n" +
-                        "The last attempt failed at **$currentStage**:`n`n$errBlock`n`n" +
-                        "Every attempt is listed in the issue's **Attempts** section. Fix it hands-on, or explain what " +
-                        "should change, then comment on this issue (for example ""retry"", or your guidance) — that " +
-                        "starts a new round of $MaxRetries attempts with your comment in the agent's instructions.")
-                    Write-Log "⛔ Issue #$IssueNumber failed after $attempt attempts at $currentStage." -Color Red
-                    return
-                }
-                $first = ("$reason" -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 1)
-                Add-Comment -Number $IssueNumber -Body "🤖🔁 Attempt $attempt/$MaxRetries failed at **$currentStage** — $first`n`nRetrying: the next attempt re-implements with this failure in context."
-                Write-Log "  🔁 Attempt $attempt/$MaxRetries failed at $currentStage — retrying." -Color Yellow
-                $retrying = $true
-                Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
-            }
-        }
+        Invoke-ImplementRound -IssueNumber $IssueNumber -Meta $meta -Force:$Force -Run $run
 
     } catch {
         # ── any error → failed ────────────────────────────────────────────────
@@ -510,28 +697,12 @@ function Invoke-Orchestration {
         Write-Log "❌ Orchestrator error for issue #$IssueNumber : $_" -Color Red
         # The single owner-approved try/catch (decision on #480): the error comment above is always posted.
         try {
-            Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $failReason
+            Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $run.Stage -Reason $failReason
         } catch {
             Write-Log "  ⚠️ Could not set agent:failed for issue #$IssueNumber : $_" -Color Yellow
         }
     } finally {
         Release-OrchestratorLock
-        if ($stashed) { git stash pop 2>&1 | Out-Null }
-
-        # Always return to a clean, origin-synced default branch so the next issue starts fresh.
-        $default = $ctx.DefaultBranch
-        $curr    = git rev-parse --abbrev-ref HEAD 2>$null
-
-        if ($curr -and $curr -ne $default) {
-            $dirty = git status --porcelain 2>$null
-            if ($dirty) {
-                git stash push --include-untracked --quiet `
-                    -m "auto: pre-branch-switch from issue #$IssueNumber orchestrator" 2>$null
-            }
-            Write-Log "  ↩ Returning to $default (feature branch '$curr' preserved for human review)." -Color DarkGray
-            git checkout --quiet $default 2>$null
-        }
-        git fetch --quiet origin $default 2>$null
-        git reset --hard --quiet "origin/$default" 2>$null
+        Invoke-ReturnToDefaultBranch -IssueNumber $IssueNumber -DefaultBranch $ctx.DefaultBranch -Stashed $run.Stashed
     }
 }

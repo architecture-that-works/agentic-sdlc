@@ -278,8 +278,15 @@ The checked answer, in the shape of `answer.schema.json`; an empty list means no
 ```json
 {
   "implemented": ["normalise_score treats an empty cell as zero; both callers are covered by the new test and the existing three"],
-  "left_undone": ["str cells from the legacy export — follow-up legacy-export-str-cells"],
+  "left_undone": ["str cells from the legacy export — follow-up: Normalise str cells of the legacy export"],
   "issues_discovered": [],
+  "follow_ups": [
+    {
+      "title": "Normalise str cells of the legacy export",
+      "why": "The legacy export still hands over strings for non-empty cells; normalise_score only covers empty ones.",
+      "waits_on_owner": false
+    }
+  ],
   "already_met": false
 }
 ```

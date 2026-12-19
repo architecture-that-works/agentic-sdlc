@@ -59,7 +59,7 @@ BeforeAll {
                 foreach ($h in $script:Headings) {
                     $sections[$h.Name] = if ($h.Style -eq 'inline') { "$title." } else { @("$title.") }
                 }
-                [ordered]@{ title = $title; label = ''; sections = $sections }
+                [ordered]@{ title = $title; needs_owner = $false; sections = $sections }
             })
         } | ConvertTo-Json -Depth 8 -Compress)
     }
@@ -459,6 +459,32 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'stops a follow-up that waits on the owner at human:decision until the owner answers, and never asks again' {
+        $note = & (Get-Module Orchestrator) { Format-OwnerWaitNote -Reason 'The owner supplies the font files.' }
+        Add-FakeIssue -Number 44 -Title 'Set the title page in the brand fonts' -Body ((New-TemplateBody -Text 'The title page uses the brand fonts.') + "`n`n$note`n`nParent: #40")
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 44 -From refine
+
+        Get-FakeStateLabel 44 | Should -Be 'human:decision' -Because (Get-JourneyStory 44)
+        $ask = (Get-FakeComments 44)[-1].Body
+        $ask | Should -Match 'This follow-up waits on you: The owner supplies the font files\. Is it met\?'
+        $ask | Should -Match 'A — recommended:\*\* Wait until the owner confirms it is met'
+
+        # The owner's answer releases it as usual.
+        Add-FakeComment -Issue 44 -Body '1B — the fonts are in the repository now.'
+        Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @([ordered]@{ id = 1; status = 'answered'; decision = 'The fonts are in the repository — build it.' }))
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+        $null = Invoke-Orchestration -IssueNumber 44 -From comment
+
+        Get-FakeStateLabel 44 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 44)
+        @((Get-CarrierState 44).open_questions).Count | Should -Be 0
+        Assert-JourneyClean
+    }
+
     It 'splits an issue estimated as an epic into child issues written in the template''s shape, tracked by them and never queued itself' {
         $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
         Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
@@ -485,6 +511,7 @@ Describe 'Refine journey' {
             $child.Body.TrimEnd() | Should -Match 'Parent: #13\z'
             # A child carries no label: it is refined on open like any issue.
             Get-FakeStateLabel $child.Number | Should -BeNullOrEmpty
+            @($child.Labels) | Should -BeNullOrEmpty
         }
         # No implementation plan of its own: the children are the plan.
         (Get-FakeIssue 13).Body | Should -Not -Match '## Implementation Plan'

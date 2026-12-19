@@ -75,15 +75,101 @@ if (-not $RepoInfo) {
     Write-Error "Could not read repository '$Repo': $($RepoJson.Trim()) — ensure 'gh auth login' has been run."
     exit 1
 }
-# Only a public repository has secret scanning at no cost; private and internal ones need
-# GitHub Secret Protection, so a refusal there is reported rather than treated as an error.
-$IsPublic = "$($RepoInfo.visibility)" -eq 'public'
 
 # A JSON request body, as a file gh sends with --input.
 function Write-RequestBody([string]$Json) {
     $file = [System.IO.Path]::GetTempFileName()
     Set-Content -LiteralPath $file -Value $Json -Encoding utf8NoBOM
     return $file
+}
+
+# ── Decisions ──────────────────────────────────────────────────────────────────
+# A finding is one verification line: Ok (shown green) or not (shown yellow), and its Text.
+
+function New-Finding([bool]$Ok, [string]$Text) { [pscustomobject]@{ Ok = $Ok; Text = $Text } }
+
+# Pure: what a refusal to switch on secret scanning is, from the repository's visibility.
+# Only a public repository has secret scanning at no cost: there a refusal is an 'error'.
+# Private and internal ones need GitHub Secret Protection, so there it is a 'warning'.
+function Get-SecretScanningRefusal {
+    param([string]$Visibility = '')
+    if ($Visibility -eq 'public') { return 'error' }
+    return 'warning'
+}
+
+# Pure: the findings of the branch protection read back — the required checks (each
+# present, and pinned to GitHub Actions: -AppId), strict off, the pull request
+# requirement and enforce_admins.
+function Get-ProtectionFindings {
+    param([object]$Protection, [string[]]$Required = @(), [object]$AppId)
+    $checks   = @($Protection.required_status_checks.checks | Where-Object { $_ })
+    $missing  = @($Required | Where-Object { $_ -notin $checks.context })
+    # A check present but open to any source (app_id null) or pinned to another app.
+    $unpinned = @($Required | Where-Object { $_ -notin $missing } | Where-Object {
+            $name = $_
+            @($checks | Where-Object { $_.context -eq $name -and $null -ne $_.app_id -and $_.app_id -eq $AppId }).Count -eq 0
+        })
+    if ($missing.Count -gt 0) { New-Finding $false "  ⚠️  Missing required checks: $($missing -join ', ')" }
+    if ($unpinned.Count -gt 0) { New-Finding $false "  ⚠️  Required checks not pinned to GitHub Actions: $($unpinned -join ', ')" }
+    if ($missing.Count -eq 0 -and $unpinned.Count -eq 0) { New-Finding $true "  ✅ All $($Required.Count) required status checks configured." }
+    if ($Protection.required_status_checks.strict) {
+        New-Finding $false "  ⚠️  Branches are still required to be up to date before merging (strict on) — re-run protect to turn it off."
+    } else {
+        New-Finding $true "  ✅ Up-to-date requirement off (branches need not be up to date before merging)."
+    }
+    if ($Protection.required_pull_request_reviews) {
+        New-Finding $true "  ✅ Pull request requirement configured."
+    } else {
+        New-Finding $false "  ⚠️  Pull request requirement not configured."
+    }
+    if ($Protection.enforce_admins.enabled) {
+        New-Finding $true "  ✅ Admin bypass disabled (enforce_admins: true)."
+    } else {
+        New-Finding $false "  ⚠️  Admin bypass not disabled — enforce_admins may be false."
+    }
+}
+
+# Pure: one finding per merge setting — the value -Settings (the repository read back;
+# $null when it could not be read) has, against the one -Want holds.
+function Get-MergeSettingFindings {
+    param([System.Collections.IDictionary]$Want, [object]$Settings)
+    $text = { param($V) if ($V -is [bool]) { "$V".ToLowerInvariant() } else { "$V" } }
+    foreach ($key in $Want.Keys) {
+        $wanted = $Want[$key]
+        $got    = if ($Settings) { $Settings.$key } else { $null }
+        $shown  = if ($null -ne $got) { & $text $got } else { 'unknown' }
+        if ($null -ne $got -and $got -eq $wanted) {
+            New-Finding $true "  ✅ Merge setting ${key}: $shown."
+        } else {
+            New-Finding $false "  ⚠️  Merge setting ${key}: $shown (wanted $(& $text $wanted))."
+        }
+    }
+}
+
+# Pure: one finding each for secret scanning and push protection, from the repository
+# read back ($null when it could not be read).
+function Get-SecretScanningFindings {
+    param([object]$Settings)
+    $security = if ($Settings) { $Settings.security_and_analysis } else { $null }
+    foreach ($feature in @(
+            @{ Key = 'secret_scanning'; Name = 'Secret scanning' },
+            @{ Key = 'secret_scanning_push_protection'; Name = 'Push protection' }
+        )) {
+        $status = if ($security) { "$($security.($feature.Key).status)" } else { '' }
+        if ($status -eq 'enabled') {
+            New-Finding $true "  ✅ $($feature.Name) enabled ($($feature.Key): enabled)."
+        } else {
+            $shown = if ($status) { $status } else { 'unknown' }
+            New-Finding $false "  ⚠️  $($feature.Name) not enabled ($($feature.Key): $shown)."
+        }
+    }
+}
+
+# Prints each finding: green when it holds, yellow when it does not.
+function Write-Findings([object[]]$Findings) {
+    foreach ($finding in $Findings) {
+        Write-Host $finding.Text -ForegroundColor $(if ($finding.Ok) { 'Green' } else { 'Yellow' })
+    }
 }
 
 $Branch   = "main"
@@ -189,7 +275,7 @@ $SecurityResult = gh api --method PATCH "repos/$Repo" --input $SecurityFile 2>&1
 $Exit = $LASTEXITCODE
 Remove-Item -LiteralPath $SecurityFile -ErrorAction SilentlyContinue
 if ($Exit -ne 0) {
-    if ($IsPublic) {
+    if ((Get-SecretScanningRefusal -Visibility "$($RepoInfo.visibility)") -eq 'error') {
         Write-Error "Failed to switch on secret scanning and push protection:`n$SecurityResult"
         exit 1
     }
@@ -210,74 +296,15 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $Protection = $VerifyJson | ConvertFrom-Json
-$Checks     = @($Protection.required_status_checks.checks | Where-Object { $_ })
-$Missing    = @($Required | Where-Object { $_ -notin $Checks.context })
-# A check present but open to any source (app_id null) or pinned to another app.
-$Unpinned   = @($Required | Where-Object { $_ -notin $Missing } | Where-Object {
-        $name = $_
-        @($Checks | Where-Object { $_.context -eq $name -and $null -ne $_.app_id -and $_.app_id -eq $AppId }).Count -eq 0
-    })
-
-if ($Missing.Count -gt 0) {
-    Write-Host "  ⚠️  Missing required checks: $($Missing -join ', ')" -ForegroundColor Yellow
-}
-if ($Unpinned.Count -gt 0) {
-    Write-Host "  ⚠️  Required checks not pinned to GitHub Actions: $($Unpinned -join ', ')" -ForegroundColor Yellow
-}
-if ($Missing.Count -eq 0 -and $Unpinned.Count -eq 0) {
-    Write-Host "  ✅ All $($Required.Count) required status checks configured." -ForegroundColor Green
-}
-
-if ($Protection.required_status_checks.strict) {
-    Write-Host "  ⚠️  Branches are still required to be up to date before merging (strict on) — re-run protect to turn it off." -ForegroundColor Yellow
-} else {
-    Write-Host "  ✅ Up-to-date requirement off (branches need not be up to date before merging)." -ForegroundColor Green
-}
-
-if ($Protection.required_pull_request_reviews) {
-    Write-Host "  ✅ Pull request requirement configured." -ForegroundColor Green
-} else {
-    Write-Host "  ⚠️  Pull request requirement not configured." -ForegroundColor Yellow
-}
-
-if ($Protection.enforce_admins.enabled) {
-    Write-Host "  ✅ Admin bypass disabled (enforce_admins: true)." -ForegroundColor Green
-} else {
-    Write-Host "  ⚠️  Admin bypass not disabled — enforce_admins may be false." -ForegroundColor Yellow
-}
+Write-Findings @(Get-ProtectionFindings -Protection $Protection -Required $Required -AppId $AppId)
 
 $RepoSettingsJson = gh api "repos/$Repo" 2>&1 | Out-String
-$Security = $null
 $RepoSettings = $null
 if ($LASTEXITCODE -eq 0) {
-    try {
-        $RepoSettings = $RepoSettingsJson | ConvertFrom-Json
-        $Security = $RepoSettings.security_and_analysis
-    } catch { $Security = $null; $RepoSettings = $null }
+    try { $RepoSettings = $RepoSettingsJson | ConvertFrom-Json } catch { $RepoSettings = $null }
 }
-foreach ($Key in $MergeSettings.Keys) {
-    $Want = $MergeSettings[$Key]
-    $Got  = if ($RepoSettings) { $RepoSettings.$Key } else { $null }
-    $Text  = { param($V) if ($V -is [bool]) { "$V".ToLowerInvariant() } else { "$V" } }
-    $Shown = if ($null -ne $Got) { & $Text $Got } else { 'unknown' }
-    if ($null -ne $Got -and $Got -eq $Want) {
-        Write-Host "  ✅ Merge setting ${Key}: $Shown." -ForegroundColor Green
-    } else {
-        Write-Host "  ⚠️  Merge setting ${Key}: $Shown (wanted $(& $Text $Want))." -ForegroundColor Yellow
-    }
-}
-foreach ($Feature in @(
-        @{ Key = 'secret_scanning'; Name = 'Secret scanning' },
-        @{ Key = 'secret_scanning_push_protection'; Name = 'Push protection' }
-    )) {
-    $Status = if ($Security) { "$($Security.($Feature.Key).status)" } else { '' }
-    if ($Status -eq 'enabled') {
-        Write-Host "  ✅ $($Feature.Name) enabled ($($Feature.Key): enabled)." -ForegroundColor Green
-    } else {
-        $Shown = if ($Status) { $Status } else { 'unknown' }
-        Write-Host "  ⚠️  $($Feature.Name) not enabled ($($Feature.Key): $Shown)." -ForegroundColor Yellow
-    }
-}
+Write-Findings @(Get-MergeSettingFindings -Want $MergeSettings -Settings $RepoSettings)
+Write-Findings @(Get-SecretScanningFindings -Settings $RepoSettings)
 
 Write-Host ""
 Write-Host "✅ Done. Verify anytime with:" -ForegroundColor Green

@@ -27,14 +27,17 @@
          children[] array sized >= 3.
       3. PRD published into the parent issue body section (AGENT-PRD markers); a
          signal comment announces it for downstream agents and humans.
-      4. Child-issue emission -- one section per issue-template heading and the
-         Parent footer; no label, estimate or priority line (refine sizes children).
-         children[0] is the tracer bullet; children are created over REST and their
-         numbers recorded in the parent's carrier (`children`); the parent then ends
-         at agent:split and is never built itself (#523).
+      4. Child-issue emission -- one section per issue-template heading; no label,
+         estimate or priority line (refine sizes children). children[0] is the tracer
+         bullet; every child is opened through New-AgentIssue (lib/GitHub.ps1) -- title
+         and body only, no label, ending with the Parent footer -- and its number
+         recorded in the parent's carrier (`children`); the parent then ends at
+         agent:split and is never built itself (#523).
       5. Heuristic:
-           * wide blast OR open_questions[] non-empty -> human:decision
-         Children may opt UP to human:decision via the synthesised PRD; never down.
+           * wide blast OR open_questions[] non-empty -> the child needs the owner
+         A child may opt UP via the synthesised PRD's needs_owner; never down. Needing
+         the owner is an advisory planner note in the child's body for refine, never a
+         label: refine, not the planner, decides whether to ask the owner.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -70,8 +73,14 @@ function Find-OutOfScopeOverlap {
         [Parameter(Mandatory)][string[]]$KeyTerms
     )
     if (-not (Test-Path $OutOfScopePath)) { return @() }
+    return @(Select-OutOfScopeHeadings -Lines @(Get-Content $OutOfScopePath) -KeyTerms $KeyTerms)
+}
+
+# Decision: the `## ` headings among -Lines whose text holds any key term as a word.
+function Select-OutOfScopeHeadings {
+    param([string[]]$Lines = @(), [string[]]$KeyTerms = @())
     $hits = [System.Collections.Generic.List[string]]::new()
-    foreach ($line in (Get-Content $OutOfScopePath)) {
+    foreach ($line in $Lines) {
         if ($line -match '^##\s+(.+)$') {
             $heading  = $Matches[1].Trim()
             $haystack = $heading.ToLower()
@@ -90,22 +99,36 @@ function Find-OutOfScopeOverlap {
 
 # ── Open-issue overlap ───────────────────────────────────────────────────────
 
+# Decision: the open-issue search query from the key terms; '' when there is none.
+# gh issue list --search uses GitHub code-search syntax — only the first
+# 3 terms drive the query so noisy long titles do not over-constrain it.
+function Format-OpenIssueQuery {
+    param([string[]]$KeyTerms = @())
+    if (-not $KeyTerms -or $KeyTerms.Count -eq 0) { return '' }
+    return ($KeyTerms | Select-Object -First 3) -join ' '
+}
+
+# Decision: the listed issues other than -ExcludeIssue (the issue being planned).
+function Select-OtherIssues {
+    param([object[]]$Items = @(), [int]$ExcludeIssue = 0)
+    return @($Items | Where-Object { $_.number -ne $ExcludeIssue })
+}
+
+# The open issues -Query finds (Format-OpenIssueQuery), less -ExcludeIssue; @() when
+# there is no query or gh cannot list them.
 function Find-OpenIssueOverlap {
     param(
-        [Parameter(Mandatory)][string[]]$KeyTerms,
+        [string]$Query = '',
         [int]$ExcludeIssue = 0
     )
-    if (-not $KeyTerms -or $KeyTerms.Count -eq 0) { return @() }
-    # gh issue list --search uses GitHub code-search syntax — only the first
-    # 3 terms drive the query so noisy long titles do not over-constrain it.
-    $query = ($KeyTerms | Select-Object -First 3) -join ' '
-    $listJson = gh issue list --repo $KanbanRepo --search $query --state open `
+    if (-not $Query) { return @() }
+    $listJson = gh issue list --repo $KanbanRepo --search $Query --state open `
         --json number,title --limit 20 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { return @() }
     try {
         $items = $listJson | ConvertFrom-Json -ErrorAction Stop
     } catch { return @() }
-    return @(@($items) | Where-Object { $_.number -ne $ExcludeIssue })
+    return @(Select-OtherIssues -Items @($items) -ExcludeIssue $ExcludeIssue)
 }
 
 # ── Blast radius (read from the issue's ARCH-IMPACT body section) ────────────
@@ -118,8 +141,14 @@ function Get-IssueBlastRadius {
     param([int]$IssueNumber)
     $body = gh issue view $IssueNumber --repo $KanbanRepo --json body --jq '.body' 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0 -or -not $body) { return '' }
+    return Select-ArchImpact -Body $body
+}
+
+# Decision: the trimmed text between the ARCH-IMPACT markers of -Body; '' when absent.
+function Select-ArchImpact {
+    param([string]$Body)
     $pattern = [regex]::Escape($KanbanArchBeginMarker) + '(?<impact>.*?)' + [regex]::Escape($KanbanArchEndMarker)
-    $match   = [regex]::Match($body, $pattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
+    $match   = [regex]::Match($Body, $pattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
     if ($match.Success) { return $match.Groups['impact'].Value.Trim() }
     return ''
 }
@@ -135,25 +164,39 @@ function Test-NarrowBlast {
     return $false
 }
 
-# ── Labelling heuristic ──────────────────────────────────────────────────────
-# No label when blast is narrow AND there are no unresolved open_questions.
-# Either signal flips the issue to human:decision — correctness for recursive issue
-# creation matters more than throughput.
+# ── Needs-the-owner heuristic ────────────────────────────────────────────────
+# A child needs the owner when the blast is wide OR unresolved open_questions remain —
+# correctness for recursive issue creation matters more than throughput. Needing the
+# owner is an advisory note for refine, never a label.
 
-function Get-PlanLabel {
+function Test-PlanNeedsOwner {
     param(
         [Parameter(Mandatory)][bool]$NarrowBlast,
         [int]$OpenQuestionCount = 0
     )
-    if ($NarrowBlast -and $OpenQuestionCount -eq 0) { return '' }
-    return 'human:decision'
+    return -not ($NarrowBlast -and $OpenQuestionCount -eq 0)
+}
+
+# Decision: whether one child needs the owner. A child may opt UP (the model flagged
+# it); the heuristic (-AllNeedOwner) may opt every child UP — never down.
+function Test-ChildNeedsOwner {
+    param([Parameter(Mandatory)][pscustomobject]$Child, [bool]$AllNeedOwner = $false)
+    return $AllNeedOwner -or ($Child.PSObject.Properties['needs_owner'] -and $Child.needs_owner -eq $true)
+}
+
+# Decision: the open-question count of a carrier; 0 when it is unreadable or holds none.
+function Measure-OpenQuestions {
+    param($State)
+    if ($State -and $State.open_questions) { return @($State.open_questions).Count }
+    return 0
 }
 
 # ── Child-issue body ─────────────────────────────────────────────────────────
 # Returns the body string for one child issue: one section per heading of the issue
-# template (Get-IssueHeadings, lib/Util.ps1), in template order and in the style the
-# template writes it (Format-HeadingBlock, lib/Util.ps1). No heading is spelled here:
-# the template is the one place they are written (#369). Nothing else goes above the
+# template (-Headings: Get-IssueHeadings, lib/Util.ps1, read by the caller and passed
+# in), in template order and in the style the template writes it (Format-HeadingBlock,
+# lib/Util.ps1). No heading is spelled here: the template is the one place they are
+# written (#369). Nothing else goes above the
 # headings — no label, estimate or priority line: refine sizes a child on the board
 # like any other issue (#539).
 #
@@ -163,10 +206,11 @@ function Get-PlanLabel {
 
 function Format-ChildIssue {
     param(
+        [Parameter(Mandatory)][object[]]$Headings,
         $Sections = @{},
         [string]$Footer = ''
     )
-    $blocks = foreach ($heading in @(Get-IssueHeadings)) {
+    $blocks = foreach ($heading in $Headings) {
         $value = $null
         if ($Sections -is [System.Collections.IDictionary]) {
             if ($Sections.Contains($heading.Name)) { $value = $Sections[$heading.Name] }
@@ -180,37 +224,18 @@ function Format-ChildIssue {
     return $body.TrimEnd()
 }
 
-function New-ChildIssue {
+# The body of one child issue from the planner's child object: its sections, and the
+# advisory planner note when it needs the owner. New-AgentIssue
+# adds the `Parent: #<n>` line.
+function Format-PlanChildBody {
     param(
-        [Parameter(Mandatory)][int]$ParentNumber,
-        [Parameter(Mandatory)][pscustomobject]$Child
+        [Parameter(Mandatory)][pscustomobject]$Child,
+        [Parameter(Mandatory)][object[]]$Headings,
+        [bool]$NeedsOwner = $false
     )
     $sections = if ($Child.PSObject.Properties['sections'] -and $Child.sections) { $Child.sections } else { @{} }
-    # The planner's human:decision heuristic becomes a note for refine, not a label.
-    $note = if ($Child.label -eq 'human:decision') {
-        "_Planner note: wide blast radius or open questions — refine should confirm the decisions with the owner._`n`n"
-    } else { '' }
-    $body = Format-ChildIssue `
-        -Sections $sections `
-        -Footer   "${note}Parent: #$ParentNumber"
-
-    $tmp = New-TemporaryFile
-    try {
-        $body | Out-File $tmp.FullName -Encoding utf8
-        # Created over REST, and the child's number read from the API's `number` field —
-        # the parent's carrier records it (`children`), so it is never parsed from text.
-        # No label at creation: a child is refined on open like any issue, and refine
-        # (not the planner) decides whether it needs a decision from the owner.
-        $out = gh api "repos/$KanbanRepo/issues" --method POST -f "title=$($Child.title)" -F "body=@$($tmp.FullName)" --jq '.number' 2>&1 | Out-String
-        $number = 0
-        if ($LASTEXITCODE -ne 0 -or -not [int]::TryParse($out.Trim(), [ref]$number) -or $number -le 0) {
-            Write-Log "  ⚠️ Could not create child issue '$($Child.title)': $($out.Trim())" -Color Yellow
-            return $null
-        }
-        return $number
-    } finally {
-        Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
-    }
+    $note = if ($NeedsOwner) { '_Planner note: wide blast radius or open questions — refine should confirm the decisions with the owner._' } else { '' }
+    return Format-ChildIssue -Headings $Headings -Sections $sections -Footer $note
 }
 
 # ── Lean PRD body section ───────────────────────────────────────────────────
@@ -266,53 +291,48 @@ function Set-PRDSection {
         [Parameter(Mandatory)][pscustomobject]$Prd
     )
     # Format-PRDSection already embeds the AGENT-PRD markers (the announce comment
-    # reuses the same rendered block), so upsert it directly rather than through
-    # Set-IssueBodySection — that helper would wrap a SECOND marker pair around it.
-    $section = Format-PRDSection -Prd $Prd
-    $body = gh issue view $IssueNumber --repo $KanbanRepo --json body --jq '.body' 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not read issue body for #${IssueNumber} — skipping PRD section write." -Color Yellow
-        return
-    }
-    $body = $body.TrimEnd("`r", "`n")
-    $pattern = [regex]::Escape($KanbanPrdBeginMarker) + '.*?' + [regex]::Escape($KanbanPrdEndMarker)
-    $opts    = [System.Text.RegularExpressions.RegexOptions]::Singleline
-    if ([regex]::IsMatch($body, $pattern, $opts)) {
-        # Callback-based Replace sidesteps $1/$& substitution in the replacement string.
-        $newBody = [regex]::Replace($body, $pattern, { param($m) $section }, $opts)
-    } else {
-        $newBody = "$body`n`n$section"
-    }
-    $tmp = New-TemporaryFile
-    try {
-        $newBody | Out-File $tmp.FullName -Encoding utf8
-        $out = gh issue edit $IssueNumber --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) {
-            Write-Log "  ⚠️ Failed to write Lean PRD on #${IssueNumber}: $($out.Trim())" -Color Yellow
-        }
-    } finally {
-        Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
-    }
+    # reuses the same rendered block), so splice it with Update-BodySection directly
+    # rather than through Set-IssueBodySection — that helper would wrap a SECOND
+    # marker pair around it.
+    $body = Read-IssueBody -IssueNumber $IssueNumber -What 'PRD section'
+    if ($null -eq $body) { return }
+    $newBody = Update-BodySection -Body $body -BeginMarker $KanbanPrdBeginMarker `
+        -EndMarker $KanbanPrdEndMarker -Section (Format-PRDSection -Prd $Prd)
+    $null = Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'Lean PRD'
 }
 
 # ── PRD synthesis (Claude) ──────────────────────────────────────────────────
 
 function Invoke-PrdSynthesis {
     param([int]$IssueNumber)
-    $issue = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+    $issue  = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+    $prompt = Format-PrdPrompt -Title $issue.title -Body $issue.body -Headings @(Get-IssueHeadings) `
+        -DecomposeThreshold $OrchestratorConfig.DecomposeThreshold
+    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'PRD synthesis'
+    Stop-StageOnUsageLimit -Run $run -Label 'PRD synthesis'
+    return ConvertFrom-PrdReply -Run $run
+}
 
-    # The child's sections follow the issue template's headings (#369).
-    $sectionShape = (@(Get-IssueHeadings) | ForEach-Object {
+# Decision: the PRD synthesis prompt. The child's sections follow the issue template's
+# -Headings (#369); -DecomposeThreshold is the size at which an issue is split.
+function Format-PrdPrompt {
+    param(
+        [string]$Title,
+        [string]$Body,
+        [Parameter(Mandatory)][object[]]$Headings,
+        $DecomposeThreshold
+    )
+    $sectionShape = ($Headings | ForEach-Object {
         $shape = if ($_.Style -eq 'inline') { '"<text>"' } else { '["<item>", "<item>"]' }
         "        `"$($_.Name)`": $shape"
     }) -join ",`n"
 
-    $prompt = @"
+    return @"
 You are synthesising a Lean PRD from a refined GitHub Issue per the plan/SKILL.md schema.
 
-ISSUE TITLE: $($issue.title)
+ISSUE TITLE: $Title
 ISSUE BODY:
-$($issue.body)
+$Body
 
 Return ONLY valid JSON — no fences, no prose — matching this shape:
 {
@@ -325,7 +345,7 @@ Return ONLY valid JSON — no fences, no prose — matching this shape:
   "children": [
     {
       "title": "<short, action-oriented child issue title>",
-      "label": "<leave empty, or 'human:decision'>",
+      "needs_owner": false,
       "sections": {
 $sectionShape
       }
@@ -338,19 +358,21 @@ Rules:
   a list (array of strings) where the shape shows one, otherwise one string.
 - children[0] MUST be the tracer bullet (narrowest vertical slice).
 - >= 3 children in total.
-- Assign the 'human:decision' label if the child genuinely needs a human decision
-  (UX, credentials, business call). Otherwise leave the label empty.
-  The orchestrator may upgrade to human:decision based on the blast-radius heuristic;
-  it never downgrades.
+- Set "needs_owner" to true if the child genuinely needs a human decision
+  (UX, credentials, business call); otherwise false. Never name a label: the
+  orchestrator opens every child without one. It may upgrade needs_owner based on
+  the blast-radius heuristic; it never downgrades.
 - Keep each child small enough to build without decomposing it again: an issue sized
-  $($OrchestratorConfig.DecomposeThreshold) story points or more is split. Refine sizes and prioritises every child.
+  $DecomposeThreshold story points or more is split. Refine sizes and prioritises every child.
 "@
+}
 
-    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'PRD synthesis'
-    Stop-StageOnUsageLimit -Run $run -Label 'PRD synthesis'
-    if ($run.Outcome -ne 'finished') { throw "The engine's PRD synthesis failed: $($run.Cause)`n$($run.Output)" }
-    $raw = $run.Reply
-    $json = $raw.Trim()
+# Decision: the synthesised PRD from the engine run — its reply, out of a fenced block
+# when the model wrapped it in one. Throws when the run did not finish.
+function ConvertFrom-PrdReply {
+    param([Parameter(Mandatory)]$Run)
+    if ($Run.Outcome -ne 'finished') { throw "The engine's PRD synthesis failed: $($Run.Cause)`n$($Run.Output)" }
+    $json = $Run.Reply.Trim()
     if ($json -match '(?s)```(?:json)?\s*(\{.+\})\s*```') { $json = $Matches[1] }
     return ($json | ConvertFrom-Json -ErrorAction Stop)
 }
@@ -372,9 +394,8 @@ function Invoke-PlanDecomposition {
 
     # Everything up to the PRD synthesis call fails before the agent runs (#565).
     try {
-        $state = Get-IssueState -IssueNumber $IssueNumber
-        if ($state -and $state.PSObject.Properties['children'] -and @($state.children | Where-Object { $_ }).Count -gt 0) {
-            $known = @($state.children | Where-Object { $_ } | ForEach-Object { [int]$_ })
+        $known = @(Select-SplitChildren -State (Get-IssueState -IssueNumber $IssueNumber))
+        if ($known.Count -gt 0) {
             Write-Log "  #$IssueNumber was already split into $($known.Count) child issue(s) — none created again." -Color DarkGray
             return [pscustomobject]@{ Outcome = 'split'; Children = $known }
         }
@@ -387,22 +408,11 @@ function Invoke-PlanDecomposition {
 
         $oosPath     = "$_Root\.out-of-scope.md"
         $oosOverlap  = Find-OutOfScopeOverlap -OutOfScopePath $oosPath -KeyTerms $keyTerms
-        $openOverlap = Find-OpenIssueOverlap  -KeyTerms       $keyTerms -ExcludeIssue $IssueNumber
+        $openOverlap = Find-OpenIssueOverlap  -Query (Format-OpenIssueQuery -KeyTerms $keyTerms) -ExcludeIssue $IssueNumber
 
-        if (@($oosOverlap).Count -gt 0 -or @($openOverlap).Count -gt 0) {
-            $msg = [System.Text.StringBuilder]::new()
-            $null = $msg.AppendLine('🤖❌ Plan Aborted — duplicate')
-            $null = $msg.AppendLine()
-            if (@($oosOverlap).Count -gt 0) {
-                $null = $msg.AppendLine('**Out-of-scope overlap:**')
-                foreach ($h in $oosOverlap) { $null = $msg.AppendLine("- $h") }
-            }
-            if (@($openOverlap).Count -gt 0) {
-                if (@($oosOverlap).Count -gt 0) { $null = $msg.AppendLine() }
-                $null = $msg.AppendLine('**Open-issue overlap:**')
-                foreach ($i in $openOverlap) { $null = $msg.AppendLine("- #$($i.number) $($i.title)") }
-            }
-            Add-Comment -Number $IssueNumber -Body $msg.ToString().TrimEnd()
+        $duplicate = Format-DuplicateAbort -OutOfScope @($oosOverlap) -OpenIssues @($openOverlap)
+        if ($duplicate) {
+            Add-Comment -Number $IssueNumber -Body $duplicate
             Write-Log "  Plan aborted — duplicate detected for issue #$IssueNumber" -Color Red
             return $null
         }
@@ -417,36 +427,31 @@ function Invoke-PlanDecomposition {
     Add-Comment -Number $IssueNumber -Body "🤖 Plan — Lean PRD published`n`n$announce"
     Write-Log "  Lean PRD written into #$IssueNumber body and announced via signal comment" -Color Green
 
-    # ── 4. Labelling heuristic ──────────────────────────────────────────────
+    # ── 4. Needs-the-owner heuristic ────────────────────────────────────────
     $blastText = Get-IssueBlastRadius -IssueNumber $IssueNumber
     $narrow    = Test-NarrowBlast -BlastText $blastText
-    $state     = Get-IssueState -IssueNumber $IssueNumber
-    $openCount = if ($state -and $state.open_questions) { @($state.open_questions).Count } else { 0 }
-    $defaultLabel = Get-PlanLabel -NarrowBlast $narrow -OpenQuestionCount $openCount
-    Write-Log "  Heuristic: narrowBlast=$narrow openQuestions=$openCount → default label = $defaultLabel" -Color DarkGray
+    $openCount = Measure-OpenQuestions -State (Get-IssueState -IssueNumber $IssueNumber)
+    $allNeedOwner = Test-PlanNeedsOwner -NarrowBlast $narrow -OpenQuestionCount $openCount
+    Write-Log "  Heuristic: narrowBlast=$narrow openQuestions=$openCount → every child needs the owner = $allNeedOwner" -Color DarkGray
 
     # ── 5. Child-issue emission ─────────────────────────────────────────────
-    $children = if ($prd.PSObject.Properties['children']) { @($prd.children) } else { @() }
+    $children = @(Select-PrdChildren -Prd $prd)
     if ($children.Count -eq 0) {
         Write-Log "  ⚠️ PRD synthesis returned zero children — nothing to emit." -Color Yellow
         Add-Comment -Number $IssueNumber -Body '🤖⚠️ Plan — PRD synthesis returned zero children; decomposition skipped.'
         return $null
     }
 
-    $created = [System.Collections.Generic.List[int]]::new()
-    $lines   = [System.Collections.Generic.List[string]]::new()
+    $headings = @(Get-IssueHeadings)
+    $created  = [System.Collections.Generic.List[int]]::new()
+    $emitted  = [System.Collections.Generic.List[object]]::new()
     foreach ($c in $children) {
-        # Children may opt UP to human:decision (Claude flagged it as such); the heuristic
-        # may opt the orchestrator's default UP to human:decision — never down.
-        $modelLabel = if ($c.PSObject.Properties['label'] -and $c.label) { "$($c.label)" } else { '' }
-        $effective  = if ($modelLabel -eq 'human:decision' -or $defaultLabel -eq 'human:decision') { 'human:decision' } else { '' }
-        $c | Add-Member -NotePropertyName label -NotePropertyValue $effective -Force
-
-        $number = New-ChildIssue -ParentNumber $IssueNumber -Child $c
+        $needsOwner = Test-ChildNeedsOwner -Child $c -AllNeedOwner $allNeedOwner
+        $number = New-AgentIssue -ParentNumber $IssueNumber -Title "$($c.title)" `
+            -Body (Format-PlanChildBody -Child $c -Headings $headings -NeedsOwner $needsOwner)
         if ($number) {
             $created.Add($number)
-            $note = if ($effective) { " ($effective)" } else { '' }
-            $lines.Add("- #$number — $($c.title)$note")
+            $emitted.Add([pscustomobject]@{ Number = $number; Title = "$($c.title)"; NeedsOwner = $needsOwner })
         }
     }
 
@@ -465,14 +470,59 @@ function Invoke-PlanDecomposition {
     $state | Add-Member -NotePropertyName children -NotePropertyValue @($created) -Force
     Set-PlanningState -IssueNumber $IssueNumber -State $state
 
-    $summary = "🤖 Plan — decomposition complete`n`n" +
-               "**Children emitted**: $($created.Count)`n" +
-               ($lines -join "`n")
-    Add-Comment -Number $IssueNumber -Body $summary
+    Add-Comment -Number $IssueNumber -Body (Format-DecompositionSummary -Emitted $emitted)
 
     Set-PlanningReadiness -IssueNumber $IssueNumber -Stage 'planned' -StageLabel 'plan' -PopulatedBy 'plan-decomposition'
     Write-Log "  Plan decomposition complete for #$IssueNumber — $($created.Count) child(ren) created." -Color Green
     return [pscustomobject]@{ Outcome = 'split'; Children = @($created) }
+}
+
+# Decision: the child numbers a carrier already records under `children`; @() when it
+# is unreadable or records none.
+function Select-SplitChildren {
+    param($State)
+    if (-not ($State -and $State.PSObject.Properties['children'])) { return @() }
+    return @($State.children | Where-Object { $_ } | ForEach-Object { [int]$_ })
+}
+
+# Decision: the 🤖❌ duplicate-abort comment for the out-of-scope headings and open issues
+# that overlap the epic; '' when neither does.
+function Format-DuplicateAbort {
+    param([object[]]$OutOfScope = @(), [object[]]$OpenIssues = @())
+    if ($OutOfScope.Count -eq 0 -and $OpenIssues.Count -eq 0) { return '' }
+    $msg = [System.Text.StringBuilder]::new()
+    $null = $msg.AppendLine('🤖❌ Plan Aborted — duplicate')
+    $null = $msg.AppendLine()
+    if ($OutOfScope.Count -gt 0) {
+        $null = $msg.AppendLine('**Out-of-scope overlap:**')
+        foreach ($h in $OutOfScope) { $null = $msg.AppendLine("- $h") }
+    }
+    if ($OpenIssues.Count -gt 0) {
+        if ($OutOfScope.Count -gt 0) { $null = $msg.AppendLine() }
+        $null = $msg.AppendLine('**Open-issue overlap:**')
+        foreach ($i in $OpenIssues) { $null = $msg.AppendLine("- #$($i.number) $($i.title)") }
+    }
+    return $msg.ToString().TrimEnd()
+}
+
+# Decision: the children the synthesised PRD lists; @() when it lists none.
+function Select-PrdChildren {
+    param([Parameter(Mandatory)]$Prd)
+    if ($Prd.PSObject.Properties['children']) { return @($Prd.children) }
+    return @()
+}
+
+# Decision: the decomposition-complete comment, one line per emitted child
+# ({ Number; Title; NeedsOwner }).
+function Format-DecompositionSummary {
+    param([object[]]$Emitted = @())
+    $lines = foreach ($e in $Emitted) {
+        $note = if ($e.NeedsOwner) { ' (needs the owner)' } else { '' }
+        "- #$($e.Number) — $($e.Title)$note"
+    }
+    return "🤖 Plan — decomposition complete`n`n" +
+           "**Children emitted**: $(@($Emitted).Count)`n" +
+           (@($lines) -join "`n")
 }
 
 # ── Docs read subsection ─────────────────────────────────────────────────────
@@ -530,7 +580,7 @@ function Invoke-Plan {
     # closed).
     try   { $estimate = Get-IssueEstimate -IssueNumber $Number }
     catch { Set-BeforeAgent -ErrorRecord $_; throw }   # before the agent runs (#565)
-    if ($estimate -ge $OrchestratorConfig.DecomposeThreshold) {
+    if (Test-EpicEstimate -Estimate $estimate -Threshold $OrchestratorConfig.DecomposeThreshold) {
         Write-Log "  Estimate $estimate ≥ $($OrchestratorConfig.DecomposeThreshold) — epic; decomposing into child issues." -Color DarkGray
         $split = Invoke-PlanDecomposition -IssueNumber $Number
         if ($split) { return $split }
@@ -539,16 +589,78 @@ function Invoke-Plan {
 
     # Everything up to the engine call fails before the agent runs (#565).
     try {
-        $issue = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $prompt = Format-PlanPrompt -Title $issue.title -Body $issue.body -OwnerComments (Format-OwnerComments -IssueNumber $Number)
 
-        $prompt = @"
+        # The copy read when the module was imported, never the branch's.
+        $schema = Get-StageSchema -Stage plan -Name Answer
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
+
+    # No plan, no readiness: a run that did not finish with a checked answer fails this
+    # attempt with the engine's cause, and the orchestrator retries. Nothing is written to
+    # the issue before the answer is in hand.
+    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'Plan' `
+        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $OrchestratorConfig.MaxTurns_Plan -Schema $schema
+    Stop-StageOnUsageLimit -Run $run -Label 'Plan'
+    $planMd = ConvertFrom-PlanRun -Run $run
+    $result = $run.Answer
+
+    $docsRead = Format-DocsReadSection -DocsRead $result.docs_read -ApprovedHosts @($OrchestratorConfig.AllowedWebDomains)
+
+    $section = "## Implementation Plan`n`n$planMd`n`n$docsRead"
+    $ok = Set-IssueBodySection -IssueNumber $Number `
+        -BeginMarker $KanbanPlanBeginMarker -EndMarker $KanbanPlanEndMarker -Markdown $section
+    if ($ok) { Write-Log "  Implementation Plan written to issue #$Number body." -Color DarkGray }
+
+    Set-PlanningReadiness -IssueNumber $Number -Stage 'planned' -StageLabel 'plan' -PopulatedBy "plan ($($OrchestratorConfig.Engine))"
+
+    # Writable-path gate: a plan that touches a path outside WritablePaths cannot be
+    # auto-implemented. Paths outside WritablePaths are a *proposal*, not a question
+    # (#285). The agent implements them like anything else; ship then holds the PR at
+    # human:approval with the files and their diffstat named, and the owner merges or
+    # rejects. The PR is never auto-merged, so the change is a proposal the owner approves.
+    $plannedPaths = @($result.paths_to_modify | Where-Object { $_ })
+    $proposed     = Get-UnwritablePaths -Paths $plannedPaths
+
+    # Get-IssueState returns $null when the carrier cannot be parsed. Skip the write
+    # rather than crash the stage: ship re-derives the proposal from the PR diff, so
+    # an unwritten note costs an early warning, not the hold itself.
+    $state = Get-IssueState -IssueNumber $Number
+    if ($state) {
+        $update = Update-PlanCarrier -State $state -Proposed $proposed
+        if ($update.Write) { Set-PlanningState -IssueNumber $Number -State $update.State }
+    } else {
+        Write-Log "  ⚠️ Carrier unreadable on #${Number} — skipping the proposal note; ship still derives it from the PR." -Color Yellow
+    }
+
+    $proposal = Format-ProposalComment -Proposed $proposed
+    if ($proposal) {
+        Write-Log "  Plan proposes $($proposed.Count) path(s) outside the write allowlist — the PR will be held for approval." -Color DarkGray
+        Add-Comment -Number $Number -Body $proposal
+    }
+
+    Add-Comment -Number $Number -Body '· planned — implementation plan written to issue body'
+    Write-Log "  Issue #$Number — readiness.planned ✓" -Color Green
+    return [pscustomobject]@{ Outcome = 'done' }
+}
+
+# Decision: whether an issue of -Estimate points is an epic, split rather than planned.
+function Test-EpicEstimate {
+    param($Estimate, $Threshold)
+    return $Estimate -ge $Threshold
+}
+
+# Decision: the implementation-plan prompt for an issue, with its owner comments.
+function Format-PlanPrompt {
+    param([string]$Title, [string]$Body, [string]$OwnerComments)
+    return @"
 You are writing a concise implementation plan for a GitHub issue that has already
 been refined and had its architectural impact analysed.
 
-ISSUE TITLE: $($issue.title)
+ISSUE TITLE: $Title
 ISSUE BODY:
-$($issue.body)
-$(Format-OwnerComments -IssueNumber $Number)
+$Body
+$OwnerComments
 Before you plan, read the repository with your tools: first the Module Map and the
 Issue-Type Index of CONTEXT.md (the project's paths) and TEMPLATE.md (the
 template-owned paths), then the files you plan to change.
@@ -583,87 +695,51 @@ Your answer has three fields, checked against the plan skill's answer.schema.jso
   ``none_reason``, one line, when no package qualifies. The orchestrator writes it
   under the plan as its Docs read subsection; do not repeat it in ``plan_markdown``.
 "@
+}
 
-        # The copy read when the module was imported, never the branch's.
-        $schema = Get-StageSchema -Stage plan -Name Answer
-    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
-
-    # No plan, no readiness: a run that did not finish with a checked answer fails this
-    # attempt with the engine's cause, and the orchestrator retries. Nothing is written to
-    # the issue before the answer is in hand.
-    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'Plan' `
-        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $OrchestratorConfig.MaxTurns_Plan -Schema $schema
-    Stop-StageOnUsageLimit -Run $run -Label 'Plan'
-    if ($run.Outcome -ne 'finished' -or $null -eq $run.Answer) {
-        $why = if ($run.Cause) { $run.Cause } else { "the run ended on $($run.Outcome) without a checked answer" }
+# Decision: the plan from a finished engine run's checked answer, trimmed. Throws when
+# the run ended without a checked answer or the answer holds an empty plan.
+function ConvertFrom-PlanRun {
+    param([Parameter(Mandatory)]$Run)
+    if ($Run.Outcome -ne 'finished' -or $null -eq $Run.Answer) {
+        $why = if ($Run.Cause) { $Run.Cause } else { "the run ended on $($Run.Outcome) without a checked answer" }
         throw "Plan: the engine returned no implementation plan ($why)"
     }
-    $result = $run.Answer
-    $planMd = "$($result.plan_markdown)".Trim()
+    $planMd = "$($Run.Answer.plan_markdown)".Trim()
     if (-not $planMd) {
         throw "Plan: the engine's checked answer holds an empty plan_markdown."
     }
+    return $planMd
+}
 
-    $docsRead = Format-DocsReadSection -DocsRead $result.docs_read -ApprovedHosts @($OrchestratorConfig.AllowedWebDomains)
+# Decision: the carrier after a plan, on a copy of -State: the -Proposed paths recorded
+# under proposed_paths, and the legacy "outside the agent-writable allowlist" question
+# dropped, so issues the old gate parked unblock on their next plan run instead of
+# needing the carrier edited by hand. That question was unanswerable by construction:
+# every plan run re-created it (#273 looped three times; #285 made it a proposal).
+# Returns { State; Write } — Write is $false when nothing changed.
+function Update-PlanCarrier {
+    param([Parameter(Mandatory)][pscustomobject]$State, $Proposed)
+    $next  = $State.PSObject.Copy()
+    $open  = @($next.open_questions | Where-Object { $_ })
+    $kept  = @($open | Where-Object { "$($_.text)" -notlike '*outside the agent-writable allowlist*' })
+    $dirty = $kept.Count -ne $open.Count
 
-    $section = "## Implementation Plan`n`n$planMd`n`n$docsRead"
-    $ok = Set-IssueBodySection -IssueNumber $Number `
-        -BeginMarker $KanbanPlanBeginMarker -EndMarker $KanbanPlanEndMarker -Markdown $section
-    if ($ok) { Write-Log "  Implementation Plan written to issue #$Number body." -Color DarkGray }
-
-    Set-PlanningReadiness -IssueNumber $Number -Stage 'planned' -StageLabel 'plan' -PopulatedBy "plan ($($OrchestratorConfig.Engine))"
-
-    # Writable-path gate: a plan that touches a path outside WritablePaths cannot be
-    # auto-implemented. readiness.planned still goes true (the plan was written) —
-    # the injected open question is what blocks Test-Readiness and routes to
-    # Request-Decisions, the same human:decision flow an unresolved question uses.
-    # Paths outside WritablePaths are a *proposal*, not a question (#285). The agent
-    # implements them like anything else; ship then holds the PR at human:approval
-    # with the files and their diffstat named, and the owner merges or rejects. The
-    # PR is never auto-merged, so the change is a proposal the owner approves.
-    #
-    # This used to inject an open question, which was unanswerable by construction:
-    # Invoke-Plan regenerates it from the plan on every run, so answering it re-ran
-    # architect and plan, which re-created it. #273 looped three times that way, and
-    # the question's own recommended answer was "implement it hands-on" — a question
-    # whose best outcome is "the orchestrator cannot help you" should not be asked.
-    $plannedPaths = @($result.paths_to_modify | Where-Object { $_ })
-    $proposed     = Get-UnwritablePaths -Paths $plannedPaths
-
-    # Get-IssueState returns $null when the carrier cannot be parsed. Skip the write
-    # rather than crash the stage: ship re-derives the proposal from the PR diff, so
-    # an unwritten note costs an early warning, not the hold itself.
-    $state = Get-IssueState -IssueNumber $Number
-    if ($state) {
-        # Drop the legacy question so issues the old gate parked unblock on their next
-        # plan run instead of needing the carrier edited by hand.
-        $open  = @($state.open_questions | Where-Object { $_ })
-        $kept  = @($open | Where-Object { "$($_.text)" -notlike '*outside the agent-writable allowlist*' })
-        $dirty = $kept.Count -ne $open.Count
-
-        if ($proposed.Count -gt 0) {
-            $state | Add-Member -NotePropertyName proposed_paths -NotePropertyValue $proposed -Force
-            $dirty = $true
-        }
-        if ($dirty) {
-            $state.open_questions = $kept
-            Set-PlanningState -IssueNumber $Number -State $state
-        }
-    } else {
-        Write-Log "  ⚠️ Carrier unreadable on #${Number} — skipping the proposal note; ship still derives it from the PR." -Color Yellow
+    if ($Proposed.Count -gt 0) {
+        $next | Add-Member -NotePropertyName proposed_paths -NotePropertyValue $Proposed -Force
+        $dirty = $true
     }
-    if ($proposed.Count -gt 0) {
-        Write-Log "  Plan proposes $($proposed.Count) path(s) outside the write allowlist — the PR will be held for approval." -Color DarkGray
-    }
+    if ($dirty) { $next.open_questions = $kept }
+    return [pscustomobject]@{ State = $next; Write = $dirty }
+}
 
-    if ($proposed.Count -gt 0) {
-        Add-Comment -Number $Number -Body ("🤖 Proposal — this plan changes files outside the agent write allowlist`n`n" +
-            (($proposed | ForEach-Object { "- ``$_``" }) -join "`n") +
-            "`n`nThe agent will implement them, but the PR will **not** be merged automatically: it is held at " +
-            "``human:approval`` with the exact diff for you to approve or reject. Nothing here reaches the default branch without you.")
-    }
-
-    Add-Comment -Number $Number -Body '· planned — implementation plan written to issue body'
-    Write-Log "  Issue #$Number — readiness.planned ✓" -Color Green
-    return [pscustomobject]@{ Outcome = 'done' }
+# Decision: the 🤖 Proposal comment naming the -Proposed paths outside the write
+# allowlist; '' when there are none.
+function Format-ProposalComment {
+    param($Proposed)
+    if (-not ($Proposed.Count -gt 0)) { return '' }
+    return "🤖 Proposal — this plan changes files outside the agent write allowlist`n`n" +
+        (($Proposed | ForEach-Object { "- ``$_``" }) -join "`n") +
+        "`n`nThe agent will implement them, but the PR will **not** be merged automatically: it is held at " +
+        "``human:approval`` with the exact diff for you to approve or reject. Nothing here reaches the default branch without you."
 }
