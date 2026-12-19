@@ -13,7 +13,7 @@ Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Bri
 
 ## Scope
 
-**Owns:** Lean PRD synthesis, tracer bullet framing, user story format, issue decomposition and `human:*` labelling, deduplication against open issues and `.out-of-scope.md`, testing decisions per PRD.
+**Owns:** Lean PRD synthesis, tracer bullet framing, user story format, issue decomposition and `human:*` labelling, deduplication against open issues and `.out-of-scope.md`, testing decisions per behaviour.
 
 **Does not own:** Domain glossary or shared language (→ `refine`), static analysis or blast-radius data (→ `architect`), code implementation (→ `implement`), PR creation or branch naming (the orchestrator).
 
@@ -93,7 +93,7 @@ This is Issue #1 in decomposition.
 Schema changes and API contracts only. No file paths.
 
 ## Testing Decisions
-What makes a good test for this module. Drives the RED phase in `implement`.
+Per behaviour: the existing table or test (named by the behaviour it holds) that gains rows, at the lowest level that can catch the bug; a new test only for new behaviour — `.agents/skills/implement/REFERENCE.md` § Test Strategy. Drives the RED phase in `implement`.
 
 ## Out of Scope
 Anything explicitly deferred. Feeds `.out-of-scope.md` after merge.
@@ -160,4 +160,4 @@ A concept rejected in `.out-of-scope.md` will be re-proposed without this check.
 The PRD must reference interfaces and contracts only. File paths rot. An agent reading a stale path will implement in the wrong location.
 
 **Missing testing decisions.**
-If the PRD has no testing decisions, the `implement` RED phase has no acceptance criteria. Every PRD must state what a good test looks like for this module.
+If the PRD has no testing decisions, the `implement` RED phase has no acceptance criteria. Every PRD must state, per behaviour, which existing table or test gains rows, or the new test new behaviour needs.

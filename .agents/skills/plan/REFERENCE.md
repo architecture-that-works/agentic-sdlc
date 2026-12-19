@@ -45,10 +45,10 @@ Forbidden content:
 
 ## Testing Decisions
 
-For each module touched by this PRD, state:
-- What constitutes a unit test (behaviour tested through which public interface)
-- What constitutes an integration test (which boundary is crossed)
-- What the acceptance criterion is (observable outcome, not internal state)
+One entry per behaviour (`.agents/skills/implement/REFERENCE.md` § Test Strategy):
+- The existing table or test that gains rows, named by the behaviour it holds — never by path
+- The lowest level that can catch the bug (module, integration between modules, or the one smoke test)
+- A new test only for new behaviour; an observable outcome, not internal state
 
 ## Out of Scope
 
@@ -119,18 +119,6 @@ grep -A5 "<relevant concept>" .out-of-scope.md
 **Rule:** If a concept was rejected and added to `.out-of-scope.md`, it cannot be re-proposed
 in this PRD. If new information makes reconsideration warranted, open a `refine` session
 first — do not sneak it into a `plan` session.
-
----
-
-## Testing Decisions — Reference by Module Type
-
-| Module Type | Unit Test Target | Integration Test Target | Acceptance Criterion |
-|-------------|-----------------|------------------------|---------------------|
-| API endpoint | Request handler (schema validation, routing) | Full request → response cycle | HTTP status + response body matches contract |
-| Domain service | Business logic through public method | Service → storage boundary | Observable state change or return value |
-| Background task | Task function (mocked I/O) | Task → external service boundary | Side effect observable via storage or event |
-| Data transform step | Transform function (input → output) | Stage → next stage | Output schema valid + row count/quality check |
-| CLI tool | Command handler (arg parsing, output) | Command → filesystem/process | stdout/stderr + exit code |
 
 ---
 

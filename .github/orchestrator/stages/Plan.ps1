@@ -320,7 +320,7 @@ Return ONLY valid JSON — no fences, no prose — matching this shape:
   "user_stories": ["<As a ..., I want ..., so that ...>", "<...>", "<...>"],
   "tracer_bullet": "<single narrowest vertical slice that proves the pipe end-to-end>",
   "implementation_decisions": ["<schema/contract only — no file paths>"],
-  "testing_decisions": ["<unit/integration/acceptance per touched module>"],
+  "testing_decisions": ["<per behaviour: the existing table or test that gains rows, at the lowest level that can catch the bug; a new test only for new behaviour>"],
   "out_of_scope": ["<X — deferred because Y>"],
   "children": [
     {
@@ -555,7 +555,9 @@ place the logic by the Module Map yourself. Follow the plan skill's § Placement
 
 Write an ordered implementation plan: the concrete steps an engineer (or coding
 agent) will take to satisfy every requirement and acceptance criterion, in order.
-Reference the files the plan changes. Keep it tight — 3 to 8 numbered steps, no preamble.
+Reference the files the plan changes. Name the existing test file or table that gains rows;
+add a test file only for new behaviour (.agents/skills/implement/REFERENCE.md § Test Strategy).
+Keep it tight — 3 to 8 numbered steps, no preamble.
 
 Read the official docs of each package that is new to the repository or central to
 the change, with your web tool and from the approved documentation sites only (the

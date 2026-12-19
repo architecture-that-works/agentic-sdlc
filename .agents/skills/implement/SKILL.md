@@ -73,6 +73,7 @@ The Architecture Impact section of the issue names, per piece of new logic, the 
 Write exactly one pytest test that verifies a specific behaviour through a public interface.
 
 **Rules:**
+- Before writing a new test, look for the existing test or table that should gain a row ([REFERENCE.md](REFERENCE.md) § Test Strategy)
 - Test must fail before any implementation is written — verify this
 - Run the tests of what you changed (a test, a file or a folder), not the whole suite; the orchestrator's verification runs the full suite
 - Test targets a public interface, never internal implementation details
@@ -132,7 +133,7 @@ Once GREEN, refactor to make the implementation deep: maximum behaviour behind t
 
 ### Acceptance Criteria Traceability
 
-Every test must map to a user story or testing decision in the Lean PRD. If a test cannot be traced to the PRD, it is either out of scope (delete it) or the PRD is incomplete (update it before continuing).
+Each acceptance criterion is covered by a test, existing or new, at the lowest level that can catch it ([REFERENCE.md](REFERENCE.md) § Test Strategy); a docs or config criterion is verified by its check. The full rules, and what to do with a test that traces to no criterion, are in [REFERENCE.md](REFERENCE.md) § Acceptance Criteria Traceability — Full Rules.
 
 ## Quick Reference
 
