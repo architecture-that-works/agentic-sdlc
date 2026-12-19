@@ -576,6 +576,24 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'moves an issue past the 200th board item to its lane by editing its own item, never adding it again' {
+        Add-FakeIssue -Number 35 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 35) -Labels @('agent:backlog')
+        Set-JourneyBoard
+        foreach ($i in 1..200) { Add-FakeBoardItem -Issue (1000 + $i) -Status 'Shipped' }
+        Add-FakeBoardItem -Issue 35 -Status 'Review'
+        Add-ImplementRun -Edits @{} -AlreadyMet
+
+        Invoke-Orchestration -IssueNumber 35 -From implement
+
+        (Get-FakeIssue 35).State | Should -Be 'CLOSED' -Because (Get-JourneyStory 35)
+        (Get-FakeBoardItem 35).status | Should -Be 'Shipped'
+        $global:FakeGitHub.Board.Count | Should -Be 201
+        # Read as on the board: never added again, nor moved to Backlog as a newly added item is.
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Changes | Where-Object { $_ -eq 'board item ITEM_35 Status = Backlog' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'keeps an already-implemented issue closed when the clean-up after its close fails, and leaves the repair to the closed event' {
         Add-FakeIssue -Number 34 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 34) -Labels @('agent:backlog')
         Set-JourneyBoard

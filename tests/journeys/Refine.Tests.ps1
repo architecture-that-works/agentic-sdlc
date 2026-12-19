@@ -146,6 +146,29 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'finds an issue past the 200th board item and sets its estimate and priority on the board' {
+        Set-JourneyBoard
+        foreach ($i in 1..200) { Add-FakeBoardItem -Issue (1000 + $i) }
+        Add-FakeIssue -Number 12 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-FakeBoardItem -Issue 12
+        Add-EngineResult -Task Refine -Reply (@{ body = (New-IssueBody); estimate = 3; priority = 'P2' } | ConvertTo-Json -Compress)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 12 -From refine
+
+        Get-FakeStateLabel 12 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 12)
+        $item = Get-FakeBoardItem 12
+        $item.estimate | Should -Be 3 -Because 'the issue is read as on the board, so refine sets its Estimate'
+        $item.priority | Should -Be 'P2'
+        $global:FakeGitHub.Board.Count | Should -Be 201
+        # Read as on the board: never added again, nor moved to Backlog as a newly added item is.
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Changes | Where-Object { $_ -eq 'board item ITEM_12 Status = Backlog' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'gives the estimate call every value of the scale with its meaning' {
         Set-JourneyBoard
         Add-FakeIssue -Number 16 -Title 'Greet the visitor by name' -Body (New-IssueBody)
