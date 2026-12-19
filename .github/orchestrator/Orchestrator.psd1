@@ -92,8 +92,8 @@
         'Get-LaneVariables'
 
         # The one definition of each issue attribute scale (#492): setup.ps1 creates the
-        # Priority field from it and maps only its options; sync.ps1 refuses a block whose
-        # PRIORITY: or ESTIMATE: is off it
+        # Priority field from one and maps only its options, and reads the other for the
+        # Estimate field
         'Get-PriorityScale'
         'Get-EstimateScale'
 
@@ -114,10 +114,6 @@
         'Get-RepositoryVariableNames'
         'Get-OrchestratorSecretNames'
         'Get-OrchestratorVariableNames'
-
-        # The issue template's headings — sync.ps1 refuses a block that lacks one
-        # (#369). The template reader itself stays private.
-        'Get-IssueHeadings'
     )
 
     # Never variables: the $Kanban* run state stays private so it cannot leak into

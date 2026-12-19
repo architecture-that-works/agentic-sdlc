@@ -2,10 +2,11 @@
 <#
     Decision table — the headings an issue template gives every issue, and how each
     section is written (its style), read by Get-IssueHeadings from
-    .github/ISSUE_TEMPLATE/issue.md: refine's body check, the epic's child issues and
-    sync's block check all take them from there. One row per template; each row writes
-    the template into a temporary repository and asserts the headings in order, or the
-    error that names the file.
+    .github/ISSUE_TEMPLATE/issue.md: refine's body check and the epic's child issues
+    take them from there. One row per template; each row writes the template into a
+    temporary repository and asserts the headings in order, or the error that names the
+    file. Then refine's heading gate, Add-MissingIssueHeadings: one row per body, the
+    body it comes back as. Both are private, so each row calls them in the module's scope.
 #>
 
 BeforeAll {
@@ -18,6 +19,8 @@ BeforeAll {
         if ($null -ne $Template) { Set-Content -LiteralPath (Join-Path $root '.github/ISSUE_TEMPLATE/issue.md') -Value $Template -Encoding utf8NoBOM -NoNewline }
         return $root
     }
+
+    function Get-Headings { param([string]$Root) & (Get-Module Orchestrator) { param($r) if ($r) { Get-IssueHeadings -Root $r } else { Get-IssueHeadings } } $Root }
 }
 
 Describe 'Decision: the issue template''s headings' {
@@ -47,7 +50,7 @@ Describe 'Decision: the issue template''s headings' {
     ) {
         $script:root = New-TemplateRoot -Template $Template
 
-        $headings = @(Get-IssueHeadings -Root $script:root)
+        $headings = @(Get-Headings -Root $script:root)
 
         (($headings | ForEach-Object { "$($_.Name)=$($_.Style)" }) -join '; ') | Should -Be $Expected
     }
@@ -58,15 +61,63 @@ Describe 'Decision: the issue template''s headings' {
     ) {
         $script:root = New-TemplateRoot -Template $Template
 
-        { Get-IssueHeadings -Root $script:root } | Should -Throw $Message
+        { Get-Headings -Root $script:root } | Should -Throw $Message
     }
 
     It 'this repository''s template asks for a goal, a description, numbered requirements and checkbox criteria' {
         $script:root = $null
 
-        $headings = @(Get-IssueHeadings)
+        $headings = @(Get-Headings)
 
         (($headings | ForEach-Object { "$($_.Name)=$($_.Style)" }) -join '; ') |
             Should -Be 'Goal=inline; Description=inline; Requirements=numbered; Acceptance Criteria=checkbox'
+    }
+}
+
+Describe 'Decision: the template headings refine adds to a body' {
+    BeforeAll {
+        $script:Gate = @(
+            [pscustomobject]@{ Name = 'Goal';                Style = 'inline' }
+            [pscustomobject]@{ Name = 'Requirements';        Style = 'numbered' }
+            [pscustomobject]@{ Name = 'Acceptance Criteria'; Style = 'checkbox' }
+            [pscustomobject]@{ Name = 'Notes';               Style = 'bullet' }
+        )
+    }
+
+    It '<Case>' -ForEach @(
+        @{
+            Case     = 'a body with every heading comes back unchanged'
+            Body     = "**Goal**: Greet.`n**Requirements**:`n1. Read the name.`n**Acceptance Criteria**:`n- [ ] Greets.`n**Notes**:`n- none"
+            Expected = "**Goal**: Greet.`n**Requirements**:`n1. Read the name.`n**Acceptance Criteria**:`n- [ ] Greets.`n**Notes**:`n- none"
+        }
+        @{
+            Case     = 'one line of prose keeps its words and gets every heading after it, in template order and style'
+            Body     = 'Visitors want a greeting.'
+            Expected = "Visitors want a greeting.`n**Goal**: _(not yet stated)_`n**Requirements**:`n1. _(not yet stated)_`n**Acceptance Criteria**:`n- [ ] _(not yet stated)_`n**Notes**:`n- _(not yet stated)_"
+        }
+        @{
+            Case     = 'a missing heading goes before the next heading the body has'
+            Body     = "**Goal**: Greet.`n**Acceptance Criteria**:`n- [ ] Greets.`n**Notes**:`n- none"
+            Expected = "**Goal**: Greet.`n**Requirements**:`n1. _(not yet stated)_`n**Acceptance Criteria**:`n- [ ] Greets.`n**Notes**:`n- none"
+        }
+        @{
+            Case     = 'a missing last heading goes after the body'
+            Body     = "**Goal**: Greet.`n**Requirements**:`n1. Read.`n**Acceptance Criteria**:`n- [ ] Greets.`n"
+            Expected = "**Goal**: Greet.`n**Requirements**:`n1. Read.`n**Acceptance Criteria**:`n- [ ] Greets.`n**Notes**:`n- _(not yet stated)_"
+        }
+        @{
+            Case     = 'headings go above the sections the orchestrator wrote, never below them'
+            Body     = "Visitors want a greeting.`n<!-- AGENT-STATE:BEGIN -->`n{}`n<!-- AGENT-STATE:END -->"
+            Expected = "Visitors want a greeting.`n**Goal**: _(not yet stated)_`n**Requirements**:`n1. _(not yet stated)_`n**Acceptance Criteria**:`n- [ ] _(not yet stated)_`n**Notes**:`n- _(not yet stated)_`n<!-- AGENT-STATE:BEGIN -->`n{}`n<!-- AGENT-STATE:END -->"
+        }
+        @{
+            Case     = 'an empty body gets every heading'
+            Body     = ''
+            Expected = "**Goal**: _(not yet stated)_`n**Requirements**:`n1. _(not yet stated)_`n**Acceptance Criteria**:`n- [ ] _(not yet stated)_`n**Notes**:`n- _(not yet stated)_"
+        }
+    ) {
+        $result = & (Get-Module Orchestrator) { param($b, $h) Add-MissingIssueHeadings -Body $b -Headings $h } $Body $script:Gate
+
+        $result | Should -Be $Expected
     }
 }

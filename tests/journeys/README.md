@@ -40,6 +40,9 @@ unnoticed. The measured values are in the command's output; each limit is set in
 
 ## Journeys and decision tables
 
+Whether a test is a journey, a row in a decision table, or neither follows
+`.agents/skills/implement/REFERENCE.md` § Test Strategy.
+
 The orchestrator is tested the way an issue travels through it. A **journey** is a Pester 5
 file in `tests/journeys/`, named after the path it follows, and holds the cases of that path;
 which journey follows which path is in the Module Map and the Issue-Type → Files Index of
@@ -47,7 +50,7 @@ which journey follows which path is in the Module Map and the Issue-Type → Fil
 
 A Command journey runs one of the Commands a person runs by hand, in-process with the call
 operator and its `-Root` pointing at the journey's temporary repository, so it reads and
-writes that repository's `.env`, `ISSUES.md` and code-owners file, never this one's.
+writes that repository's `.env` and code-owners file, never this one's.
 
 A journey enters only through a public entry point the workflow calls — the orchestrator,
 `Invoke-Orchestration -IssueNumber <n> -From refine|implement|comment`, or the function a
@@ -83,6 +86,17 @@ entry until it is converted. A table asserts what the decision produces, never t
 `$StateLabels` or any other setting: those are written once, in `lib/Config.ps1`, read from
 there (Get-OrchestratorSetting), and a second copy is removed, not guarded by a test. A
 table dot-sources `tests/journeys/Journey.ps1` and runs on the same fakes.
+
+**Test budgets** — the most one test result may take; where a new test goes is
+`.agents/skills/implement/REFERENCE.md` § Test Strategy. The test command's output ends with
+one outlier report per runner, pytest then Pester, naming every test over its budget in this
+table, read as data; the report is information, not a gate.
+
+| Runner | Tests in | Budget a test |
+|---|---|---|
+| Pester | `tests/decisions/` | 0.2 s |
+| Pester | `tests/journeys/` | 3 s |
+| pytest | every test pytest runs | 1 s |
 
 The orchestrator has three outside seams — the `gh` command, the engine and the repository —
 and each has one fake in `tests/fakes/`; a fourth file stands in for the engine's CLI, below
@@ -215,7 +229,7 @@ reason it was dropped.
 | The label helpers call the REST labels endpoint (`test_graphql_budget.py`) | The fake GitHub answers label reads and writes only through REST, so a journey fails on any other; `check-no-graphql.ps1` refuses the GraphQL forms |
 | setup's base labels: their number, a colour in hex, a description, `--force` (`test_setup_labels.py`) | The setup journey shows every state label created with `--force`; a colour's format is GitHub's to refuse |
 | setup calls the code-owners step (`test_setup_codeowners.py`) | A scan; the setup journey shows the file written |
-| sync strips the header fields, matches the sentinel on its own line, uses the fenced-block pattern and resolves the root two levels up (`test_sync_issues.py`) | Scans of the source; the sync journeys show the issue body without its header fields, the sentinel mentioned in prose above the real one, the fence refused and burned down, and `check-script-contract.ps1` holds every `$PSScriptRoot` path |
+| sync strips the header fields, matches the sentinel on its own line, uses the fenced-block pattern and resolves the root two levels up (`test_sync_issues.py`) | The sync Command and its backlog file are retired (#539): an issue comes in through `intake`, the Refine journeys show refine giving any body the template's headings, and `check-script-contract.ps1` holds every `$PSScriptRoot` path |
 | The settings keep the values a change gave them (`test_config_table.py`) | It pins values — a second copy of the settings table; `check-settings-read.ps1` holds the rule that every setting is read |
 | No path merges without the required checks — a scan of the source (`test_ship.py`) | A source scan, not behaviour: the build journeys show that nothing merges with a red, missing or pending check, and the check-verdict table gives each shape of check runs its verdict |
 

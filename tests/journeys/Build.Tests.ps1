@@ -152,7 +152,7 @@ Describe 'Build journey' {
         $record = @(Get-FakeComments 25 | Where-Object { $_.Body.StartsWith('🤖 Implementation') })[0].Body
         $record | Should -Match '(?m)^Implemented:\n- Described the journeys in docs/journeys\.md$'
         $record | Should -Match '(?m)^Left undone: none$'
-        $record | Should -Match ([regex]::Escape("Issues discovered:`n- $($found -join "`n- ")`nCommands:"))
+        $record | Should -Match ([regex]::Escape("Issues discovered:`n- $($found -join "`n- ")`nFollow-ups: none`nCommands:"))
         $pr = (Get-PullRequests)[0]
         $pr.Body | Should -Match ([regex]::Escape("## Issues discovered`n`n- $($found -join "`n- ")`n"))
         $pr.Body | Should -Match '(?m)^## Left undone\n\nnone$'
@@ -164,6 +164,118 @@ Describe 'Build journey' {
         @($entry.left_undone).Count | Should -Be 0
         @($entry.issues_discovered) | Should -Be $found
         Assert-JourneyClean
+    }
+
+    It 'opens the proposed follow-ups only once the pull request merges, unlabelled, and refine stops the one that waits on the owner at human:decision' {
+        Add-FakeIssue -Number 40 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 40) -Labels @('agent:backlog')
+        $fonts = @{ title = 'Set the journeys page in the brand fonts'; why = 'The page should use the brand fonts, and only the owner can supply the font files.'; waits_on_owner = $true }
+        $index = @{ title = 'Link the journeys page from a docs index'; why = 'docs/ has no index page that links the new journeys page.'; waits_on_owner = $false }
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#40): describe the journeys' -FollowUps @($fonts, $index)
+        # While the round runs — implement done, review under way — no issue has been opened.
+        Add-ReviewVerdict -During { $global:IssuesAtReview = @($global:FakeGitHub.Issues.Keys).Count }
+
+        Invoke-Orchestration -IssueNumber 40 -From implement
+
+        Get-FakeStateLabel 40 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 40)
+        $global:IssuesAtReview | Should -Be 1
+        $record = @(Get-FakeComments 40 | Where-Object { $_.Body.StartsWith('🤖 Implementation') })[0].Body
+        $record | Should -Match ([regex]::Escape("Follow-ups:`n- $($fonts.title) — waits on the owner`n- $($index.title)`nCommands:"))
+        @(@((Get-CarrierState 40).attempts)[-1].follow_ups).Count | Should -Be 2
+
+        # After the merge: one issue per follow-up, opened over REST with a title and a body only.
+        $opened = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 40 } | Sort-Object Number)
+        @($opened.Title) | Should -Be @($fonts.title, $index.title)
+        foreach ($issue in $opened) {
+            Get-FakeStateLabel $issue.Number | Should -BeNullOrEmpty
+            @($issue.Labels) | Should -BeNullOrEmpty
+            $issue.Body | Should -Match '(?m)^Parent: #40$'
+        }
+        $opened[0].Body | Should -Match ([regex]::Escape($fonts.why))
+        $opened[0].Body | Should -Match ([regex]::Escape("<!-- OWNER-WAIT -->`n**Waits on the owner:** $($fonts.why)"))
+        $opened[1].Body | Should -Match ([regex]::Escape($index.why))
+        $opened[1].Body | Should -Not -Match 'OWNER-WAIT'
+        $note = @(Get-FakeComments 40 | Where-Object { $_.Body.StartsWith('🤖 Follow-ups opened') })
+        $note.Count | Should -Be 1
+        $note[0].Body | Should -Match ([regex]::Escape("- #$($opened[0].Number) — $($fonts.title) (waits on the owner)"))
+        $note[0].Body | Should -Match ([regex]::Escape("- #$($opened[1].Number) — $($index.title)"))
+        @((Get-CarrierState 40).follow_ups_opened.number) | Should -Be @($opened.Number)
+
+        # The after-merge step run again (the workflow's own merge and the closed event) opens none twice.
+        & (Get-Module Orchestrator) { Complete-Ship -IssueNumber 40 -PRNumber 1 -How 'merged' }
+        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 3
+        @(Get-FakeComments 40 | Where-Object { $_.Body.StartsWith('🤖 Follow-ups opened') }).Count | Should -Be 1
+
+        # Each follow-up is refined on open like any issue: the one that waits on the owner
+        # stops at human:decision, with nothing else open; the other is queued.
+        foreach ($issue in $opened) {
+            Add-EngineResult -Task Refine -Reply ([ordered]@{ body = (New-TemplateBody -Text $issue.Title); estimate = $null; priority = $null } | ConvertTo-Json -Compress)
+            Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+            Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+            Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+            $null = Invoke-Orchestration -IssueNumber $issue.Number -From refine
+        }
+        Get-FakeStateLabel $opened[0].Number | Should -Be 'human:decision' -Because (Get-JourneyStory $opened[0].Number)
+        (Get-FakeCommentHeadings $opened[0].Number)[-1] | Should -Be '🤖⏸ Needs your decision — 1 question(s) before this can be built:'
+        $asked = @((Get-CarrierState $opened[0].Number).open_questions)
+        $asked.Count | Should -Be 1
+        $asked[0].text | Should -Match ([regex]::Escape($fonts.why.TrimEnd('.')))
+        $asked[0].decision | Should -Match '^Wait until the owner confirms it is met'
+        # The body refine's rewrite keeps the note.
+        (Get-FakeIssue $opened[0].Number).Body | Should -Match 'OWNER-WAIT'
+        Get-FakeStateLabel $opened[1].Number | Should -Be 'agent:backlog' -Because (Get-JourneyStory $opened[1].Number)
+        @((Get-CarrierState $opened[1].Number).open_questions).Count | Should -Be 0
+        Assert-JourneyClean
+    }
+
+    It 'opens the follow-ups of a held pull request once the owner merges it by hand' {
+        Add-FakeIssue -Number 41 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 41) -Labels @('agent:backlog')
+        $follow = @{ title = 'Name the decision tables in the glossary'; why = 'The glossary names the journeys but not the decision tables.'; waits_on_owner = $false }
+        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue |') } `
+            -Message 'docs(#41): name the journeys in the glossary' -FollowUps @($follow)
+        Add-ReviewVerdict
+        Invoke-Orchestration -IssueNumber 41 -From implement
+        Get-FakeStateLabel 41 | Should -Be 'human:approval' -Because (Get-JourneyStory 41)
+        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 1 -Because 'a held pull request has not merged'
+
+        $merged = Complete-FakePullRequest -Number (Get-PullRequests)[0].Number -Merged
+        Complete-HeldPR @merged
+
+        Get-FakeStateLabel 41 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 41)
+        $opened = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 41 })
+        $opened.Count | Should -Be 1
+        $opened[0].Title | Should -Be $follow.title
+        $opened[0].Body | Should -Match '(?m)^Parent: #41$'
+        (Get-FakeCommentHeadings 41)[-1] | Should -Be '🤖 Follow-ups opened'
+        # The closed event again, for an issue that already shipped, opens nothing.
+        Complete-HeldPR @merged
+        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 2
+        Assert-JourneyClean
+    }
+
+    It 'reverts an implement run''s change to ISSUES.md before the commit, <Case>' -ForEach @(
+        @{ Case = 'a block added to the existing file'; Before = "# Issues`n" }
+        @{ Case = 'a file the run created';             Before = $null }
+    ) {
+        Stop-Journey $script:repo
+        $files = Get-JourneyFiles
+        if ($Before) { $files['ISSUES.md'] = $Before }
+        $script:repo = Start-Journey -Name "Build: ISSUES.md — $Case" -Files $files
+        Add-FakeIssue -Number 42 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 42) -Labels @('agent:backlog')
+        $edits = Get-DocsEdit
+        $edits['ISSUES.md'] = "# Issues`n`nISSUE: Link the journeys page`nEND_ISSUE`n"
+        Add-ImplementRun -Edits $edits -Message 'docs(#42): describe the journeys'
+        Add-ReviewVerdict
+
+        Invoke-Orchestration -IssueNumber 42 -From implement
+
+        Get-FakeStateLabel 42 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 42)
+        # The squash commit on main holds the docs page only.
+        @(git --git-dir $repo.Remote show --name-only --format= refs/heads/main | Where-Object { $_ }) | Should -Be @('docs/journeys.md')
+        $reverted = @(Get-FakeComments 42 | Where-Object { $_.Body.StartsWith('🤖 ISSUES.md change reverted') })
+        $reverted.Count | Should -Be 1
+        $reverted[0].Body | Should -Match 'follow_ups'
+        if ($Before) { Get-RemoteFileContent $repo -Branch main -Path 'ISSUES.md' | Should -Be $Before.TrimEnd("`n") }
+        else { Get-RemoteFileContent $repo -Branch main -Path 'ISSUES.md' | Should -BeNullOrEmpty }
     }
 
     It 'writes each placement deviation of the closing note into the pull request, where review reads it' {
