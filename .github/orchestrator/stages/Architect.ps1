@@ -257,8 +257,7 @@ function Invoke-PlacementCall {
     $owner  = Format-OwnerComments -IssueNumber $IssueNumber
     $prompt = Get-PlacementPrompt -Title $issue.title -Body $issue.body -OwnerComments $owner -FanIn $FanIn
 
-    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/architect/answer.schema.json') |
-              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+    $schema = Get-SkillSchema -Skill 'architect' -File 'answer.schema.json'
 
     $run = Invoke-EngineTask -Task 'Architect' -Prompt $prompt -Label 'Architect' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $OrchestratorConfig.MaxTurns_Architect -Schema $schema

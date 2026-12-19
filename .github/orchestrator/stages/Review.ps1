@@ -195,8 +195,7 @@ function Invoke-Review {
     $prompt = Get-ReviewPrompt -IssueTitle $issue.title -IssueBody $issue.body -OwnerComments $ownerComments `
         -PRDescription $prDescription -Diff $diff -SignalSection (Get-ReviewSignalSection -Signal $signal)
 
-    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/review/answer.schema.json') |
-              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+    $schema = Get-SkillSchema -Skill 'review' -File 'answer.schema.json'
 
     $run = Invoke-EngineTask -Task 'Review' -Prompt $prompt -Label 'Review' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $budget.MaxTurns -Schema $schema

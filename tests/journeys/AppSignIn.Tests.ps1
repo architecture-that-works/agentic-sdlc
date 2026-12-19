@@ -29,6 +29,7 @@ Describe 'App sign-in journey' {
         $bot = "$($script:Slug)[bot]"
         Add-FakeIssue -Number 90 -Title 'Describe the decisions' -Body (New-IssueBody -Goal 'The docs describe the decisions.') `
             -AuthorAssociation 'NONE' -Login $bot -Type 'Bot'
+        Add-RefineEstimate
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer -Paths @('docs/decisions.md'))

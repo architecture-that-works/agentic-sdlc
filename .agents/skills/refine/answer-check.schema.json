@@ -22,6 +22,11 @@
             "type": "string",
             "description": "For an answered question: the owner's decision restated in one or two sentences, the chosen option's full text adjusted by anything the owner added."
           },
+          "option": {
+            "type": "string",
+            "enum": ["A", "B", "C"],
+            "description": "For an answered question whose decision is one of its offered options unchanged: that option's letter (A is the recommendation). Left out when the owner answered in their own words."
+          },
           "follow_up": {
             "type": "string",
             "description": "For an open question: what is still needed from the owner, offering the concrete options."

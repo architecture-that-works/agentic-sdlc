@@ -48,20 +48,31 @@ function Get-RefineShortCircuit {
     if (@($Missing).Count -eq 0 -and $hasRefinedMarker -and $hasBriefMarker) { 'skip' } else { 'proceed' }
 }
 
+# The estimate -Value holds when it is on -EstimateScale, as an integer; else $null.
+function Get-EstimateOnScale {
+    param($Value, $EstimateScale)
+    if ("$Value" -in @($EstimateScale | ForEach-Object { "$_" })) { return [int]"$Value" }
+    return $null
+}
+
 # What the structure call must do. Fields is the project's field values, or $null when
-# they could not be read (gh failed, or the issue is not on the board): then estimate
-# and priority are left alone, so known-good manual values are never overwritten and
-# nothing is written to a board the issue is not on — the body refine still runs.
-# A value off its scale (an old P0, an estimate of 4) counts as unset.
+# they could not be read (gh failed, or the issue is not on the board): then the board is
+# left alone, so known-good manual values are never overwritten and nothing is written to
+# a board the issue is not on. The estimate is still asked for when the carrier records
+# none (CarrierEstimate), and recorded in the carrier only (#564): plan's epic test reads
+# the carrier. A value off its scale (an old P0, an estimate of 4) counts as unset.
+# boardEstimate is the on-scale estimate the board holds, which refine records too.
 function Get-RefineFieldNeeds {
-    param($Missing, $Fields, $EstimateScale, $PriorityScale)
+    param($Missing, $Fields, $EstimateScale, $PriorityScale, $CarrierEstimate = $null)
     $needsBody = @($Missing).Count -gt 0
     if ($null -eq $Fields) {
-        $needsEstimate    = $false
+        $boardEstimate    = $null
+        $needsEstimate    = $null -eq (Get-EstimateOnScale -Value $CarrierEstimate -EstimateScale $EstimateScale)
         $needsPriority    = $false
         $fieldsUnreadable = $true
     } else {
-        $needsEstimate    = "$($Fields.estimate)" -notin @($EstimateScale | ForEach-Object { "$_" })
+        $boardEstimate    = Get-EstimateOnScale -Value $Fields.estimate -EstimateScale $EstimateScale
+        $needsEstimate    = $null -eq $boardEstimate
         $needsPriority    = "$($Fields.priority)" -cnotin $PriorityScale
         $fieldsUnreadable = $false
     }
@@ -72,7 +83,62 @@ function Get-RefineFieldNeeds {
         # Body, estimate and priority all set: no structure call, the questioning still runs.
         needsStructureCall = $needsBody -or $needsEstimate -or $needsPriority
         fieldsUnreadable   = $fieldsUnreadable
+        boardEstimate      = $boardEstimate
     }
+}
+
+# The estimate refine records in the carrier, or $null for no write: the one the engine
+# just set (NewEstimate), else the on-scale one found on the board (BoardEstimate) —
+# never a write that changes nothing (CarrierEstimate).
+function Get-RefineCarrierEstimate {
+    param($NewEstimate, $BoardEstimate, $CarrierEstimate)
+    $value = if ($null -ne $NewEstimate) { $NewEstimate } else { $BoardEstimate }
+    if ($null -eq $value -or "$value" -eq "$CarrierEstimate") { return $null }
+    return [int]$value
+}
+
+# The carrier's recorded estimate, or $null when it records none.
+function Get-CarrierEstimateValue {
+    param($State)
+    if ($State -and $State.PSObject.Properties['estimate']) { return $State.estimate }
+    return $null
+}
+
+# Records -Estimate in the issue's carrier (`estimate`), the one record plan's epic test
+# reads. A carrier that cannot be read is logged and left alone.
+function Save-RefineEstimate {
+    param([int]$IssueNumber, [int]$Estimate)
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if ($null -eq $state) {
+        Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — estimate $Estimate not recorded." -Color Yellow
+        return
+    }
+    $state | Add-Member -NotePropertyName estimate -NotePropertyValue $Estimate -Force
+    Set-PlanningState -IssueNumber $IssueNumber -State $state
+}
+
+# The already-refined pass records the estimate when the carrier has none: the board's
+# on-scale value, else one estimate-only engine call, written to the carrier only.
+function Complete-RefinedEstimate {
+    param([int]$IssueNumber, $Issue)
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if ($null -eq $state -or $null -ne (Get-EstimateOnScale -Value (Get-CarrierEstimateValue -State $state) -EstimateScale $EstimateScale)) { return }
+    $fields   = Get-ProjectFieldValues -IssueNumber $IssueNumber
+    $estimate = if ($fields) { Get-EstimateOnScale -Value $fields.estimate -EstimateScale $EstimateScale } else { $null }
+    if ($null -eq $estimate) {
+        $prompt = Get-RefineStructurePrompt -Title $Issue.title -Body $Issue.body -Template '' `
+            -NeedsBody $false -NeedsEstimate $true -NeedsPriority $false `
+            -EstimateScale $EstimateScale -PriorityScale $PriorityScale -EstimatePoints $EstimatePoints
+        $run = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Refine estimate'
+        Stop-StageOnUsageLimit -Run $run -Label 'Refine estimate'
+        $runError = Get-RefineRunError -Run $run
+        if ($runError) { throw $runError }
+        $reply = Get-RefineStructureReply -Reply $run.Reply -NeedsBody $false -NeedsEstimate $true -NeedsPriority $false `
+            -EstimateScale $EstimateScale -PriorityScale $PriorityScale
+        foreach ($w in @($reply.warnings.parse, $reply.warnings.estimate)) { if ($w) { Write-Log $w -Color Yellow } }
+        $estimate = $reply.estimate
+    }
+    if ($null -ne $estimate) { Save-RefineEstimate -IssueNumber $IssueNumber -Estimate $estimate }
 }
 
 # The prompt of the 'Refine body' structure call.
@@ -219,14 +285,19 @@ function Invoke-Refine {
         -Body $issue.body -BriefBeginMarker $KanbanBriefBeginMarker
     if ($shortCircuit -eq 'skip') {
         Write-Log "  Issue already fully refined (body + Agent Brief present) — skipping." -Color DarkGray
+        # The pass an answered issue takes before architect and plan re-run: an issue
+        # refined before the carrier recorded estimates gets one now (#564).
+        Complete-RefinedEstimate -IssueNumber $Number -Issue $issue
         return
     }
 
-    # Estimate and Priority are GitHub Project fields — not labels.
+    # Estimate and Priority are GitHub Project fields — not labels. The estimate is also
+    # recorded in the carrier, the one record plan's epic test reads (#564).
+    $carrierEstimate = Get-CarrierEstimateValue -State (Get-IssueState -IssueNumber $Number)
     $needs = Get-RefineFieldNeeds -Missing $missing -Fields (Get-ProjectFieldValues -IssueNumber $Number) `
-        -EstimateScale $EstimateScale -PriorityScale $PriorityScale
+        -EstimateScale $EstimateScale -PriorityScale $PriorityScale -CarrierEstimate $carrierEstimate
     if ($needs.fieldsUnreadable) {
-        Write-Log "  ⚠️ Could not read project fields — skipping estimate/priority refine (any manual values preserved)." -Color Yellow
+        Write-Log "  ⚠️ Could not read project fields — the board is left alone (any manual values preserved); the estimate goes to the carrier only." -Color Yellow
     }
 
     $bodyStructured = $false
@@ -255,7 +326,8 @@ function Invoke-Refine {
         if ($reply.warnings.parse) { Write-Log $reply.warnings.parse -Color Yellow }
 
         if ($reply.warnings.estimate) { Write-Log $reply.warnings.estimate -Color Yellow }
-        if ($null -ne $newEstimate) { Set-ProjectEstimate -IssueNumber $Number -Estimate $newEstimate }
+        # The board only when it could be read; the carrier always, below.
+        if ($null -ne $newEstimate -and -not $needs.fieldsUnreadable) { Set-ProjectEstimate -IssueNumber $Number -Estimate $newEstimate }
 
         if ($reply.warnings.priority) { Write-Log $reply.warnings.priority -Color Yellow }
         if ($newPriority) { Set-ProjectPriority -IssueNumber $Number -Priority $newPriority }
@@ -273,6 +345,10 @@ function Invoke-Refine {
             Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
         }
     }
+
+    # After the body write, which rewrites the body read above: the carrier's estimate.
+    $record = Get-RefineCarrierEstimate -NewEstimate $newEstimate -BoardEstimate $needs.boardEstimate -CarrierEstimate $carrierEstimate
+    if ($null -ne $record) { Save-RefineEstimate -IssueNumber $Number -Estimate $record }
 
     # ── Refine's questioning — AFK alignment phase (issue #85) ────────────────
     # The questioning reads the codebase, writes the Agent Brief and splits the issue's
@@ -444,6 +520,9 @@ RULES:
 - A question is "answered" only when the comments (or the issue body) give a clear decision
   an engineer can act on. Restate that decision in one or two sentences: the chosen option's
   full text, adjusted by anything the owner added.
+- When an answered question's decision is one of its offered options (A, B or C) unchanged,
+  give that option's letter in "option" ("ok" accepts A); leave "option" out when the owner
+  answered in their own words.
 - "ok", "agree", "all recommended" and similar accept option A for every question the reply
   does not otherwise address.
 - If a reply is ambiguous, defers the choice, contradicts itself, or opens a trade-off the owner
@@ -472,9 +551,15 @@ function Get-AnswerCheckNewQuestions {
     }
 }
 
+# The follow-up for a reply to plan's question (raised_by plan) that picked none of its
+# options: plan acts on the chosen option only, read from the recorded field (#564).
+$KanbanPlanChoiceFollowUp = 'Pick one of the three choices — reply with A, B or C for this question; plan acts on the option chosen, not on your own words.'
+
 # The checked answer merged into the questions: { stillOpen; decided; answered }. An
-# answered question moves to decided, attributed to Author at Now; any other stays open,
-# with its follow-up on a copy of the question. The inputs are never changed.
+# answered question moves to decided, attributed to Author at Now, with the option the
+# owner chose (chosen_option) when the answer names one; any other stays open, with its
+# follow-up on a copy of the question. An answer to plan's question that names no option
+# stays open with the choice follow-up. The inputs are never changed.
 function Get-AnswerCheckMerge {
     param($State, [object[]]$Open, $Answer, $Author, $Now)
     $stillOpen = [System.Collections.Generic.List[object]]::new()
@@ -484,11 +569,22 @@ function Get-AnswerCheckMerge {
     for ($i = 0; $i -lt $Open.Count; $i++) {
         $q   = $Open[$i]
         $ans = @($Answer.answers) | Where-Object { [int]$_.id -eq ($i + 1) } | Select-Object -First 1
-        if ($ans -and $ans.status -eq 'answered' -and $ans.decision) {
-            $decided.Add([pscustomobject]@{
+        $option = if ($ans -and $ans.PSObject.Properties['option'] -and "$($ans.option)" -cin 'A', 'B', 'C') { "$($ans.option)" } else { $null }
+        $answered = $ans -and $ans.status -eq 'answered' -and $ans.decision
+        if ($answered -and "$($q.raised_by)" -eq 'plan' -and -not $option) {
+            $copy = $q.psobject.Copy()
+            $copy | Add-Member -NotePropertyName follow_up -NotePropertyValue $KanbanPlanChoiceFollowUp -Force
+            $stillOpen.Add($copy)
+        } elseif ($answered) {
+            $record = [pscustomobject]@{
                 text = $q.text; raised_by = $q.raised_by; decided_by = $Author
                 decision = "$($ans.decision)".Trim(); timestamp = $Now
-            })
+            }
+            if ($option) { $record | Add-Member -NotePropertyName chosen_option -NotePropertyValue $option }
+            # Plan's dedupe question keeps the action behind each option and the issue its
+            # fold closes into (`dedupe`), which plan reads with chosen_option.
+            if ($q.PSObject.Properties['dedupe']) { $record | Add-Member -NotePropertyName dedupe -NotePropertyValue $q.dedupe }
+            $decided.Add($record)
         } elseif ($ans -and $ans.follow_up) {
             $copy = $q.psobject.Copy()
             $copy | Add-Member -NotePropertyName follow_up -NotePropertyValue "$($ans.follow_up)".Trim() -Force
@@ -665,8 +761,7 @@ TASK:
 # takes it: answer.schema.json (the questioning) or answer-check.schema.json.
 function Get-RefineSchema {
     param([Parameter(Mandatory)][string]$Name)
-    Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "../../../.agents/skills/refine/$Name") |
-        ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+    Get-SkillSchema -Skill 'refine' -File $Name
 }
 
 # The end of the questioning's reply, for an error message that lands in the issue's
