@@ -3,7 +3,8 @@
     Util.ps1 — cross-cutting local utilities for the Kanban module.
 
     Logging, runtime detection, the orchestrator lock, the issue template
-    reader (Get-IssueTemplate, Get-IssueHeadings) and the pull request template
+    reader (Get-IssueTemplate, Get-IssueHeadings) with its heading writers
+    (Format-HeadingBlock, Add-MissingIssueHeadings) and the pull request template
     filler (Get-PullRequestTemplate, Format-PullRequestBody). These touch only the local
     filesystem / process environment (no gh); the engine ping goes through the
     engine adapter's Invoke-EngineTask. Loaded after Config.ps1
@@ -62,8 +63,8 @@ function Release-OrchestratorLock {
 }
 
 # ── The issue template — the one place an issue's headings are written (#369) ──
-# Refine's body check, the epic child-issue body (Plan.ps1) and the sync command's
-# block check all read the headings from here. A heading is a body line of the form
+# Refine's body check and heading gate and the epic child-issue body (Plan.ps1) all
+# read the headings from here. A heading is a body line of the form
 # `**<Name>**:`. There is no fallback: a missing template stops the run.
 
 $KanbanIssueTemplatePath = '.github/ISSUE_TEMPLATE/issue.md'
@@ -110,6 +111,77 @@ function Get-IssueHeadings {
         $headings.Add([pscustomobject]@{ Name = $name; Style = $style })
     }
     return $headings.ToArray()
+}
+
+# The line written under a heading that has no text yet.
+$KanbanHeadingPlaceholder = '_(not yet stated)_'
+
+# Pure: one heading block in the template's style — `**Name**: text` for an inline
+# heading, otherwise `**Name**:` and one numbered, `- [ ]` or `-` line per item. A
+# heading with no item gets the placeholder line. -Heading is one Get-IssueHeadings
+# entry; the lines come back joined with newlines, no trailing newline. Refine's
+# heading gate and plan's child issues both write a heading through here.
+function Format-HeadingBlock {
+    param([Parameter(Mandatory)]$Heading, [string[]]$Items = @())
+    $items = @($Items | Where-Object { $null -ne $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() })
+    if ($Heading.Style -eq 'inline') {
+        $text = if ($items.Count -gt 0) { $items -join ' ' } else { $KanbanHeadingPlaceholder }
+        return "**$($Heading.Name)**: $text"
+    }
+    if ($items.Count -eq 0) { $items = @($KanbanHeadingPlaceholder) }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("**$($Heading.Name)**:")
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $lines.Add($(switch ($Heading.Style) {
+            'numbered' { "$($i + 1). $($items[$i])" }
+            'checkbox' { "- [ ] $($items[$i])" }
+            default    { "- $($items[$i])" }
+        }))
+    }
+    return $lines -join "`n"
+}
+
+# Pure: the body with every template heading it lacks added, each as an empty block
+# (Format-HeadingBlock, the placeholder line) in template order: before the next
+# template heading the body has, or when it has none after it, at the end of the
+# owner's text — before the first section the orchestrator writes (a
+# `<!-- <NAME>:BEGIN -->` line, such as the carrier), or after the body. A body
+# holds a heading when it carries `**<Name>**`, the test refine reads it with. A body
+# that already holds every heading comes back unchanged. This is refine's gate for the
+# issue format, whatever wrote the body (#539).
+function Add-MissingIssueHeadings {
+    param([string]$Body = '', [Parameter(Mandatory)][object[]]$Headings)
+    $has = { param($name, $text) $text -match [regex]::Escape("**$name**") }
+    if (-not @($Headings | Where-Object { -not (& $has $_.Name $Body) })) { return $Body }
+
+    $text = "$Body" -replace "`r`n", "`n"
+    for ($h = 0; $h -lt $Headings.Count; $h++) {
+        $heading = $Headings[$h]
+        if (& $has $heading.Name $text) { continue }
+        $block = Format-HeadingBlock -Heading $heading
+        # The first later template heading the body already has, at the start of a line.
+        $at = -1
+        foreach ($later in @($Headings | Select-Object -Skip ($h + 1))) {
+            $m = [regex]::Match($text, '(?m)^\*\*' + [regex]::Escape($later.Name) + '\*\*')
+            if ($m.Success) { $at = $m.Index; break }
+        }
+        if ($at -lt 0) {
+            $section = [regex]::Match($text, '(?m)^<!-- [A-Z][A-Z-]*:BEGIN -->')
+            if ($section.Success) {
+                $head = $text.Substring(0, $section.Index).TrimEnd()
+                $text = $(if ($head) { "$head`n" } else { '' }) + "$block`n" + $text.Substring($section.Index)
+                continue
+            }
+        }
+        $text = if ($at -ge 0) {
+            $text.Substring(0, $at) + "$block`n" + $text.Substring($at)
+        } elseif ($text.Trim()) {
+            "$($text.TrimEnd())`n$block"
+        } else {
+            $block
+        }
+    }
+    return $text
 }
 
 # ── The pull request template — the one place a PR's sections are written (#375) ──

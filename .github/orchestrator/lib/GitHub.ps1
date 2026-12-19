@@ -1432,9 +1432,9 @@ function Move-ToLane {
     }
 }
 
-# An issue opened in the GitHub UI or through the API never went through
-# `sync.ps1`, so it is not on the board: every lane move would skip it and refine
-# could not set its estimate. Add it once, and record it in the item cache so the
+# An issue opened in the GitHub UI or through the API (intake, plan's child issues)
+# is not on the board: every lane move would skip it and refine could not set its
+# estimate. Add it once, and record it in the item cache so the
 # same pass sees it (with empty estimate/priority, which refine then fills in).
 # It lands in Backlog — not started: being refined, or waiting on the owner — so it
 # is never an item without a Status, which board views can hide.

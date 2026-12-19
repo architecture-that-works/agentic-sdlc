@@ -20,17 +20,6 @@ def _front_matter(text: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
-def test_issues_md_does_not_repeat_the_headings() -> None:
-    """ISSUES.md points to the template; above its sentinel it spells no heading."""
-    _, body = _front_matter(TEMPLATE.read_text())
-    text = (ROOT / "ISSUES.md").read_text()
-    sentinel = re.search(r"^<!-- ISSUES -->\s*$", text, re.MULTILINE)
-    assert sentinel, "ISSUES.md sentinel not found"
-    header = text[: sentinel.start()]
-    for name in _headings(body):
-        assert f"**{name}**:" not in header, f"ISSUES.md repeats the heading {name!r}"
-
-
 def test_no_heading_spelled_in_orchestrator_or_commands() -> None:
     """The orchestrator and the commands read the headings; they never spell one."""
     _, body = _front_matter(TEMPLATE.read_text())
@@ -60,6 +49,7 @@ def test_template_sets_no_labels() -> None:
 
 
 def test_blank_issues_disabled() -> None:
+    """The UI offers only the template; refine fills any heading an issue lacks (#539)."""
     assert re.search(
         r"^blank_issues_enabled:\s*false\s*$", CONFIG.read_text(), re.MULTILINE
     )

@@ -3,7 +3,8 @@
     Refine journeys — an issue the owner opened, from its first run to agent:backlog,
     human:decision or agent:failed: a reply that settles the questions or leaves one
     open, a refine the owner starts by hand on a failed issue, an owner's hold from the
-    start, an engine that breaks while it reads a reply, a body reshaped to the issue template, an epic split into child issues
+    start, an engine that breaks while it reads a reply, a body reshaped to the issue template, a bare issue given every template heading
+    when the engine's rewrite leaves one out or cannot be read, an epic split into child issues
     that ends at agent:split and closes with its last child, a split run again or that creates no child, a
     plan read from its checked answer and proposing paths outside the writable ones, the
     architect's placement call (placement written; unknown when it ends without an answer), its Docs
@@ -16,6 +17,9 @@
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
+
+    # The issue template's headings, read inside the module the way refine and plan read them.
+    $script:Headings = @(& (Get-Module Orchestrator) { Get-IssueHeadings })
 
     # A refined issue that waits on the owner's answers to two questions, as refine left
     # it: architect and plan have not run on the answers yet.
@@ -52,10 +56,10 @@ BeforeAll {
             children                 = @($Titles | ForEach-Object {
                 $title = $_
                 $sections = [ordered]@{}
-                foreach ($h in @(Get-IssueHeadings)) {
+                foreach ($h in $script:Headings) {
                     $sections[$h.Name] = if ($h.Style -eq 'inline') { "$title." } else { @("$title.") }
                 }
-                [ordered]@{ title = $title; label = ''; estimate = 2; priority = 'P3'; sections = $sections }
+                [ordered]@{ title = $title; label = ''; sections = $sections }
             })
         } | ConvertTo-Json -Depth 8 -Compress)
     }
@@ -123,7 +127,7 @@ Describe 'Refine journey' {
 
         Get-FakeStateLabel 11 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 11)
         $item = Get-FakeBoardItem 11
-        $item | Should -Not -BeNullOrEmpty -Because 'refine adds an issue opened outside sync to the board'
+        $item | Should -Not -BeNullOrEmpty -Because 'refine adds an issue opened over REST to the board'
         $item.status   | Should -Be 'Backlog'
         $item.estimate | Should -Be 3
         $item.priority | Should -Be 'P2'
@@ -141,7 +145,7 @@ Describe 'Refine journey' {
         $null = Invoke-Orchestration -IssueNumber 16 -From refine
 
         Get-FakeStateLabel 16 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 16)
-        # The call has no tools and cannot read ISSUES.md: the prompt itself says what each value means.
+        # The call has no tools and cannot read the config: the prompt itself says what each value means.
         $prompt = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Refine body')[0].Prompt
         foreach ($meaning in '1=trivial single-file', '2=small bounded', '3=moderate multi-file',
                              '5=clear multi-component', '8=complex architectural', '13=large multi-area',
@@ -405,14 +409,53 @@ Describe 'Refine journey' {
 
         Get-FakeStateLabel 12 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 12)
         $body = (Get-FakeIssue 12).Body
-        foreach ($name in @(Get-IssueHeadings).Name) { $body | Should -Match ([regex]::Escape("**$name**:")) }
+        foreach ($name in $script:Headings.Name) { $body | Should -Match ([regex]::Escape("**$name**:")) }
         $body | Should -Not -Match 'Visitors should be greeted by name on the home page\.'
         $body | Should -Match '## Agent Brief'
         Get-FakeCommentHeadings 12 | Should -Contain '· refined — body structured, open_questions=0'
         # The rewrite is asked for against the template itself.
         $rewrite = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Refine body')
         $rewrite.Count | Should -Be 1
-        foreach ($name in @(Get-IssueHeadings).Name) { $rewrite[0].Prompt | Should -Match ([regex]::Escape("**$name**")) }
+        foreach ($name in $script:Headings.Name) { $rewrite[0].Prompt | Should -Match ([regex]::Escape("**$name**")) }
+        Assert-JourneyClean
+    }
+
+    # Refine is the one gate for the issue format (#539): an issue opened over REST with
+    # one line of prose ends with every template heading, in template order, whatever the
+    # engine's rewrite gives back.
+    It 'gives an issue opened over REST every template heading when the engine''s body <Case>' -ForEach @(
+        @{ Case = 'leaves one out';      Unparsed = $false; Change = 'body structured' }
+        @{ Case = 'cannot be parsed';    Unparsed = $true;  Change = 'headings added' }
+    ) {
+        $prose = 'Visitors should be greeted by name on the home page.'
+        Add-FakeIssue -Number 17 -Title 'Greet the visitor by name' -Body $prose
+        $left  = $script:Headings[1]
+        $reply = if ($Unparsed) { 'The body is ready, but here it is in prose, not JSON.' } else {
+            $kept = (New-TemplateBody -Text 'Visitors are greeted by name.') -split "`n(?=\*\*)" |
+                Where-Object { $_ -notmatch "^\*\*$([regex]::Escape($left.Name))\*\*" }
+            [ordered]@{ body = ($kept -join "`n"); estimate = $null; priority = $null } | ConvertTo-Json -Compress
+        }
+        Add-EngineResult -Task Refine -Reply $reply
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 17 -From refine
+
+        Get-FakeStateLabel 17 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 17)
+        $body = (Get-FakeIssue 17).Body
+        $at = foreach ($name in $script:Headings.Name) {
+            $m = [regex]::Match($body, '(?m)^' + [regex]::Escape("**$name**:"))
+            $m.Success | Should -BeTrue -Because "the body carries the template heading '$name'"
+            $m.Index
+        }
+        @($at) | Should -Be @($at | Sort-Object) -Because 'the headings stand in template order'
+        $body | Should -Match ([regex]::Escape("**$($left.Name)**:"))
+        if ($Unparsed) { $body | Should -Match ([regex]::Escape($prose)) -Because 'the owner''s words are kept' }
+        Get-FakeCommentHeadings 17 | Should -Contain "· refined — $Change, open_questions=0"
+        # The questioning reads the body with every heading.
+        $questioning = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Questioning')
+        foreach ($name in $script:Headings.Name) { $questioning[0].Prompt | Should -Match ([regex]::Escape("**$name**")) }
         Assert-JourneyClean
     }
 
@@ -435,8 +478,11 @@ Describe 'Refine journey' {
         $created = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -notin 13, 20 })
         @($created.Title) | Should -Be $children
         foreach ($child in $created) {
-            foreach ($name in @(Get-IssueHeadings).Name) { $child.Body | Should -Match ([regex]::Escape("**$name**:")) }
-            $child.Body | Should -Match 'Parent: #13'
+            foreach ($name in $script:Headings.Name) { $child.Body | Should -Match ([regex]::Escape("**$name**:")) }
+            # Only the template's headings: no label, estimate or priority line — refine sizes a child.
+            $child.Body | Should -Not -Match '(?m)^(LABELS|ESTIMATE|PRIORITY):'
+            $child.Body | Should -Match ('\A' + [regex]::Escape("**$($script:Headings[0].Name)**:"))
+            $child.Body.TrimEnd() | Should -Match 'Parent: #13\z'
             # A child carries no label: it is refined on open like any issue.
             Get-FakeStateLabel $child.Number | Should -BeNullOrEmpty
         }

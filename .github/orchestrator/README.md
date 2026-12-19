@@ -146,6 +146,28 @@ flowchart LR
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.
 - **Labels are the orchestrator's, not yours.** Write issues without labels. Refine sets
   `agent:backlog`, `human:decision` or `agent:split`; ship sets `human:approval`.
+- **Ideas come in through intake.** The `intake` skill
+  ([`.agents/skills/intake/SKILL.md`](../../.agents/skills/intake/SKILL.md)) challenges an
+  idea, researches it, drafts the issue under the template's headings and, on your go, opens
+  it over the API with no label — it works in a cloud session too. However an issue is opened
+  (intake, the web UI, the API, or plan's child issues), refine gives its body every heading
+  of the issue template, `.github/ISSUE_TEMPLATE/issue.md`, in template order, with a
+  placeholder under any it could not fill.
+
+### Estimate and priority
+
+Every issue carries two fields on the board, and refine sets both — for an issue opened by
+hand, through intake or by plan alike — whenever one is unset or off its scale. Each scale is
+written once, in [`lib/Config.ps1`](lib/Config.ps1), and read from there by refine, plan and
+setup; nothing else copies the values.
+
+- **Priority** — `$PriorityScale`: `P1` to `P4`, `P1` the highest. Setup creates the board's
+  Priority field with these options; an older option such as `P0` is never offered or set.
+- **Estimate** — `$EstimatePoints`: Fibonacci story points. Each row gives a value, what it
+  means (from a trivial single-file change to an epic that needs you) and the turn budget the
+  implement stage gets for it. An issue at `DecomposeThreshold` points or more is an epic: plan
+  splits it into child issues instead of building it (§ After a split), and refine sizes each
+  child in turn.
 
 **What needs you:**
 [`human:decision`](../../../../issues?q=is%3Aopen+label%3Ahuman%3Adecision) ·
@@ -181,7 +203,8 @@ owner comment on issue n, routed by the same rules as a comment on the issue (#5
 
 An issue estimated at `DecomposeThreshold` story points or more (13, in `lib/Config.ps1`) is too
 large to build in one pull request. The plan stage writes a Lean PRD into it and splits it into
-child issues, each ending with `Parent: #N`. The parent records the child numbers in its carrier
+child issues, each written under the issue template's headings alone and ending with
+`Parent: #N` — no label, estimate or priority: refine sizes each child like any issue. The parent records the child numbers in its carrier
 (`children`) and ends at `agent:split`. Its 🤖 comment names every child.
 
 - **The parent is never built.** `agent:split` starts no run and has no route to `agent:backlog`.
@@ -230,7 +253,6 @@ script is for is in the Module Map of [`TEMPLATE.md`](../../TEMPLATE.md#module-m
 ```bash
 start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect, owner access
 setup.ps1                              # once, after creating the repository; needs a .env
-sync.ps1                               # after editing ISSUES.md
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label
 orchestrator.ps1 implement [-Issue N]  # one issue in this terminal; without -Issue, pick one an implement run may start from
 orchestrator.ps1 retry -Issue N        # same as commenting on a failed issue
@@ -260,6 +282,13 @@ copy of the Command as data and never run, so a path the template newly owns arr
 same pull request as the checks that need it; when that list cannot be read, the run stops
 with no push. The update that first brings this behaviour still runs on your older list.
 
+A template-owned folder is mirrored: a file your copy of it holds that the template no longer
+has is deleted on the branch and listed as deleted. The same copy of the Command also lists
+the project files the template has retired (`$TemplateRetiredPaths`); the ones still in your
+project are listed in the pull request for you to delete. The Command never deletes a file you
+own, and a retired file alone opens no pull request. Both arrive one update late: the update
+that first brings them runs on your older Command, so the next run deletes and lists.
+
 ```bash
 pwsh -NoProfile -File .github/orchestrator/update.ps1
 ```
@@ -284,9 +313,7 @@ Command never writes it. When your `CONTEXT.md` still holds template rows (from 
 `TEMPLATE.md` held them), the pull request lists each under its heading for removal: remove
 them with a commit on its branch; a branch that carries your commit is not rebuilt. When your
 `CONTEXT.md` is over its word budget, the pull request also says the context-budget check fails
-until you do. A file the
-template deleted stays in the project until you remove it, together with the Module Map
-citation of it, which `check-references.ps1` otherwise names.
+until you do.
 
 ### Runner profile
 
