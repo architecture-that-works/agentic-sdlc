@@ -195,7 +195,8 @@ function Invoke-Review {
     $prompt = Get-ReviewPrompt -IssueTitle $issue.title -IssueBody $issue.body -OwnerComments $ownerComments `
         -PRDescription $prDescription -Diff $diff -SignalSection (Get-ReviewSignalSection -Signal $signal)
 
-    $schema = Get-SkillSchema -Skill 'review' -File 'answer.schema.json'
+    # The copy read when the module was imported, never the branch's (#565).
+    $schema = Get-StageSchema -Stage review -Name Answer
 
     $run = Invoke-EngineTask -Task 'Review' -Prompt $prompt -Label 'Review' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $budget.MaxTurns -Schema $schema

@@ -175,6 +175,7 @@ function New-FakeGitHub {
         RefuseIssueCreate = $false    # every new issue over REST fails (HTTP 422)
         RefuseMergedList = $false     # the merged pull requests listing (pulls?state=closed) fails (HTTP 502)
         RefuseBoard    = $false       # every board item listing (gh project item-list) fails
+        RefusePrReady  = $false       # every `gh pr ready` (and `--undo`) fails (HTTP 502)
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
@@ -1450,6 +1451,7 @@ function Invoke-FakeGhRoute {
                     return ($json | ConvertTo-Json -Depth 5 -Compress)
                 }
                 'ready' {
+                    if ($fake.RefusePrReady) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
                     $pr.IsDraft = [bool]$Flags['--undo']
                     $fake.Changes.Add("PR #$($pr.Number) $(if ($pr.IsDraft) { 'back to draft' } else { 'marked ready' })")
                     return ''

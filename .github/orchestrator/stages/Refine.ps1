@@ -274,30 +274,37 @@ function Invoke-Refine {
     param([int]$Number)
     Write-Log "  Refine -- issue #$Number" -Color Yellow
 
-    $issue    = gh issue view $Number --repo $KanbanRepo --json title,body,comments | ConvertFrom-Json
-    # The issue template is the one source of an issue's headings (#369). A missing or
-    # empty template throws here, out of Invoke-Refine, before anything is written.
-    $template = Get-IssueTemplate
+    # Reading the issue and its template fails before any engine call (#565).
+    try {
+        $issue    = gh issue view $Number --repo $KanbanRepo --json title,body,comments | ConvertFrom-Json
+        # The issue template is the one source of an issue's headings (#369). A missing or
+        # empty template throws here, out of Invoke-Refine, before anything is written.
+        $template = Get-IssueTemplate
 
-    $headings = @(Get-IssueHeadings)
-    $missing  = @(Get-MissingIssueHeadings -Body "$($issue.body)" -HeadingNames $headings.Name)
-    $shortCircuit = Get-RefineShortCircuit -Missing $missing -CommentBodies @($issue.comments | ForEach-Object { $_.body }) `
-        -Body $issue.body -BriefBeginMarker $KanbanBriefBeginMarker
+        $headings = @(Get-IssueHeadings)
+        $missing  = @(Get-MissingIssueHeadings -Body "$($issue.body)" -HeadingNames $headings.Name)
+        $shortCircuit = Get-RefineShortCircuit -Missing $missing -CommentBodies @($issue.comments | ForEach-Object { $_.body }) `
+            -Body $issue.body -BriefBeginMarker $KanbanBriefBeginMarker
+
+        if ($shortCircuit -ne 'skip') {
+            # Estimate and Priority are GitHub Project fields — not labels. The estimate is also
+            # recorded in the carrier, the one record plan's epic test reads (#564).
+            $carrierEstimate = Get-CarrierEstimateValue -State (Get-IssueState -IssueNumber $Number)
+            $needs = Get-RefineFieldNeeds -Missing $missing -Fields (Get-ProjectFieldValues -IssueNumber $Number) `
+                -EstimateScale $EstimateScale -PriorityScale $PriorityScale -CarrierEstimate $carrierEstimate
+            if ($needs.fieldsUnreadable) {
+                Write-Log "  ⚠️ Could not read project fields — the board is left alone (any manual values preserved); the estimate goes to the carrier only." -Color Yellow
+            }
+        }
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
+
     if ($shortCircuit -eq 'skip') {
         Write-Log "  Issue already fully refined (body + Agent Brief present) — skipping." -Color DarkGray
         # The pass an answered issue takes before architect and plan re-run: an issue
-        # refined before the carrier recorded estimates gets one now (#564).
+        # refined before the carrier recorded estimates gets one now (#564). Outside the
+        # before-agent block: it may call the engine.
         Complete-RefinedEstimate -IssueNumber $Number -Issue $issue
         return
-    }
-
-    # Estimate and Priority are GitHub Project fields — not labels. The estimate is also
-    # recorded in the carrier, the one record plan's epic test reads (#564).
-    $carrierEstimate = Get-CarrierEstimateValue -State (Get-IssueState -IssueNumber $Number)
-    $needs = Get-RefineFieldNeeds -Missing $missing -Fields (Get-ProjectFieldValues -IssueNumber $Number) `
-        -EstimateScale $EstimateScale -PriorityScale $PriorityScale -CarrierEstimate $carrierEstimate
-    if ($needs.fieldsUnreadable) {
-        Write-Log "  ⚠️ Could not read project fields — the board is left alone (any manual values preserved); the estimate goes to the carrier only." -Color Yellow
     }
 
     $bodyStructured = $false
@@ -620,10 +627,13 @@ function Invoke-AnswerCheck {
     $noComments = Get-AnswerCheckCommentsResult -OpenCount $open.Count -CommentCount $comments.Count
     if ($noComments) { return $noComments }
 
-    $issue  = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
-    $prompt = Get-AnswerCheckPrompt -Title $issue.title -Body $issue.body -Open $open -Comments $comments
-
-    $schema = Get-RefineSchema -Name 'answer-check.schema.json'
+    # Everything up to the engine call fails before the agent runs (#565). The schema is
+    # the copy read when the module was imported, never the branch's.
+    try {
+        $issue  = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $prompt = Get-AnswerCheckPrompt -Title $issue.title -Body $issue.body -Open $open -Comments $comments
+        $schema = Get-StageSchema -Stage refine -Name AnswerCheck
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
     $run    = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Answer check' -Schema $schema
     $early  = Get-AnswerCheckEarlyResult -Run $run -OpenCount $open.Count
     if ($early) { return $early }
@@ -757,13 +767,6 @@ TASK:
 "@
 }
 
-# The schema text of one of the refine skill's checked answers, as Invoke-EngineTask
-# takes it: answer.schema.json (the questioning) or answer-check.schema.json.
-function Get-RefineSchema {
-    param([Parameter(Mandatory)][string]$Name)
-    Get-SkillSchema -Skill 'refine' -File $Name
-}
-
 # The end of the questioning's reply, for an error message that lands in the issue's
 # Attempts section: enough to see what went wrong, never the whole transcript.
 function Get-QuestioningOutputTail {
@@ -799,8 +802,13 @@ function Invoke-Questioning {
         [switch]$Trace
     )
 
-    $userPrompt = Get-QuestioningPrompt -Title $Title -Body $Body
-    $fullPrompt = "$QuestioningSystemPrompt`n`n---`n`n$userPrompt"
+    # Everything up to the engine call fails before the agent runs (#565). The schema is
+    # the copy read when the module was imported, never the branch's.
+    try {
+        $userPrompt = Get-QuestioningPrompt -Title $Title -Body $Body
+        $fullPrompt = "$QuestioningSystemPrompt`n`n---`n`n$userPrompt"
+        $schema     = Get-StageSchema -Stage refine -Name Questioning
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     # The questioning is the Refine task, on the Engine setting like every model call.
     $MaxTurns = $OrchestratorConfig.MaxTurns_Refine   # the one questioning budget
@@ -809,7 +817,7 @@ function Invoke-Questioning {
     # the working tree; the orchestrator alone owns mutations. The run's ending says
     # whether there is an answer: a run that stops on its turn budget has none.
     $run = Invoke-EngineTask -Task 'Refine' -Prompt $fullPrompt -Label 'Questioning' `
-        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $MaxTurns -Schema (Get-RefineSchema -Name 'answer.schema.json')
+        -Tools 'Read', 'Glob', 'Grep' -MaxTurns $MaxTurns -Schema $schema
 
     # A spent allowance is the orchestrator's to pause on, never a failed questioning.
     Stop-StageOnUsageLimit -Run $run -Label 'Questioning'

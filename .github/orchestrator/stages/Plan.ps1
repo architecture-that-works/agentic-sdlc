@@ -400,7 +400,11 @@ function Test-IsEpic {
 # (`fold_into`), so the owner's chosen option maps to an action without reading prose.
 function New-DedupeQuestion {
     param([object[]]$Overlaps = @(), [hashtable]$Titles = @{})
-    $overlaps = @($Overlaps | Where-Object { $_ })
+    # An issue ref is read as its bare number, whether the judgement wrote 42 or "#42".
+    $overlaps = @($Overlaps | Where-Object { $_ } | ForEach-Object {
+        $ref = if ("$($_.source)" -eq 'issue') { "$($_.ref)".Trim().TrimStart('#').Trim() } else { $_.ref }
+        [pscustomobject]@{ source = $_.source; ref = $ref; requirement = $_.requirement }
+    })
     if ($overlaps.Count -eq 0) { return $null }
 
     $lines = foreach ($o in $overlaps) {
@@ -505,16 +509,21 @@ skill's dedupe.schema.json.
 # A call without a checked answer fails the attempt, so nothing is split unjudged.
 function Invoke-PlanDedupe {
     param([int]$IssueNumber)
-    $issue    = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
-    $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
-    Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
+    # Everything up to the judgement call fails before the agent runs (#565).
+    try {
+        $issue    = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
+        Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
 
-    $oosOverlap  = @(Find-OutOfScopeOverlap -OutOfScopePath (Join-Path $_Root '.out-of-scope.md') -KeyTerms $keyTerms)
-    $openOverlap = @(Find-OpenIssueOverlap  -Query (Format-OpenIssueQuery -KeyTerms $keyTerms) -ExcludeIssue $IssueNumber)
+        $oosOverlap  = @(Find-OutOfScopeOverlap -OutOfScopePath (Join-Path $_Root '.out-of-scope.md') -KeyTerms $keyTerms)
+        $openOverlap = @(Find-OpenIssueOverlap  -Query (Format-OpenIssueQuery -KeyTerms $keyTerms) -ExcludeIssue $IssueNumber)
+        # The copy read when the module was imported, never the branch's.
+        $schema = Get-StageSchema -Stage plan -Name Dedupe
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
     if ($oosOverlap.Count -eq 0 -and $openOverlap.Count -eq 0) { return $null }
 
     Write-Log "  Dedupe: $($openOverlap.Count) open issue(s) and $($oosOverlap.Count) out-of-scope heading(s) share key terms — judging them against the requirements." -Color DarkGray
-    $run = Invoke-EngineTask -Task 'Plan' -Label 'Plan dedupe' -Schema (Get-SkillSchema -Skill 'plan' -File 'dedupe.schema.json') `
+    $run = Invoke-EngineTask -Task 'Plan' -Label 'Plan dedupe' -Schema $schema `
         -Prompt (Get-DedupePrompt -Issue $issue -OpenIssues $openOverlap -OutOfScope $oosOverlap)
     Stop-StageOnUsageLimit -Run $run -Label 'Plan dedupe'
     if ($run.Outcome -ne 'finished' -or $null -eq $run.Answer) {
@@ -562,16 +571,19 @@ function Invoke-PlanDecomposition {
     param([int]$IssueNumber)
     Write-Log "  Plan — decomposing epic #$IssueNumber into child issues" -Color Yellow
 
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    $known = @(Select-SplitChildren -State $state)
-    if ($known.Count -gt 0) {
-        Write-Log "  #$IssueNumber was already split into $($known.Count) child issue(s) — none created again." -Color DarkGray
-        return [pscustomobject]@{ Outcome = 'split'; Children = $known }
-    }
+    # Everything up to the first engine call fails before the agent runs (#565).
+    try {
+        $state = Get-IssueState -IssueNumber $IssueNumber
+        $known = @(Select-SplitChildren -State $state)
+        if ($known.Count -gt 0) {
+            Write-Log "  #$IssueNumber was already split into $($known.Count) child issue(s) — none created again." -Color DarkGray
+            return [pscustomobject]@{ Outcome = 'split'; Children = $known }
+        }
 
-    # ── 1. Dedupe ───────────────────────────────────────────────────────────
-    # The owner's answer to plan's own question first: it is carried out, never asked again.
-    $chosen = Get-DedupeAction -State $state
+        # ── 1. Dedupe ───────────────────────────────────────────────────────────
+        # The owner's answer to plan's own question first: it is carried out, never asked again.
+        $chosen = Get-DedupeAction -State $state
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
     if ($chosen -and $chosen.Action -ne 'split') {
         Write-Log "  The owner chose $($chosen.Action) for #$IssueNumber — closing it." -Color DarkGray
         return Get-DedupeCloseResult -Action $chosen
@@ -720,16 +732,21 @@ function Invoke-Plan {
     Write-Log "  Plan — issue #$Number" -Color Yellow
 
     # The estimate refine recorded in the carrier — no board read takes part (#564).
-    $estimate = Get-IssueEstimate -IssueNumber $Number
+    try   { $estimate = Get-IssueEstimate -IssueNumber $Number }
+    catch { Set-BeforeAgent -ErrorRecord $_; throw }   # before the agent runs (#565)
     if (Test-IsEpic -Estimate $estimate -Threshold $OrchestratorConfig.DecomposeThreshold) {
         Write-Log "  Estimate $estimate ≥ $($OrchestratorConfig.DecomposeThreshold) — epic; decomposing into child issues." -Color DarkGray
         return Invoke-PlanDecomposition -IssueNumber $Number
     }
 
-    $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
-    $prompt = Format-PlanPrompt -Title $issue.title -Body $issue.body -OwnerComments (Format-OwnerComments -IssueNumber $Number)
+    # Everything up to the engine call fails before the agent runs (#565).
+    try {
+        $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $prompt = Format-PlanPrompt -Title $issue.title -Body $issue.body -OwnerComments (Format-OwnerComments -IssueNumber $Number)
 
-    $schema = Get-SkillSchema -Skill 'plan' -File 'answer.schema.json'
+        # The copy read when the module was imported, never the branch's.
+        $schema = Get-StageSchema -Stage plan -Name Answer
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     # No plan, no readiness: a run that did not finish with a checked answer fails this
     # attempt with the engine's cause, and the orchestrator retries. Nothing is written to

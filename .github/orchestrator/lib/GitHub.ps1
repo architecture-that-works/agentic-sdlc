@@ -853,8 +853,8 @@ function Get-SignalComments {
 # Open-FollowUps opens from the last attempt after the merge.
 # The "## Attempts" body section is re-rendered after each write.
 
-# Decision: one attempts[] entry, stamped -Now. The reason is collapsed to one line and cut
-# at 400 characters. -Note holds the closing note's lists by parameter name (Implemented,
+# Decision: one attempts[] entry, stamped -Now. The reason is stored in the form
+# Format-AttemptReason gives (one line, cut at 400 characters). -Note holds the closing note's lists by parameter name (Implemented,
 # LeftUndone, IssuesDiscovered): every item kept, an empty list being the agent's "none";
 # a list that is not in -Note gives no field — a failed run passes no note, and its entry
 # gets no note fields (#418).
@@ -869,8 +869,7 @@ function New-AttemptEntry {
         [string]$Commands  = '',
         [string]$Procedure = ''
     )
-    $short = ("$Reason" -replace '\s+', ' ').Trim()
-    if ($short.Length -gt 400) { $short = $short.Substring(0, 397) + '...' }
+    $short = Format-AttemptReason -Reason $Reason
     $entry = [pscustomobject]@{
         attempt   = $Attempt
         of        = $Max
@@ -926,6 +925,28 @@ function Add-ImplementAttempt {
     $state = Update-AttemptHistory -State $state -Entry $entry -Attempt $Attempt
     Set-PlanningState -IssueNumber $IssueNumber -State $state
     Set-AttemptsSection -IssueNumber $IssueNumber -State $state -Max $Max
+}
+
+# The form an attempt record stores its reason in (a decision): whitespace collapsed,
+# trimmed, and cut to 397 characters and '...' when longer than 400. The one
+# definition, shared by the record and the repeat comparison (Get-RepeatDecision).
+function Format-AttemptReason {
+    param([string]$Reason = '')
+    $short = ("$Reason" -replace '\s+', ' ').Trim()
+    if ($short.Length -gt 400) { $short = $short.Substring(0, 397) + '...' }
+    return $short
+}
+
+# The reason recorded for the attempt before this one in the current round (a
+# decision over the carrier -State): the last attempts[] entry's reason while
+# attempt_count is above 0, '' otherwise — after a reset (a success, an owner's
+# comment) an earlier round's attempts never count.
+function Get-PreviousAttemptReason {
+    param($State)
+    if (-not $State -or -not $State.PSObject.Properties['attempt_count'] -or [int]$State.attempt_count -le 0) { return '' }
+    $last = @($State.attempts | Where-Object { $_ }) | Select-Object -Last 1
+    if (-not $last) { return '' }
+    return "$($last.reason)"
 }
 
 function Add-FailedAttempt {
@@ -1322,6 +1343,20 @@ function Add-ShippedStopComment {
     $branch   = Get-BranchName -Number $IssueNumber -Title $title
     $mergedPR = @(gh pr list --head $branch --state merged --json number --limit 1 2>$null | ConvertFrom-Json)
     Add-Comment -Number $IssueNumber -Body (Format-ShippedStopComment -MergedPRs $mergedPR)
+}
+
+# Ends a round whose attempt failed before the agent ran with the same reason as the
+# attempt before it (Get-RepeatDecision 'stop', #565): agent:failed at -Stage with
+# -Reason, and one 🤖❌ comment naming the repeated reason. The attempt is recorded
+# by the caller, as every failed attempt is.
+function Stop-RepeatedRound {
+    param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][string]$Stage, [string]$Reason = '')
+    Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Stage -Reason $Reason
+    $errBlock = Format-ErrorBlock -Raw $Reason
+    Add-Comment -Number $IssueNumber -Body ("🤖❌ Stopped — the same failure happened twice before the agent ran at **$Stage**`n`n" +
+        "$errBlock`n`nAnother attempt would fail the same way, so none was started. Every attempt is listed in the " +
+        "issue's **Attempts** section. Fix the cause, then comment on this issue — that starts a new round.")
+    Write-Log "⛔ Issue #$IssueNumber — the same failure twice before the agent ran at $Stage; round stopped." -Color Red
 }
 
 # ── A closed issue without a merge (#522) ─────────────────────────────────────
