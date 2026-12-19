@@ -38,7 +38,7 @@
     Its output ends with one outlier report per runner, pytest then Pester: a heading
     line with the runner's total time, then every test that took longer than the budget
     the Test budgets table of tests/journeys/README.md states for it, slowest first, or
-    `no outliers`. The times are read from fields — pytest's from a temporary JUnit XML
+    `no outliers` (the decision is .github/orchestrator/TestReport.ps1). The times are read from fields — pytest's from a temporary JUnit XML
     file it writes, Pester's from its result object. The reports are information only:
     they print whether the run passed or failed and never change the exit code.
 
@@ -54,50 +54,9 @@ $CoverageFloor = 83
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 
-# The per-test budgets, parsed from the lines of the one place they are stated: the Test
-# budgets table of tests/journeys/README.md. Pure: lines in, rows out. Each row gives
-# { Runner; Folder; Seconds }; an empty Folder is every test of that runner.
-function ConvertFrom-TestBudgetTable {
-    param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines = @())
-    $state = 'before'   # before the Test budgets lead, in its table, or past it
-    $seenRow = $false
-    $budgets = foreach ($line in $Lines) {
-        if ($state -eq 'before') { if ($line -match '^\*\*Test budgets\*\*') { $state = 'in' }; continue }
-        if ($state -eq 'past') { continue }
-        if ($line -notmatch '^\|' -and $line.Trim() -and $seenRow) { $state = 'past'; continue }
-        if ($line -match '^\|') { $seenRow = $true }
-        if ($line -match '^\|\s*([^|`]+?)\s*\|\s*([^|]+?)\s*\|\s*([\d.]+)\s*s\s*\|\s*$') {
-            $runner, $tests, $seconds = $Matches[1], $Matches[2], [double]$Matches[3]
-            $folder = if ($tests -match '`([^`]+)`') { $Matches[1] } else { '' }
-            [pscustomobject]@{ Runner = $runner; Folder = $folder; Seconds = $seconds }
-        }
-    }
-    return @($budgets)
-}
-
-# The budget of one test: the row of its runner whose folder holds its file, else the row
-# of its runner for every test; $null when the guide states none.
-function Get-TestBudget {
-    param([object[]]$Budgets, [string]$Runner, [string]$File)
-    $rows = @($Budgets | Where-Object { $_.Runner -eq $Runner })
-    $row = $rows | Where-Object { $_.Folder -and $File.Replace('\', '/').StartsWith($_.Folder) } | Select-Object -First 1
-    if (-not $row) { $row = $rows | Where-Object { -not $_.Folder } | Select-Object -First 1 }
-    if ($row) { return $row.Seconds }
-    return $null
-}
-
-# One runner's outlier report, as lines: a heading with the runner's total time, then each
-# test over its budget, slowest first. Any runner feeds it a list of { Name; Seconds; Budget }.
-function Format-OutlierReport {
-    param([Parameter(Mandatory)][string]$Runner, [double]$Seconds, [object[]]$Tests = @(), [bool]$BudgetsRead = $true)
-    $lines = @('Outliers  {0}  {1:N1}s' -f $Runner, $Seconds)
-    $over = @($Tests | Where-Object { $null -ne $_.Budget -and [math]::Round($_.Seconds, 2) -gt $_.Budget } | Sort-Object Seconds -Descending)
-    if (-not $BudgetsRead)       { $lines += '    no budgets read' }
-    elseif ($Tests.Count -eq 0)  { $lines += '    no test times measured' }
-    elseif ($over.Count -eq 0)   { $lines += '    no outliers' }
-    else { $lines += $over | ForEach-Object { '    {0:N2}s  over {1} s  {2}' -f $_.Seconds, $_.Budget, $_.Name } }
-    return $lines
-}
+# The budget decision of the outlier reports: ConvertFrom-TestBudgetTable, Get-TestBudget,
+# Format-OutlierReport.
+. "$PSScriptRoot/TestReport.ps1"
 
 # Every executed test of a Pester block, with the block names down to it.
 function Get-PesterBlockTests {

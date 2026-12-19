@@ -38,9 +38,6 @@ unnoticed. The measured values are in the command's output; each limit is set in
 | Complete state machine | a designed transition — an `AllowedFrom` entry of `$StateLabels` — was exercised by no table or journey | `$StateLabels` in `.github/orchestrator/lib/Config.ps1`, checked by `tests/journeys/StateMachine.Tests.ps1` |
 | Time budget | the run takes longer than the step allows | `timeout-minutes` of the step of the `test` job in `.github/workflows/ci.yml` that runs the command |
 
-The command's output ends with one outlier report per runner, pytest then Pester, each
-against the Test budgets in § Journeys and decision tables.
-
 ## Journeys and decision tables
 
 Whether a test is a journey, a row in a decision table, or neither follows
@@ -90,13 +87,10 @@ entry until it is converted. A table asserts what the decision produces, never t
 there (Get-OrchestratorSetting), and a second copy is removed, not guarded by a test. A
 table dot-sources `tests/journeys/Journey.ps1` and runs on the same fakes.
 
-**Where a new test goes.** A new decision the orchestrator makes, or a new input to an
-existing one, is a row in a decision table. A new journey, or a new case in an existing
-journey, is only for a new path an issue takes through the orchestrator.
-
-**Test budgets** — the most one test result may take, measured as the command's outlier
-reports show it. The full test command reads this table and names every test over its budget; the
-report is information, not a gate.
+**Test budgets** — the most one test result may take; where a new test goes is
+`.agents/skills/implement/REFERENCE.md` § Test Strategy. The test command's output ends with
+one outlier report per runner, pytest then Pester, naming every test over its budget in this
+table, read as data; the report is information, not a gate.
 
 | Runner | Tests in | Budget a test |
 |---|---|---|
