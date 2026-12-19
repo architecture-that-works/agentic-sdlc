@@ -21,7 +21,7 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
    the code. Never deferred: validation at a trust boundary, error handling that prevents data
    loss, security.
 4. **Decisions are pure; I/O sits at the edges.** Covers Python in `src/` and the PowerShell
-   orchestrator in `.github/orchestrator/`. Every function is one of two kinds:
+   orchestrator in `.github/orchestrator/`. Every function is one of three kinds:
    - **Decision** — takes inputs and returns an output, nothing else. It calls nothing that
      reaches GitHub, the file system, a subprocess or the engine; it does not read the clock or
      the environment (`.env`, `$env:`), and it does not log or write to the console. It takes
@@ -31,7 +31,12 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
      PowerShell, `read_`/`write_`/`send_` in Python. It may call one decision and switch on the
      value it returns, and hold its own mechanics (retry, turning an error into an exception, a
      guard for a missing input). It never builds a condition from raw data in-line — the test is
-     "does the condition compare raw data, or the name a decision returned?"
+     "does the condition compare raw data, or the name a decision returned?" Parsing a tool's
+     raw output into records (joining the non-blank lines of an engine reply, `ConvertFrom-Json`
+     of `gh` output) is edge mechanics; any branch on that content belongs in a decision.
+   - **Composing edge** — only runs edges and decisions in a fixed order. It branches only on
+     names a decision returned or on its own mechanics (exit code, retry, a guard for a missing
+     input), never on raw data. A path with a name of its own is a private edge it calls.
 
    A class holds data or wraps exactly one external resource (the interface Dependency Inversion
    asks for); a method that decides changes no script-scope or instance state.
