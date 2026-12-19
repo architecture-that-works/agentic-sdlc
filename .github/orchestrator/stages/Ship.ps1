@@ -48,7 +48,7 @@ function Get-CommitCheckRuns {
     $jobs = [System.Collections.Generic.List[object]]::new()
     foreach ($runId in @($runIds -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d+$' })) {
         $raw = gh api --paginate "repos/$KanbanRepo/actions/runs/$runId/jobs?per_page=100" `
-            --jq '.jobs[] | {id, name, status, conclusion, head_sha} | tojson' 2>$null | Out-String
+            --jq '.jobs[] | {id, name, status, conclusion, head_sha, run_id} | tojson' 2>$null | Out-String
         if ($LASTEXITCODE -ne 0) {
             Write-Log "  ⚠️ Could not read the jobs of $Sha — asking again." -Color Yellow
             return @()
@@ -70,12 +70,15 @@ function Get-CommitCheckRuns {
 # Only the conclusion is read, never the run's `status`: GitHub sets a conclusion
 # only once a run has finished, while a finished job's status has been seen stuck
 # at in_progress for over an hour, which kept a passed pull request from going green.
+# -SupersededJobIds lists jobs a re-run replaced: they are ignored, so their name counts
+# as missing until GitHub lists the newer job. Without it every job counts.
 # Returns { State, Failed (names), FailedRuns, Missing, Pending }.
 function Get-CheckVerdict {
-    param([string[]]$RequiredNames, [object[]]$CheckRuns, [Parameter(Mandatory)][string]$Sha)
+    param([string[]]$RequiredNames, [object[]]$CheckRuns, [Parameter(Mandatory)][string]$Sha,
+          [long[]]$SupersededJobIds = @())
 
     $latest = [ordered]@{}
-    foreach ($run in @($CheckRuns | Where-Object { $_ -and "$($_.head_sha)" -eq $Sha })) {
+    foreach ($run in @($CheckRuns | Where-Object { $_ -and "$($_.head_sha)" -eq $Sha -and [long]$_.id -notin $SupersededJobIds })) {
         $name = "$($run.name)"
         if (-not $latest.Contains($name) -or [long]$run.id -gt [long]$latest[$name].id) { $latest[$name] = $run }
     }
@@ -98,6 +101,33 @@ function Get-CheckVerdict {
         Missing    = $missing
         Pending    = $pending
     }
+}
+
+# Whether ship re-runs the failed jobs of -Sha — a pure function. 'rerun' only when the
+# commit is the one whose CI failure ship last reported (ci_failed_sha) and ship has not
+# re-run it (ci_rerun_sha); every other case is 'report'.
+function Get-CIRerunDecision {
+    param([string]$Sha, [string]$ReportedSha, [string]$RerunSha)
+    if ($Sha -and $Sha -eq $ReportedSha -and $Sha -ne $RerunSha) { return 'rerun' }
+    return 'report'
+}
+
+# A copy of the carrier with -Field (ci_failed_sha or ci_rerun_sha) set to -Sha.
+function Update-CICarrier {
+    param([Parameter(Mandatory)][pscustomobject]$State,
+          [Parameter(Mandatory)][ValidateSet('ci_failed_sha', 'ci_rerun_sha')][string]$Field,
+          [Parameter(Mandatory)][string]$Sha)
+    $state = $State.PSObject.Copy()
+    $state | Add-Member -NotePropertyName $Field -NotePropertyValue $Sha -Force
+    return $state
+}
+
+# The '🤖🔁' comment for a re-run — a signal, never an error note.
+function Format-CIRerunComment {
+    param([string[]]$Jobs, [string]$Sha)
+    return "🤖🔁 Re-running failed CI jobs`n`nJobs: $($Jobs -join ', ') — on commit $Sha.`n`n" +
+        "The commit has not changed since the CI failure reported on it, so the failure may not be the code's. " +
+        "Ship re-runs the failed jobs once."
 }
 
 # One failed job's log tail as a Markdown block — a pure function.
@@ -580,7 +610,7 @@ function Invoke-ShipLocalCI {
 # An empty or partial answer — the checks of a fresh push take seconds to appear —
 # means ask again, up to one ceiling counted from the push.
 function Get-ShipCheckVerdict {
-    param([int]$PRNumber, [string]$Sha)
+    param([int]$PRNumber, [string]$Sha, [long[]]$SupersededJobIds = @())
     $required = @((Get-OrchestratorContext).RequiredChecks)
     if ($required.Count -eq 0) { throw 'RequiredChecks in .github/orchestrator/lib/Config.ps1 is empty.' }
     Write-Log "  Waiting for the required checks ($($required -join ', ')) on $Sha (PR #$PRNumber)..." -Color DarkGray
@@ -588,7 +618,8 @@ function Get-ShipCheckVerdict {
     $pollSec  = $OrchestratorConfig.RequiredChecksPollSeconds
     $deadline = (Get-Date).AddSeconds($OrchestratorConfig.RequiredChecksTimeoutSeconds)
     while ($true) {
-        $verdict = Get-CheckVerdict -RequiredNames $required -CheckRuns @(Get-CommitCheckRuns -Sha $Sha) -Sha $Sha
+        $verdict = Get-CheckVerdict -RequiredNames $required -CheckRuns @(Get-CommitCheckRuns -Sha $Sha) -Sha $Sha `
+            -SupersededJobIds $SupersededJobIds
         if ($verdict.State -in @('green', 'failed') -or (Get-Date) -ge $deadline) { return $verdict }
         $waiting = @($verdict.Missing) + @($verdict.Pending)
         Write-Log "  CI on ${Sha}: waiting for $($waiting -join ', ') — asking again in ${pollSec}s..." -Color DarkGray
@@ -602,7 +633,23 @@ function Add-RemoteCIFailure {
     param([int]$IssueNumber, [int]$PRNumber, [string]$Sha, [object]$Verdict)
     $logs = Get-FailedJobLogs -CheckRuns $Verdict.FailedRuns
     Add-Comment -Number $IssueNumber -Body (Format-RemoteCIFailure -Failed $Verdict.Failed -Sha $Sha -Logs $logs)
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if ($state) { Set-PlanningState -IssueNumber $IssueNumber -State (Update-CICarrier -State $state -Field ci_failed_sha -Sha $Sha) }
     throw "CI checks failed for PR #${PRNumber}: $($Verdict.Failed -join ', ')"
+}
+
+# One POST per distinct failed workflow run to the re-run-failed-jobs endpoint. $false
+# on the first failure, never retried.
+function Invoke-CIRerunRequest {
+    param([object[]]$FailedRuns)
+    foreach ($runId in @($FailedRuns | ForEach-Object { "$($_.run_id)" } | Where-Object { $_ } | Select-Object -Unique)) {
+        gh api --method POST "repos/$KanbanRepo/actions/runs/$runId/rerun-failed-jobs" 2>&1 | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Log "  ⚠️ Could not re-run the failed jobs of run $runId." -Color Yellow
+            return $false
+        }
+    }
+    return $true
 }
 
 # Posts the required checks that did not pass within the ceiling and throws.
@@ -619,6 +666,21 @@ function Add-CITimeout {
 function Invoke-ShipRequiredChecks {
     param([int]$IssueNumber, [int]$PRNumber, [string]$Sha)
     $verdict = Get-ShipCheckVerdict -PRNumber $PRNumber -Sha $Sha
+    if ($verdict.State -eq 'failed') {
+        $state = Get-IssueState -IssueNumber $IssueNumber
+        $decision = Get-CIRerunDecision -Sha $Sha -ReportedSha "$($state.ci_failed_sha)" -RerunSha "$($state.ci_rerun_sha)"
+        if ($decision -ne 'rerun') {
+            Add-RemoteCIFailure -IssueNumber $IssueNumber -PRNumber $PRNumber -Sha $Sha -Verdict $verdict
+        }
+        # The marker is written first, so a lost runner never re-runs the commit twice.
+        Set-PlanningState -IssueNumber $IssueNumber -State (Update-CICarrier -State $state -Field ci_rerun_sha -Sha $Sha)
+        Add-Comment -Number $IssueNumber -Body (Format-CIRerunComment -Jobs $verdict.Failed -Sha $Sha)
+        if (-not (Invoke-CIRerunRequest -FailedRuns $verdict.FailedRuns)) {
+            Add-RemoteCIFailure -IssueNumber $IssueNumber -PRNumber $PRNumber -Sha $Sha -Verdict $verdict
+        }
+        $superseded = @($verdict.FailedRuns | ForEach-Object { [long]$_.id })
+        $verdict = Get-ShipCheckVerdict -PRNumber $PRNumber -Sha $Sha -SupersededJobIds $superseded
+    }
     switch ($verdict.State) {
         'failed' { Add-RemoteCIFailure -IssueNumber $IssueNumber -PRNumber $PRNumber -Sha $Sha -Verdict $verdict }
         'green'  { Write-Log "  CI green on $Sha ✅" -Color Green }

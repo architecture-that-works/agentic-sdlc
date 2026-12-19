@@ -430,6 +430,50 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 're-runs a failed job once when the retry pushed nothing, and merges when it passes' {
+        Add-FakeIssue -Number 23 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 23) -Labels @('agent:backlog')
+        Set-FakeChecks -Conclusions @{ eval = 'failure' }
+        $edit = Get-DocsEdit -Line 'A journey follows an issue.'
+        # The retry builds the same change: nothing new to commit, nothing pushed.
+        Add-ImplementRun -Edits $edit -Message 'docs(#23): describe the journeys' -Implemented @('Changed docs/journeys.md')
+        Add-ReviewVerdict
+        Add-ImplementRun -Edits $edit -Implemented @('Changed docs/journeys.md')
+        Add-ReviewVerdict
+
+        Invoke-Orchestration -IssueNumber 23 -From implement
+
+        Get-FakeStateLabel 23 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 23)
+        $rerun = @(Get-FakeComments 23 | Where-Object { $_.Body.StartsWith('🤖🔁 Re-running') })
+        $rerun.Count | Should -Be 1
+        $rerun[0].Body | Should -Match 'Jobs: eval — on commit [0-9a-f]{40}\.'
+        @(Get-FakeComments 23 | Where-Object { $_.Body.StartsWith('🤖❌ CI Failed') }).Count | Should -Be 1
+        $global:FakeGitHub.Rerun.Requests.Count | Should -Be 1
+        $state = Get-CarrierState 23
+        $state.ci_rerun_sha | Should -Be $state.ci_failed_sha
+        Get-RemoteFileContent $repo -Branch main -Path 'docs/journeys.md' | Should -Not -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'fails the attempt with CI Failed when the re-run fails too, and never re-runs the commit again' {
+        Add-FakeIssue -Number 24 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 24) -Labels @('agent:backlog')
+        Set-FakeChecks -Conclusions @{ eval = 'failure' }
+        Set-FakeRerun -Conclusions @{ eval = 'failure' }
+        $edit = Get-DocsEdit -Line 'A journey follows an issue.'
+        Add-ImplementRun -Edits $edit -Message 'docs(#24): describe the journeys' -Implemented @('Changed docs/journeys.md')
+        Add-ReviewVerdict
+        foreach ($n in 2..(Get-OrchestratorSetting -Name MaxRetries)) {
+            Add-ImplementRun -Edits $edit -Implemented @('Changed docs/journeys.md')
+            Add-ReviewVerdict
+        }
+
+        Invoke-Orchestration -IssueNumber 24 -From implement
+
+        Get-FakeStateLabel 24 | Should -Be 'agent:failed' -Because (Get-JourneyStory 24)
+        @(Get-FakeComments 24 | Where-Object { $_.Body.StartsWith('🤖🔁 Re-running') }).Count | Should -Be 1
+        @(Get-FakeComments 24 | Where-Object { $_.Body.StartsWith('🤖❌ CI Failed') }).Count | Should -BeGreaterThan 1
+        $global:FakeGitHub.Rerun.Requests.Count | Should -Be 1
+    }
+
     It 'merges nothing when a required check is missing or has not passed at the ceiling' {
         Stop-Journey $script:repo
         $script:repo = Start-Journey -Name 'Build: checks missing at the ceiling' -Files (Get-JourneyFiles) -ChecksTimeoutSeconds 0
