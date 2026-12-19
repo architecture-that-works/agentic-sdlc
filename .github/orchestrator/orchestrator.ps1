@@ -74,13 +74,48 @@ function Get-OpenIssues {
     return @($raw | ConvertFrom-Json | Sort-Object number)
 }
 
+# Pure: the issues that carry no agent:* label — the ones a refine pass has never touched.
+function Select-UnlabelledIssues {
+    param([object[]]$Issues = @())
+    return @($Issues | Where-Object { -not (@($_.labels.name) | Where-Object { $_ -like 'agent:*' }) })
+}
+
+# Pure: a refine pass's tally from each issue's result (true: granted agent:backlog), and
+# its Ending — 'held' when any issue waits on the owner's decisions, else 'granted'.
+function Get-RefinePassTally {
+    param([bool[]]$Results = @())
+    $granted = @($Results | Where-Object { $_ }).Count
+    $held    = $Results.Count - $granted
+    return [pscustomobject]@{ Granted = $granted; Held = $held; Ending = $(if ($held -gt 0) { 'held' } else { 'granted' }) }
+}
+
+# Pure: the picker's rows — each issue that carries one of -StartLabels, in -Issues order,
+# with the first of -StartLabels it carries.
+function Select-StartableIssues {
+    param([object[]]$Issues = @(), [string[]]$StartLabels = @())
+    foreach ($item in $Issues) {
+        $names = @($item.labels.name)
+        $label = @($StartLabels | Where-Object { $names -contains $_ })
+        if ($label.Count -gt 0) { [pscustomobject]@{ Number = $item.number; Title = $item.title; Label = $label[0] } }
+    }
+}
+
+# Pure: the issue number the picker's raw answer picks from -Numbers (1-based), or $null
+# when the answer is not a number from 1 to the count.
+function Resolve-PickerChoice {
+    param([AllowEmptyString()][string]$Raw = '', [int[]]$Numbers = @())
+    $idx = 0
+    if (-not [int]::TryParse($Raw, [ref]$idx) -or $idx -lt 1 -or $idx -gt $Numbers.Count) { return $null }
+    return $Numbers[$idx - 1]
+}
+
 switch ($Mode) {
     'refine' {
         if ($Issue -gt 0) {
             $null = Invoke-Orchestration -From refine -IssueNumber $Issue
             exit 0
         }
-        $unaligned = @(Get-OpenIssues | Where-Object { -not (@($_.labels.name) | Where-Object { $_ -like 'agent:*' }) })
+        $unaligned = @(Select-UnlabelledIssues -Issues @(Get-OpenIssues))
         if ($unaligned.Count -eq 0) {
             Write-Log "No open issue without an agent:* label — nothing to refine." -Color Yellow
             exit 0
@@ -88,15 +123,11 @@ switch ($Mode) {
         Write-Host ""
         Write-Host "  Refining $($unaligned.Count) issue(s) with no agent:* label — $KanbanRepo" -ForegroundColor Cyan
         Write-Host "  $('─' * 60)" -ForegroundColor DarkGray
-        $granted = 0
-        $held    = 0
-        foreach ($item in $unaligned) {
-            $ok = Invoke-Orchestration -From refine -IssueNumber $item.number
-            if ($ok) { $granted++ } else { $held++ }
-        }
+        $results = @(foreach ($item in $unaligned) { [bool](Invoke-Orchestration -From refine -IssueNumber $item.number) })
+        $tally   = Get-RefinePassTally -Results $results
         Write-Host ""
-        Write-Log "✅ Refine pass complete — $granted granted agent:backlog, $held held for decisions." -Color Green
-        if ($held -gt 0) {
+        Write-Log "✅ Refine pass complete — $($tally.Granted) granted agent:backlog, $($tally.Held) held for decisions." -Color Green
+        if ($tally.Ending -eq 'held') {
             Write-Log "   Answer the questions on the human:decision issue(s) with a comment." -Color DarkGray
         }
     }
@@ -104,10 +135,7 @@ switch ($Mode) {
     'implement' {
         if ($Issue -le 0) {
             $startLabels = @(Get-RunStartLabels -Run implement)
-            $startable = @(Get-OpenIssues | Where-Object {
-                $names = @($_.labels.name)
-                @($startLabels | Where-Object { $names -contains $_ }).Count -gt 0
-            })
+            $startable   = @(Select-StartableIssues -Issues @(Get-OpenIssues) -StartLabels $startLabels)
             if ($startable.Count -eq 0) {
                 Write-Log "No open issue an implement run may start from ($($startLabels -join ', '))." -Color Yellow
                 exit 0
@@ -116,17 +144,16 @@ switch ($Mode) {
             Write-Host "  Ready to implement — $KanbanRepo" -ForegroundColor Cyan
             Write-Host "  $('─' * 60)" -ForegroundColor DarkGray
             for ($i = 0; $i -lt $startable.Count; $i++) {
-                $item  = $startable[$i]
-                $label = @($startLabels | Where-Object { @($item.labels.name) -contains $_ })[0]
-                Write-Host ("  {0,2}. #{1,-4} [{2}] {3}" -f ($i + 1), $item.number, $label, $item.title)
+                $row = $startable[$i]
+                Write-Host ("  {0,2}. #{1,-4} [{2}] {3}" -f ($i + 1), $row.Number, $row.Label, $row.Title)
             }
             Write-Host ""
-            $raw = Read-Host "  Pick a number (1-$($startable.Count))"
-            $idx = 0
-            if (-not [int]::TryParse("$raw", [ref]$idx) -or $idx -lt 1 -or $idx -gt $startable.Count) {
+            $raw    = Read-Host "  Pick a number (1-$($startable.Count))"
+            $picked = Resolve-PickerChoice -Raw "$raw" -Numbers @($startable.Number)
+            if ($null -eq $picked) {
                 throw "Invalid selection '$raw' — pick a number from 1 to $($startable.Count)."
             }
-            $Issue = $startable[$idx - 1].number
+            $Issue = $picked
         }
         Write-Host ""
         Write-Host "  Issue   : https://github.com/$KanbanRepo/issues/$Issue" -ForegroundColor Cyan

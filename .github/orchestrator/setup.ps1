@@ -62,10 +62,12 @@ if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.
 
 # ── .env ──────────────────────────────────────────────────────────────────────
 
-function Set-EnvVar([string]$Path, [string]$Key, [string]$Value) {
-    $lines  = if (Test-Path $Path) { @(Get-Content $Path) } else { @() }
+# Pure: a .env file's lines with KEY set to VALUE — the line that sets KEY replaced, or one
+# appended when no line sets it.
+function Update-EnvLines {
+    param([string[]]$Lines = @(), [string]$Key, [string]$Value)
     $found  = $false
-    $result = @(foreach ($line in $lines) {
+    $result = @(foreach ($line in $Lines) {
         if ($line -match "^\s*$([regex]::Escape($Key))\s*=") {
             "$Key=$Value"
             $found = $true
@@ -74,7 +76,12 @@ function Set-EnvVar([string]$Path, [string]$Key, [string]$Value) {
         }
     })
     if (-not $found) { $result += "$Key=$Value" }
-    $result | Out-File $Path -Encoding utf8
+    return $result
+}
+
+function Set-EnvVar([string]$Path, [string]$Key, [string]$Value) {
+    $lines = if (Test-Path $Path) { @(Get-Content $Path) } else { @() }
+    Update-EnvLines -Lines $lines -Key $Key -Value $Value | Out-File $Path -Encoding utf8
 }
 
 # One Projects v2 GraphQL call (no REST equivalent): the request body goes through a
@@ -92,32 +99,141 @@ function Invoke-BoardGraphQL([string]$Query, [hashtable]$Variables) {
     }
 }
 
+# ── Decisions ─────────────────────────────────────────────────────────────────
+
+# Pure: which board .env names, from its KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER
+# values. Verdict: 'owner-only' or 'number-only' (one without the other: stop), 'create'
+# (neither: setup creates one), 'use' (both).
+function Resolve-BoardChoice {
+    param([string]$NumberSetting = '', [string]$OwnerSetting = '')
+    $number = if ($NumberSetting) { [int]$NumberSetting } else { 0 }
+    $owner  = if ($OwnerSetting)  { $OwnerSetting }       else { '' }
+    $verdict = if ($number -eq 0 -and $owner) { 'owner-only' }
+        elseif ($number -ne 0 -and -not $owner) { 'number-only' }
+        elseif ($number -eq 0) { 'create' }
+        else { 'use' }
+    return [pscustomobject]@{ Verdict = $verdict; Number = $number; Owner = $owner }
+}
+
+# Pure: the owner and the name of an owner/name repository slug, or $null when it is not one.
+function Split-RepoSlug {
+    param([string]$Slug = '')
+    if ($Slug -notmatch '^([^/]+)/([^/]+)$') { return $null }
+    return [pscustomobject]@{ Owner = $Matches[1]; Title = $Matches[2] }
+}
+
+# Pure: the board's Status, Estimate and Priority fields from its field list — Status and
+# Priority single-select, Estimate of any type; $null for a field the board lacks.
+function Get-BoardFieldPicks {
+    param([object[]]$Fields = @())
+    return [pscustomobject]@{
+        Status   = $Fields | Where-Object { $_.type -eq 'ProjectV2SingleSelectField' -and $_.name -eq 'Status' } | Select-Object -First 1
+        Estimate = $Fields | Where-Object { $_.name -match '^estimate$' } | Select-Object -First 1
+        Priority = $Fields | Where-Object { $_.type -eq 'ProjectV2SingleSelectField' -and $_.name -match '^priority$' } | Select-Object -First 1
+    }
+}
+
+# Pure: the node id of board -Number among the owner's -Projects, or $null.
+function Find-ProjectNodeId {
+    param([object[]]$Projects = @(), [int]$Number)
+    return $Projects | Where-Object { $_.number -eq $Number } | Select-Object -ExpandProperty id -First 1
+}
+
+# Pure: the lanes (the keys of -Lanes) no Status option is named for.
+function Get-MissingLanes {
+    param([System.Collections.IDictionary]$Lanes, [object[]]$Options = @())
+    return @($Lanes.Keys | Where-Object { $_ -notin @($Options.name) })
+}
+
+# Pure: the Status options to send back — every current one as it is, with its id, colour
+# and description, then each missing lane as a new grey option.
+function Get-StatusOptionsToSend {
+    param([object[]]$Current = @(), [string[]]$Missing = @())
+    return @(@($Current) | ForEach-Object {
+            @{ id = $_.id; name = $_.name; color = $_.color; description = "$($_.description)" }
+        }) + @($Missing | ForEach-Object { @{ name = $_; color = 'GRAY'; description = '' } })
+}
+
+# Pure: each lane's variable (the values of -Lanes) mapped to the id of the Status option
+# with exactly the lane's name, in lane order. Missing names the first lane with no
+# option ('' when every lane has one); Ids then holds only the lanes before it.
+function Get-LaneIdMap {
+    param([System.Collections.IDictionary]$Lanes, [object[]]$Options = @())
+    $ids = [ordered]@{}
+    foreach ($lane in $Lanes.Keys) {
+        $option = $Options | Where-Object { $_.name -eq $lane } | Select-Object -First 1
+        if (-not $option) { return [pscustomobject]@{ Ids = $ids; Missing = $lane } }
+        $ids[$Lanes[$lane]] = $option.id
+    }
+    return [pscustomobject]@{ Ids = $ids; Missing = '' }
+}
+
+# Pure: the options of the Priority field that are on the priority scale (case-sensitive);
+# none when the board has no Priority field. Any other (an old P0) is never offered, set
+# or read.
+function Select-ScaleOptions {
+    param([object]$Field, [string[]]$Scale = @())
+    return @(if ($Field) { $Field.options | Where-Object { $_.name -cin $Scale } })
+}
+
+# Pure: the .env settings setup writes, as Key/Value records in write order — the Status
+# field, each lane, then the project node id, the Estimate field, the Priority field and
+# its scale options, each only when there is one.
+function Get-BoardEnvPairs {
+    param([string]$StatusFieldId, [System.Collections.IDictionary]$LaneIds, [object]$ProjectNodeId,
+        [object]$EstimateField, [object]$PriorityField, [object[]]$ScaleOptions = @())
+    $pair = { param($Key, $Value) [pscustomobject]@{ Key = $Key; Value = $Value } }
+    & $pair 'KANBAN_STATUS_FIELD_ID' $StatusFieldId
+    foreach ($kv in $LaneIds.GetEnumerator()) { & $pair $kv.Key $kv.Value }
+    if ($ProjectNodeId) { & $pair 'KANBAN_PROJECT_ID' $ProjectNodeId }
+    if ($EstimateField) { & $pair 'KANBAN_ESTIMATE_FIELD_ID' $EstimateField.id }
+    if ($PriorityField) {
+        & $pair 'KANBAN_PRIORITY_FIELD_ID' $PriorityField.id
+        foreach ($opt in $ScaleOptions) { & $pair "KANBAN_PRIORITY_OPT_$($opt.name)" $opt.id }
+    }
+}
+
+# Pure: the GitHub Actions repository variables setup sets — the board's number and owner,
+# the Status field, the hosted runner profile, then every .env setting (-EnvPairs) in order.
+function Get-RepositoryVariableMap {
+    param([int]$Number, [string]$Owner, [string]$StatusFieldId, [object[]]$EnvPairs = @())
+    $vars = @{
+        KANBAN_PROJECT_NUMBER   = "$Number"
+        KANBAN_PROJECT_OWNER    = $Owner
+        KANBAN_STATUS_FIELD_ID  = $StatusFieldId
+        KANBAN_RUNNER_PROFILE   = 'hosted'
+    }
+    foreach ($pair in $EnvPairs) { $vars[$pair.Key] = $pair.Value }
+    return $vars
+}
+
 # ── The board ─────────────────────────────────────────────────────────────────
 
-$ProjectNumber = if ($env:KANBAN_PROJECT_NUMBER) { [int]$env:KANBAN_PROJECT_NUMBER } else { 0 }
-$ProjectOwner  = if ($env:KANBAN_PROJECT_OWNER)  { $env:KANBAN_PROJECT_OWNER }       else { '' }
+$board         = Resolve-BoardChoice -NumberSetting $env:KANBAN_PROJECT_NUMBER -OwnerSetting $env:KANBAN_PROJECT_OWNER
+$ProjectNumber = $board.Number
+$ProjectOwner  = $board.Owner
 $ProjectNodeId = $null
 
-if ($ProjectNumber -eq 0 -and $ProjectOwner) {
+if ($board.Verdict -eq 'owner-only') {
     Write-Error "KANBAN_PROJECT_OWNER is set in .env but KANBAN_PROJECT_NUMBER is not. Set both to use that board, or remove both and setup creates one."
     exit 1
 }
-if ($ProjectNumber -ne 0 -and -not $ProjectOwner) {
+if ($board.Verdict -eq 'number-only') {
     Write-Error "KANBAN_PROJECT_NUMBER is set in .env but KANBAN_PROJECT_OWNER is not. Set both to use that board, or remove both and setup creates one."
     exit 1
 }
 
-if ($ProjectNumber -eq 0) {
+if ($board.Verdict -eq 'create') {
     # No board named: create one titled with the repository's name under its owner, both
     # from the run context, and record it in .env before anything else can fail, so a
     # second run uses it instead of creating another.
-    $_slug = "$((Get-OrchestratorContext).Repo)"
-    if ($_slug -notmatch '^([^/]+)/([^/]+)$') {
+    $_slug = Split-RepoSlug -Slug "$((Get-OrchestratorContext).Repo)"
+    if (-not $_slug) {
         Write-Error "No board is named in .env and the repository could not be resolved from the run context to create one."
         exit 1
     }
-    $ProjectOwner = $Matches[1]
-    $_title       = $Matches[2]
+    $ProjectOwner = $_slug.Owner
+    $_title       = $_slug.Title
     Write-Host ""
     Write-Host "🗂️  No board named in .env — creating '$_title' under $ProjectOwner..." -ForegroundColor Cyan
     $createdJson = gh project create --owner $ProjectOwner --title $_title --format json 2>&1 | Out-String
@@ -146,8 +262,8 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-$fields      = ($fieldsJson | ConvertFrom-Json).fields
-$statusField = $fields | Where-Object { $_.type -eq 'ProjectV2SingleSelectField' -and $_.name -eq 'Status' } | Select-Object -First 1
+$picks       = Get-BoardFieldPicks -Fields @(($fieldsJson | ConvertFrom-Json).fields)
+$statusField = $picks.Status
 if (-not $statusField) {
     Write-Error "Project #$ProjectNumber has no single-select field named Status. Every GitHub Project has one; restore it and re-run."
     exit 1
@@ -161,9 +277,7 @@ if (-not $ProjectNodeId) {
     $_projectListJson = gh project list --owner $ProjectOwner --format json 2>&1 | Out-String
     if ($LASTEXITCODE -eq 0) {
         try {
-            $ProjectNodeId = ($_projectListJson | ConvertFrom-Json).projects |
-                Where-Object { $_.number -eq $ProjectNumber } |
-                Select-Object -ExpandProperty id -First 1
+            $ProjectNodeId = Find-ProjectNodeId -Projects @(($_projectListJson | ConvertFrom-Json).projects) -Number $ProjectNumber
         } catch {}
     }
 }
@@ -173,8 +287,8 @@ if ($ProjectNodeId) {
     Write-Host "  ⚠️  Could not resolve project node ID for #$ProjectNumber — KANBAN_PROJECT_ID will not be set." -ForegroundColor Yellow
 }
 
-$estimateField = $fields | Where-Object { $_.name -match '^estimate$' } | Select-Object -First 1
-$priorityField = $fields | Where-Object { $_.type -eq 'ProjectV2SingleSelectField' -and $_.name -match '^priority$' } | Select-Object -First 1
+$estimateField = $picks.Estimate
+$priorityField = $picks.Priority
 
 # ── Auto-provision missing custom fields ──────────────────────────────────────
 
@@ -210,9 +324,9 @@ if ($_needsRefetch) {
     Write-Host "  Re-fetching field list after provisioning..." -ForegroundColor Cyan
     $fieldsJson = gh project field-list $ProjectNumber --owner $ProjectOwner --format json 2>&1 | Out-String
     if ($LASTEXITCODE -eq 0) {
-        $fields        = ($fieldsJson | ConvertFrom-Json).fields
-        $estimateField = $fields | Where-Object { $_.name -match '^estimate$' } | Select-Object -First 1
-        $priorityField = $fields | Where-Object { $_.type -eq 'ProjectV2SingleSelectField' -and $_.name -match '^priority$' } | Select-Object -First 1
+        $picks         = Get-BoardFieldPicks -Fields @(($fieldsJson | ConvertFrom-Json).fields)
+        $estimateField = $picks.Estimate
+        $priorityField = $picks.Priority
     }
 }
 
@@ -237,7 +351,7 @@ if ($priorityField) {
 
 $Lanes   = Get-LaneVariables
 $options = @($statusField.options)
-$missing = @($Lanes.Keys | Where-Object { $_ -notin @($options.name) })
+$missing = @(Get-MissingLanes -Lanes $Lanes -Options $options)
 
 if ($missing) {
     Write-Host ""
@@ -247,9 +361,7 @@ query($field: ID!) {
   node(id: $field) { ... on ProjectV2SingleSelectField { options { id name color description } } }
 }
 '@
-    $sent = @(@($current.node.options) | ForEach-Object {
-            @{ id = $_.id; name = $_.name; color = $_.color; description = "$($_.description)" }
-        }) + @($missing | ForEach-Object { @{ name = $_; color = 'GRAY'; description = '' } })
+    $sent = @(Get-StatusOptionsToSend -Current @($current.node.options) -Missing $missing)
     $updated = Invoke-BoardGraphQL -Variables @{ field = $statusField.id; options = $sent } -Query @'
 mutation($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]!) {
   updateProjectV2Field(input: { fieldId: $field, singleSelectOptions: $options }) {
@@ -260,15 +372,12 @@ mutation($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]!) {
     $options = @($updated.updateProjectV2Field.projectV2Field.options)
 }
 
-$laneIds = [ordered]@{}
-foreach ($lane in $Lanes.Keys) {
-    $option = $options | Where-Object { $_.name -eq $lane } | Select-Object -First 1
-    if (-not $option) {
-        Write-Error "The Status field of project #$ProjectNumber has no '$lane' option after setup added it."
-        exit 1
-    }
-    $laneIds[$Lanes[$lane]] = $option.id
+$laneMap = Get-LaneIdMap -Lanes $Lanes -Options $options
+if ($laneMap.Missing) {
+    Write-Error "The Status field of project #$ProjectNumber has no '$($laneMap.Missing)' option after setup added it."
+    exit 1
 }
+$laneIds = $laneMap.Ids
 
 Write-Host ""
 Write-Host "  Lanes:" -ForegroundColor Cyan
@@ -279,39 +388,16 @@ foreach ($lane in $Lanes.Keys) { Write-Host ("    {0} [{1}]" -f $lane, $laneIds[
 Write-Host ""
 Write-Host "  Writing IDs to .env..." -ForegroundColor Cyan
 
-Set-EnvVar $_EnvPath 'KANBAN_STATUS_FIELD_ID'  $statusField.id
-foreach ($kv in $laneIds.GetEnumerator()) { Set-EnvVar $_EnvPath $kv.Key $kv.Value }
-if ($ProjectNodeId) { Set-EnvVar $_EnvPath 'KANBAN_PROJECT_ID' $ProjectNodeId }
-
-# Only the board's options on the priority scale get a variable; any other (an old
-# P0) stays on the board and is never offered, set or read.
-$_scaleOptions = @(if ($priorityField) { $priorityField.options | Where-Object { $_.name -cin $_priorityScale } })
-
-if ($estimateField) { Set-EnvVar $_EnvPath 'KANBAN_ESTIMATE_FIELD_ID' $estimateField.id }
-if ($priorityField) {
-    Set-EnvVar $_EnvPath 'KANBAN_PRIORITY_FIELD_ID' $priorityField.id
-    foreach ($opt in $_scaleOptions) {
-        Set-EnvVar $_EnvPath "KANBAN_PRIORITY_OPT_$($opt.name)" $opt.id
-    }
-}
+$_scaleOptions = @(Select-ScaleOptions -Field $priorityField -Scale $_priorityScale)
+$_envPairs     = @(Get-BoardEnvPairs -StatusFieldId $statusField.id -LaneIds $laneIds -ProjectNodeId $ProjectNodeId `
+        -EstimateField $estimateField -PriorityField $priorityField -ScaleOptions $_scaleOptions)
+foreach ($pair in $_envPairs) { Set-EnvVar $_EnvPath $pair.Key $pair.Value }
 
 # ── Set GitHub Actions repository variables ───────────────────────────────────
 
 Write-Host "  Setting GitHub Actions repository variables..." -ForegroundColor Cyan
 
-$ghVars = @{
-    KANBAN_PROJECT_NUMBER   = "$ProjectNumber"
-    KANBAN_PROJECT_OWNER    = $ProjectOwner
-    KANBAN_STATUS_FIELD_ID  = $statusField.id
-    KANBAN_RUNNER_PROFILE   = 'hosted'
-}
-foreach ($kv in $laneIds.GetEnumerator()) { $ghVars[$kv.Key] = $kv.Value }
-if ($ProjectNodeId)  { $ghVars['KANBAN_PROJECT_ID']      = $ProjectNodeId }
-if ($estimateField) { $ghVars['KANBAN_ESTIMATE_FIELD_ID'] = $estimateField.id }
-if ($priorityField) {
-    $ghVars['KANBAN_PRIORITY_FIELD_ID'] = $priorityField.id
-    foreach ($opt in $_scaleOptions) { $ghVars["KANBAN_PRIORITY_OPT_$($opt.name)"] = $opt.id }
-}
+$ghVars = Get-RepositoryVariableMap -Number $ProjectNumber -Owner $ProjectOwner -StatusFieldId $statusField.id -EnvPairs $_envPairs
 
 foreach ($kv in $ghVars.GetEnumerator()) {
     $out = gh variable set $kv.Key --body $kv.Value 2>&1 | Out-String
