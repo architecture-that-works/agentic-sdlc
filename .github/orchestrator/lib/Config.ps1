@@ -16,7 +16,7 @@
 
     Reads two kinds of file, both when the module is imported: the project-owned list
     of approved documentation sites (.github/allowed-web-domains.txt,
-    Read-AllowedWebDomains) behind the AllowedWebDomains setting, and the six
+    Read-AllowedWebDomains) behind the AllowedWebDomains setting, and the seven
     checked-answer schemas the stages pass to the engine (.agents/skills/*/
     *.schema.json, Read-StageSchemas, read through Get-StageSchema) — so a stage never
     reads a schema from the branch it checks out or merges (#565). It reads no .env: a Command a person runs loads the
@@ -67,6 +67,7 @@ function Read-StageSchemas {
         'implement/Answer'   = 'implement/answer.schema.json'      # the closing note
         'review/Answer'      = 'review/answer.schema.json'         # the verdict
         'plan/Answer'        = 'plan/answer.schema.json'           # the plan
+        'plan/Dedupe'        = 'plan/dedupe.schema.json'           # the dedupe judgement (#564)
         'architect/Answer'   = 'architect/answer.schema.json'      # the placement
         'refine/Questioning' = 'refine/answer.schema.json'         # refine's questioning
         'refine/AnswerCheck' = 'refine/answer-check.schema.json'   # judging the owner's answers
@@ -89,7 +90,7 @@ function Read-StageSchemas {
 $StageSchemas = Read-StageSchemas -SkillsRoot (Join-Path $PSScriptRoot '../../../.agents/skills')
 
 # The schema text of one stage's checked answer (-Stage implement|review|plan|architect|
-# refine, -Name Answer|Questioning|AnswerCheck), as Invoke-EngineTask -Schema takes it.
+# refine, -Name Answer|Questioning|AnswerCheck|Dedupe), as Invoke-EngineTask -Schema takes it.
 function Get-StageSchema {
     param([Parameter(Mandatory)][string]$Stage, [Parameter(Mandatory)][string]$Name)
     $key = "$Stage/$Name"

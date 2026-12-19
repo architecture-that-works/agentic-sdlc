@@ -156,16 +156,6 @@ function Get-IssueTemplate {
     return ConvertTo-IssueTemplateBody -Text "$(Get-Content -LiteralPath $path -Raw)"
 }
 
-# ── Skill schemas ─────────────────────────────────────────────────────────────
-# The schema text of a skill's checked answer, as Invoke-EngineTask takes it (compressed
-# JSON): -File beside -Skill's SKILL.md, e.g. `plan` `dedupe.schema.json`. The one
-# reader every stage passes its schema through.
-function Get-SkillSchema {
-    param([Parameter(Mandatory)][string]$Skill, [Parameter(Mandatory)][string]$File)
-    Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "../../../.agents/skills/$Skill/$File") |
-        ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
-}
-
 # The template's headings in template order (ConvertFrom-IssueTemplateHeadings).
 function Get-IssueHeadings {
     param([string]$Root = $_Root)

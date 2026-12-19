@@ -72,6 +72,14 @@ Describe 'Decision: the overlaps → the dedupe question' {
         $q.text | Should -Match '#8 — R1; #3 — R1'
     }
 
+    It 'an issue ref written as "#N" reads as issue N' {
+        $q = InModuleScope Orchestrator -Parameters @{ O = @((New-Overlap -Ref '#42'), (New-Overlap -Ref 42 -Requirement 'R2')) } {
+            param($O) New-DedupeQuestion -Overlaps $O -Titles @{ '42' = 'Forty-two' }
+        }
+        $q.dedupe.fold_into | Should -Be 42
+        $q.text | Should -Match ([regex]::Escape('#42 Forty-two — R1; #42 Forty-two — R2'))
+    }
+
     It 'only out-of-scope overlaps have no issue to fold into: drop is A, split anyway B' {
         $q = InModuleScope Orchestrator -Parameters @{ O = @(New-Overlap -Source out_of_scope -Ref 'A web framework') } { param($O) New-DedupeQuestion -Overlaps $O }
         $q.text | Should -Match ([regex]::Escape('out of scope: A web framework — R1'))
