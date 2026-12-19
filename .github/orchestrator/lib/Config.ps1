@@ -38,7 +38,14 @@ function Read-AllowedWebDomains {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
         throw "Read-AllowedWebDomains: the list of approved documentation sites is missing at '$Path' — restore it (one host per line; an empty file approves no site)."
     }
-    return @(Get-Content -LiteralPath $Path | ForEach-Object { "$_".Trim() } |
+    return @(Get-AllowedWebDomainHosts -Lines @(Get-Content -LiteralPath $Path))
+}
+
+# The hosts the lines of the list name (a decision): each line trimmed, blank lines and
+# `#` comment lines dropped, in file order.
+function Get-AllowedWebDomainHosts {
+    param([string[]]$Lines)
+    return @($Lines | ForEach-Object { "$_".Trim() } |
         Where-Object { $_ -and -not $_.StartsWith('#') })
 }
 
@@ -289,17 +296,23 @@ function Get-PathClass {
 # import counts, and a test that states a board gets it without re-importing.
 # The lane option ids are read the same way (Get-LaneOptionId, lib/GitHub.ps1).
 function Get-BoardSettings {
-    # @me is not resolved by gh project in GHA context — use the repo owner from the GHA env var instead.
-    $owner = if ($env:KANBAN_PROJECT_OWNER -and $env:KANBAN_PROJECT_OWNER -ne '@me') { $env:KANBAN_PROJECT_OWNER }
-             elseif ($env:GITHUB_REPOSITORY_OWNER) { $env:GITHUB_REPOSITORY_OWNER }
-             else { '@me' }
     return [pscustomobject]@{
         ProjectNumber   = Get-EnvInt 'KANBAN_PROJECT_NUMBER' -Default 0
-        ProjectOwner    = $owner
+        ProjectOwner    = Get-ProjectOwner -Configured $env:KANBAN_PROJECT_OWNER -RepositoryOwner $env:GITHUB_REPOSITORY_OWNER
         StatusFieldId   = "$env:KANBAN_STATUS_FIELD_ID"
         EstimateFieldId = "$env:KANBAN_ESTIMATE_FIELD_ID"
         PriorityFieldId = "$env:KANBAN_PRIORITY_FIELD_ID"
     }
+}
+
+# The board's owner (a decision): the configured one, unless it is unset or @me — gh
+# project does not resolve @me in GHA context, so the repository's owner stands in, and
+# @me only when that is unset too.
+function Get-ProjectOwner {
+    param([string]$Configured, [string]$RepositoryOwner)
+    if ($Configured -and $Configured -ne '@me') { return $Configured }
+    if ($RepositoryOwner) { return $RepositoryOwner }
+    return '@me'
 }
 
 $KanbanStopWords = @(
@@ -553,19 +566,26 @@ function Get-StateLabelTable {
 #            nothing, whatever the label (#430)
 function Test-RunMayStart {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][ValidateSet('refine', 'implement')][string]$Run)
-    # An issue carries one state label; the first in table order decides
-    # a transient double label.
     $labels = @(Get-IssueLabel -IssueNumber $IssueNumber)
-    $label  = @($StateLabels.Keys | Where-Object { $labels -contains $_ }) | Select-Object -First 1
-    $starts = if ($label) { $StateLabels[$label].StartsRun } else { $UnlabelledStartsRun }
     # A closed issue is never refined, and never re-entered from agent:failed: the
     # re-entry would set agent:backlog on it and start the implement job (#430). The
-    # state is read over REST, like the labels.
-    $closed = $false
+    # state is read over REST, like the labels, and only for a refine run.
+    $state = ''
     if ($Run -eq 'refine') {
-        $closed = "$(gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq '.state' 2>$null)".Trim() -eq 'closed'
+        $state = "$(gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq '.state' 2>$null)"
         $global:LASTEXITCODE = 0
     }
+    return Get-RunStartAnswer -Labels $labels -Run $Run -State $state
+}
+
+# The answer Test-RunMayStart gives (a decision), from the issue's labels and, for a
+# refine run, its state as read ('' when not read). An issue carries one state label;
+# the first in table order decides a transient double label.
+function Get-RunStartAnswer {
+    param([string[]]$Labels, [Parameter(Mandatory)][string]$Run, [string]$State = '')
+    $label  = @($StateLabels.Keys | Where-Object { $Labels -contains $_ }) | Select-Object -First 1
+    $starts = if ($label) { $StateLabels[$label].StartsRun } else { $UnlabelledStartsRun }
+    $closed = $Run -eq 'refine' -and "$State".Trim() -eq 'closed'
     return [pscustomobject]@{
         Allowed = $starts -eq $Run -and -not $closed
         Label   = $label
@@ -697,10 +717,8 @@ function Get-StageOutcome {
 function Resolve-RepoSlug {
     $slug = $env:GITHUB_REPOSITORY
     if (-not $slug) {
-        $originUrl = git remote get-url origin 2>$null
-        if ($originUrl -match '([^/:]+/[^/]+?)(\.git)?$') {
-            $slug = $Matches[1]
-        } else {
+        $slug = Get-SlugFromRemoteUrl -Url (git remote get-url origin 2>$null)
+        if (-not $slug) {
             $slug = gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>$null   # last resort — one GraphQL call
         }
     }
@@ -708,6 +726,14 @@ function Resolve-RepoSlug {
         throw "Cannot resolve the repository slug — set GITHUB_REPOSITORY, add a git 'origin' remote, or check 'gh auth status'."
     }
     return "$slug".Trim()
+}
+
+# The owner/name a git remote URL ends in (a decision), with any .git dropped; '' when
+# it names none.
+function Get-SlugFromRemoteUrl {
+    param([string]$Url)
+    if ($Url -match '([^/:]+/[^/]+?)(\.git)?$') { return $Matches[1] }
+    return ''
 }
 
 # Resolve the default branch WITHOUT a GraphQL call, cheapest first:
@@ -721,15 +747,11 @@ function Resolve-DefaultBranch {
     if (-not $branch) {
         $symref = git symbolic-ref --short refs/remotes/origin/HEAD 2>$null
         if ($LASTEXITCODE -eq 0 -and $symref) {
-            $branch = ($symref -replace '^origin/', '').Trim()
+            $branch = Get-BranchFromOriginHead -SymRef $symref
         }
     }
     if (-not $branch) {
-        $lsRemote = git ls-remote --symref origin HEAD 2>$null |
-            Select-String 'ref:\s+refs/heads/(\S+)\s+HEAD'
-        if ($lsRemote) {
-            $branch = $lsRemote.Matches[0].Groups[1].Value
-        }
+        $branch = Get-HeadBranchFromLsRemote -Lines @(git ls-remote --symref origin HEAD 2>$null)
     }
     if (-not $branch) {
         $branch = gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name' 2>$null
@@ -738,6 +760,21 @@ function Resolve-DefaultBranch {
         throw "Cannot resolve the default branch — set GITHUB_DEFAULT_BRANCH, configure an 'origin' remote, or check 'gh auth status'."
     }
     return "$branch".Trim()
+}
+
+# The branch the local origin/HEAD symref names (a decision): `origin/main` gives `main`.
+function Get-BranchFromOriginHead {
+    param([string]$SymRef)
+    return ($SymRef -replace '^origin/', '').Trim()
+}
+
+# The branch HEAD points at in the lines of `git ls-remote --symref` (a decision); '' when
+# no line names it.
+function Get-HeadBranchFromLsRemote {
+    param([string[]]$Lines)
+    $match = $Lines | Select-String 'ref:\s+refs/heads/(\S+)\s+HEAD'
+    if ($match) { return @($match)[0].Matches[0].Groups[1].Value }
+    return ''
 }
 
 # The repository and default branch of the run that imported the module: the stages
@@ -758,12 +795,22 @@ $KanbanDefaultBranch = Resolve-DefaultBranch
 # warning) when the variable is missing or not a valid integer.
 function Get-EnvInt {
     param([Parameter(Mandatory)][string]$Name, [int]$Default = 0)
-    $raw = [Environment]::GetEnvironmentVariable($Name)
-    if ([string]::IsNullOrWhiteSpace($raw)) { return $Default }
+    $raw   = [Environment]::GetEnvironmentVariable($Name)
+    $value = ConvertTo-EnvInt -Raw $raw -Default $Default
+    if ($value.Invalid) {
+        Write-Log "  ⚠️ Env $Name='$raw' is not an integer — falling back to $Default." -Color Yellow
+    }
+    return $value.Value
+}
+
+# The integer an environment value holds (a decision): { Value; Invalid }. A missing or
+# blank value is -Default; one that is not an integer is -Default too, and Invalid.
+function ConvertTo-EnvInt {
+    param([string]$Raw, [int]$Default = 0)
+    if ([string]::IsNullOrWhiteSpace($Raw)) { return [pscustomobject]@{ Value = $Default; Invalid = $false } }
     $parsed = 0
-    if ([int]::TryParse($raw.Trim(), [ref]$parsed)) { return $parsed }
-    Write-Log "  ⚠️ Env $Name='$raw' is not an integer — falling back to $Default." -Color Yellow
-    return $Default
+    if ([int]::TryParse($Raw.Trim(), [ref]$parsed)) { return [pscustomobject]@{ Value = $parsed; Invalid = $false } }
+    return [pscustomobject]@{ Value = $Default; Invalid = $true }
 }
 
 function Get-OrchestratorContext {
@@ -783,9 +830,15 @@ function Get-OrchestratorContext {
 
 function Get-IssueEstimate {
     param([int]$IssueNumber)
-    $fields = Get-ProjectFieldValues -IssueNumber $IssueNumber
-    if ($fields -and $null -ne $fields.estimate -and "$($fields.estimate)" -ne '') {
-        try { return [int]$fields.estimate } catch {}
+    return Get-EstimateFromFields -Fields (Get-ProjectFieldValues -IssueNumber $IssueNumber)
+}
+
+# The estimate the board's field values hold (a decision): the estimate as a whole number,
+# or 0 when there are no values, the field is empty or it is not a number.
+function Get-EstimateFromFields {
+    param($Fields)
+    if ($Fields -and $null -ne $Fields.estimate -and "$($Fields.estimate)" -ne '') {
+        try { return [int]$Fields.estimate } catch {}
     }
     return 0
 }
