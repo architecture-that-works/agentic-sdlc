@@ -129,6 +129,19 @@ function Stop-RunAtDoor {
     return $false
 }
 
+# An implement run for a blocked issue ends here: no label, attempt, carrier write, lock or
+# engine call, and no error. One blocked note names the open blockers; a repeat start with the
+# same blockers posts none. Returns $false.
+function Stop-BlockedAtDoor {
+    param([int]$IssueNumber)
+    $blockers = @(Get-OpenBlockers -IssueNumber $IssueNumber)
+    Write-Log "  ⏸ Issue #$IssueNumber waits on open blockers ($(($blockers | ForEach-Object { "#$($_.Number)" }) -join ', ')) — no build started." -Color Yellow
+    if (Test-BlockedNoteDue -SignalComments @(Get-SignalComments -IssueNumber $IssueNumber) -Blockers $blockers) {
+        Add-Comment -Number $IssueNumber -Body (Format-BlockedNote -Blockers $blockers)
+    }
+    return $false
+}
+
 # Decision: throws when the parameters do not go together. Feedback on a pull request
 # (#537) is an owner comment: only the comment router takes it.
 function Assert-OrchestrationParameters {
@@ -657,6 +670,10 @@ function Invoke-Orchestration {
             return $false
         }
         if (-not $start.Allowed) { return (Stop-RunAtDoor -IssueNumber $IssueNumber -Run $From -Label $start.Label -Closed:$start.Closed) }
+        # An implement run waits while the issue has an open blocker: the label stays as it is.
+        if ($From -eq 'implement' -and (Test-IssueBlocked -Summary (Get-IssueDependencySummary -IssueNumber $IssueNumber))) {
+            return (Stop-BlockedAtDoor -IssueNumber $IssueNumber)
+        }
     }
 
     # Fail-fast engine validation, one engine call. A spent usage allowance pauses the

@@ -613,6 +613,8 @@ function Send-CancelledRunSignal {
 #   held    a human owes the next move — never touched, however long it waits
 #   done    terminal (agent:shipped) — nothing is owed
 #   paused  the usage-limit path owns it; Resume-PausedIssues decides when it is due
+#   blocked an agent:backlog issue with an open "blocked by" issue — its build waits; never
+#           dispatched or counted; judged as before once the last blocker closes
 #   fresh   agent-held, but touched inside the grace period — assume a live runner
 #   stuck   agent-held and silent past the grace period — no runner is on it
 function Get-StuckIssue {
@@ -620,7 +622,7 @@ function Get-StuckIssue {
     $StuckAfterMinutes = $OrchestratorConfig.StuckAfterMinutes
 
     $raw = gh api "repos/$KanbanRepo/issues?state=open&per_page=100" `
-        --jq '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name]} | @json' 2>&1 | Out-String
+        --jq '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json' 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "Could not list open issues: $($raw.Trim())" }
 
     return ConvertFrom-OpenIssueList -Raw $raw -Now $Now -StuckAfterMinutes $StuckAfterMinutes
@@ -634,7 +636,7 @@ function ConvertFrom-OpenIssueList {
     $rows = [System.Collections.Generic.List[pscustomobject]]::new()
     foreach ($line in @($Raw -split '\r?\n' | Where-Object { $_.Trim().StartsWith('{') })) {
         $issue = $line | ConvertFrom-Json
-        $rows.Add((Get-StuckVerdict -Number ([int]$issue.n) -Labels $issue.l -UpdatedAt $issue.u -Now $Now -StuckAfterMinutes $StuckAfterMinutes))
+        $rows.Add((Get-StuckVerdict -Number ([int]$issue.n) -Labels $issue.l -UpdatedAt $issue.u -Now $Now -StuckAfterMinutes $StuckAfterMinutes -BlockedBy ([int]$issue.b)))
     }
     return $rows.ToArray()
 }
@@ -643,7 +645,7 @@ function ConvertFrom-OpenIssueList {
 # Recovery; IdleMinutes; Verdict } — from its -Labels and -UpdatedAt at -Now, with
 # -StuckAfterMinutes as the grace period.
 function Get-StuckVerdict {
-    param([int]$Number, [object]$Labels, [object]$UpdatedAt, [datetime]$Now, $StuckAfterMinutes)
+    param([int]$Number, [object]$Labels, [object]$UpdatedAt, [datetime]$Now, $StuckAfterMinutes, [int]$BlockedBy = 0)
 
     # An issue carries exactly one state label; take the first in
     # $StateLabels order so a transient double-label is still decided, never skipped.
@@ -660,6 +662,7 @@ function Get-StuckVerdict {
                elseif ($holder -eq 'human')       { 'held'   }
                elseif ($holder -eq 'none')        { 'done'   }
                elseif ($recovery -eq 'resume')    { 'paused' }
+               elseif ($label -eq 'agent:backlog' -and (Test-IssueBlocked -Summary ([pscustomobject]@{ blocked_by = $BlockedBy }))) { 'blocked' }
                elseif ($idle -lt $StuckAfterMinutes) { 'fresh' }
                else                               { 'stuck'  }
 
@@ -928,9 +931,29 @@ function Invoke-StuckRowReEntry {
 # includes pull requests, which are dropped. Throws when the list cannot be read.
 function Get-NextQueuedIssue {
     $raw = gh api "repos/$KanbanRepo/issues?labels=agent:backlog&state=open&per_page=100" `
-        --jq '.[] | select(.pull_request == null) | .number' 2>&1
+        --jq '.[] | select(.pull_request == null) | {n: .number, b: (.issue_dependencies_summary.blocked_by // 0)} | @json' 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Could not list the agent:backlog issues: $raw" }
-    return Select-LowestIssue -Lines $raw
+    return Select-LowestIssue -Lines (Select-BuildableIssues -Lines $raw)
+}
+
+# Decision: whether an issue is blocked, from its -Summary (REST's issue_dependencies_summary):
+# $true while it has at least one open "blocked by" issue. A missing summary or field records
+# none, so the issue is buildable. Only the relationship counts; body text is never read.
+# The one blocked test — the queue, the door, the drain and the survey all call it.
+function Test-IssueBlocked {
+    param($Summary = $null)
+    if ($null -eq $Summary -or -not $Summary.PSObject.Properties['blocked_by']) { return $false }
+    return ([int]$Summary.blocked_by) -ge 1
+}
+
+# Decision: the numbers of the buildable issues among gh's JSON lines -Lines ({n, b} each:
+# number and open-blocker count), dropping every blocked one.
+function Select-BuildableIssues {
+    param([object]$Lines)
+    return @(@($Lines) -split '\r?\n' | Where-Object { "$_".Trim().StartsWith('{') } | ForEach-Object {
+        $row = $_ | ConvertFrom-Json
+        if (-not (Test-IssueBlocked -Summary ([pscustomobject]@{ blocked_by = $row.b }))) { "$($row.n)" }
+    })
 }
 
 # Decision: the lowest issue number among gh's output lines -Lines, or nothing.
@@ -1019,11 +1042,17 @@ function Complete-ImplementRun {
     param([Parameter(Mandatory)][int]$ResolvedIssue)
 
     try {
-        $branch = Get-DrainBranch -Labels @(Get-IssueLabel -IssueNumber $ResolvedIssue)
+        $labels = @(Get-IssueLabel -IssueNumber $ResolvedIssue)
+        # Only an issue still at agent:backlog can be blocked-and-waiting: read its summary then.
+        $blocked = $labels -contains 'agent:backlog' -and (Test-IssueBlocked -Summary (Get-IssueDependencySummary -IssueNumber $ResolvedIssue))
+        $branch = Get-DrainBranch -Labels $labels -Blocked $blocked
         if ($branch -eq 'paused') {
             Write-Log ("Paused on the Claude usage limit — resumes on the next orchestrator run or the hourly check; " +
                 "pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile resumes it now.") -Color Yellow
             return
+        }
+        if ($branch -eq 'blocked') {
+            Write-Log "Issue #$ResolvedIssue waits on open blockers — its build starts when the last one closes; going on to the next pick." -Color Yellow
         }
         if ($branch -eq 'no-progress') {
             throw "Issue #$ResolvedIssue is still agent:backlog after the orchestrator — no progress; halting drain to avoid an infinite loop."
@@ -1044,12 +1073,12 @@ function Complete-ImplementRun {
 }
 
 # Decision: what the drain does after a run, from the resolved issue's -Labels —
-# 'paused' (on the usage limit: stop quietly), 'no-progress' (still at agent:backlog)
-# or 'drain'.
+# 'paused' (on the usage limit: stop quietly), 'no-progress' (still at agent:backlog),
+# 'blocked' (still at agent:backlog, waiting on open blockers: go on to the next pick) or 'drain'.
 function Get-DrainBranch {
-    param([object[]]$Labels)
+    param([object[]]$Labels, [bool]$Blocked = $false)
     if (@($Labels) -contains 'agent:paused') { return 'paused' }
-    if (@($Labels) -contains 'agent:backlog') { return 'no-progress' }
+    if (@($Labels) -contains 'agent:backlog') { if ($Blocked) { return 'blocked' } return 'no-progress' }
     return 'drain'
 }
 
