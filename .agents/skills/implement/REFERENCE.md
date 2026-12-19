@@ -17,8 +17,8 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
    changes for the same reason (Rule of Three — `TEMPLATE.md`). A helper with one
    caller and no domain name is inlined.
 3. **Declare what you defer.** A simplification the issue does not need resolved now goes under
-   `Left undone:` in the closing note, naming its follow-up issue — never as a marker comment in
-   the code. Never deferred: validation at a trust boundary, error handling that prevents data
+   `Left undone:` in the closing note, naming its follow-up by its title in `follow_ups` — never
+   as a marker comment in the code, and never an issue you open yourself. Never deferred: validation at a trust boundary, error handling that prevents data
    loss, security.
 4. **Decisions are pure; I/O sits at the edges.** Covers Python in `src/` and the PowerShell
    orchestrator in `.github/orchestrator/`. Every function is one of three kinds:

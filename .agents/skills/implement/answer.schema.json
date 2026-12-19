@@ -11,12 +11,26 @@
     "left_undone": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "What was left undone: one short text per thing skipped or not checked, naming its follow-up where there is one. An empty list means nothing was left undone."
+      "description": "What was left undone: one short text per thing skipped or not checked, naming its follow-up by its title in follow_ups where there is one. An empty list means nothing was left undone."
     },
     "issues_discovered": {
       "type": "array",
       "items": { "type": "string" },
       "description": "What was discovered that the owner must know: one short text per item — a risk, a bug outside scope, a stale document. An empty list means nothing was discovered."
+    },
+    "follow_ups": {
+      "type": "array",
+      "description": "The follow-up issues the work needs, one per issue. You never open an issue yourself: the orchestrator opens each one, without labels and linked to this issue, after the pull request merges. An empty list means no follow-up.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "The follow-up issue's title: short and action-oriented." },
+          "why": { "type": "string", "description": "Why the follow-up is needed: what it does and what in this issue led to it. It becomes the issue's body." },
+          "waits_on_owner": { "type": "boolean", "description": "True when the follow-up cannot be built until the owner acts or decides (supplies files, credentials, a choice). Refine then asks the owner before it is built." }
+        },
+        "required": ["title", "why", "waits_on_owner"],
+        "additionalProperties": false
+      }
     },
     "placement_deviations": {
       "type": "array",
@@ -38,6 +52,6 @@
       "description": "True only when every acceptance criterion of the issue is already met by existing code on the branch, so no change was needed. False whenever you built something or could not build what was asked — a branch with no change and this false keeps the issue open for the owner."
     }
   },
-  "required": ["implemented", "left_undone", "issues_discovered", "already_met"],
+  "required": ["implemented", "left_undone", "issues_discovered", "follow_ups", "already_met"],
   "additionalProperties": false
 }

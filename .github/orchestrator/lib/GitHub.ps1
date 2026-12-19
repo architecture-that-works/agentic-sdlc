@@ -837,8 +837,10 @@ function Get-SignalComments {
 # ── Attempts (run history in the carrier) ────────────────────────────────────
 # Every implement run is recorded in attempts[] in AGENT-STATE — both successes
 # and failures — with the five optional fields (implemented, left_undone,
-# issues_discovered, commands, procedure) populated on runs that gave a closing note.
-# The three note fields are arrays holding every item of the note.
+# issues_discovered, follow_ups, commands, procedure) populated on runs that gave a
+# closing note. The three note lists are arrays holding every item of the note;
+# follow_ups holds the proposed follow-ups ({ title, why, waits_on_owner }), which
+# Open-FollowUps opens from the last attempt after the merge.
 # The "## Attempts" body section is re-rendered after each write.
 
 # Decision: one attempts[] entry, stamped -Now. The reason is collapsed to one line and cut
@@ -873,6 +875,9 @@ function New-AttemptEntry {
             $entry | Add-Member -NotePropertyName $noteFields[$param] -NotePropertyValue $items -Force
         }
     }
+    if ($Note.ContainsKey('FollowUps')) {
+        $entry | Add-Member -NotePropertyName follow_ups -NotePropertyValue @($Note['FollowUps'] | Where-Object { $_ }) -Force
+    }
     if ($Commands)         { $entry | Add-Member -NotePropertyName commands            -NotePropertyValue $Commands         -Force }
     if ($Procedure)        { $entry | Add-Member -NotePropertyName procedure           -NotePropertyValue $Procedure        -Force }
     return $entry
@@ -899,6 +904,7 @@ function Add-ImplementAttempt {
         [string[]]$Implemented      = @(),
         [string[]]$LeftUndone       = @(),
         [string[]]$IssuesDiscovered = @(),
+        [object[]]$FollowUps        = @(),
         [string]$Commands         = '',
         [string]$Procedure        = ''
     )
@@ -1458,6 +1464,114 @@ function Add-Comment {
     } finally {
         Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
     }
+}
+
+# ── Opening an issue (#536) ───────────────────────────────────────────────────
+# Every issue an agent's work leads to — plan's child issues and implement's follow-ups —
+# is opened here, by the orchestrator, never by an agent. One REST call with a title and
+# a body only: no label, so the new issue enters the flow like any other and refine runs
+# on open. The body ends with the `Parent: #<n>` line that links it to its parent.
+#
+# The owner-wait note is written once, here: a fixed marker line and the reason. Refine
+# reads it back (Get-OwnerWait) and, when its questioning leaves nothing open, asks the
+# owner about the wait, so an issue that waits on the owner stops at human:decision and
+# never reaches agent:backlog by itself.
+$KanbanOwnerWaitMarker = '<!-- OWNER-WAIT -->'
+$KanbanOwnerWaitLead   = '**Waits on the owner:**'
+
+function Format-OwnerWaitNote {
+    param([string]$Reason = '')
+    $line = ("$Reason" -replace '\s+', ' ').Trim()
+    if (-not $line) { $line = 'the owner confirms it before it is built.' }
+    return "$KanbanOwnerWaitMarker`n$KanbanOwnerWaitLead $line"
+}
+
+# The reason of the owner-wait note in -Body, or $null when the body carries none.
+function Get-OwnerWait {
+    param([string]$Body)
+    $pattern = [regex]::Escape($KanbanOwnerWaitMarker) + '[ \t]*\r?\n[ \t]*' + [regex]::Escape($KanbanOwnerWaitLead) + '[ \t]*(?<reason>[^\r\n]*)'
+    $match = [regex]::Match("$Body", $pattern)
+    if (-not $match.Success) { return $null }
+    return $match.Groups['reason'].Value.Trim()
+}
+
+# Opens one issue and returns its number, read from the API's `number` field — or $null,
+# with a warning logged, when GitHub refuses it.
+function New-AgentIssue {
+    param(
+        [Parameter(Mandatory)][int]$ParentNumber,
+        [Parameter(Mandatory)][string]$Title,
+        [string]$Body = '',
+        [switch]$WaitsOnOwner,
+        [string]$WaitReason = ''
+    )
+    $parts = @("$Body".Trim())
+    if ($WaitsOnOwner) { $parts += Format-OwnerWaitNote -Reason $WaitReason }
+    $parts += "Parent: #$ParentNumber"
+    $full = (@($parts | Where-Object { $_ }) -join "`n`n")
+
+    $tmp = New-TemporaryFile
+    try {
+        $full | Out-File $tmp.FullName -Encoding utf8
+        $out = gh api "repos/$KanbanRepo/issues" --method POST -f "title=$Title" -F "body=@$($tmp.FullName)" --jq '.number' 2>&1 | Out-String
+        $number = 0
+        if ($LASTEXITCODE -ne 0 -or -not [int]::TryParse($out.Trim(), [ref]$number) -or $number -le 0) {
+            Write-Log "  ⚠️ Could not open issue '$Title': $($out.Trim())" -Color Yellow
+            return $null
+        }
+        return $number
+    } finally {
+        Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
+    }
+}
+
+# The follow-ups still to open for a parent, from its carrier: those of the last attempt
+# that recorded follow-ups, minus every title already in `follow_ups_opened`.
+function Get-PendingFollowUps {
+    param($State)
+    if ($null -eq $State) { return @() }
+    $last = @($State.attempts | Where-Object { $_ -and $_.PSObject.Properties['follow_ups'] }) | Select-Object -Last 1
+    if (-not $last) { return @() }
+    $done = if ($State.PSObject.Properties['follow_ups_opened']) { @($State.follow_ups_opened | Where-Object { $_ } | ForEach-Object { "$($_.title)" }) } else { @() }
+    return @($last.follow_ups | Where-Object { $_ -and "$($_.title)".Trim() -and $done -notcontains "$($_.title)".Trim() })
+}
+
+# After the merge (Complete-Ship): opens the follow-ups the last implement attempt proposed.
+# Each opened number is recorded in the parent's carrier straight after its POST, so a
+# second run opens none twice; one 🤖 note on the parent names every follow-up as
+# `#<n> — <title>`. Returns the opened follow-ups ({ title, number }).
+function Open-FollowUps {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if ($null -eq $state) {
+        Write-Log "  ⚠️ Could not read the carrier of #$IssueNumber — no follow-up opened." -Color Yellow
+        return @()
+    }
+    $pending = @(Get-PendingFollowUps -State $state)
+    if ($pending.Count -eq 0) { return @() }
+
+    $recorded = [System.Collections.Generic.List[object]]::new()
+    if ($state.PSObject.Properties['follow_ups_opened']) { foreach ($o in @($state.follow_ups_opened | Where-Object { $_ })) { $recorded.Add($o) } }
+    $opened = [System.Collections.Generic.List[object]]::new()
+    $lines  = [System.Collections.Generic.List[string]]::new()
+    foreach ($f in $pending) {
+        $title  = "$($f.title)".Trim()
+        $number = New-AgentIssue -ParentNumber $IssueNumber -Title $title -Body "$($f.why)" `
+            -WaitsOnOwner:([bool]$f.waits_on_owner) -WaitReason "$($f.why)"
+        if (-not $number) {
+            $lines.Add("- $title — could not be opened")
+            continue
+        }
+        $entry = [pscustomobject]@{ title = $title; number = $number }
+        $recorded.Add($entry)
+        $opened.Add($entry)
+        $state | Add-Member -NotePropertyName follow_ups_opened -NotePropertyValue @($recorded) -Force
+        Set-PlanningState -IssueNumber $IssueNumber -State $state
+        $wait = if ([bool]$f.waits_on_owner) { ' (waits on the owner)' } else { '' }
+        $lines.Add("- #$number — $title$wait")
+    }
+    Add-Comment -Number $IssueNumber -Body "🤖 Follow-ups opened`n`n$($lines -join "`n")"
+    return $opened.ToArray()
 }
 
 # ── Branch helpers ────────────────────────────────────────────────────────────
