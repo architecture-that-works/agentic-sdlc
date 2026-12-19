@@ -62,7 +62,7 @@ Format: "X — deferred because Y."
 
 ### Ordering rules
 
-1. **Tracer bullet first.** Always Issue #1, with no `human:` label if fully automatable. Unblocks
+1. **Tracer bullet first.** Always Issue #1, with `needs_owner` false if fully automatable. Unblocks
    all subsequent issues that depend on the proven end-to-end path.
 2. **Highest risk second.** The issue most likely to surface hidden constraints is Issue #2.
 3. **Independent last.** Issues with no blockers and no blocked-by relationships can execute
@@ -75,26 +75,30 @@ single sizing scale; refine sets each child's estimate on the board. A decompose
 is at most 8 points; one that cannot be split below that means the PRD tracer bullet is too
 wide — narrow it.
 
-### `human:*` labels — decision rubric
+### `needs_owner` — decision rubric
 
-AFK and HITL are execution modes, not labels. An issue's label says who must act:
+No child carries a label: the orchestrator opens every child unlabelled, and labels are its own
+output (refine sets `agent:backlog` or `human:decision`, ship sets `human:approval`). A child's
+`needs_owner` hint says whether refine should check a decision with the owner. It becomes a
+planner note in the child's body:
 
-**`human:decision`:** the issue is a question — a decision with business or product
-implications (not purely technical). It never enters the orchestrator.
+**`needs_owner` true:** the child carries a decision with business or product implications (not
+purely technical), needs external credentials or access the agent cannot provision, or a UI/UX
+decision that needs visual review. The orchestrator also sets it on every child when the blast
+radius is wide or questions are open.
 
-**`human:approval`:** the agent can implement and self-review it, but a human must merge —
-a human review step that cannot be automated, external credentials or access the agent cannot
-provision, or a UI/UX decision requiring visual review.
-
-**No label:** use when all of the following are true:
+**`needs_owner` false:** all of the following are true:
 - The issue can be fully specified in the body with no ambiguity
 - All acceptance criteria are mechanically verifiable by CI
 - The implementation touches only bounded contexts the agent is authorised to modify
 - No external credentials or approvals are required
 
+A merge the owner must approve is never planned: ship holds the PR at `human:approval` when its
+diff touches governance files or paths outside `WritablePaths`.
+
 ### Issue body template
 
-A child issue's body is the issue template, `.github/ISSUE_TEMPLATE/issue.md`: one section per heading below its front matter, in template order and in the style the template writes it (text after the colon, a numbered list, `- [ ]` checkboxes or `-` bullets). The orchestrator builds it from the template (`Format-ChildIssue`, from the planner's `sections` keyed by heading name); write a child by hand the same way. Keep implementation steps out of the descriptive headings.
+A child issue's body is the issue template, `.github/ISSUE_TEMPLATE/issue.md`: one section per heading below its front matter, in template order and in the style the template writes it (text after the colon, a numbered list, `- [ ]` checkboxes or `-` bullets). The orchestrator builds it from the template (`Format-ChildIssue`, from the planner's `sections` keyed by heading name) and opens it through `New-AgentIssue`, which adds the `Parent: #<n>` line. Keep implementation steps out of the descriptive headings.
 
 ---
 

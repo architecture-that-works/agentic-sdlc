@@ -143,12 +143,13 @@ in issue #52."
 
 ### Step 5 — Investigate before re-implementing
 
-Open a new issue for the root cause fix:
+Open a new issue for the root cause fix — without a label, like every issue: refine runs on it
+when it opens and asks the owner what is open, and ship holds its PR for the owner when the diff
+calls for it:
 
 ```bash
 gh issue create \
   --title "fix(config): diagnose DEFAULT_TIMEOUT pydantic conflict before re-implementing" \
-  --label "human:approval" \
   --body "PR #55 was reverted (see e9f1234). Root cause: pydantic-settings rejects
 DEFAULT_TIMEOUT because the field name clashes with an env var prefix. A refine
 session is needed to agree on the correct field naming convention before

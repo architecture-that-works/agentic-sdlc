@@ -346,6 +346,7 @@ function Add-ImplementRun {
         [string[]]$Implemented = @(),
         [string[]]$LeftUndone = @(),
         [string[]]$IssuesDiscovered = @(),
+        [object[]]$FollowUps = @(),
         [object[]]$PlacementDeviations = $null,
         [switch]$AlreadyMet
     )
@@ -361,19 +362,20 @@ function Add-ImplementRun {
     }
     Add-EngineResult -Task $Task -Edits $Edits -ToolCalls $calls -RefusedEdits $RefusedEdits -During $During `
         -Answer (New-ClosingNote -Implemented $Implemented -LeftUndone $LeftUndone -IssuesDiscovered $IssuesDiscovered `
-            -PlacementDeviations $PlacementDeviations -AlreadyMet:$AlreadyMet)
+            -FollowUps $FollowUps -PlacementDeviations $PlacementDeviations -AlreadyMet:$AlreadyMet)
     if ($Message) { Add-EngineResult -Task CommitMessage -Reply $Message }
 }
 
-# The implement task's checked answer: the closing note's three lists and its
-# already_met flag, as the engine returns it for .agents/skills/implement/answer.schema.json;
-# with -PlacementDeviations, the optional placement_deviations list (left out otherwise).
+# The implement task's checked answer: the closing note's three lists, its follow-ups
+# (each @{ title; why; waits_on_owner }) and its already_met flag, as the engine returns
+# it for .agents/skills/implement/answer.schema.json; with -PlacementDeviations, the
+# optional placement_deviations list (left out otherwise).
 function New-ClosingNote {
     param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(),
-        [object[]]$PlacementDeviations = $null, [switch]$AlreadyMet)
+        [object[]]$FollowUps = @(), [object[]]$PlacementDeviations = $null, [switch]$AlreadyMet)
     $note = @{
         implemented = @($Implemented); left_undone = @($LeftUndone); issues_discovered = @($IssuesDiscovered)
-        already_met = [bool]$AlreadyMet
+        follow_ups  = @($FollowUps); already_met = [bool]$AlreadyMet
     }
     if ($null -ne $PlacementDeviations) { $note['placement_deviations'] = @($PlacementDeviations) }
     return $note
