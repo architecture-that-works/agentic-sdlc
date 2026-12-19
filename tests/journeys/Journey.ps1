@@ -236,10 +236,11 @@ function Get-CarrierState {
 }
 
 # An issue body in the shape of the issue template: one section per heading the
-# orchestrator's template reader gives (Get-IssueHeadings), in the template's style.
+# orchestrator's template reader gives (Get-IssueHeadings, read in the module's scope),
+# in the template's style.
 function New-TemplateBody {
     param([string]$Text = 'The home page greets a visitor by name.')
-    $lines = foreach ($h in @(Get-IssueHeadings)) {
+    $lines = foreach ($h in @(& (Get-Module Orchestrator) { Get-IssueHeadings })) {
         switch ($h.Style) {
             'inline'   { "**$($h.Name)**: $Text" }
             'numbered' { "**$($h.Name)**:`n1. $Text" }

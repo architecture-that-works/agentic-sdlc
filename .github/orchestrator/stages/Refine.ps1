@@ -159,7 +159,8 @@ function Get-RefineStructureReply {
     param($Reply, [bool]$NeedsBody, [bool]$NeedsEstimate, [bool]$NeedsPriority, $EstimateScale, $PriorityScale)
     $json = $Reply.Trim()
     if ($json -match '(?s)```(?:json)?\s*(\{.+\})\s*```') { $json = $Matches[1] }
-    $parsed = $json | ConvertFrom-Json -ErrorAction SilentlyContinue
+    # ConvertFrom-Json throws on text that is no JSON at all, whatever -ErrorAction says.
+    $parsed = try { $json | ConvertFrom-Json -ErrorAction Stop } catch { $null }
 
     $parseWarning = if (-not $parsed) {
         "  ⚠️ Refine: could not parse structured-output response — falling through to the questioning."
@@ -178,11 +179,23 @@ function Get-RefineStructureReply {
     }
 }
 
+# The body refine writes, or $null when the body already holds every heading. Refine is
+# the one gate for the issue format, however the issue was opened (#539): the engine's
+# body when it gave one, otherwise the current body, gets every template heading it
+# still lacks (Add-MissingIssueHeadings, with the placeholder line).
+function Get-RefineNewBody {
+    param([bool]$NeedsBody, [bool]$BodyStructured, $EngineBody, $CurrentBody, [object[]]$Headings)
+    if (-not $NeedsBody) { return $null }
+    $newBody = if ($BodyStructured) { "$EngineBody".Trim() } else { "$CurrentBody".Trim() }
+    Add-MissingIssueHeadings -Body $newBody -Headings $Headings
+}
+
 # The change list of the '· refined — …' comment and the success log line.
 function Get-RefineChangeSummary {
-    param([bool]$BodyStructured, $NewEstimate, $NewPriority, [int]$OpenCount)
+    param([bool]$NeedsBody, [bool]$BodyStructured, $NewEstimate, $NewPriority, [int]$OpenCount)
     $changes = @()
     if ($BodyStructured)        { $changes += 'body structured' }
+    elseif ($NeedsBody)         { $changes += 'headings added' }
     if ($null -ne $NewEstimate) { $changes += "estimate=$NewEstimate" }
     if ($NewPriority)           { $changes += "priority=$NewPriority" }
     $changes += "open_questions=$OpenCount"
@@ -198,7 +211,8 @@ function Invoke-Refine {
     # empty template throws here, out of Invoke-Refine, before anything is written.
     $template = Get-IssueTemplate
 
-    $missing = @(Get-MissingIssueHeadings -Body "$($issue.body)" -HeadingNames (@(Get-IssueHeadings).Name))
+    $headings = @(Get-IssueHeadings)
+    $missing  = @(Get-MissingIssueHeadings -Body "$($issue.body)" -HeadingNames $headings.Name)
     $shortCircuit = Get-RefineShortCircuit -Missing $missing -CommentBodies @($issue.comments | ForEach-Object { $_.body }) `
         -Body $issue.body -BriefBeginMarker $KanbanBriefBeginMarker
     if ($shortCircuit -eq 'skip') {
@@ -214,6 +228,7 @@ function Invoke-Refine {
     }
 
     $bodyStructured = $false
+    $engineBody     = $null
     $newEstimate    = $null
     $newPriority    = $null
 
@@ -231,26 +246,30 @@ function Invoke-Refine {
             -NeedsEstimate $needs.needsEstimate -NeedsPriority $needs.needsPriority `
             -EstimateScale $EstimateScale -PriorityScale $PriorityScale
         $bodyStructured = $reply.bodyStructured
+        $engineBody     = $reply.body
         $newEstimate    = $reply.estimate
         $newPriority    = $reply.priority
 
         if ($reply.warnings.parse) { Write-Log $reply.warnings.parse -Color Yellow }
-
-        if ($bodyStructured) {
-            $tmp = New-TemporaryFile
-            try {
-                $reply.body.Trim() | Out-File $tmp.FullName -Encoding utf8
-                gh issue edit $Number --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-Null
-            } finally {
-                Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
-            }
-        }
 
         if ($reply.warnings.estimate) { Write-Log $reply.warnings.estimate -Color Yellow }
         if ($null -ne $newEstimate) { Set-ProjectEstimate -IssueNumber $Number -Estimate $newEstimate }
 
         if ($reply.warnings.priority) { Write-Log $reply.warnings.priority -Color Yellow }
         if ($newPriority) { Set-ProjectPriority -IssueNumber $Number -Priority $newPriority }
+    }
+
+    # The body is written once, before the questioning reads it.
+    $newBody = Get-RefineNewBody -NeedsBody $needs.needsBody -BodyStructured $bodyStructured `
+        -EngineBody $engineBody -CurrentBody $issue.body -Headings $headings
+    if ($null -ne $newBody) {
+        $tmp = New-TemporaryFile
+        try {
+            $newBody | Out-File $tmp.FullName -Encoding utf8
+            gh issue edit $Number --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-Null
+        } finally {
+            Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
+        }
     }
 
     # ── Refine's questioning — AFK alignment phase (issue #85) ────────────────
@@ -274,7 +293,7 @@ function Invoke-Refine {
     # Mark readiness.refined in the issue-carried state block (cross-runtime carrier).
     Set-PlanningReadiness -IssueNumber $Number -Stage 'refined' -StageLabel 'refine' -PopulatedBy 'refine'
 
-    $summary = Get-RefineChangeSummary -BodyStructured $bodyStructured -NewEstimate $newEstimate `
+    $summary = Get-RefineChangeSummary -NeedsBody $needs.needsBody -BodyStructured $bodyStructured -NewEstimate $newEstimate `
         -NewPriority $newPriority -OpenCount $open.Count
     Add-Comment -Number $Number -Body "· refined — $summary"
     Write-Log "  Issue #$Number refined: $summary" -Color Green
