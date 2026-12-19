@@ -95,7 +95,7 @@ Describe 'Decision: the stages'' schemas are read when the module is imported' {
         $expected = Get-Content -Raw (Join-Path $script:skills 'refine/answer-check.schema.json') | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
         $read['refine/AnswerCheck'] | Should -Be $expected
         InModuleScope Orchestrator { Get-StageSchema -Stage refine -Name AnswerCheck } | Should -Be $expected
-        @($read.Keys).Count | Should -Be 6
+        @($read.Keys).Count | Should -Be 7
     }
 
     It 'a <Case> schema stops the import and names the path' -ForEach @(

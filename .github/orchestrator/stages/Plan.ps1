@@ -18,9 +18,13 @@
         AGENT-PRD markers) -- not as a free-floating comment.
 
     Steps for one parent epic issue:
-      1. Dedupe -- query open issues + grep `.out-of-scope.md` against the parent
-         issue's key terms. Abort with a `🤖❌ Plan Aborted -- duplicate` signal
-         comment (and WITHOUT granting readiness.planned) if overlap is found.
+      1. Dedupe -- the candidates are the open issues and the `.out-of-scope.md`
+         headings that match the parent's key terms; finding one aborts nothing. One
+         checked engine call (plan/dedupe.schema.json) judges which of the parent's
+         requirements a candidate already covers. A covered requirement holds the
+         parent at human:decision through one open question (split anyway, fold into
+         #N, drop), WITHOUT readiness.planned; the owner's chosen option is carried out
+         on the next run and the question is never asked again (#564).
       2. PRD synthesis -- Claude produces a Lean PRD with the plan/SKILL.md six-
          section structure (Problem Statement, User Stories, Tracer Bullet,
          Implementation Decisions, Testing Decisions, Out of Scope) plus a
@@ -123,7 +127,7 @@ function Find-OpenIssueOverlap {
     )
     if (-not $Query) { return @() }
     $listJson = gh issue list --repo $KanbanRepo --search $Query --state open `
-        --json number,title --limit 20 2>&1 | Out-String
+        --json number,title,body --limit 20 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { return @() }
     try {
         $items = $listJson | ConvertFrom-Json -ErrorAction Stop
@@ -377,12 +381,187 @@ function ConvertFrom-PrdReply {
     return ($json | ConvertFrom-Json -ErrorAction Stop)
 }
 
+# ── The epic test and the dedupe gate's decisions (#564) ─────────────────────
+
+# Decision: an issue is an epic when the estimate its carrier records is at or above
+# -Threshold (DecomposeThreshold). No estimate (0) is no epic.
+function Test-IsEpic {
+    param([int]$Estimate, [int]$Threshold)
+    return $Estimate -gt 0 -and $Estimate -ge $Threshold
+}
+
+# Decision: the one open question (raised_by plan) for the overlaps the dedupe judgement
+# found, or $null when there are none. -Titles maps an open issue's number to its title.
+# The text lists each overlap as `#N title — requirement`. Its options, in order, are
+# fold into #N (A, the recommendation: N is the open issue covering the most
+# requirements, the first such on a tie), split anyway (B) and drop (C); with only
+# out-of-scope overlaps there is no issue to fold into, so drop is A and split anyway B.
+# The question's `dedupe` field records the action behind each option (`choices`) and N
+# (`fold_into`), so the owner's chosen option maps to an action without reading prose.
+function New-DedupeQuestion {
+    param([object[]]$Overlaps = @(), [hashtable]$Titles = @{})
+    # An issue ref is read as its bare number, whether the judgement wrote 42 or "#42".
+    $overlaps = @($Overlaps | Where-Object { $_ } | ForEach-Object {
+        $ref = if ("$($_.source)" -eq 'issue') { "$($_.ref)".Trim().TrimStart('#').Trim() } else { $_.ref }
+        [pscustomobject]@{ source = $_.source; ref = $ref; requirement = $_.requirement }
+    })
+    if ($overlaps.Count -eq 0) { return $null }
+
+    $lines = foreach ($o in $overlaps) {
+        $what = if ("$($o.source)" -eq 'issue') {
+            $title = $Titles["$($o.ref)"]
+            if ($title) { "#$($o.ref) $title" } else { "#$($o.ref)" }
+        } else { "out of scope: $($o.ref)" }
+        "$what — $($o.requirement)"
+    }
+    # The covered requirements per issue, in the order the judgement first named each.
+    $counts = [ordered]@{}
+    foreach ($o in @($overlaps | Where-Object { "$($_.source)" -eq 'issue' })) { $counts["$($o.ref)"] = 1 + [int]$counts["$($o.ref)"] }
+    $most = 0
+    foreach ($n in $counts.Values) { if ($n -gt $most) { $most = $n } }
+    $byIssue = @($counts.Keys | Where-Object { $counts[$_] -eq $most })
+    $text = "Plan found work that already covers this epic's requirements: $($lines -join '; '). Fold it into that work, split it anyway, or drop it?"
+    $split = 'Split anyway — open the child issues as planned, beside the work listed'
+    $drop  = 'Drop — close this issue as not planned'
+
+    if ($byIssue.Count -gt 0) {
+        $into = [int]$byIssue[0]
+        return [pscustomobject]@{
+            text         = $text
+            raised_by    = 'plan'
+            decision     = "Fold into #$into — close this issue as a duplicate of #$into, which covers the most of its requirements"
+            alternatives = @($split, $drop)
+            dedupe       = [pscustomobject]@{ choices = @('fold', 'split', 'drop'); fold_into = $into }
+        }
+    }
+    return [pscustomobject]@{
+        text         = $text
+        raised_by    = 'plan'
+        decision     = "$drop — the out-of-scope ledger already rejects what it asks for"
+        alternatives = @($split)
+        dedupe       = [pscustomobject]@{ choices = @('drop', 'split'); fold_into = $null }
+    }
+}
+
+# Decision: what the owner chose for plan's decided dedupe question — { Action; Into }
+# with Action 'split', 'fold' (Into: the issue it folds into) or 'drop' — or $null when
+# the carrier records no decided dedupe question with a chosen option. Read from the
+# recorded fields (chosen_option, dedupe.choices) only, never from the decision's words.
+function Get-DedupeAction {
+    param($State)
+    if (-not $State -or -not $State.PSObject.Properties['decided_questions']) { return $null }
+    $asked = @($State.decided_questions | Where-Object {
+        $_ -and "$($_.raised_by)" -eq 'plan' -and $_.PSObject.Properties['dedupe'] -and $_.dedupe -and
+        $_.PSObject.Properties['chosen_option'] -and "$($_.chosen_option)" -cmatch '^[ABC]$'
+    }) | Select-Object -Last 1
+    if (-not $asked) { return $null }
+    $index   = [int][char]"$($asked.chosen_option)" - [int][char]'A'
+    $choices = @($asked.dedupe.choices)
+    if ($index -ge $choices.Count) { return $null }
+    $action = "$($choices[$index])"
+    $into   = if ($action -eq 'fold') { [int]$asked.dedupe.fold_into } else { $null }
+    return [pscustomobject]@{ Action = $action; Into = $into }
+}
+
+# Decision: the plan result for a fold or a drop — 'closed' (Follows close) with the
+# GitHub close reason, the issue a duplicate folds into and the close note's reason.
+function Get-DedupeCloseResult {
+    param([Parameter(Mandatory)]$Action)
+    if ($Action.Action -eq 'fold') {
+        return [pscustomobject]@{ Outcome = 'closed'; CloseReason = 'duplicate'; DuplicateOf = $Action.Into
+            Note = "folded into #$($Action.Into) — the owner chose to fold this epic into #$($Action.Into), which covers its requirements" }
+    }
+    return [pscustomobject]@{ Outcome = 'closed'; CloseReason = 'not_planned'; DuplicateOf = 0
+        Note = 'dropped — the owner chose to drop this epic, as work elsewhere already covers its requirements' }
+}
+
+# The dedupe judgement's prompt: the issue, its requirements, and the candidates.
+function Get-DedupePrompt {
+    param($Issue, [object[]]$OpenIssues = @(), [string[]]$OutOfScope = @())
+    $issues = foreach ($i in $OpenIssues) { "- issue #$($i.number): $($i.title)`n$((("$($i.body)" -split '\r?\n') | ForEach-Object { "    $_" }) -join "`n")" }
+    $ledger = foreach ($h in $OutOfScope) { "- out_of_scope: $h" }
+    @"
+You judge whether an epic GitHub issue duplicates work that already exists, before it is
+split into child issues.
+
+ISSUE TITLE: $($Issue.title)
+ISSUE BODY:
+$($Issue.body)
+
+CANDIDATES — open issues and out-of-scope ledger headings whose titles share key terms with it:
+$((@($issues) + @($ledger)) -join "`n")
+
+For each requirement of this issue (its Requirements and Acceptance Criteria), decide
+whether a candidate already covers that same requirement. Sharing key terms, a topic or a
+module is not covering: a related issue that asks for different behaviour is no overlap.
+List only covered requirements in ``overlaps``: ``source`` (issue or out_of_scope), ``ref``
+(the issue number, or the ledger heading exactly as listed), ``requirement`` (this issue's
+requirement) and ``covered_by`` (the candidate's text that covers it). An empty list means
+nothing is covered, and the issue is split. Your answer is checked against the plan
+skill's dedupe.schema.json.
+"@
+}
+
+# The dedupe gate: the candidates (open issues and out-of-scope headings sharing the
+# title's key terms, the issue itself excluded) are judged against the issue's
+# requirements in one checked Plan call. Returns $null when nothing is covered (no
+# candidate means no call), or { Outcome = 'held' } once the question is in the carrier.
+# A call without a checked answer fails the attempt, so nothing is split unjudged.
+function Invoke-PlanDedupe {
+    param([int]$IssueNumber)
+    # Everything up to the judgement call fails before the agent runs (#565).
+    try {
+        $issue    = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
+        Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
+
+        $oosOverlap  = @(Find-OutOfScopeOverlap -OutOfScopePath (Join-Path $_Root '.out-of-scope.md') -KeyTerms $keyTerms)
+        $openOverlap = @(Find-OpenIssueOverlap  -Query (Format-OpenIssueQuery -KeyTerms $keyTerms) -ExcludeIssue $IssueNumber)
+        # The copy read when the module was imported, never the branch's.
+        $schema = Get-StageSchema -Stage plan -Name Dedupe
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
+    if ($oosOverlap.Count -eq 0 -and $openOverlap.Count -eq 0) { return $null }
+
+    Write-Log "  Dedupe: $($openOverlap.Count) open issue(s) and $($oosOverlap.Count) out-of-scope heading(s) share key terms — judging them against the requirements." -Color DarkGray
+    $run = Invoke-EngineTask -Task 'Plan' -Label 'Plan dedupe' -Schema $schema `
+        -Prompt (Get-DedupePrompt -Issue $issue -OpenIssues $openOverlap -OutOfScope $oosOverlap)
+    Stop-StageOnUsageLimit -Run $run -Label 'Plan dedupe'
+    if ($run.Outcome -ne 'finished' -or $null -eq $run.Answer) {
+        $why = if ($run.Cause) { $run.Cause } else { "the run ended on $($run.Outcome) without a checked answer" }
+        Stop-Stage -Outcome failed -Message "Plan: the dedupe judgement gave no answer ($why)"
+    }
+
+    $titles = @{}
+    foreach ($i in $openOverlap) { $titles["$($i.number)"] = "$($i.title)" }
+    $question = New-DedupeQuestion -Overlaps @($run.Answer.overlaps) -Titles $titles
+    if (-not $question) {
+        Write-Log "  Dedupe: no candidate covers a requirement of #$IssueNumber — splitting." -Color DarkGray
+        return $null
+    }
+
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if (-not $state) {
+        Stop-Stage -Outcome failed -Message "Plan: could not read the carrier of #$IssueNumber to record the dedupe question"
+    }
+    # Beside refine's open questions; a dedupe question from an earlier judgement is replaced.
+    $open = @(@($state.open_questions | Where-Object { $_ -and -not ("$($_.raised_by)" -eq 'plan' -and $_.PSObject.Properties['dedupe']) }) + $question)
+    $state | Add-Member -NotePropertyName open_questions -NotePropertyValue $open -Force
+    Set-PlanningState -IssueNumber $IssueNumber -State $state
+    Write-Log "  Dedupe: $(@($run.Answer.overlaps).Count) covered requirement(s) — #$IssueNumber waits on the owner." -Color Yellow
+    return [pscustomobject]@{ Outcome = 'held' }
+}
+
 # ── Epic decomposition entry point ───────────────────────────────────────────
-# Called by Invoke-Plan (below) when the issue is an epic. Returns
-# { Outcome = 'split'; Children = <the child numbers> } once the children exist — the
-# refine run then ends at agent:split, never agent:backlog (#523) — or $null when it
-# aborts (duplicate / zero children). On abort it deliberately does NOT set
-# readiness.planned, so the refine → architect → plan stays closed for a duplicate epic.
+# Called by Invoke-Plan (below) when the issue is an epic. It never falls through to a
+# build (#564); it returns how the plan ended, a name from $StageOutcomes on .Outcome:
+#   split   { Children = <the child numbers> } once the children exist — the refine run
+#           ends at agent:split, never agent:backlog (#523)
+#   held    the dedupe gate found a covered requirement: one open question (raised_by
+#           plan) waits in the carrier, readiness.planned is withheld, and the refine
+#           run asks the owner (human:decision)
+#   closed  { CloseReason; DuplicateOf; Note } the owner chose fold or drop: the refine
+#           run closes the issue without a pull request
+# A judgement without an answer, or a PRD with zero children, ends the attempt 'failed'.
 #
 # The carrier's `children` is the one record of the split. A second run on an issue that
 # already has it creates nothing and ends at agent:split again; a split that created no
@@ -392,31 +571,29 @@ function Invoke-PlanDecomposition {
     param([int]$IssueNumber)
     Write-Log "  Plan — decomposing epic #$IssueNumber into child issues" -Color Yellow
 
-    # Everything up to the PRD synthesis call fails before the agent runs (#565).
+    # Everything up to the first engine call fails before the agent runs (#565).
     try {
-        $known = @(Select-SplitChildren -State (Get-IssueState -IssueNumber $IssueNumber))
+        $state = Get-IssueState -IssueNumber $IssueNumber
+        $known = @(Select-SplitChildren -State $state)
         if ($known.Count -gt 0) {
             Write-Log "  #$IssueNumber was already split into $($known.Count) child issue(s) — none created again." -Color DarkGray
             return [pscustomobject]@{ Outcome = 'split'; Children = $known }
         }
 
-        $issue = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
-
         # ── 1. Dedupe ───────────────────────────────────────────────────────────
-        $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
-        Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
-
-        $oosPath     = "$_Root\.out-of-scope.md"
-        $oosOverlap  = Find-OutOfScopeOverlap -OutOfScopePath $oosPath -KeyTerms $keyTerms
-        $openOverlap = Find-OpenIssueOverlap  -Query (Format-OpenIssueQuery -KeyTerms $keyTerms) -ExcludeIssue $IssueNumber
-
-        $duplicate = Format-DuplicateAbort -OutOfScope @($oosOverlap) -OpenIssues @($openOverlap)
-        if ($duplicate) {
-            Add-Comment -Number $IssueNumber -Body $duplicate
-            Write-Log "  Plan aborted — duplicate detected for issue #$IssueNumber" -Color Red
-            return $null
-        }
+        # The owner's answer to plan's own question first: it is carried out, never asked again.
+        $chosen = Get-DedupeAction -State $state
     } catch { Set-BeforeAgent -ErrorRecord $_; throw }
+    if ($chosen -and $chosen.Action -ne 'split') {
+        Write-Log "  The owner chose $($chosen.Action) for #$IssueNumber — closing it." -Color DarkGray
+        return Get-DedupeCloseResult -Action $chosen
+    }
+    if (-not $chosen) {
+        $held = Invoke-PlanDedupe -IssueNumber $IssueNumber
+        if ($held) { return $held }
+    } else {
+        Write-Log "  The owner chose to split #$IssueNumber anyway — no dedupe gate." -Color DarkGray
+    }
 
     # ── 2. PRD synthesis ────────────────────────────────────────────────────
     $prd = Invoke-PrdSynthesis -IssueNumber $IssueNumber
@@ -436,10 +613,9 @@ function Invoke-PlanDecomposition {
 
     # ── 5. Child-issue emission ─────────────────────────────────────────────
     $children = @(Select-PrdChildren -Prd $prd)
+    # No child, no split: the epic is never handed on as an ordinary issue (#564).
     if ($children.Count -eq 0) {
-        Write-Log "  ⚠️ PRD synthesis returned zero children — nothing to emit." -Color Yellow
-        Add-Comment -Number $IssueNumber -Body '🤖⚠️ Plan — PRD synthesis returned zero children; decomposition skipped.'
-        return $null
+        Stop-Stage -Outcome failed -Message 'Plan: PRD synthesis returned zero children'
     }
 
     $headings = @(Get-IssueHeadings)
@@ -483,26 +659,6 @@ function Select-SplitChildren {
     param($State)
     if (-not ($State -and $State.PSObject.Properties['children'])) { return @() }
     return @($State.children | Where-Object { $_ } | ForEach-Object { [int]$_ })
-}
-
-# Decision: the 🤖❌ duplicate-abort comment for the out-of-scope headings and open issues
-# that overlap the epic; '' when neither does.
-function Format-DuplicateAbort {
-    param([object[]]$OutOfScope = @(), [object[]]$OpenIssues = @())
-    if ($OutOfScope.Count -eq 0 -and $OpenIssues.Count -eq 0) { return '' }
-    $msg = [System.Text.StringBuilder]::new()
-    $null = $msg.AppendLine('🤖❌ Plan Aborted — duplicate')
-    $null = $msg.AppendLine()
-    if ($OutOfScope.Count -gt 0) {
-        $null = $msg.AppendLine('**Out-of-scope overlap:**')
-        foreach ($h in $OutOfScope) { $null = $msg.AppendLine("- $h") }
-    }
-    if ($OpenIssues.Count -gt 0) {
-        if ($OutOfScope.Count -gt 0) { $null = $msg.AppendLine() }
-        $null = $msg.AppendLine('**Open-issue overlap:**')
-        foreach ($i in $OpenIssues) { $null = $msg.AppendLine("- #$($i.number) $($i.title)") }
-    }
-    return $msg.ToString().TrimEnd()
 }
 
 # Decision: the children the synthesised PRD lists; @() when it lists none.
@@ -564,27 +720,23 @@ function Format-DocsReadSection {
 
 # ── Plan (Backlog gate, third step) ───────────────────────────────────────────
 # Dispatches on issue size:
-#   * EPIC (estimate ≥ DecomposeThreshold) — too big to implement directly, so
-#     decompose it into child issues via Lean PRD synthesis (Invoke-PlanDecomposition,
-#     above). That path owns its own readiness/abort semantics.
+#   * EPIC (the carrier's estimate ≥ DecomposeThreshold, Test-IsEpic) — too big to
+#     implement directly, so decompose it into child issues via Lean PRD synthesis
+#     (Invoke-PlanDecomposition, above), which returns split, held or closed — never done.
 #   * ordinary issue — write an ordered implementation plan into the body and mark
 #     readiness.planned. A failure throws: the orchestrator's attempt loop retries it.
-# Returns how the plan ended, a name from $StageOutcomes on .Outcome: 'split' with
-# .Children for an epic split into child issues, 'done' otherwise.
+# Returns how the plan ended, a name from $StageOutcomes on .Outcome: the epic's result
+# unchanged, and 'done' only for an ordinary issue that got its implementation plan.
 function Invoke-Plan {
     param([int]$Number)
     Write-Log "  Plan — issue #$Number" -Color Yellow
 
-    # Epic → hand off to decomposition (it sets readiness.planned on success, and
-    # deliberately withholds it on a duplicate/zero-children abort so the gate stays
-    # closed).
+    # The estimate refine recorded in the carrier — no board read takes part (#564).
     try   { $estimate = Get-IssueEstimate -IssueNumber $Number }
     catch { Set-BeforeAgent -ErrorRecord $_; throw }   # before the agent runs (#565)
-    if (Test-EpicEstimate -Estimate $estimate -Threshold $OrchestratorConfig.DecomposeThreshold) {
+    if (Test-IsEpic -Estimate $estimate -Threshold $OrchestratorConfig.DecomposeThreshold) {
         Write-Log "  Estimate $estimate ≥ $($OrchestratorConfig.DecomposeThreshold) — epic; decomposing into child issues." -Color DarkGray
-        $split = Invoke-PlanDecomposition -IssueNumber $Number
-        if ($split) { return $split }
-        return [pscustomobject]@{ Outcome = 'done' }
+        return Invoke-PlanDecomposition -IssueNumber $Number
     }
 
     # Everything up to the engine call fails before the agent runs (#565).
@@ -642,12 +794,6 @@ function Invoke-Plan {
     Add-Comment -Number $Number -Body '· planned — implementation plan written to issue body'
     Write-Log "  Issue #$Number — readiness.planned ✓" -Color Green
     return [pscustomobject]@{ Outcome = 'done' }
-}
-
-# Decision: whether an issue of -Estimate points is an epic, split rather than planned.
-function Test-EpicEstimate {
-    param($Estimate, $Threshold)
-    return $Estimate -ge $Threshold
 }
 
 # Decision: the implementation-plan prompt for an issue, with its owner comments.

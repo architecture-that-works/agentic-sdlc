@@ -136,7 +136,7 @@ Describe 'Decision: the implement task' {
         @{ Case = 'one below ImplementLargeFrom';    Offset = -1;    Task = 'ImplementSmall' }
         @{ Case = 'of ImplementLargeFrom';           Offset = 0;     Task = 'ImplementLarge' }
     ) {
-        # No estimate on the board reads as 0 (Get-IssueEstimate).
+        # No estimate in the carrier reads as 0 (Get-IssueEstimate).
         $estimate = if ($null -ne $Offset) { (Get-OrchestratorSetting -Name ImplementLargeFrom) + $Offset } else { 0 }
 
         InModuleScope Orchestrator -Parameters @{ Estimate = $estimate } { param($Estimate) Get-ImplementTask -Estimate $Estimate } |

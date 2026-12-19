@@ -507,6 +507,7 @@ Describe 'Recovery journey' {
 
     It 'pauses at architect when its placement call meets the usage limit, and writes no unknown placement' {
         Add-FakeIssue -Number 73 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-RefineEstimate
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Architect -Outcome usage_limit
 

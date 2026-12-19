@@ -394,18 +394,30 @@ function Invoke-RefinePath {
     }
     Reset-AttemptCount -IssueNumber $IssueNumber
 
-    $state = Get-IssueState -IssueNumber $IssueNumber
+    $state   = Get-IssueState -IssueNumber $IssueNumber
+    $follows = (Get-StageOutcome -Outcome (Get-PlanOutcome -Planned $planned)).Follows
 
     # Split into child issues (#523): the children are refined and built, the
     # parent never is — it ends at agent:split, never agent:backlog, and the
     # recovery pass closes it once its last child closes.
-    if ((Get-StageOutcome -Outcome (Get-PlanOutcome -Planned $planned)).Follows -eq 'split') {
+    if ($follows -eq 'split') {
         Set-DecisionSection -IssueNumber $IssueNumber -State $state
         Set-AgentState -IssueNumber $IssueNumber -Label 'agent:split'
         $list = (@($planned.Children) | ForEach-Object { "- #$_" }) -join "`n"
         Add-Comment -Number $IssueNumber -Body ("🤖🧩 Split — this issue is tracked by its child issues and is never built itself.`n`n$list`n`n" +
             "Each child is refined, answered and built on its own. This issue closes when its last child closes (``agent:split``).")
         Write-Log "🧩 Issue #$IssueNumber split into $(@($planned.Children).Count) child issue(s) — agent:split." -Color Green
+        return $true
+    }
+
+    # The owner chose fold or drop for an epic's dedupe question (#564): closed without a
+    # pull request, with plan's close reason and note — neither agent:backlog nor
+    # human:decision. A dedupe hold ('held') goes on to the readiness gate below, which
+    # fails on its open question and asks the owner.
+    if ($follows -eq 'close') {
+        Set-DecisionSection -IssueNumber $IssueNumber -State $state
+        Close-WithoutMerge -IssueNumber $IssueNumber -Reason $planned.Note -CloseReason $planned.CloseReason -DuplicateOf ([int]$planned.DuplicateOf)
+        Write-Log "⏹ Issue #$IssueNumber closed as $($planned.CloseReason) — the owner's choice on its dedupe question." -Color Green
         return $true
     }
 
