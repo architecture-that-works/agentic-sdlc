@@ -7,8 +7,8 @@
     repository name, the default branch `main` and none of the board settings, so
     the module never resolves anything against the real repository; the process
     environment is put back afterwards. The import does read two kinds of file:
-    .github/allowed-web-domains.txt (Read-AllowedWebDomains) and the six stage
-    schemas under .agents/skills/ (Read-StageSchemas). A missing or invalid file
+    .github/allowed-web-domains.txt (Read-AllowedWebDomains) and the stage
+    schemas under .agents/skills/ (Read-StageSchemas, the single list). A missing or invalid file
     stops the import, so a test that imports a copy of the module into a sandbox
     (for example ModelTier.Tests.ps1) must make both available next to that copy,
     at the same relative paths. The import also sets a
