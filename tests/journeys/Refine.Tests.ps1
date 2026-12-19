@@ -822,6 +822,34 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'ends the round after the second attempt when refine fails before the agent runs the same way twice' {
+        $max = Get-OrchestratorSetting -Name MaxRetries
+        Add-FakeIssue -Number 17 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        $global:FakeGitHub.RefuseRefineRead = $true
+
+        $null = Invoke-Orchestration -IssueNumber 17 -From refine
+
+        Get-FakeStateLabel 17 | Should -Be 'agent:failed' -Because (Get-JourneyStory 17)
+        $carrier = Get-CarrierState 17
+        $carrier.attempt_count | Should -Be 2
+        $carrier.failed_at | Should -Be 'refine'
+        @($carrier.attempts).Count | Should -Be 2
+        $reasons = @($carrier.attempts | ForEach-Object { $_.reason } | Select-Object -Unique)
+        $reasons.Count | Should -Be 1
+        Get-FakeEngineCalls -Task Refine | Should -BeNullOrEmpty
+        Get-FakeEngineCalls -Task Architect | Should -BeNullOrEmpty
+        Get-FakeEngineCalls -Task Plan | Should -BeNullOrEmpty
+        $headings = @(Get-FakeCommentHeadings 17)
+        # The refine round records each attempt in the carrier and posts no per-attempt comment.
+        @($headings | Where-Object { $_ -like '🤖🔁 Attempt*' }) | Should -BeNullOrEmpty
+        @($headings | Where-Object { $_ -like "🤖❌ Refine failed after $max attempts*" }) | Should -BeNullOrEmpty
+        $headings[-1] | Should -Be '🤖❌ Stopped — the same failure happened twice before the agent ran at **refine**'
+        $stop = (Get-FakeComments 17)[-1].Body
+        $stop | Should -Match ('(?s)```text\s+' + [regex]::Escape($reasons[0]))
+        $stop | Should -Match 'comment on this issue — that starts a new round'
+        Assert-JourneyClean
+    }
+
     It 'starts nothing for an issue whose author is not trusted' {
         Add-FakeIssue -Number 9 -Title 'Please add my feature' -Body (New-IssueBody) -AuthorAssociation 'NONE'
 
