@@ -20,7 +20,7 @@
          GitHub Actions repository variables for orchestrator.yml (the Orchestrator
          library's Move-ToLane reads them via env to move board lanes).
       4. Provisions the labels: the state labels from $StateLabels (their colour and
-         description), and planning, enhancement and bug.
+         description), and nothing else.
       5. Makes a repository created from the template the project's own, once: reads
          its name and description from GitHub (REST) and writes them into
          pyproject.toml, the lock file's root package, the licence line and the
@@ -332,13 +332,10 @@ $_LabelRepo = (Get-OrchestratorContext).Repo
 if (-not $_LabelRepo) {
     Write-Host "  ⚠️  Could not resolve repo — skipping label provisioning." -ForegroundColor Yellow
 } else {
-    # The state labels come from $StateLabels (lib/Config.ps1), with their colour and
-    # description; only the three labels that are no state are listed here.
-    $BaseLabels = @(
-        @{ Name = 'planning';    Color = 'c5def5'; Description = 'Planning artifact — PRD or Agent Brief' }
-        @{ Name = 'enhancement'; Color = 'a2eeef'; Description = 'New feature or request' }
-        @{ Name = 'bug';         Color = 'd73a4a'; Description = 'Something is not working' }
-    ) + @(Get-StateLabelTable | ForEach-Object { @{ Name = $_.Name; Color = $_.Color; Description = $_.Description } })
+    # The only labels the orchestrator uses are the state labels, from $StateLabels
+    # (lib/Config.ps1) with their colour and description. Issues are written without
+    # labels (#536), so setup creates no other.
+    $BaseLabels = @(Get-StateLabelTable | ForEach-Object { @{ Name = $_.Name; Color = $_.Color; Description = $_.Description } })
     foreach ($lbl in $BaseLabels) {
         $out = gh label create $lbl.Name `
             --color $lbl.Color `

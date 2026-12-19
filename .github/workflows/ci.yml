@@ -51,7 +51,7 @@ jobs:
       # Budget: about twice the run time the command's summary prints. The step-level
       # timeout guards the suite's own runtime, independent of install/cache cost.
       - run: pwsh -NoProfile -File .github/orchestrator/test.ps1
-        timeout-minutes: 8
+        timeout-minutes: 5
 
   audit:
     runs-on: ubuntu-latest

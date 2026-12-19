@@ -16,7 +16,7 @@ issue for a suspected vulnerability.
 
 | Secret | Used by | Local dev | CI | Production |
 |---|---|---|---|---|
-| `GH_APP_PRIVATE_KEY` | the token step of every orchestrator and template-update job, which makes that job's GitHub App token (§ GitHub App) for every `gh` call — issues, labels, board, PRs, merges | not used — the hand-run Commands (start, setup, sync, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | — (orchestrator credential) |
+| `GH_APP_PRIVATE_KEY` | the token step of every orchestrator and template-update job, which makes that job's GitHub App token (§ GitHub App) for every `gh` call — issues, labels, board, PRs, merges | not used — the hand-run Commands (start, setup, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | — (orchestrator credential) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | every `claude` call in the orchestrator — refine, plan, implement, review, commit messages | your own `claude` login | Actions secret | — (developer credential) |
 | `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the orchestrator | `.env` | Actions secret | the deployment target's secret store (project's choice) |
 

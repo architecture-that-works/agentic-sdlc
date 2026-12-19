@@ -45,7 +45,7 @@
     carry a colour and description that only the GraphQL read of the field returns,
     and the GraphQL update of the field replaces them (setup adding a lane). The
     repository's settings, branch protection, Actions variables and labels — what the
-    Commands a person runs (setup, sync, protect) read and write.
+    Commands a person runs (setup, protect) read and write.
 
     Install-FakeGitHub mocks `gh` in the Orchestrator module's scope and in the
     caller's, so the orchestrator's own code and a Command run in-process with `&` both
@@ -1343,16 +1343,6 @@ function Invoke-FakeGhRoute {
                 [pscustomobject]$o
             })
             return (ConvertTo-Json -InputObject @($issues) -Depth 5 -Compress)
-        }
-        '^issue create$' {
-            if (-not $Flags['--title'] -or -not $Flags['--body-file']) { throw 'unknown' }
-            $n = Get-FakeNextNumber
-            $labels = if ($Flags['--label']) { @("$($Flags['--label'])" -split ',') } else { @() }
-            $writer = Get-FakeWriter
-            Add-FakeIssue -Number $n -Title $Flags['--title'] -Body (Read-FakeBodyFile -Path $Flags['--body-file']) -Labels $labels `
-                -AuthorAssociation $writer.Association -Login $writer.Login -Type $writer.Type
-            $fake.Changes.Add("#${n}: opened")
-            return "https://github.com/$($fake.Repo)/issues/$n"
         }
         '^issue view$' {
             $issue = $fake.Issues[$Pos[2]]

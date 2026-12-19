@@ -7,9 +7,9 @@ description: Use when mapping dependencies, identifying structural anti-patterns
 
 ## Overview
 
-Prevents structural drift and unplanned side-effects by making the dependency topology visible before changes are committed. Every proposed change gets a blast-radius computation; findings that violate the boundaries in `CONTEXT.md` (`TEMPLATE.md` for a template-owned path) block progress. Standalone, the same eye audits the whole repo and turns what it finds into backlog.
+Prevents structural drift and unplanned side-effects by making the dependency topology visible before changes are committed. Every proposed change gets a blast-radius computation; findings that violate the boundaries in `CONTEXT.md` (`TEMPLATE.md` for a template-owned path) block progress. Standalone, the same eye audits the whole repo and drafts what it finds as issues for the owner to file.
 
-**Primary artifact:** Architecture map with dependency metrics and blast-radius report posted as a PR comment; for an audit, ranked findings written as ISSUES.md blocks.
+**Primary artifact:** Architecture map with dependency metrics and blast-radius report posted as a PR comment; for an audit, ranked findings, each drafted in the report under the issue template's headings.
 
 ## Scope
 
@@ -43,7 +43,7 @@ Prevents structural drift and unplanned side-effects by making the dependency to
 - Blast-radius report (posted as a PR comment via `gh pr comment`)
 - List of blocked / at-risk / safe modules
 - Refactoring recommendation (proceed | refactor first | block)
-- Repo audit: at most 20 ranked findings; each one but the small suggestions written as an ISSUES.md block
+- Repo audit: at most 20 ranked findings; each one but the small suggestions drafted as an issue in the report
 
 ## Core Pattern
 
@@ -115,14 +115,14 @@ Flag any open issue that overlaps with the current blast-radius. Prevents duplic
 
 ### Repo Audit (standalone)
 
-Audit like the senior developer who just inherited the repo and will be paged when it breaks. Changes nothing; its output is backlog.
+Audit like the senior developer who just inherited the repo and will be paged when it breaks. Changes nothing and opens no issue; its output is a report of drafted issues.
 
 1. **Map first.** Read the README, the build and deploy config, the dependency list, the entry points (the Module Maps in `CONTEXT.md` and `TEMPLATE.md`) and the tests. Find the expected load — one person running a script, or many users and processes at once — and say which you assumed. Trace the main flows end to end (input, storage, output) and read those paths fully: user input, auth, data writes, anything shared between processes. Big repo: go deep where a mistake costs the most, not file by file, and say what you did not read.
 2. **Look for** the `review` finding categories, in order: bug, risk, scale, missing test, speed, lean (REFERENCE § Finding categories in `review`). Before calling code unused, grep the whole tree — tests, fixtures, config and string references included.
 3. **Check** each finding the way `review` does: a concrete case or no finding; the smallest fix, preferably one that deletes.
 4. **Dedupe** against open issues (the research loop above) and `.out-of-scope.md`.
 5. **Report**, at most 20 findings, most important first, no severity tags: `What this repo does:` and the load assumed; the numbered three-part findings (defect / case / fix); `Verdict:` healthy, or the numbers to fix first; `Lean: -<N> lines, -<M> dependencies possible.`; `Not checked:`.
-6. **Write each finding as an ISSUES.md block** — except the small suggestions (INFO in `review`'s table), which stay in the report — one per finding, sized with the ISSUES.md scale; template in [REFERENCE.md](REFERENCE.md). `.github/orchestrator/sync.ps1` opens them; `refine` takes it from there.
+6. **Draft each finding as an issue in the report** — except the small suggestions (INFO in `review`'s table), which stay plain findings — one per finding, under the issue template's headings, with no label, estimate or priority line; template in [REFERENCE.md](REFERENCE.md). The owner files the ones they want through `intake` (`.agents/skills/intake/SKILL.md`), the one way in; `refine` sizes and takes it from there.
 
 ## Quick Reference
 
@@ -135,7 +135,7 @@ Audit like the senior developer who just inherited the repo and will be paged wh
 | Shallow module detected | Trigger REFACTOR phase in `implement` |
 | Pattern grade F | Block — raise with `refine` before `plan` |
 | Blast-radius crosses boundary | Post report, await explicit approval |
-| Audit finding (not a small suggestion) | One ISSUES.md block each; `.github/orchestrator/sync.ps1` |
+| Audit finding (not a small suggestion) | One drafted issue each in the report; the owner files it through `intake` |
 
 **Context sensitivity:** Medium. Graph outputs go to filesystem; only summary metrics enter context. Safe to run in Transition Zone if raw outputs are offloaded.
 

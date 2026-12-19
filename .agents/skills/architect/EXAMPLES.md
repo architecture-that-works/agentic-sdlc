@@ -135,13 +135,12 @@ src.domain.service → src.utils.m_http → src.domain.service
    or extract the shared concern into a new module that neither layer imports transitively.
    ```
 
-3. Writes the fix as an ISSUES.md block — no label; `refine` raises the boundary decision to
-   the owner as `human:decision` when it finds one:
+3. Drafts the fix as an issue for the owner to file through `intake` — no label, estimate or
+   priority; `refine` raises the boundary decision to the owner as `human:decision` when it
+   finds one:
 
    ```
-   ISSUE: Break the circular dependency between utils and domain
-   ESTIMATE: 3
-   PRIORITY: P2
+   ### Break the circular dependency between utils and domain
    **Goal**: src/utils/ is generic again and imports nothing from src/domain/.
    **Description**: src.domain.service → src.utils.m_http → src.domain.service. Two valid
    homes for the shared concern exist — a boundary decision.
@@ -150,7 +149,6 @@ src.domain.service → src.utils.m_http → src.domain.service
       module neither layer imports transitively.
    **Acceptance Criteria**:
    - No import cycle; `uv run pytest` passes.
-   END_ISSUE
    ```
 
 The PR is not merged until the circular dependency issue is closed.
@@ -174,12 +172,10 @@ The audit reports eleven findings, most important first. One of them:
      `if name in done: continue`. Four lines.
 ```
 
-Written as the block `sync.ps1` turns into the issue:
+Drafted in the report as the issue the owner files through `intake`:
 
 ```
-ISSUE: Skip already-ingested files in the nightly ingest job
-ESTIMATE: 3
-PRIORITY: P3
+### Skip already-ingested files in the nightly ingest job
 **Goal**: The nightly job's runtime is proportional to new files, not to history.
 **Description**: src/jobs/ingest.py:L40-61 parses every inbox file each night; nothing marks a
 file as done, so the run grows by one night's files every night (40 minutes after 200 nights).
@@ -189,7 +185,6 @@ file as done, so the run grows by one night's files every night (40 minutes afte
 **Acceptance Criteria**:
 - Running the job twice on the same inbox parses each file once.
 - `uv run pytest` passes.
-END_ISSUE
 ```
 
 The three small suggestions stay in the report. It ends:

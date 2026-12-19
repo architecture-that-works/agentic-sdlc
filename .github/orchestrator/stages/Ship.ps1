@@ -542,7 +542,10 @@ function Invoke-Ship {
 
 # ── After the merge ───────────────────────────────────────────────────────────
 # Shared by the orchestrator's own merge and the owner's merge of a held PR: the issue
-# reaches agent:shipped and gets its signal comment — nothing else. Ship makes no
+# reaches agent:shipped and gets its signal comment, then the follow-ups its last
+# implement attempt proposed are opened (Open-FollowUps, #536) — so a PR the owner
+# merges by hand gets its follow-ups too, and one that never merges gets none. A
+# follow-up that cannot be opened never un-ships the issue. Ship makes no
 # commit, push or branch switch after the merge: knowledge reaches the default branch
 # only inside the reviewed PR (#349), and returning to a clean default branch is the
 # orchestrator's final cleanup and New-FeatureBranch's job.
@@ -551,6 +554,11 @@ function Complete-Ship {
 
     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:shipped'
     Add-Comment -Number $IssueNumber -Body "🤖✅ Merged`n`nPR #$PRNumber $How. Issue closed."
+    try {
+        $null = Open-FollowUps -IssueNumber $IssueNumber
+    } catch {
+        Write-Log "  ⚠️ Could not open the follow-ups of #${IssueNumber}: $_" -Color Yellow
+    }
 
     Write-Log "✅ Merged PR #$PRNumber — issue #$IssueNumber complete." -Color Green
 }

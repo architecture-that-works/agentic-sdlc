@@ -181,7 +181,7 @@ Describe 'Decision: the hourly check' {
 }
 
 # The labels setup creates: every state label, with the colour and description its row
-# of $StateLabels holds — setup.ps1 writes no state label of its own.
+# of $StateLabels holds, and no other — setup.ps1 writes no label of its own.
 Describe 'Decision: the state labels setup creates' {
     BeforeAll {
         $script:repo = Start-Journey -Name 'Decision: the state labels setup creates' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
@@ -201,6 +201,13 @@ Describe 'Decision: the state labels setup creates' {
             $created.Description | Should -Not -BeNullOrEmpty -Because $row.Name
             $created.Description | Should -Be $row.Description -Because $row.Name
         }
+    }
+
+    It 'setup creates only the state labels, none of <Name>' -ForEach @(
+        @{ Name = 'planning' }, @{ Name = 'enhancement' }, @{ Name = 'bug' }
+    ) {
+        @($global:FakeGitHub.RepoLabels.Keys) | Sort-Object | Should -Be (@($script:table.Name) | Sort-Object)
+        $global:FakeGitHub.RepoLabels.Contains($Name) | Should -BeFalse
     }
 
     It 'no state label''s name is written in setup.ps1' {

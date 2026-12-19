@@ -22,7 +22,7 @@ through its callers).
 
 **Owns:** Red-Green-Refactor loop enforcement, the smallest-complete-change rule (reach of a change, reuse ladder, lean refactor), acceptance criteria traceability to the PRD, mocking rules, deep-module REFACTOR target, test suite ergonomics with pytest.
 
-**Does not own:** Test infrastructure provisioning (`tests/README.md`), root-cause analysis of a failure (→ `diagnosis`), PR creation (the orchestrator), code review (→ `review`), performance infrastructure.
+**Does not own:** Test infrastructure provisioning (`tests/README.md`), root-cause analysis of a failure (→ `diagnosis`), PR creation and opening follow-up issues (the orchestrator), code review (→ `review`), performance infrastructure.
 
 **Interfaces with:** `plan` — testing decisions in the PRD drive the RED phase. `diagnosis` — a bug fix starts from its root-cause statement. `review` — judges the change against these rules, the one standard for both stages; reads the closing `Left undone:` / `Issues discovered:` lines.
 
@@ -46,7 +46,8 @@ through its callers).
 - The tests of what you changed pass; the full suite passes in the orchestrator's verification run
 - Minimal implementation code that satisfies acceptance criteria
 - Refactored modules with deeper interfaces and less duplication
-- A closing note, given as the checked answer that `answer.schema.json` beside this skill defines — three lists, `implemented`, `left_undone` and `issues_discovered`, and the flag `already_met`, each field described there. Set `already_met` true only when existing code already meets every acceptance criterion and you changed nothing; an issue with no change and `already_met` false stays open for the owner, never closed as done. In an orchestrator run the orchestrator posts every item to the issue, under `Implemented:`, `Left undone:` and `Issues discovered:`, for `review` and the owner, and writes it into the pull request
+- A closing note, given as the checked answer that `answer.schema.json` beside this skill defines — three lists, `implemented`, `left_undone` and `issues_discovered`, the list `follow_ups` and the flag `already_met`, each field described there. Set `already_met` true only when existing code already meets every acceptance criterion and you changed nothing; an issue with no change and `already_met` false stays open for the owner, never closed as done. In an orchestrator run the orchestrator posts every item to the issue, under `Implemented:`, `Left undone:`, `Issues discovered:` and `Follow-ups:`, for `review` and the owner, and writes it into the pull request
+- **You never open an issue.** You never open, label or edit a GitHub issue — no `gh issue create`, no `gh api` call that writes one — and you never edit `ISSUES.md`. Each follow-up the work needs goes only in `follow_ups`: its title, why it is needed, and whether it waits on the owner. The orchestrator opens every follow-up after the pull request merges, unlabelled and linked to this issue, so it enters the flow like any other; one that waits on the owner stops at `human:decision` until they answer. A change to `ISSUES.md` is reverted before the commit
 - Optionally `placement_deviations` in the same answer — one item (`logic`, `module_map_row`, `file`, `reason`) per piece of logic placed outside the file § Placement names; written into the pull request as a `Placement deviation:` item under Issues discovered, for `review` to judge
 
 ## Core Pattern
@@ -73,6 +74,7 @@ The Architecture Impact section of the issue names, per piece of new logic, the 
 Write exactly one pytest test that verifies a specific behaviour through a public interface.
 
 **Rules:**
+- Before writing a new test, look for the existing test or table that should gain a row ([REFERENCE.md](REFERENCE.md) § Test Strategy)
 - Test must fail before any implementation is written — verify this
 - Run the tests of what you changed (a test, a file or a folder), not the whole suite; the orchestrator's verification runs the full suite
 - Test targets a public interface, never internal implementation details
@@ -132,7 +134,7 @@ Once GREEN, refactor to make the implementation deep: maximum behaviour behind t
 
 ### Acceptance Criteria Traceability
 
-Every test must map to a user story or testing decision in the Lean PRD. If a test cannot be traced to the PRD, it is either out of scope (delete it) or the PRD is incomplete (update it before continuing).
+Each acceptance criterion is covered by a test, existing or new, at the lowest level that can catch it ([REFERENCE.md](REFERENCE.md) § Test Strategy); a docs or config criterion is verified by its check. The full rules, and what to do with a test that traces to no criterion, are in [REFERENCE.md](REFERENCE.md) § Acceptance Criteria Traceability — Full Rules.
 
 ## Quick Reference
 

@@ -27,14 +27,17 @@
          children[] array sized >= 3.
       3. PRD published into the parent issue body section (AGENT-PRD markers); a
          signal comment announces it for downstream agents and humans.
-      4. Child-issue emission -- sync.ps1 block format (LABELS:/ESTIMATE:/
-         PRIORITY: header + one section per issue-template heading).
-         children[0] is the tracer bullet; children are created over REST and their
-         numbers recorded in the parent's carrier (`children`); the parent then ends
-         at agent:split and is never built itself (#523).
+      4. Child-issue emission -- one section per issue-template heading; no label,
+         estimate or priority line (refine sizes children). children[0] is the tracer
+         bullet; every child is opened through New-AgentIssue (lib/GitHub.ps1) -- title
+         and body only, no label, ending with the Parent footer -- and its number
+         recorded in the parent's carrier (`children`); the parent then ends at
+         agent:split and is never built itself (#523).
       5. Heuristic:
-           * wide blast OR open_questions[] non-empty -> human:decision
-         Children may opt UP to human:decision via the synthesised PRD; never down.
+           * wide blast OR open_questions[] non-empty -> the child needs the owner
+         A child may opt UP via the synthesised PRD's needs_owner; never down. Needing
+         the owner is an advisory planner note in the child's body for refine, never a
+         label: refine, not the planner, decides whether to ask the owner.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -135,27 +138,26 @@ function Test-NarrowBlast {
     return $false
 }
 
-# ── Labelling heuristic ──────────────────────────────────────────────────────
-# No label when blast is narrow AND there are no unresolved open_questions.
-# Either signal flips the issue to human:decision — correctness for recursive issue
-# creation matters more than throughput.
+# ── Needs-the-owner heuristic ────────────────────────────────────────────────
+# A child needs the owner when the blast is wide OR unresolved open_questions remain —
+# correctness for recursive issue creation matters more than throughput. Needing the
+# owner is an advisory note for refine, never a label.
 
-function Get-PlanLabel {
+function Test-PlanNeedsOwner {
     param(
         [Parameter(Mandatory)][bool]$NarrowBlast,
         [int]$OpenQuestionCount = 0
     )
-    if ($NarrowBlast -and $OpenQuestionCount -eq 0) { return '' }
-    return 'human:decision'
+    return -not ($NarrowBlast -and $OpenQuestionCount -eq 0)
 }
 
-# ── Child-issue block format (matches sync.ps1 ISSUE: ... END_ISSUE) ──
-# Returns the body string for one child issue — header fields first, then one
-# section per heading of the issue template (Get-IssueHeadings, lib/Util.ps1), in
-# template order and in the style the template writes it. No heading is spelled
-# here: the template is the one place they are written (#369). The block is
-# identical in shape to a hand-written ISSUES.md block so existing tooling
-# (sync.ps1, the refine phase parser) handles them unchanged.
+# ── Child-issue body ─────────────────────────────────────────────────────────
+# Returns the body string for one child issue: one section per heading of the issue
+# template (Get-IssueHeadings, lib/Util.ps1), in template order and in the style the
+# template writes it (Format-HeadingBlock, lib/Util.ps1). No heading is spelled here:
+# the template is the one place they are written (#369). Nothing else goes above the
+# headings — no label, estimate or priority line: refine sizes a child on the board
+# like any other issue (#539).
 #
 # -Sections maps heading name → value (a hashtable, or the planner's JSON object).
 # A list heading takes an array of strings, an inline heading a string. A heading
@@ -163,90 +165,31 @@ function Get-PlanLabel {
 
 function Format-ChildIssue {
     param(
-        [string]$Label,
-        [int]$Estimate = 0,
-        [string]$Priority,
         $Sections = @{},
         [string]$Footer = ''
     )
-    $placeholder = '_(populated by plan synthesis)_'
-    $sb = [System.Text.StringBuilder]::new()
-    if ($Label) { $null = $sb.AppendLine("LABELS: $Label") }
-    if ($Estimate -gt 0) { $null = $sb.AppendLine("ESTIMATE: $Estimate") }
-    if ($Priority)       { $null = $sb.AppendLine("PRIORITY: $Priority") }
-    if ($sb.Length -gt 0) { $null = $sb.AppendLine() }
-    foreach ($heading in @(Get-IssueHeadings)) {
+    $blocks = foreach ($heading in @(Get-IssueHeadings)) {
         $value = $null
         if ($Sections -is [System.Collections.IDictionary]) {
             if ($Sections.Contains($heading.Name)) { $value = $Sections[$heading.Name] }
         } elseif ($Sections -and $Sections.PSObject.Properties[$heading.Name]) {
             $value = $Sections.PSObject.Properties[$heading.Name].Value
         }
-        $items = @(@($value) | Where-Object { $null -ne $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() })
-
-        if ($heading.Style -eq 'inline') {
-            $text = if ($items.Count -gt 0) { $items -join ' ' } else { $placeholder }
-            $null = $sb.AppendLine("**$($heading.Name)**: $text")
-            continue
-        }
-        $null = $sb.AppendLine("**$($heading.Name)**:")
-        if ($items.Count -eq 0) { $items = @($placeholder) }
-        $i = 1
-        foreach ($item in $items) {
-            $line = switch ($heading.Style) {
-                'numbered' { "$i. $item" }
-                'checkbox' { "- [ ] $item" }
-                default    { "- $item" }
-            }
-            $null = $sb.AppendLine($line)
-            $i++
-        }
+        Format-HeadingBlock -Heading $heading -Items @(@($value) | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })
     }
-    if ($Footer) {
-        $null = $sb.AppendLine()
-        $null = $sb.AppendLine($Footer.Trim())
-    }
-    return $sb.ToString().TrimEnd()
+    $body = @($blocks) -join "`n"
+    if ($Footer) { $body += "`n`n$($Footer.Trim())" }
+    return $body.TrimEnd()
 }
 
-function New-ChildIssue {
-    param(
-        [Parameter(Mandatory)][int]$ParentNumber,
-        [Parameter(Mandatory)][pscustomobject]$Child
-    )
+# The body of one child issue from the planner's child object: its sections, and the
+# advisory planner note when it needs the owner. New-AgentIssue
+# adds the `Parent: #<n>` line.
+function Format-PlanChildBody {
+    param([Parameter(Mandatory)][pscustomobject]$Child, [bool]$NeedsOwner = $false)
     $sections = if ($Child.PSObject.Properties['sections'] -and $Child.sections) { $Child.sections } else { @{} }
-    $estimate = 0
-    if ($Child.PSObject.Properties['estimate'] -and $null -ne $Child.estimate) { try { $estimate = [int]$Child.estimate } catch { $estimate = 0 } }
-    $priority = ''
-    if ($Child.PSObject.Properties['priority'] -and $Child.priority) { $priority = "$($Child.priority)" }
-    # The planner's human:decision heuristic becomes a note for refine, not a label.
-    $note = if ($Child.label -eq 'human:decision') {
-        "_Planner note: wide blast radius or open questions — refine should confirm the decisions with the owner._`n`n"
-    } else { '' }
-    $body = Format-ChildIssue `
-        -Label    '' `
-        -Estimate $estimate `
-        -Priority $priority `
-        -Sections $sections `
-        -Footer   "${note}Parent: #$ParentNumber"
-
-    $tmp = New-TemporaryFile
-    try {
-        $body | Out-File $tmp.FullName -Encoding utf8
-        # Created over REST, and the child's number read from the API's `number` field —
-        # the parent's carrier records it (`children`), so it is never parsed from text.
-        # No label at creation: a child is refined on open like any issue, and refine
-        # (not the planner) decides whether it needs a decision from the owner.
-        $out = gh api "repos/$KanbanRepo/issues" --method POST -f "title=$($Child.title)" -F "body=@$($tmp.FullName)" --jq '.number' 2>&1 | Out-String
-        $number = 0
-        if ($LASTEXITCODE -ne 0 -or -not [int]::TryParse($out.Trim(), [ref]$number) -or $number -le 0) {
-            Write-Log "  ⚠️ Could not create child issue '$($Child.title)': $($out.Trim())" -Color Yellow
-            return $null
-        }
-        return $number
-    } finally {
-        Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
-    }
+    $note = if ($NeedsOwner) { '_Planner note: wide blast radius or open questions — refine should confirm the decisions with the owner._' } else { '' }
+    return Format-ChildIssue -Sections $sections -Footer $note
 }
 
 # ── Lean PRD body section ───────────────────────────────────────────────────
@@ -356,14 +299,12 @@ Return ONLY valid JSON — no fences, no prose — matching this shape:
   "user_stories": ["<As a ..., I want ..., so that ...>", "<...>", "<...>"],
   "tracer_bullet": "<single narrowest vertical slice that proves the pipe end-to-end>",
   "implementation_decisions": ["<schema/contract only — no file paths>"],
-  "testing_decisions": ["<unit/integration/acceptance per touched module>"],
+  "testing_decisions": ["<per behaviour: the existing table or test that gains rows, at the lowest level that can catch the bug; a new test only for new behaviour>"],
   "out_of_scope": ["<X — deferred because Y>"],
   "children": [
     {
       "title": "<short, action-oriented child issue title>",
-      "label": "<leave empty, or 'human:decision'>",
-      "estimate": 2,
-      "priority": "P3",
+      "needs_owner": false,
       "sections": {
 $sectionShape
       }
@@ -376,13 +317,12 @@ Rules:
   a list (array of strings) where the shape shows one, otherwise one string.
 - children[0] MUST be the tracer bullet (narrowest vertical slice).
 - >= 3 children in total.
-- Assign the 'human:decision' label if the child genuinely needs a human decision
-  (UX, credentials, business call). Otherwise leave the label empty.
-  The orchestrator may upgrade to human:decision based on the blast-radius heuristic;
-  it never downgrades.
-- Estimates are one of $($EstimateScale -join '/') (Fibonacci). Use $($OrchestratorConfig.DecomposeThreshold) or more only when
-  the child needs decomposition itself — prefer breaking it further.
-- Priorities are $($PriorityScale -join ', '), $($PriorityScale[0]) the highest. Use P3 unless the child is explicitly higher.
+- Set "needs_owner" to true if the child genuinely needs a human decision
+  (UX, credentials, business call); otherwise false. Never name a label: the
+  orchestrator opens every child without one. It may upgrade needs_owner based on
+  the blast-radius heuristic; it never downgrades.
+- Keep each child small enough to build without decomposing it again: an issue sized
+  $($OrchestratorConfig.DecomposeThreshold) story points or more is split. Refine sizes and prioritises every child.
 "@
 
     $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'PRD synthesis'
@@ -453,13 +393,13 @@ function Invoke-PlanDecomposition {
     Add-Comment -Number $IssueNumber -Body "🤖 Plan — Lean PRD published`n`n$announce"
     Write-Log "  Lean PRD written into #$IssueNumber body and announced via signal comment" -Color Green
 
-    # ── 4. Labelling heuristic ──────────────────────────────────────────────
+    # ── 4. Needs-the-owner heuristic ────────────────────────────────────────
     $blastText = Get-IssueBlastRadius -IssueNumber $IssueNumber
     $narrow    = Test-NarrowBlast -BlastText $blastText
     $state     = Get-IssueState -IssueNumber $IssueNumber
     $openCount = if ($state -and $state.open_questions) { @($state.open_questions).Count } else { 0 }
-    $defaultLabel = Get-PlanLabel -NarrowBlast $narrow -OpenQuestionCount $openCount
-    Write-Log "  Heuristic: narrowBlast=$narrow openQuestions=$openCount → default label = $defaultLabel" -Color DarkGray
+    $allNeedOwner = Test-PlanNeedsOwner -NarrowBlast $narrow -OpenQuestionCount $openCount
+    Write-Log "  Heuristic: narrowBlast=$narrow openQuestions=$openCount → every child needs the owner = $allNeedOwner" -Color DarkGray
 
     # ── 5. Child-issue emission ─────────────────────────────────────────────
     $children = if ($prd.PSObject.Properties['children']) { @($prd.children) } else { @() }
@@ -472,16 +412,13 @@ function Invoke-PlanDecomposition {
     $created = [System.Collections.Generic.List[int]]::new()
     $lines   = [System.Collections.Generic.List[string]]::new()
     foreach ($c in $children) {
-        # Children may opt UP to human:decision (Claude flagged it as such); the heuristic
-        # may opt the orchestrator's default UP to human:decision — never down.
-        $modelLabel = if ($c.PSObject.Properties['label'] -and $c.label) { "$($c.label)" } else { '' }
-        $effective  = if ($modelLabel -eq 'human:decision' -or $defaultLabel -eq 'human:decision') { 'human:decision' } else { '' }
-        $c | Add-Member -NotePropertyName label -NotePropertyValue $effective -Force
-
-        $number = New-ChildIssue -ParentNumber $IssueNumber -Child $c
+        # A child may opt UP to needing the owner (the model flagged it); the heuristic
+        # may opt every child UP — never down.
+        $needsOwner = $allNeedOwner -or ($c.PSObject.Properties['needs_owner'] -and $c.needs_owner -eq $true)
+        $number = New-AgentIssue -ParentNumber $IssueNumber -Title "$($c.title)" -Body (Format-PlanChildBody -Child $c -NeedsOwner $needsOwner)
         if ($number) {
             $created.Add($number)
-            $note = if ($effective) { " ($effective)" } else { '' }
+            $note = if ($needsOwner) { ' (needs the owner)' } else { '' }
             $lines.Add("- #$number — $($c.title)$note")
         }
     }
@@ -594,7 +531,9 @@ place the logic by the Module Map yourself. Follow the plan skill's § Placement
 
 Write an ordered implementation plan: the concrete steps an engineer (or coding
 agent) will take to satisfy every requirement and acceptance criterion, in order.
-Reference the files the plan changes. Keep it tight — 3 to 8 numbered steps, no preamble.
+Reference the files the plan changes. Name the existing test file or table that gains rows;
+add a test file only for new behaviour (.agents/skills/implement/REFERENCE.md § Test Strategy).
+Keep it tight — 3 to 8 numbered steps, no preamble.
 
 Read the official docs of each package that is new to the repository or central to
 the change, with your web tool and from the approved documentation sites only (the

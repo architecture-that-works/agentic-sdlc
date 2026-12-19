@@ -19,16 +19,26 @@ _PACKAGE = (__spec__.name if __spec__ else __name__).partition(".")[0]
 _PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 
-def _editable_from(dist: Distribution) -> Path | None:
-    """The folder an editable install of ``dist`` points at, if it is one."""
-    raw = dist.read_text("direct_url.json")
+def _editable_dir(raw: str | None) -> Path | None:
+    """The unresolved folder a direct_url.json text points at, if it is an editable install."""
     if not raw:
         return None
     info = json.loads(raw)
     url = urlparse(info.get("url", ""))
     if url.scheme != "file" or not info.get("dir_info", {}).get("editable"):
         return None
-    return Path(url2pathname(url.path)).resolve()
+    return Path(url2pathname(url.path))
+
+
+def _editable_from(dist: Distribution) -> Path | None:
+    """The folder an editable install of ``dist`` points at, if it is one."""
+    folder = _editable_dir(dist.read_text("direct_url.json"))
+    return folder.resolve() if folder else None
+
+
+def _is_project(folder: Path | None, project: Path) -> bool:
+    """Whether an editable install's folder is the project folder."""
+    return folder == project
 
 
 def _own_distribution() -> Distribution:
@@ -37,9 +47,17 @@ def _own_distribution() -> Distribution:
     for name in packages_distributions().get(_PACKAGE, []):
         return distribution(name)
     for dist in distributions():
-        if _editable_from(dist) == _PROJECT_DIR:
+        if _is_project(_editable_from(dist), _PROJECT_DIR):
             return dist
     raise PackageNotFoundError(_PACKAGE)
+
+
+def _identity_from(meta: tuple[str, str] | None, package: str) -> tuple[str, str]:
+    """The name and version on the page, given the metadata name and version, if any."""
+    if meta is None:
+        return package, "v0.0.0"
+    name, version = meta
+    return name, f"v{version}"
 
 
 def _identity() -> tuple[str, str]:
@@ -47,9 +65,10 @@ def _identity() -> tuple[str, str]:
     template shows its own and a project shows its own."""
     try:
         meta = _own_distribution().metadata
-        return meta["Name"], f"v{meta['Version']}"
+        found: tuple[str, str] | None = (meta["Name"], meta["Version"])
     except PackageNotFoundError:
-        return _PACKAGE, "v0.0.0"
+        found = None
+    return _identity_from(found, _PACKAGE)
 
 
 def _route(path: str, identity: tuple[str, str]) -> tuple[int, str, bytes]:
