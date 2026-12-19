@@ -174,6 +174,7 @@ function New-FakeGitHub {
         RefuseSurvey   = $false       # the open-issues listing the hourly check reads fails (HTTP 502)
         RefuseIssueCreate = $false    # every new issue over REST fails (HTTP 422)
         RefuseMergedList = $false     # the merged pull requests listing (pulls?state=closed) fails (HTTP 502)
+        RefuseBoard    = $false       # every board item listing (gh project item-list) fails
         RefusePrReady  = $false       # every `gh pr ready` (and `--undo`) fails (HTTP 502)
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
@@ -1336,6 +1337,7 @@ function Invoke-FakeGhRoute {
                     $o[$f] = switch ($f) {
                         'number' { $issue.Number }
                         'title'  { $issue.Title }
+                        'body'   { $issue.Body }
                         'url'    { "https://github.com/$($fake.Repo)/issues/$($issue.Number)" }
                         'labels' { @($issue.Labels | ForEach-Object { [pscustomobject]@{ name = $_ } }) }
                         default  { throw "issue field '$f'" }
@@ -1381,7 +1383,9 @@ function Invoke-FakeGhRoute {
         '^issue close$' {
             $issue = Get-FakeIssueRecord -Number ([int]$Pos[2])
             $issue.State = 'CLOSED'
-            $issue.StateReason = if ($Flags['--reason'] -eq 'not planned') { 'not_planned' } else { 'completed' }
+            $issue.StateReason = switch ($Flags['--reason']) { 'not planned' { 'not_planned' } 'duplicate' { 'duplicate' } default { 'completed' } }
+            # The issue a duplicate was closed into (gh's --duplicate-of), or $null.
+            $issue | Add-Member -NotePropertyName DuplicateOf -NotePropertyValue $(if ($Flags['--duplicate-of']) { [int]$Flags['--duplicate-of'] } else { $null }) -Force
             $issue.ClosedBy = (Get-FakeWriter).Login
             Update-FakeActivity $issue
             $fake.Changes.Add("#$($issue.Number): closed")
@@ -1538,6 +1542,7 @@ function Invoke-FakeGhRoute {
             return ''
         }
         '^project item-list$' {
+            if ($fake.RefuseBoard) { Stop-FakeGh 1 'gh: Could not resolve to a ProjectV2 with the number 0.' }
             return (@{ items = @($fake.Board); totalCount = $fake.Board.Count } | ConvertTo-Json -Depth 6 -Compress)
         }
         '^project item-add$' {

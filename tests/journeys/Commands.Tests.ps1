@@ -1161,6 +1161,7 @@ Describe 'Command journey: start' {
                 text = 'Greet by first name or full name?'; raised_by = 'refine'
                 decision = 'First name — because it reads friendlier'; alternatives = @('Full name — formal')
             }
+            Add-RefineEstimate
             Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($question))
             Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
             Add-EngineResult -Task Plan -Answer (New-PlanAnswer)

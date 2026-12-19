@@ -273,6 +273,16 @@ function New-QuestioningAnswer {
     } | ConvertTo-Json -Depth 6 -Compress | ConvertFrom-Json)
 }
 
+# Scripts the estimate refine asks for when it cannot read the issue's board fields — an
+# issue on no board, as a journey's issue is unless it states one (#564): the structure
+# call's reply holding only -Estimate, which refine records in the carrier and nowhere
+# else (default 2: below ImplementLargeFrom, so a build runs ImplementSmall). Scripted
+# before the questioning, which follows it.
+function Add-RefineEstimate {
+    param([int]$Estimate = 2)
+    Add-EngineResult -Task Refine -Reply ([ordered]@{ body = $null; estimate = $Estimate; priority = $null } | ConvertTo-Json -Compress)
+}
+
 # The answer check's checked answer (.agents/skills/refine/answer-check.schema.json), as
 # the engine hands it back: scripted with Add-EngineResult -Task Refine -Answer.
 function New-AnswerCheckAnswer {

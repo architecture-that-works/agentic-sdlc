@@ -380,17 +380,36 @@ function Complete-StrayClose {
     return $row
 }
 
+# Decision: the `gh issue close` arguments for -CloseReason, a key of $KanbanCloseReasons
+# given to gh in its words (`not planned`), with --duplicate-of when -DuplicateOf names an
+# issue. Throws on any other reason.
+function Get-CloseArguments {
+    param([int]$IssueNumber, [string]$Repo, [string]$CloseReason, [int]$DuplicateOf = 0)
+    if (-not $KanbanCloseReasons.ContainsKey($CloseReason)) {
+        throw "Close-WithoutMerge: '$CloseReason' is not a close reason — the list is `$KanbanCloseReasons in lib/GitHub.ps1."
+    }
+    $ghArgs = @('issue', 'close', "$IssueNumber", '--repo', $Repo, '--reason', $KanbanCloseReasons[$CloseReason])
+    if ($DuplicateOf -gt 0) { $ghArgs += @('--duplicate-of', "$DuplicateOf") }
+    return $ghArgs
+}
+
 # The orchestrator's own close of an issue that needs no pull request: the close note
 # with its own -Reason, posted before the close so the closed event finds it, then the
 # close itself and the same clean-up as any closed issue. A retry after a failed close
 # finds the note already there and posts no second one. Once the issue is closed the
 # clean-up never fails the caller: the closed event and reconciliation both repair it.
+# -CloseReason is GitHub's close reason, a key of $KanbanCloseReasons: completed (the
+# default), not_planned or duplicate; -DuplicateOf names the issue a duplicate is folded into.
 function Close-WithoutMerge {
-    param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][string]$Reason)
+    param(
+        [Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][string]$Reason,
+        [string]$CloseReason = 'completed', [int]$DuplicateOf = 0
+    )
+    $ghArgs = Get-CloseArguments -IssueNumber $IssueNumber -Repo $KanbanRepo -CloseReason $CloseReason -DuplicateOf $DuplicateOf
     if (-not (Test-CloseNote -IssueNumber $IssueNumber)) {
         Add-Comment -Number $IssueNumber -Body (Format-CloseNote -Reason $Reason -ClosedBy 'the orchestrator')
     }
-    $out = gh issue close $IssueNumber --repo $KanbanRepo --reason completed 2>&1 | Out-String
+    $out = gh @ghArgs 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "Could not close issue #${IssueNumber}: $($out.Trim())" }
     try { $null = Complete-ClosedIssue -IssueNumber $IssueNumber }
     catch { Write-Log "  ⚠️ #$IssueNumber closed; its clean-up is left to the closed event: $($_.Exception.Message)" -Color Yellow }

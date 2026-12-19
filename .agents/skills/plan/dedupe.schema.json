@@ -1,0 +1,37 @@
+{
+  "title": "Plan dedupe answer",
+  "description": "The epic dedupe gate's judgement: which of this issue's requirements an open issue or an out-of-scope ledger entry already covers. Key terms in common are not an overlap; only a covered requirement is.",
+  "type": "object",
+  "properties": {
+    "overlaps": {
+      "type": "array",
+      "description": "One item per requirement of this issue that a candidate already covers. Empty when no candidate covers any requirement: the epic is then split.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": ["issue", "out_of_scope"],
+            "description": "\"issue\" for an open issue, \"out_of_scope\" for a heading of the out-of-scope ledger."
+          },
+          "ref": {
+            "type": ["integer", "string"],
+            "description": "The open issue's number, or the ledger heading, exactly as the candidate list gives it."
+          },
+          "requirement": {
+            "type": "string",
+            "description": "The requirement of this issue that the candidate covers, as the issue states it."
+          },
+          "covered_by": {
+            "type": "string",
+            "description": "The candidate's text that covers the requirement."
+          }
+        },
+        "required": ["source", "ref", "requirement", "covered_by"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["overlaps"],
+  "additionalProperties": false
+}
