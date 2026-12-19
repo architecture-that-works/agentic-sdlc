@@ -174,7 +174,9 @@ setup; nothing else copies the values.
   Priority field with these options; an older option such as `P0` is never offered or set.
 - **Estimate** — `$EstimatePoints`: Fibonacci story points. Each row gives a value, what it
   means (from a trivial single-file change to an epic that needs you) and the turn budget the
-  implement stage gets for it. An issue at `DecomposeThreshold` points or more is an epic: plan
+  implement stage gets for it. Refine records the estimate in the issue's carrier (`estimate`)
+  as well as on the board, and plan, implement and review read the carrier — never the board,
+  so a failed board read cannot let an epic through. An issue at `DecomposeThreshold` points or more is an epic: plan
   splits it into child issues instead of building it (§ After a split), and refine sizes each
   child in turn.
 
@@ -216,6 +218,12 @@ child issues, each written under the issue template's headings alone and ending 
 `Parent: #N` — no label, estimate or priority: refine sizes each child like any issue. The parent records the child numbers in its carrier
 (`children`) and ends at `agent:split`. Its 🤖 comment names every child.
 
+- **A split that looks like a duplicate asks you first.** Before it splits, plan has the open
+  issues and `.out-of-scope.md` headings that share the epic's key terms judged against its
+  requirements. Shared words alone split as usual; a requirement already covered holds the epic
+  at `human:decision` with the overlaps listed and three choices: fold into #N (closed as a
+  duplicate of #N), split anyway, or drop (closed as not planned). Your choice is carried out
+  on the next run.
 - **The parent is never built.** `agent:split` starts no run and has no route to `agent:backlog`.
   The implement queue takes the lowest-numbered `agent:backlog` issue (`Get-NextQueuedIssue`),
   so it takes the children and never the parent.

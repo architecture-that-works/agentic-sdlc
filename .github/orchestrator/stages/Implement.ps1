@@ -380,8 +380,7 @@ function Invoke-Develop {
 
     # The closing note is a checked answer (#418): the engine checks it against the
     # skill's schema, and a run without one comes back failed.
-    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/implement/answer.schema.json') |
-              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+    $schema = Get-SkillSchema -Skill 'implement' -File 'answer.schema.json'
 
     $run = Invoke-EngineTask -Task $devTask -Prompt $prompt -Label 'Implement' `
         -Tools 'Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep' -MaxTurns $devTurns -OnToolCall $onToolCall -Schema $schema

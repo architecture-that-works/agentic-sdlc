@@ -149,6 +149,16 @@ function Get-IssueState {
     return $carrier.State
 }
 
+# The one reader of an issue's estimate, for plan's epic test, implement's task and turn
+# budget, and review: the `estimate` refine recorded in the carrier (Get-EstimateFromFields),
+# 0 when there is no carrier, no estimate or it is not a number. The board is never read
+# for it: a failed board read, or an issue missing from the board, read as 0 and let an
+# epic through to a build (#564). The board's Estimate field is a copy refine writes.
+function Get-IssueEstimate {
+    param([int]$IssueNumber)
+    return Get-EstimateFromFields -Fields (Get-IssueState -IssueNumber $IssueNumber)
+}
+
 # Decision: the issue body with the marker-bounded -Section upserted — replaced in place
 # when -BeginMarker … -EndMarker is there, otherwise appended after a blank line. The one
 # definition behind every body writer (the carrier, the Agent Brief, every section).

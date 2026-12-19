@@ -140,13 +140,14 @@ The orchestrator runs the plan stage non-interactively via `Invoke-Plan` in `.gi
 Standalone invocation:
 
 ```pwsh
-# Runs dedupe → PRD synthesis → child emission for one parent epic issue.
-# Returns the number of children created, or $null if the dedupe gate aborted.
+# For an epic (the carrier's estimate ≥ DecomposeThreshold): dedupe → PRD synthesis →
+# child emission. Returns how the plan ended: split, held (on the dedupe question) or
+# closed (the owner chose fold or drop) — never done for an epic.
 Import-Module .github/orchestrator/Orchestrator.psd1
 Invoke-Plan -IssueNumber 42
 ```
 
-The orchestrator (`Invoke-Orchestration -From refine`) calls the same function directly. On success the function marks `readiness.planned` in the issue-carried AGENT-STATE block; on a dedupe hit it posts a `🤖❌ Plan Aborted — duplicate` signal comment and returns `$null` without flipping readiness.
+The orchestrator (`Invoke-Orchestration -From refine`) calls the same function directly. On success the function marks `readiness.planned` in the issue-carried AGENT-STATE block. Sharing key terms with an open issue or an `.out-of-scope.md` heading aborts nothing: one checked call (`dedupe.schema.json` beside this skill) judges whether a candidate covers one of the epic's requirements. A covered requirement holds the epic at `human:decision` through one open question — fold into #N (A), split anyway, or drop — without flipping readiness; the owner's chosen option is carried out on the next run and never asked again. A PRD with zero children fails the attempt.
 
 ## Planner note — when a child needs a human
 

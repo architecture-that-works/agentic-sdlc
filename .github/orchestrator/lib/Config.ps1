@@ -616,7 +616,10 @@ function Get-RunStartLabels {
 #   Follows  what the orchestrator does next:
 #              next   the next stage; after ship the round is over (merged or held)
 #              close  close the issue without a pull request, as closed without a merge
-#                     (Close-WithoutMerge: no state label, Shipped lane); attempts reset
+#                     (Close-WithoutMerge: no state label, Shipped lane); attempts reset.
+#                     Implement's no_change (already implemented), and plan's closed —
+#                     the owner chose fold or drop for an epic's dedupe question, carried
+#                     on the result as CloseReason, DuplicateOf and Note (#564)
 #              split  the plan split the issue into child issues: the refine run ends at
 #                     agent:split, never agent:backlog — the children are built, the
 #                     issue itself never is
@@ -635,7 +638,11 @@ function Get-RunStartLabels {
 # error without Data.Outcome is 'failed', not recorded.
 $StageOutcomes = [ordered]@{
     done        = @{ Follows = 'next' }
+    # Plan held an epic on its dedupe question: the refine run's readiness gate fails on
+    # the open question and asks the owner (human:decision) — never a build.
+    held        = @{ Follows = 'next' }
     no_change   = @{ Follows = 'close' }
+    closed      = @{ Follows = 'close' }
     split       = @{ Follows = 'split' }
     shipped    = @{ Follows = 'stop' }
     usage_limit = @{ Follows = 'pause' }
@@ -830,14 +837,12 @@ function Get-OrchestratorContext {
 }
 
 # ── Model + turn-budget selectors ────────────────────────────────────────────
+# Each takes the estimate as input; the one reader of an issue's estimate is
+# Get-IssueEstimate (lib/GitHub.ps1), which reads the carrier.
 
-function Get-IssueEstimate {
-    param([int]$IssueNumber)
-    return Get-EstimateFromFields -Fields (Get-ProjectFieldValues -IssueNumber $IssueNumber)
-}
-
-# The estimate the board's field values hold (a decision): the estimate as a whole number,
-# or 0 when there are no values, the field is empty or it is not a number.
+# The estimate an object's `estimate` field holds (a decision) — the carrier, or the
+# board's field values: the estimate as a whole number, or 0 when there is no object,
+# the field is empty or it is not a number.
 function Get-EstimateFromFields {
     param($Fields)
     if ($Fields -and $null -ne $Fields.estimate -and "$($Fields.estimate)" -ne '') {
