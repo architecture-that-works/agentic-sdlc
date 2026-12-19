@@ -43,7 +43,8 @@ Mandatory before opening any source file (`.py`, `.ps1`, `.yml`):
    step 3).
 3. **A new top-level `src/<domain>/` needs a Module Map row in the same PR** — `ship` rejects it
    otherwise.
-4. **Size and prioritise issues** with the scales in the `ISSUES.md` header.
+4. **Size and prioritise issues** with `$EstimatePoints` and `$PriorityScale` in
+   `.github/orchestrator/lib/Config.ps1` (orchestrator guide § Estimate and priority).
 
 ## Safety & Boundaries
 

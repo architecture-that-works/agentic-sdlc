@@ -17,11 +17,11 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
    changes for the same reason (Rule of Three — `TEMPLATE.md`). A helper with one
    caller and no domain name is inlined.
 3. **Declare what you defer.** A simplification the issue does not need resolved now goes under
-   `Left undone:` in the closing note, naming its follow-up issue — never as a marker comment in
-   the code. Never deferred: validation at a trust boundary, error handling that prevents data
+   `Left undone:` in the closing note, naming its follow-up by its title in `follow_ups` — never
+   as a marker comment in the code, and never an issue you open yourself. Never deferred: validation at a trust boundary, error handling that prevents data
    loss, security.
 4. **Decisions are pure; I/O sits at the edges.** Covers Python in `src/` and the PowerShell
-   orchestrator in `.github/orchestrator/`. Every function is one of two kinds:
+   orchestrator in `.github/orchestrator/`. Every function is one of three kinds:
    - **Decision** — takes inputs and returns an output, nothing else. It calls nothing that
      reaches GitHub, the file system, a subprocess or the engine; it does not read the clock or
      the environment (`.env`, `$env:`), and it does not log or write to the console. It takes
@@ -31,7 +31,12 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
      PowerShell, `read_`/`write_`/`send_` in Python. It may call one decision and switch on the
      value it returns, and hold its own mechanics (retry, turning an error into an exception, a
      guard for a missing input). It never builds a condition from raw data in-line — the test is
-     "does the condition compare raw data, or the name a decision returned?"
+     "does the condition compare raw data, or the name a decision returned?" Parsing a tool's
+     raw output into records (joining the non-blank lines of an engine reply, `ConvertFrom-Json`
+     of `gh` output) is edge mechanics; any branch on that content belongs in a decision.
+   - **Composing edge** — only runs edges and decisions in a fixed order. It branches only on
+     names a decision returned or on its own mechanics (exit code, retry, a guard for a missing
+     input), never on raw data. A path with a name of its own is a private edge it calls.
 
    A class holds data or wraps exactly one external resource (the interface Dependency Inversion
    asks for); a method that decides changes no script-scope or instance state.
@@ -78,6 +83,26 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
    def do_GET(self) -> None:
        self._respond(*_route(self.path))
    ```
+
+---
+
+## Test Strategy
+
+The one statement of how every test is chosen — application tests and the orchestrator's alike.
+Other documents cite this section by path (`.agents/skills/implement/REFERENCE.md` § Test
+Strategy) and do not restate it. Each issue adds the fewest tests that prove its behaviour, so
+the suite grows with the behaviour, not with the issue count.
+
+1. **Test each behaviour at the lowest level that can catch its bug** — module behaviour first,
+   then integration between modules, then one smoke test.
+2. **One case per class of input and one per boundary.** Two inputs that take the same path to
+   the same outcome are one case.
+3. **A new case is a row in an existing table before it is a new test** — a pytest `parametrize`
+   entry or a Pester `-ForEach` row. A new test, or a new test file, is only for new behaviour.
+4. **Delete a test that only repeats what another test already proves.**
+
+The strategy refines *Tests follow behaviour* (`TEMPLATE.md`): a test is named after its
+behaviour, and a source file needs no test file of its own.
 
 ---
 
@@ -233,13 +258,18 @@ exemption in one sentence, the line should be tested instead.
 
 ## Acceptance Criteria Traceability — Full Rules
 
-Every test function must trace to a testing decision in the Lean PRD or a user story in the
-GitHub Issue. The tracing is checked during `review`:
+Each acceptance criterion is covered by a test, existing or new, at the lowest level that can
+catch it (§ Test Strategy). The tracing is checked during `review`:
 
 1. Read the acceptance criteria in the GitHub Issue.
-2. For each criterion, find the test that verifies it. If no test covers a criterion, that
-   criterion is in RED — add the test before declaring any phase GREEN.
-3. If a test cannot be traced to any criterion, it is one of:
+2. For each criterion, find what proves it:
+   - An existing test already proves it — it needs no new test. Name that test in the closing
+     note's `implemented` list; when no criterion needed a change, set `already_met` to true.
+   - A docs or config criterion — it is verified by the check or lint gate that guards it, not
+     by a test.
+   - Otherwise — write the test, as a row in an existing table where one fits, before declaring
+     that criterion GREEN.
+3. If a test the change adds or touches cannot be traced to any criterion, it is one of:
    - Implementation detail masquerading as a test — delete it.
    - An undiscovered acceptance criterion — add it to the issue before keeping the test.
 

@@ -33,19 +33,21 @@ grep "^## " .out-of-scope.md
 
 No duplicates found. No rejected concepts re-proposed.
 
-### Step 2 — Write Lean PRD as GitHub Issue
+### Step 2 — Publish the Lean PRD into the parent issue
 
-```bash
-gh issue create \
-  --title "feat: SSE streaming endpoint (Lean PRD)" \
-  --label "human:approval" \
-  --body "$(cat << 'EOF'
-## Problem Statement
+The PRD is written into the parent issue's body, between the `<!-- AGENT-PRD:BEGIN -->` and
+`<!-- AGENT-PRD:END -->` markers — no new issue, and no label:
+
+```markdown
+<!-- AGENT-PRD:BEGIN -->
+## Lean PRD
+
+**Problem Statement**
 Browser clients need to receive Claude completion tokens in real time. Today the only
 endpoint is GET /hello, which returns a complete response. Success: a client can open
 GET /stream?q=<prompt> and receive tokens as they arrive without polling.
 
-## User Stories
+**User Stories**
 - As a browser developer, I want to stream Claude responses token-by-token, so that
   users see output immediately instead of waiting for the full completion.
 - As a browser developer, when I submit an empty prompt, I want a 400 error, so that
@@ -53,104 +55,103 @@ GET /stream?q=<prompt> and receive tokens as they arrive without polling.
 - As a browser developer, when Claude returns an error, I want a `data: error <message>`
   event followed by connection close, so that I can display the failure gracefully.
 
-## Tracer Bullet
+**Tracer Bullet**
 GET /stream?q=hello → three hardcoded tokens → data: [DONE] → connection closes.
 No Claude integration yet — proves SSE framing only.
 
-## Implementation Decisions
+**Implementation Decisions**
 - Endpoint: GET /stream, query param q (string, max 1 000 chars, required)
 - Response: Content-Type: text/event-stream; each event: `data: <token>\n\n`
 - Terminal event: `data: [DONE]\n\n`
 - Error response: HTTP 400 if q missing; `data: error <message>` on Claude failure
 
-## Testing Decisions
-- Unit: mock Claude SDK; assert emitted event sequence matches expected token list
-- Integration: real HTTP request; assert SSE event sequence via client parser
-- Acceptance: GET /stream?q=hello returns ≥ 1 data: events followed by data: [DONE]
+**Testing Decisions**
+- Event framing (module): the server's request-routing table gains rows for /stream with and without q; a new test for the token-to-event framing, new behaviour, with the Claude SDK mocked at its boundary
+- Stream end to end (integration): one new test — a real HTTP request reads ≥ 1 data: event followed by data: [DONE]
+- No new smoke test: the existing health-check smoke test already proves the server starts
 
-## Out of Scope
+**Out of Scope**
 - Multi-turn streaming — deferred: single call first
 - Authentication on /stream — deferred: separate bounded context
 - WebSocket alternative — rejected: SSE is sufficient (unidirectional)
-EOF
-)"
+<!-- AGENT-PRD:END -->
 ```
 
 ### Step 3 — Decompose into child issues
 
-```bash
-# Issue 1: Tracer bullet (unattended — fully automatable)
-gh issue create \
-  --title "feat(streaming): tracer bullet — GET /stream returns SSE token sequence" \
-  --body "$(cat << 'EOF'
-**Goal**: Prove the full SSE pipe works end-to-end with hardcoded tokens.
-**Description**: Implement the minimal GET /stream endpoint that streams three hardcoded
-tokens and emits data: [DONE]. No Claude integration yet — validates SSE framing only.
+Each child is a `title`, its `sections` (one per heading of the issue template) and the
+`needs_owner` hint — never a label, estimate or priority (refine sizes each child), and never
+an issue plan opens itself. The orchestrator opens every child through its one issue-opening
+function, `New-AgentIssue` (`lib/GitHub.ps1`): a title and a body only, ending with
+`Parent: #<n>`. Refine runs on each child when it opens, like any issue. A child with `needs_owner` gets a planner note in its body,
+so refine checks the decision with the owner.
 
-**Requirements**:
-1. GET /stream returns Content-Type: text/event-stream
-2. Response body: data: token1\n\ndata: token2\n\ndata: token3\n\ndata: [DONE]\n\n
-3. Connection closes after [DONE]
-
-**Acceptance Criteria**:
-- [ ] pytest: assert response Content-Type is text/event-stream
-- [ ] pytest: assert event sequence equals [token1, token2, token3, [DONE]]
-- [ ] CI passes
-EOF
-)"
-
-# Issue 2: Claude integration (unattended)
-gh issue create \
-  --title "feat(streaming): integrate Claude streaming SDK into GET /stream" \
-  --body "$(cat << 'EOF'
-**Goal**: Replace hardcoded tokens with a real Claude completion stream.
-**Description**: Wire the Claude SDK streaming call into the tracer-bullet endpoint.
-Claude API key is read from Settings. Error states: 400 on missing q, data: error event
-on Claude failure.
-
-**Requirements**:
-1. Claude SDK streaming call per connection; q param forwarded as user message
-2. Each token emitted as data: <token>\n\n
-3. Stream ends with data: [DONE]\n\n
-4. HTTP 400 returned if q is absent
-5. data: error <message> emitted on Claude error then connection closes
-
-**Acceptance Criteria**:
-- [ ] pytest (mocked Claude): token sequence matches mock response
-- [ ] pytest: missing q returns HTTP 400
-- [ ] pytest: Claude error emits data: error <message> then closes
-- [ ] CI passes
-EOF
-)"
-
-# Issue 3: Integration test (human:approval — needs human review of test scenario)
-gh issue create \
-  --title "test(streaming): end-to-end integration test for GET /stream" \
-  --label "human:approval" \
-  --body "$(cat << 'EOF'
-**Goal**: Verify the SSE endpoint against a real HTTP client.
-**Description**: Write an integration test that makes a real HTTP request to a running
-server and parses the SSE event stream. Requires human review to confirm the test
-scenario covers the acceptance criterion before merge.
-
-**Requirements**:
-1. Integration test starts a real server instance (localhost, ephemeral port)
-2. Client reads SSE events until [DONE]
-3. Asserts ≥ 1 token received before [DONE]
-
-**Acceptance Criteria**:
-- [ ] Integration test passes with a real Claude API key in CI
-- [ ] Human reviews and approves the test scenario before merge
-EOF
-)"
+```json
+"children": [
+  {
+    "title": "feat(streaming): tracer bullet — GET /stream returns SSE token sequence",
+    "needs_owner": false,
+    "sections": {
+      "Goal": "Prove the full SSE pipe works end-to-end with hardcoded tokens.",
+      "Description": "Implement the minimal GET /stream endpoint that streams three hardcoded tokens and emits data: [DONE]. No Claude integration yet — validates SSE framing only.",
+      "Requirements": [
+        "GET /stream returns Content-Type: text/event-stream",
+        "Response body: data: token1, data: token2, data: token3, data: [DONE]",
+        "Connection closes after [DONE]"
+      ],
+      "Acceptance Criteria": [
+        "pytest: assert response Content-Type is text/event-stream",
+        "pytest: assert event sequence equals [token1, token2, token3, [DONE]]",
+        "CI passes"
+      ]
+    }
+  },
+  {
+    "title": "feat(streaming): integrate Claude streaming SDK into GET /stream",
+    "needs_owner": false,
+    "sections": {
+      "Goal": "Replace hardcoded tokens with a real Claude completion stream.",
+      "Description": "Wire the Claude SDK streaming call into the tracer-bullet endpoint. The API key is read from Settings.",
+      "Requirements": [
+        "Claude SDK streaming call per connection; q param forwarded as user message",
+        "Each token emitted as data: <token>; the stream ends with data: [DONE]",
+        "HTTP 400 returned if q is absent",
+        "data: error <message> emitted on Claude error, then the connection closes"
+      ],
+      "Acceptance Criteria": [
+        "pytest (mocked Claude): token sequence matches mock response",
+        "pytest: missing q returns HTTP 400",
+        "pytest: Claude error emits data: error <message> then closes"
+      ]
+    }
+  },
+  {
+    "title": "test(streaming): end-to-end integration test for GET /stream",
+    "needs_owner": true,
+    "sections": {
+      "Goal": "Verify the SSE endpoint against a real HTTP client.",
+      "Description": "An integration test makes a real HTTP request to a running server and parses the SSE event stream. It needs a real Claude API key in CI, which only the owner can provide.",
+      "Requirements": [
+        "The test starts a real server instance (localhost, ephemeral port)",
+        "The client reads SSE events until [DONE]",
+        "It asserts at least one token arrives before [DONE]"
+      ],
+      "Acceptance Criteria": [
+        "The integration test passes with a real Claude API key in CI"
+      ]
+    }
+  }
+]
 ```
 
 ### Outcome
 
 Plan session produces:
 
-- 1 Lean PRD (needs a human) — awaits human sign-off before implementation begins
-- 3 decomposed issues: 2 unlabelled (fully automatable), 1 `human:approval` (requires human review)
+- 1 Lean PRD, in the parent issue's body
+- 3 child issues, opened by the orchestrator without labels: 2 refined straight to the queue,
+  1 with a planner note (`needs_owner`), whose question refine puts to the owner. A PR that
+  touches governance files is held at `human:approval` by ship, never by a label set at creation
 - No duplicates found; no `.out-of-scope.md` entries violated
 - Multi-turn streaming and auth appended as `## ` sections to `.out-of-scope.md` in the implementing PR
 

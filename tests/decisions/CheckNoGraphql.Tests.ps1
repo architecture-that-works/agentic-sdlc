@@ -11,7 +11,7 @@ BeforeAll {
     $script:Base = @{
         '.github/orchestrator/lib/Config.ps1' = "#Requires -Version 7.0`n`$KanbanRepo = `$env:GITHUB_REPOSITORY`n"
         '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`nfunction Invoke-Ship { }`n"
-        '.github/orchestrator/sync.ps1'        = "#Requires -Version 7.0`n`$Repo = (Get-OrchestratorContext).Repo`n"
+        '.github/orchestrator/protect.ps1'     = "#Requires -Version 7.0`n`$Repo = (Get-OrchestratorContext).Repo`n"
         '.github/workflows/orchestrator.yml'            = "jobs:`n  run:`n    steps:`n      - run: echo `$GITHUB_DEFAULT_BRANCH`n"
     }
 }

@@ -49,6 +49,11 @@ Any of:
   - *merge:* near-copies that must change together
   - *split:* one function doing several unrelated jobs, so it is hard to read or test — split
     by job, never by line count, never into helpers that exist only to make a function shorter
+  - *duplicate test:* a new test that repeats a class of input an existing test already covers,
+    or a new test file where a row in an existing table would do
+    (`.agents/skills/implement/REFERENCE.md` § Test Strategy). The Case names the existing test
+    or table and the duplicated class; the Fix deletes the test or moves its case into a row.
+    New tests of different classes added to an existing file are not a finding
 - The public interface grew during REFACTOR (adds a method; tests still pass) — elevate to
   BLOCK when the method traces to no acceptance criterion
 - Moved or merged code lost its error handling or validation
@@ -158,11 +163,12 @@ Apply this checklist against every PR diff before generating findings:
 | Placement | New logic sits in the file Architecture Impact § Placement names, and no file takes on a second purpose — or a `Placement deviation:` item in the PR gives a reason review accepts | BLOCK |
 | Circular dependency absence | No import cycle introduced (cross-check `architect` report) | BLOCK |
 | Mocking rule | Tests mock only at system boundaries | BLOCK |
-| Decision / I/O split | Every added or changed function is a pure decision or a thin edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4) | BLOCK |
+| Decision / I/O split | Every added or changed function is a pure decision, a thin edge or a composing edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4) | BLOCK |
 | Secret hygiene | No hardcoded credentials, API keys, tokens | BLOCK |
 | Test traceability | Every test traces to a PRD criterion or acceptance criterion | BLOCK |
 | Deep module | Public interface is minimal; no leaking implementation details | WARN |
 | Duplicate logic | No logic duplicated across two or more modules | WARN |
+| Duplicate test | No new test repeats a class an existing test covers; no new test file where a row in an existing table would do (`.agents/skills/implement/REFERENCE.md` § Test Strategy) | WARN |
 | Naming clarity | Identifiers name domain concepts, not mechanisms | INFO |
 
 ---

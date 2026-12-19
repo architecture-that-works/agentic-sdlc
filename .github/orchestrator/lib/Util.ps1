@@ -3,11 +3,18 @@
     Util.ps1 — cross-cutting local utilities for the Kanban module.
 
     Logging, runtime detection, the orchestrator lock, the issue template
-    reader (Get-IssueTemplate, Get-IssueHeadings) and the pull request template
+    reader (Get-IssueTemplate, Get-IssueHeadings) with its heading writers
+    (Format-HeadingBlock, Add-MissingIssueHeadings) and the pull request template
     filler (Get-PullRequestTemplate, Format-PullRequestBody). These touch only the local
     filesystem / process environment (no gh); the engine ping goes through the
     engine adapter's Invoke-EngineTask. Loaded after Config.ps1
     (it reads $KanbanLogFile / $_Root from there).
+
+    Every function is a pure decision or an edge (.agents/skills/implement/REFERENCE.md
+    § Coding Principles 4). A decision's comment starts with "Decision:" (or "Pure:"),
+    and a split one sits directly above the edge that calls it; it reaches no file,
+    process, engine, clock or environment and logs nothing. Edges do the I/O and switch
+    only on what a decision returned.
 #>
 
 # ── Logging ───────────────────────────────────────────────────────────────────
@@ -24,32 +31,60 @@ function Write-Log {
 # ── Runtime detection ─────────────────────────────────────────────────────────
 # Records *where* a transition was applied — laptop or GHA runner — for the
 # issue-carried audit trail. A fixed label set keeps the schema stable.
-function Get-RuntimeName {
-    if ($env:GITHUB_ACTIONS -eq 'true') { return 'github-actions' }
+# Decision: the runtime name from the GITHUB_ACTIONS environment value.
+function Get-RuntimeFromEnv {
+    param([string]$Value)
+    if ($Value -eq 'true') { return 'github-actions' }
     return 'laptop'
+}
+
+function Get-RuntimeName {
+    return Get-RuntimeFromEnv -Value $env:GITHUB_ACTIONS
 }
 
 # ── Orchestrator lock (prevents concurrent terminal instances) ────────────────
 
 $OrchestratorLockFile = "$_Root\logs\orchestrator.lock"
 
+# Decision: what the lock file says — 'free' (no lock file), 'corrupt' (a file that
+# could not be read as a lock record), 'held' (its process still runs) or 'stale'.
+function Get-LockStatus {
+    param($Record = $null, [bool]$Unreadable, [bool]$Alive)
+    if ($Unreadable)       { return 'corrupt' }
+    if ($null -eq $Record) { return 'free' }
+    if ($Alive)            { return 'held' }
+    return 'stale'
+}
+
 function Acquire-OrchestratorLock {
     param([int]$IssueNumber)
     $null = New-Item -ItemType Directory -Force -Path (Split-Path $OrchestratorLockFile) -ErrorAction SilentlyContinue
 
+    $record     = $null
+    $unreadable = $false
+    $alive      = $false
     if (Test-Path $OrchestratorLockFile) {
         try {
-            $d    = Get-Content $OrchestratorLockFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
-            $proc = Get-Process -Id $d.pid -ErrorAction SilentlyContinue
-            if ($proc) {
-                Write-Log "  Lock held by PID $($d.pid) (issue #$($d.issue), started $($d.started))" -Color Yellow
-                return $false
-            }
-            Write-Log "  Removing stale lock (PID $($d.pid) no longer running)" -Color Yellow
+            $record = Get-Content $OrchestratorLockFile -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            $alive  = [bool](Get-Process -Id $record.pid -ErrorAction SilentlyContinue)
         } catch {
-            Write-Log "  Removing corrupt lock file" -Color Yellow
+            $unreadable = $true
         }
-        Remove-Item $OrchestratorLockFile -Force -ErrorAction SilentlyContinue
+    }
+
+    switch (Get-LockStatus -Record $record -Unreadable $unreadable -Alive $alive) {
+        'held' {
+            Write-Log "  Lock held by PID $($record.pid) (issue #$($record.issue), started $($record.started))" -Color Yellow
+            return $false
+        }
+        'stale' {
+            Write-Log "  Removing stale lock (PID $($record.pid) no longer running)" -Color Yellow
+            Remove-Item $OrchestratorLockFile -Force -ErrorAction SilentlyContinue
+        }
+        'corrupt' {
+            Write-Log "  Removing corrupt lock file" -Color Yellow
+            Remove-Item $OrchestratorLockFile -Force -ErrorAction SilentlyContinue
+        }
     }
 
     @{ pid = $PID; issue = $IssueNumber; started = (Get-Date -Format 'o') } |
@@ -62,40 +97,23 @@ function Release-OrchestratorLock {
 }
 
 # ── The issue template — the one place an issue's headings are written (#369) ──
-# Refine's body check, the epic child-issue body (Plan.ps1) and the sync command's
-# block check all read the headings from here. A heading is a body line of the form
+# Refine's body check and heading gate and the epic child-issue body (Plan.ps1) all
+# read the headings from here. A heading is a body line of the form
 # `**<Name>**:`. There is no fallback: a missing template stops the run.
 
 $KanbanIssueTemplatePath = '.github/ISSUE_TEMPLATE/issue.md'
 
-# The template's body: the text below its leading YAML front matter, or the whole
-# file when it has none. Throws, naming the file, when it is missing or holds no
-# heading. Never returns $null. -Root is the repository whose template is read.
-function Get-IssueTemplate {
-    param([string]$Root = $_Root)
-    $path = Join-Path $Root $KanbanIssueTemplatePath
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        throw "The issue template $KanbanIssueTemplatePath is missing. It gives every issue its headings; restore it before running the orchestrator."
-    }
-    $text = "$(Get-Content -LiteralPath $path -Raw)" -replace "`r`n", "`n"
-    if ($text -match '(?s)\A---\n.*?\n---(?:\n|\z)(.*)\z') { $text = $Matches[1] }
-    $body = $text.Trim()
-    if (-not @($body -split "`n" | Where-Object { $_ -match '^\*\*([^*]+)\*\*:' })) {
-        throw "The issue template $KanbanIssueTemplatePath holds no heading (a line such as '**<Name>**: ...')."
-    }
-    return $body
-}
-
-# The template's headings in template order: { Name; Style }. Name is bare, without
-# the bold markup. Style says how a section is written, read from the template itself:
+# Decision: the headings of a template body in template order: { Name; Style }. Name
+# is bare, without the bold markup. Style says how a section is written, read from the
+# template itself:
 #   inline    text follows the colon on the heading line
 #   numbered  the next line starts with `1.`
 #   checkbox  the next line starts with `- [ ]`
 #   bullet    the next line starts with `-`
 # A heading with neither text nor a list under it is inline.
-function Get-IssueHeadings {
-    param([string]$Root = $_Root)
-    $lines    = @((Get-IssueTemplate -Root $Root) -split "`n")
+function ConvertFrom-IssueTemplateHeadings {
+    param([string]$Body)
+    $lines    = @($Body -split "`n")
     $headings = [System.Collections.Generic.List[object]]::new()
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -notmatch '^\*\*([^*]+)\*\*:(.*)$') { continue }
@@ -110,6 +128,109 @@ function Get-IssueHeadings {
         $headings.Add([pscustomobject]@{ Name = $name; Style = $style })
     }
     return $headings.ToArray()
+}
+
+# Decision: the template's body from its raw text — the text below its leading YAML
+# front matter, or the whole text when it has none, trimmed. Throws, naming the file,
+# when it holds no heading.
+function ConvertTo-IssueTemplateBody {
+    param([string]$Text)
+    $text = $Text -replace "`r`n", "`n"
+    if ($text -match '(?s)\A---\n.*?\n---(?:\n|\z)(.*)\z') { $text = $Matches[1] }
+    $body = $text.Trim()
+    if (-not @(ConvertFrom-IssueTemplateHeadings -Body $body)) {
+        throw "The issue template $KanbanIssueTemplatePath holds no heading (a line such as '**<Name>**: ...')."
+    }
+    return $body
+}
+
+# The template's body (ConvertTo-IssueTemplateBody). Throws, naming the file, when it
+# is missing or holds no heading. Never returns $null. -Root is the repository whose
+# template is read.
+function Get-IssueTemplate {
+    param([string]$Root = $_Root)
+    $path = Join-Path $Root $KanbanIssueTemplatePath
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        throw "The issue template $KanbanIssueTemplatePath is missing. It gives every issue its headings; restore it before running the orchestrator."
+    }
+    return ConvertTo-IssueTemplateBody -Text "$(Get-Content -LiteralPath $path -Raw)"
+}
+
+# The template's headings in template order (ConvertFrom-IssueTemplateHeadings).
+function Get-IssueHeadings {
+    param([string]$Root = $_Root)
+    return ConvertFrom-IssueTemplateHeadings -Body (Get-IssueTemplate -Root $Root)
+}
+
+# The line written under a heading that has no text yet.
+$KanbanHeadingPlaceholder = '_(not yet stated)_'
+
+# Pure: one heading block in the template's style — `**Name**: text` for an inline
+# heading, otherwise `**Name**:` and one numbered, `- [ ]` or `-` line per item. A
+# heading with no item gets the placeholder line. -Heading is one Get-IssueHeadings
+# entry; the lines come back joined with newlines, no trailing newline. Refine's
+# heading gate and plan's child issues both write a heading through here.
+function Format-HeadingBlock {
+    param([Parameter(Mandatory)]$Heading, [string[]]$Items = @())
+    $items = @($Items | Where-Object { $null -ne $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() })
+    if ($Heading.Style -eq 'inline') {
+        $text = if ($items.Count -gt 0) { $items -join ' ' } else { $KanbanHeadingPlaceholder }
+        return "**$($Heading.Name)**: $text"
+    }
+    if ($items.Count -eq 0) { $items = @($KanbanHeadingPlaceholder) }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("**$($Heading.Name)**:")
+    for ($i = 0; $i -lt $items.Count; $i++) {
+        $lines.Add($(switch ($Heading.Style) {
+            'numbered' { "$($i + 1). $($items[$i])" }
+            'checkbox' { "- [ ] $($items[$i])" }
+            default    { "- $($items[$i])" }
+        }))
+    }
+    return $lines -join "`n"
+}
+
+# Pure: the body with every template heading it lacks added, each as an empty block
+# (Format-HeadingBlock, the placeholder line) in template order: before the next
+# template heading the body has, or when it has none after it, at the end of the
+# owner's text — before the first section the orchestrator writes (a
+# `<!-- <NAME>:BEGIN -->` line, such as the carrier), or after the body. A body
+# holds a heading when it carries `**<Name>**`, the test refine reads it with. A body
+# that already holds every heading comes back unchanged. This is refine's gate for the
+# issue format, whatever wrote the body (#539).
+function Add-MissingIssueHeadings {
+    param([string]$Body = '', [Parameter(Mandatory)][object[]]$Headings)
+    $has = { param($name, $text) $text -match [regex]::Escape("**$name**") }
+    if (-not @($Headings | Where-Object { -not (& $has $_.Name $Body) })) { return $Body }
+
+    $text = "$Body" -replace "`r`n", "`n"
+    for ($h = 0; $h -lt $Headings.Count; $h++) {
+        $heading = $Headings[$h]
+        if (& $has $heading.Name $text) { continue }
+        $block = Format-HeadingBlock -Heading $heading
+        # The first later template heading the body already has, at the start of a line.
+        $at = -1
+        foreach ($later in @($Headings | Select-Object -Skip ($h + 1))) {
+            $m = [regex]::Match($text, '(?m)^\*\*' + [regex]::Escape($later.Name) + '\*\*')
+            if ($m.Success) { $at = $m.Index; break }
+        }
+        if ($at -lt 0) {
+            $section = [regex]::Match($text, '(?m)^<!-- [A-Z][A-Z-]*:BEGIN -->')
+            if ($section.Success) {
+                $head = $text.Substring(0, $section.Index).TrimEnd()
+                $text = $(if ($head) { "$head`n" } else { '' }) + "$block`n" + $text.Substring($section.Index)
+                continue
+            }
+        }
+        $text = if ($at -ge 0) {
+            $text.Substring(0, $at) + "$block`n" + $text.Substring($at)
+        } elseif ($text.Trim()) {
+            "$($text.TrimEnd())`n$block"
+        } else {
+            $block
+        }
+    }
+    return $text
 }
 
 # ── The pull request template — the one place a PR's sections are written (#375) ──
@@ -255,15 +376,21 @@ function Format-ErrorBlock {
 # (ResumeAt); a stage raises that outcome (Stop-StageOnUsageLimit, lib/Config.ps1).
 # How long to wait is the orchestrator's: Get-PauseUntil.
 
-# The UTC time a paused issue resumes, from the engine's -ResumeAt ($null when the
-# engine named none): one hour from now when there is none, and never later than
-# $OrchestratorConfig.MaxPauseHours from now.
-function Get-PauseUntil {
-    param($ResumeAt = $null, [datetime]$Now = (Get-Date).ToUniversalTime())
+# Decision: the UTC time a paused issue resumes, from the engine's -ResumeAt ($null
+# when the engine named none): one hour from -Now when there is none, and never later
+# than -MaxPauseHours from -Now.
+function Get-PauseTime {
+    param($ResumeAt = $null, [datetime]$Now, $MaxPauseHours)
     $until = if ($ResumeAt) { ([datetime]$ResumeAt).ToUniversalTime() } else { $Now.AddHours(1) }
-    $cap   = $Now.AddHours($OrchestratorConfig.MaxPauseHours)
+    $cap   = $Now.AddHours($MaxPauseHours)
     if ($until -gt $cap) { $until = $cap }
     return $until
+}
+
+# Get-PauseTime from now (unless -Now is given) and $OrchestratorConfig.MaxPauseHours.
+function Get-PauseUntil {
+    param($ResumeAt = $null, [datetime]$Now = (Get-Date).ToUniversalTime())
+    return Get-PauseTime -ResumeAt $ResumeAt -Now $Now -MaxPauseHours $OrchestratorConfig.MaxPauseHours
 }
 
 # One tiny call to the configured engine (the EngineCheck task): { Outcome; ResumeAt;
@@ -279,6 +406,15 @@ function Invoke-EngineCheck {
     }
 }
 
+# Decision: what the engine check's Outcome means for the run — 'ready' (finished),
+# 'paused' (usage_limit) or 'failed' (any other ending).
+function Get-EngineReadiness {
+    param([string]$Outcome)
+    if ($Outcome -eq 'usage_limit') { return 'paused' }
+    if ($Outcome -eq 'finished')    { return 'ready' }
+    return 'failed'
+}
+
 # Fails fast before any stage runs, with one engine call. A spent allowance ends the
 # check on the stage outcome usage_limit (Stop-Stage), so the orchestrator pauses the
 # issue; any other ending but 'finished' stops the run.
@@ -286,8 +422,8 @@ function Assert-EngineReady {
     $engine = (Get-OrchestratorContext).Engine
     Write-Log "  Verifying $engine authentication..." -Color DarkGray
     $check = Invoke-EngineCheck
-    if ($check.Outcome -eq 'usage_limit') {
-        Stop-Stage -Outcome usage_limit -ResumeAt $check.ResumeAt -Message "The $engine usage limit is reached:`n$($check.Output)"
+    switch (Get-EngineReadiness -Outcome $check.Outcome) {
+        'paused' { Stop-Stage -Outcome usage_limit -ResumeAt $check.ResumeAt -Message "The $engine usage limit is reached:`n$($check.Output)" }
+        'failed' { throw "$engine authentication or execution failed:`n$($check.Output)" }
     }
-    if ($check.Outcome -ne 'finished') { throw "$engine authentication or execution failed:`n$($check.Output)" }
 }

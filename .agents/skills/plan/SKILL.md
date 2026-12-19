@@ -7,13 +7,13 @@ description: Use when synthesising a Lean PRD from an Agent Brief, decomposing r
 
 ## Overview
 
-Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Brief into a structured Lean PRD, then breaking it into labelled GitHub Issues before any code is written.
+Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Brief into a structured Lean PRD, then breaking it into child issues — opened by the orchestrator, unlabelled — before any code is written.
 
 **Primary artifact:** Lean PRD published as a GitHub Issue, decomposed into grabbable child issues.
 
 ## Scope
 
-**Owns:** Lean PRD synthesis, tracer bullet framing, user story format, issue decomposition and `human:*` labelling, deduplication against open issues and `.out-of-scope.md`, testing decisions per PRD.
+**Owns:** Lean PRD synthesis, tracer bullet framing, user story format, issue decomposition and the needs-the-owner hint of each child, deduplication against open issues and `.out-of-scope.md`, testing decisions per behaviour.
 
 **Does not own:** Domain glossary or shared language (→ `refine`), static analysis or blast-radius data (→ `architect`), code implementation (→ `implement`), PR creation or branch naming (the orchestrator).
 
@@ -32,13 +32,13 @@ Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Bri
 - Signed-off Agent Brief (from `refine`)
 - Blast-radius report (from `architect`)
 - Architecture Impact § Placement and § Purpose risks (from `architect`) — binding for `paths_to_modify` (§ Placement)
-- Access to `gh` CLI for deduplication and issue creation
+- Access to `gh` CLI for deduplication (read-only: plan never opens an issue itself)
 - `.out-of-scope.md` knowledge base (flat file — one `## ` heading per rejected concept)
 
 ## Primary Outputs
 
-- Lean PRD published as a GitHub Issue
-- Decomposed child issues, unlabelled — refine labels them
+- Lean PRD published into the parent issue's body
+- Decomposed child issues, each a title, sections and `needs_owner` hint (refine sizes and prioritises each) — the orchestrator opens them, unlabelled, and refine runs on each when it opens
 - `.out-of-scope.md` entries for explicitly deferred concepts
 - For an issue below the epic size: the Implementation Plan, and its `docs_read` field (§ Docs read)
 
@@ -93,7 +93,7 @@ This is Issue #1 in decomposition.
 Schema changes and API contracts only. No file paths.
 
 ## Testing Decisions
-What makes a good test for this module. Drives the RED phase in `implement`.
+Per behaviour: the existing table or test (named by the behaviour it holds) that gains rows, at the lowest level that can catch the bug; a new test only for new behaviour — `.agents/skills/implement/REFERENCE.md` § Test Strategy. Drives the RED phase in `implement`.
 
 ## Out of Scope
 Anything explicitly deferred. Feeds `.out-of-scope.md` after merge.
@@ -108,9 +108,16 @@ Break the PRD into individual GitHub Issues. Rules:
 - **No labels at creation.** Every issue is refined on open, and the orchestrator sets
   the labels: refine sets `agent:backlog` or `human:decision` (open questions), and
   ship sets `human:approval` when the PR touches governance files.
+- **The orchestrator opens every child.** One function, `New-AgentIssue` (`lib/GitHub.ps1`),
+  opens plan's children and implement's follow-ups: one REST call with a title and a body,
+  ending with `Parent: #<n>`. A child that needs the owner says so with `needs_owner`, never a label.
 
-```bash
-gh issue create --title "feat: <title>" --body "<body>"
+```json
+{
+  "title": "feat(<scope>): <title>",
+  "needs_owner": false,
+  "sections": { "<heading of the issue template>": "<text, or a list of items>" }
+}
 ```
 
 ## Quick Reference
@@ -119,7 +126,7 @@ gh issue create --title "feat: <title>" --body "<body>"
 |---|---|---|
 | Deduplicate | Search open issues + `.out-of-scope.md` | `gh issue list` |
 | PRD | Publish into the parent issue body (between `<!-- AGENT-PRD:BEGIN -->` markers) | `gh issue edit` |
-| Decompose | One issue per vertical slice | `gh issue create` |
+| Decompose | One child per vertical slice, opened by the orchestrator | `New-AgentIssue` |
 
 **Context sensitivity:** Medium. PRD synthesis requires coherent reasoning — run in Smart Zone when possible. Deduplication queries are stateless and safe at any fill level.
 
@@ -160,4 +167,4 @@ A concept rejected in `.out-of-scope.md` will be re-proposed without this check.
 The PRD must reference interfaces and contracts only. File paths rot. An agent reading a stale path will implement in the wrong location.
 
 **Missing testing decisions.**
-If the PRD has no testing decisions, the `implement` RED phase has no acceptance criteria. Every PRD must state what a good test looks like for this module.
+If the PRD has no testing decisions, the `implement` RED phase has no acceptance criteria. Every PRD must state, per behaviour, which existing table or test gains rows, or the new test new behaviour needs.
