@@ -14,9 +14,12 @@
     hydrated from the KANBAN_* env transport. Loaded first by
     Orchestrator.psm1.
 
-    Reads one file: the project-owned list of approved documentation sites
-    (.github/allowed-web-domains.txt, Read-AllowedWebDomains) behind the
-    AllowedWebDomains setting. It reads no .env: a Command a person runs loads the
+    Reads two kinds of file, both when the module is imported: the project-owned list
+    of approved documentation sites (.github/allowed-web-domains.txt,
+    Read-AllowedWebDomains) behind the AllowedWebDomains setting, and the six
+    checked-answer schemas the stages pass to the engine (.agents/skills/*/
+    *.schema.json, Read-StageSchemas, read through Get-StageSchema) — so a stage never
+    reads a schema from the branch it checks out or merges (#565). It reads no .env: a Command a person runs loads the
     repository's .env into the process environment before it imports the module
     (.github/orchestrator/Settings.ps1), a workflow passes repository variables, and a test
     states the settings it needs.
@@ -47,6 +50,53 @@ function Get-AllowedWebDomainHosts {
     param([string[]]$Lines)
     return @($Lines | ForEach-Object { "$_".Trim() } |
         Where-Object { $_ -and -not $_.StartsWith('#') })
+}
+
+# ── The stages' checked-answer schemas ────────────────────────────────────────
+# Every schema a stage passes to Invoke-EngineTask -Schema, read once when the module
+# is imported (#565). A workflow job imports the module from the default-branch
+# checkout before any stage checks out or merges a branch, so a conflicted or broken
+# schema on a feature branch never stops a stage before its agent runs; the agent
+# still reads the branch's skill files with its own tools. The one map of which
+# stage and name read which file under -SkillsRoot (.agents/skills/). Each schema is
+# kept as the compressed JSON text the engine takes. A missing file or one that is
+# not JSON stops the import, naming the path.
+function Read-StageSchemas {
+    param([Parameter(Mandatory)][string]$SkillsRoot)
+    $files = [ordered]@{
+        'implement/Answer'   = 'implement/answer.schema.json'      # the closing note
+        'review/Answer'      = 'review/answer.schema.json'         # the verdict
+        'plan/Answer'        = 'plan/answer.schema.json'           # the plan
+        'architect/Answer'   = 'architect/answer.schema.json'      # the placement
+        'refine/Questioning' = 'refine/answer.schema.json'         # refine's questioning
+        'refine/AnswerCheck' = 'refine/answer-check.schema.json'   # judging the owner's answers
+    }
+    $table = @{}
+    foreach ($key in $files.Keys) {
+        $path = Join-Path $SkillsRoot $files[$key]
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            throw "Read-StageSchemas: the checked-answer schema '$key' is missing at '$path' — restore it."
+        }
+        try {
+            $table[$key] = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+        } catch {
+            throw "Read-StageSchemas: the checked-answer schema '$key' at '$path' is not valid JSON — $($_.Exception.Message)"
+        }
+    }
+    return $table
+}
+
+$StageSchemas = Read-StageSchemas -SkillsRoot (Join-Path $PSScriptRoot '../../../.agents/skills')
+
+# The schema text of one stage's checked answer (-Stage implement|review|plan|architect|
+# refine, -Name Answer|Questioning|AnswerCheck), as Invoke-EngineTask -Schema takes it.
+function Get-StageSchema {
+    param([Parameter(Mandatory)][string]$Stage, [Parameter(Mandatory)][string]$Name)
+    $key = "$Stage/$Name"
+    if (-not $StageSchemas.ContainsKey($key)) {
+        throw "Get-StageSchema: no checked-answer schema '$key' — the map is Read-StageSchemas in lib/Config.ps1."
+    }
+    return $StageSchemas[$key]
 }
 
 # ── Settings table ────────────────────────────────────────────────────────────
@@ -631,8 +681,14 @@ function Get-RunStartLabels {
 #
 # A normal return carries the name on the returned object (.Outcome); an abnormal
 # end raises it with Stop-Stage, on the error's Data — Outcome, AttemptRecorded (the
-# stage already wrote the attempt to the carrier) and ResumeAt (usage_limit). An
-# error without Data.Outcome is 'failed', not recorded.
+# stage already wrote the attempt to the carrier), ResumeAt (usage_limit) and
+# BeforeAgent. An error without Data.Outcome is 'failed', not recorded.
+#
+# BeforeAgent qualifies a 'failed' ending, with no outcome name of its own (#565): the
+# stage failed before its engine call started (Stop-Stage -BeforeAgent, or a caught
+# error marked with Set-BeforeAgent). An unmarked error counts as after the agent. The
+# attempt loops ask Get-RepeatDecision whether such a failure repeated the attempt
+# before it; a repeat ends the round at once on agent:failed (Stop-RepeatedRound).
 $StageOutcomes = [ordered]@{
     done        = @{ Follows = 'next' }
     no_change   = @{ Follows = 'close' }
@@ -652,7 +708,8 @@ function Stop-Stage {
         [Parameter(Mandatory)][string]$Outcome,
         [Parameter(Mandatory)][string]$Message,
         [switch]$AttemptRecorded,
-        $ResumeAt = $null
+        $ResumeAt = $null,
+        [switch]$BeforeAgent
     )
     if (-not $StageOutcomes.Contains($Outcome)) {
         throw "Stop-Stage: '$Outcome' is not a stage outcome — the list is `$StageOutcomes in lib/Config.ps1."
@@ -661,7 +718,40 @@ function Stop-Stage {
     $ex.Data['Outcome']         = $Outcome
     $ex.Data['AttemptRecorded'] = [bool]$AttemptRecorded
     $ex.Data['ResumeAt']        = $ResumeAt
+    $ex.Data['BeforeAgent']     = [bool]$BeforeAgent
     throw $ex
+}
+
+# Marks a caught error -ErrorRecord as raised before the stage's engine call started,
+# for the caller to rethrow (`catch { Set-BeforeAgent -ErrorRecord $_; throw }`). An
+# error that already names its outcome (shipped, usage_limit, …) keeps it and only gains
+# BeforeAgent; any other becomes 'failed', not recorded. The message is unchanged.
+function Set-BeforeAgent {
+    param([Parameter(Mandatory)]$ErrorRecord)
+    $ex = if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $ErrorRecord.Exception } else { $ErrorRecord }
+    for ($e = $ex; $e; $e = $e.InnerException) {
+        if ($e.Data -and $e.Data.Contains('Outcome')) {
+            $e.Data['BeforeAgent'] = $true
+            return
+        }
+    }
+    $ex.Data['Outcome']         = 'failed'
+    $ex.Data['AttemptRecorded'] = $false
+    $ex.Data['ResumeAt']        = $null
+    $ex.Data['BeforeAgent']     = $true
+}
+
+# Does a failed attempt end the round at once (a decision)? 'stop' when it failed
+# before its agent ran (-BeforeAgent) with the same reason as the attempt before it in
+# the same round (-PreviousReason, as the attempt record stores it; '' when there is
+# none) — compared in that stored form (Format-AttemptReason), so a retry would only
+# fail the same way again. 'retry' otherwise: a failure after the agent keeps every
+# attempt of the round.
+function Get-RepeatDecision {
+    param([bool]$BeforeAgent, [string]$Reason = '', [string]$PreviousReason = '')
+    if (-not $BeforeAgent -or -not $PreviousReason) { return 'retry' }
+    if ((Format-AttemptReason -Reason $Reason) -ceq $PreviousReason) { return 'stop' }
+    return 'retry'
 }
 
 # Ends the stage on usage_limit when the engine call -Run met a spent allowance: the
@@ -675,11 +765,13 @@ function Stop-StageOnUsageLimit {
 
 # How a stage ended, read from the error it raised (-ErrorRecord) or from the
 # outcome name it returned (-Outcome): { Outcome; Follows; Advice; AttemptRecorded;
-# ResumeAt; Reason }. Reason is the error's message, for people.
+# ResumeAt; BeforeAgent; Reason }. Reason is the error's message, for people;
+# BeforeAgent is $false unless the error was marked so.
 function Get-StageOutcome {
     param($ErrorRecord = $null, [string]$Outcome = '')
     $recorded = $false
     $resumeAt = $null
+    $before   = $false
     $reason   = ''
     if ($ErrorRecord) {
         $ex     = if ($ErrorRecord -is [System.Management.Automation.ErrorRecord]) { $ErrorRecord.Exception } else { $ErrorRecord }
@@ -691,6 +783,7 @@ function Get-StageOutcome {
                 $Outcome  = "$($e.Data['Outcome'])"
                 $recorded = [bool]$e.Data['AttemptRecorded']
                 $resumeAt = $e.Data['ResumeAt']
+                $before   = [bool]$e.Data['BeforeAgent']
                 $reason   = "$($e.Message)"
                 break
             }
@@ -706,6 +799,7 @@ function Get-StageOutcome {
         Advice          = $entry['Advice']
         AttemptRecorded = $recorded
         ResumeAt        = $resumeAt
+        BeforeAgent     = $before
         Reason          = $reason
     }
 }

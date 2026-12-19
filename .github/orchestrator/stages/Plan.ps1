@@ -392,28 +392,31 @@ function Invoke-PlanDecomposition {
     param([int]$IssueNumber)
     Write-Log "  Plan — decomposing epic #$IssueNumber into child issues" -Color Yellow
 
-    $known = @(Select-SplitChildren -State (Get-IssueState -IssueNumber $IssueNumber))
-    if ($known.Count -gt 0) {
-        Write-Log "  #$IssueNumber was already split into $($known.Count) child issue(s) — none created again." -Color DarkGray
-        return [pscustomobject]@{ Outcome = 'split'; Children = $known }
-    }
+    # Everything up to the PRD synthesis call fails before the agent runs (#565).
+    try {
+        $known = @(Select-SplitChildren -State (Get-IssueState -IssueNumber $IssueNumber))
+        if ($known.Count -gt 0) {
+            Write-Log "  #$IssueNumber was already split into $($known.Count) child issue(s) — none created again." -Color DarkGray
+            return [pscustomobject]@{ Outcome = 'split'; Children = $known }
+        }
 
-    $issue = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $issue = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
 
-    # ── 1. Dedupe ───────────────────────────────────────────────────────────
-    $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
-    Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
+        # ── 1. Dedupe ───────────────────────────────────────────────────────────
+        $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
+        Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
 
-    $oosPath     = "$_Root\.out-of-scope.md"
-    $oosOverlap  = Find-OutOfScopeOverlap -OutOfScopePath $oosPath -KeyTerms $keyTerms
-    $openOverlap = Find-OpenIssueOverlap  -Query (Format-OpenIssueQuery -KeyTerms $keyTerms) -ExcludeIssue $IssueNumber
+        $oosPath     = "$_Root\.out-of-scope.md"
+        $oosOverlap  = Find-OutOfScopeOverlap -OutOfScopePath $oosPath -KeyTerms $keyTerms
+        $openOverlap = Find-OpenIssueOverlap  -Query (Format-OpenIssueQuery -KeyTerms $keyTerms) -ExcludeIssue $IssueNumber
 
-    $duplicate = Format-DuplicateAbort -OutOfScope @($oosOverlap) -OpenIssues @($openOverlap)
-    if ($duplicate) {
-        Add-Comment -Number $IssueNumber -Body $duplicate
-        Write-Log "  Plan aborted — duplicate detected for issue #$IssueNumber" -Color Red
-        return $null
-    }
+        $duplicate = Format-DuplicateAbort -OutOfScope @($oosOverlap) -OpenIssues @($openOverlap)
+        if ($duplicate) {
+            Add-Comment -Number $IssueNumber -Body $duplicate
+            Write-Log "  Plan aborted — duplicate detected for issue #$IssueNumber" -Color Red
+            return $null
+        }
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     # ── 2. PRD synthesis ────────────────────────────────────────────────────
     $prd = Invoke-PrdSynthesis -IssueNumber $IssueNumber
@@ -575,7 +578,8 @@ function Invoke-Plan {
     # Epic → hand off to decomposition (it sets readiness.planned on success, and
     # deliberately withholds it on a duplicate/zero-children abort so the gate stays
     # closed).
-    $estimate = Get-IssueEstimate -IssueNumber $Number
+    try   { $estimate = Get-IssueEstimate -IssueNumber $Number }
+    catch { Set-BeforeAgent -ErrorRecord $_; throw }   # before the agent runs (#565)
     if (Test-EpicEstimate -Estimate $estimate -Threshold $OrchestratorConfig.DecomposeThreshold) {
         Write-Log "  Estimate $estimate ≥ $($OrchestratorConfig.DecomposeThreshold) — epic; decomposing into child issues." -Color DarkGray
         $split = Invoke-PlanDecomposition -IssueNumber $Number
@@ -583,11 +587,14 @@ function Invoke-Plan {
         return [pscustomobject]@{ Outcome = 'done' }
     }
 
-    $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
-    $prompt = Format-PlanPrompt -Title $issue.title -Body $issue.body -OwnerComments (Format-OwnerComments -IssueNumber $Number)
+    # Everything up to the engine call fails before the agent runs (#565).
+    try {
+        $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $prompt = Format-PlanPrompt -Title $issue.title -Body $issue.body -OwnerComments (Format-OwnerComments -IssueNumber $Number)
 
-    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/plan/answer.schema.json') |
-              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+        # The copy read when the module was imported, never the branch's.
+        $schema = Get-StageSchema -Stage plan -Name Answer
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     # No plan, no readiness: a run that did not finish with a checked answer fails this
     # attempt with the engine's cause, and the orchestrator retries. Nothing is written to
