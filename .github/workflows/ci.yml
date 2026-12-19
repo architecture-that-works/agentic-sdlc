@@ -48,8 +48,8 @@ jobs:
       # The one full test command: pytest with the src/ coverage gate, then the
       # orchestrator's decision tables and journeys in Pester (hosted runners ship pwsh and
       # Pester 5; the command prints the version it ran on).
-      # Budget: the step-level timeout is the suite's time budget. It guards the suite's
-      # own runtime, independent of install/cache cost, so a slow regression fails the build.
+      # Budget: about twice the run time the command's summary prints. The step-level
+      # timeout guards the suite's own runtime, independent of install/cache cost.
       - run: pwsh -NoProfile -File .github/orchestrator/test.ps1
         timeout-minutes: 5
 

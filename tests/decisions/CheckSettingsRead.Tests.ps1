@@ -22,8 +22,7 @@ Describe 'Decision: check-settings-read' {
         @{ Case = 'inside a string';               Exit = 0; Where = '.github/orchestrator/stages/Ship.ps1'; Line = '$w = "$($OrchestratorConfig.Waited)s"' }
         @{ Case = 'by a Command';                  Exit = 0; Where = '.github/orchestrator/demo.ps1';       Line = '$w = $OrchestratorConfig.Waited' }
         @{ Case = 'nowhere';                       Exit = 1; Where = '.github/orchestrator/stages/Ship.ps1'; Line = '' }
-        @{ Case = 'only in a comment';             Exit = 1; Where = '.github/orchestrator/stages/Ship.ps1'; Line = '# $OrchestratorConfig.Waited is not read' }
-        @{ Case = 'only in a block comment';       Exit = 1; Where = '.github/orchestrator/stages/Ship.ps1'; Line = '<# $OrchestratorConfig.Waited #>' }
+        @{ Case = 'only in a comment';             Exit = 1; Where = '.github/orchestrator/stages/Ship.ps1'; Line = '<# $OrchestratorConfig.Waited #> # $OrchestratorConfig.Waited is not read' }
         @{ Case = 'as another object''s property'; Exit = 1; Where = '.github/orchestrator/stages/Ship.ps1'; Line = '$w = $ctx.Waited' }
     ) {
         $script:root = New-CheckRepo -Check $script:Check -NoGit -Files @{

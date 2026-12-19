@@ -3,17 +3,18 @@
     Command journeys — the Commands a person runs by hand, beside the module in
     .github/orchestrator/: orchestrator.ps1 (its four modes — refine, implement, retry,
     reconcile — each shown reaching the module function it starts, and the implement
-    picker offering only the issues an implement run may start from), sync (ISSUES.md
-    blocks to issues on the board), setup (the board it is given or creates, its lanes,
+    picker offering only the issues an implement run may start from), setup (the board it is given or creates, its lanes,
     its ids to .env and the Actions variables, the labels, the code owners — asking
     nothing) and protect (branch rules and merge settings, then their verification).
 
     A project is a repository created from the template on GitHub: the project journeys
     copy this repository's files into the journey's repository, let setup make the copy
     the project's own, run the template-update Command (update.ps1) against the template's
-    stand-in — one pull request for a project behind its template, none when it is up to
-    date or not created from a template — and run the full test command and every check in
-    the copy.
+    stand-in — one pull request for a project behind its template, deleting a file the
+    template removed from a template-owned folder and listing a project file it retired;
+    none when it is up to date, when only a retired file is left, or when it is not
+    created from a template — and run pytest, every check and the page in the
+    copy, never Pester.
 
     Each Command runs in-process with the call operator against the fake GitHub, on the
     journey's temporary repository (-Root), and the journey asserts what the owner sees:
@@ -24,7 +25,6 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
     $script:Commands = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/orchestrator')).ProviderPath
-    $script:Template = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/ISSUE_TEMPLATE/issue.md') -Raw
 
     # Runs one Command in-process; returns { Exit; Output; Error }. Output is every line
     # it printed; Error is the message of the error that stopped it, if one did.
@@ -38,19 +38,6 @@ BeforeAll {
             Output = (@($lines) + @($err) | Where-Object { $null -ne $_ } | ForEach-Object { "$_" }) -join "`n"
             Error  = if ($err) { "$err" } else { '' }
         }
-    }
-
-    # One ISSUES.md block, as the owner writes it below the sentinel.
-    function New-IssueBlock {
-        param([string]$Title, [string]$Header = '', [string]$Body = (New-IssueBody))
-        $head = if ($Header) { "$Header`n" } else { '' }
-        $fence = '```'
-        return "$fence`nISSUE: $Title`n$head$Body`nEND_ISSUE`n$fence"
-    }
-
-    function New-IssuesFile {
-        param([string[]]$Blocks)
-        return "# Backlog`n`nPromote an item to a block below the ``<!-- ISSUES -->`` sentinel.`n`n<!-- ISSUES -->`n`n$($Blocks -join "`n`n")`n"
     }
 }
 
@@ -177,120 +164,6 @@ Describe 'Command journey: orchestrator' {
             Get-ChildItem -LiteralPath (Join-Path $script:Commands $_) -Recurse -File -Filter '*.ps1' | ForEach-Object FullName })
         @(Select-String -LiteralPath $files -Pattern 'Import-Settings|^\s*\.\s.*Settings\.ps1') | Should -BeNullOrEmpty
         & (Get-Module Orchestrator) { Get-Command Import-Settings -ErrorAction SilentlyContinue } | Should -BeNullOrEmpty
-    }
-}
-
-Describe 'Command journey: sync' {
-    AfterEach { Stop-Journey $script:repo }
-
-    It 'turns a block into an issue on the board, with its estimate and priority, and burns the block down' {
-        $block = New-IssueBlock -Title 'Greet the visitor by name' -Header "LABELS: enhancement, agent:backlog`nESTIMATE: 3`nPRIORITY: P1"
-        $script:repo = Start-Journey -Name 'Commands: sync' -Files @{
-            'ISSUES.md' = (New-IssuesFile -Blocks $block); '.github/ISSUE_TEMPLATE/issue.md' = $script:Template
-        }
-        Set-JourneyBoard
-
-        $run = Invoke-Command sync -Arguments @{ Root = $script:repo.Work }
-
-        $run.Exit | Should -Be 0 -Because $run.Output
-        $global:FakeGitHub.Issues.Count | Should -Be 1
-        $issue = @($global:FakeGitHub.Issues.Values)[0]
-        $issue.Title | Should -Be 'Greet the visitor by name'
-        $issue.Body  | Should -Match '^\*\*Goal\*\*:'
-        $issue.Body  | Should -Not -Match 'ESTIMATE:|PRIORITY:|LABELS:'
-        # Labels are the orchestrator's output: refine sets agent:*, sync never does.
-        @($issue.Labels) | Should -Be @('enhancement')
-        $item = Get-FakeBoardItem $issue.Number
-        $item.estimate | Should -Be 3
-        $item.priority | Should -Be 'P1'
-        $left = Get-Content -LiteralPath (Join-Path $script:repo.Work 'ISSUES.md') -Raw
-        $left | Should -Not -Match 'ISSUE: Greet'
-        $left | Should -Not -Match '```' -Because 'the block burns down with its fences'
-        $left | Should -Match '<!-- ISSUES -->'
-        Assert-FakeGitHubClean
-    }
-
-    It 'refuses an ISSUE line outside a fenced block in <Mode>, naming it, and creates nothing' -ForEach @(
-        @{ Mode = 'a run';     DryRun = $false }
-        @{ Mode = 'a dry run'; DryRun = $true }
-    ) {
-        $issues = New-IssuesFile -Blocks (New-IssueBlock -Title 'Greet the visitor by name'), "ISSUE: Say goodbye`n$(New-IssueBody)`nEND_ISSUE"
-        $script:repo = Start-Journey -Name "Commands: sync unfenced ($Mode)" -Files @{
-            'ISSUES.md' = $issues; '.github/ISSUE_TEMPLATE/issue.md' = $script:Template
-        }
-
-        $run = Invoke-Command sync -Arguments @{ Root = $script:repo.Work; DryRun = $DryRun }
-
-        $run.Exit | Should -Be 1 -Because $run.Output
-        $run.Output | Should -Match 'Unparsed ISSUE block\(s\) — missing fence or malformed'
-        $run.Output | Should -Match '• Say goodbye'
-        $global:FakeGitHub.Issues.Count | Should -Be 0
-        Get-Content -LiteralPath (Join-Path $script:repo.Work 'ISSUES.md') -Raw | Should -Be $issues
-    }
-
-    It 'refuses every block in <Mode> when one lacks a heading of the issue template, and creates nothing' -ForEach @(
-        @{ Mode = 'a run';     DryRun = $false }
-        @{ Mode = 'a dry run'; DryRun = $true }
-    ) {
-        $complete = New-IssueBlock -Title 'Greet the visitor by name'
-        $partial  = New-IssueBlock -Title 'Say goodbye' -Body "**Goal**: The visitor is seen off.`n**Description**: Nobody says goodbye today."
-        $issues   = New-IssuesFile -Blocks $complete, $partial
-        $script:repo = Start-Journey -Name "Commands: sync refuses ($Mode)" -Files @{
-            'ISSUES.md' = $issues; '.github/ISSUE_TEMPLATE/issue.md' = $script:Template
-        }
-
-        $run = Invoke-Command sync -Arguments @{ Root = $script:repo.Work; DryRun = $DryRun }
-
-        $run.Exit | Should -Be 1 -Because $run.Output
-        $run.Output | Should -Match "'Say goodbye' lacks \*\*Requirements\*\*"
-        $run.Output | Should -Match "'Say goodbye' lacks \*\*Acceptance Criteria\*\*"
-        $run.Output | Should -Not -Match "'Greet the visitor by name' lacks"
-        $global:FakeGitHub.Issues.Count | Should -Be 0
-        Get-Content -LiteralPath (Join-Path $script:repo.Work 'ISSUES.md') -Raw | Should -Be $issues
-        Assert-FakeGitHubClean
-    }
-
-    It 'refuses every block in <Mode> when one gives <Header>, naming the block, the value and the allowed values, and creates nothing' -ForEach @(
-        @{ Mode = 'a run';     DryRun = $false; Header = 'PRIORITY: P0'; Line = "'Say goodbye' has PRIORITY 'P0' — allowed: P1, P2, P3, P4" }
-        @{ Mode = 'a dry run'; DryRun = $true;  Header = 'PRIORITY: P0'; Line = "'Say goodbye' has PRIORITY 'P0' — allowed: P1, P2, P3, P4" }
-        @{ Mode = 'a run';     DryRun = $false; Header = 'ESTIMATE: 4';  Line = "'Say goodbye' has ESTIMATE '4' — allowed: 1, 2, 3, 5, 8, 13, 21" }
-        @{ Mode = 'a dry run'; DryRun = $true;  Header = 'ESTIMATE: 4';  Line = "'Say goodbye' has ESTIMATE '4' — allowed: 1, 2, 3, 5, 8, 13, 21" }
-    ) {
-        $good   = New-IssueBlock -Title 'Greet the visitor by name' -Header "ESTIMATE: 3`nPRIORITY: P1"
-        $bad    = New-IssueBlock -Title 'Say goodbye' -Header $Header
-        $issues = New-IssuesFile -Blocks $good, $bad
-        $script:repo = Start-Journey -Name "Commands: sync refuses $Header ($Mode)" -Files @{
-            'ISSUES.md' = $issues; '.github/ISSUE_TEMPLATE/issue.md' = $script:Template
-        }
-        Set-JourneyBoard
-
-        $run = Invoke-Command sync -Arguments @{ Root = $script:repo.Work; DryRun = $DryRun }
-
-        $run.Exit | Should -Be 1 -Because $run.Output
-        @($run.Output -split '\r?\n' | Where-Object { $_ -like "*$Line*" }) | Should -HaveCount 1
-        $run.Output | Should -Not -Match "'Greet the visitor by name' has"
-        $run.Output | Should -Not -Match 'DRY RUN'
-        $global:FakeGitHub.Issues.Count | Should -Be 0
-        $global:FakeGitHub.Board.Count | Should -Be 0
-        Get-Content -LiteralPath (Join-Path $script:repo.Work 'ISSUES.md') -Raw | Should -Be $issues
-        Assert-FakeGitHubClean
-    }
-
-    It 'changes nothing in a dry run' {
-        $issues = New-IssuesFile -Blocks (New-IssueBlock -Title 'Greet the visitor by name' -Header "ESTIMATE: 2`nPRIORITY: P3")
-        $script:repo = Start-Journey -Name 'Commands: sync dry run' -Files @{
-            'ISSUES.md' = $issues; '.github/ISSUE_TEMPLATE/issue.md' = $script:Template
-        }
-        Set-JourneyBoard
-
-        $run = Invoke-Command sync -Arguments @{ Root = $script:repo.Work; DryRun = $true }
-
-        $run.Exit | Should -Be 0 -Because $run.Output
-        $run.Output | Should -Match '\[DRY RUN\] Would create issue .*estimate: 2, priority: P3'
-        $global:FakeGitHub.Issues.Count | Should -Be 0
-        $global:FakeGitHub.Board.Count | Should -Be 0
-        Get-Content -LiteralPath (Join-Path $script:repo.Work 'ISSUES.md') -Raw | Should -Be $issues
-        Assert-FakeGitHubClean
     }
 }
 
@@ -727,26 +600,11 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Assert-FakeGitHubClean
     }
 
-    It 'the template-update Command lists a template row left in a CONTEXT.md within its budget, and claims no failing check' {
-        $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw) + "`nA newer template.`n"
-        # The project's own CONTEXT.md, with one template constraint not yet removed.
-        $context = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../CONTEXT.md') -Raw) -replace '(?m)^(## Glossary)', "- **UV only** — never ``pip install``.`n`n`$1"
-        $null = Start-ProjectBehindTemplate -Name 'Projects: one template row left' -TemplateFiles @{ '.github/orchestrator/README.md' = $guide } -ProjectFiles @{ 'CONTEXT.md' = $context }
-
-        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
-
-        $run.Exit | Should -Be 0 -Because $run.Output
-        $pr = (Get-UpdatePullRequests)[0]
-        $pr.Body | Should -Match '(?m)^- Architectural Constraints — UV only$'
-        @([regex]::Matches($pr.Body, '(?m)^- [^`].* — ')) | Should -HaveCount 1 -Because 'only the one template row is left'
-        $pr.Body | Should -Match 'with a commit on the `template-update` branch'
-        $pr.Body | Should -Not -Match 'context-budget check fails' -Because 'CONTEXT.md is within its budget, so the check passes'
-        Assert-FakeGitHubClean
-    }
-
     It 'the template-update Command rebuilds its own branch when the template moves on again, and leaves a branch with a person''s commit alone' {
         $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw)
-        $null = Start-ProjectBehindTemplate -Name 'Projects: the template moves on again' -TemplateFiles @{ '.github/orchestrator/README.md' = "$guide`nA newer template.`n" }
+        # The project's own CONTEXT.md, within its budget, with one template constraint not yet removed.
+        $context = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../CONTEXT.md') -Raw) -replace '(?m)^(## Glossary)', "- **UV only** — never ``pip install``.`n`n`$1"
+        $null = Start-ProjectBehindTemplate -Name 'Projects: the template moves on again' -TemplateFiles @{ '.github/orchestrator/README.md' = "$guide`nA newer template.`n" } -ProjectFiles @{ 'CONTEXT.md' = $context }
         $first = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
         $first.Exit | Should -Be 0 -Because $first.Output
         $pr = (Get-UpdatePullRequests)[0]
@@ -762,7 +620,10 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Get-RemoteCommits -Repo $script:repo -Branch 'template-update' | Should -Be @($pr.Title) -Because 'the branch is rebuilt as one commit'
         Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Be @('.github/checks/check-renewed.ps1', '.github/orchestrator/README.md')
         $pr.Body | Should -Match ([regex]::Escape('- `.github/checks/check-renewed.ps1` — added'))
-        $pr.Body | Should -Match ([regex]::Escape("``CONTEXT.md`` holds no template rows — none left to remove.")) -Because 'the project''s CONTEXT.md holds only its own rows'
+        $pr.Body | Should -Match '(?m)^- Architectural Constraints — UV only$'
+        @([regex]::Matches($pr.Body, '(?m)^- [^`].* — ')) | Should -HaveCount 1 -Because 'only the one template row is left'
+        $pr.Body | Should -Match 'with a commit on the `template-update` branch'
+        $pr.Body | Should -Not -Match 'context-budget check fails' -Because 'CONTEXT.md is within its budget, so the check passes'
 
         # A person edits CONTEXT.md on the branch; the template moves on again.
         $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-update' -Message 'docs: remove the template rows from CONTEXT.md' -Files @{ 'CONTEXT.md' = "# CONTEXT.md, by hand`n" }
@@ -812,6 +673,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             $files | Should -Contain $path
         }
         $prs[0].Body | Should -Match ([regex]::Escape('- `template-owned.md` — added')) -Because 'a path the template newly owns is taken like any template-owned file'
+        $prs[0].Body | Should -Match ([regex]::Escape("``CONTEXT.md`` holds no template rows — none left to remove.")) -Because 'the project''s CONTEXT.md holds only its own rows'
 
         # On the branch's tree the new check passes, and the template's checks name no
         # missing file: only a CONTEXT.md budget verdict could still fail there.
@@ -830,6 +692,56 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             $null = & git -C $script:repo.Work worktree remove --force $tree 2>&1
             $global:LASTEXITCODE = 0
         }
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command deletes a file the template removed from a template-owned folder, and lists a retired project file for a person to delete' {
+        $command = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/update.ps1') -Raw
+        $newer = $command -replace '(?m)^(\$TemplateRetiredPaths = @\(\r?\n)', "`$1    'RETIRED.md'`n"
+        $newer | Should -Match "'RETIRED\.md'"
+        # The project still holds a Command the template has since removed from its folder,
+        # and a project-owned file the template has retired.
+        $null = Start-ProjectBehindTemplate -Name 'Projects: a removed and a retired file' -TemplateFiles @{
+            '.github/orchestrator/update.ps1' = $newer
+        } -ProjectFiles @{
+            '.github/orchestrator/old.ps1' = "#Requires -Version 7.0`nexit 0`n"
+            'RETIRED.md' = "# The project's old backlog`n"
+        }
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $prs = Get-UpdatePullRequests
+        $prs | Should -HaveCount 1
+        $body = $prs[0].Body
+        $body | Should -Match ([regex]::Escape('- `.github/orchestrator/old.ps1` — deleted')) -Because 'a template-owned folder is mirrored'
+        $body | Should -Match ([regex]::Escape('- `.github/orchestrator/update.ps1` — modified'))
+        & git --git-dir $script:repo.Remote cat-file -e 'refs/heads/template-update:.github/orchestrator/old.ps1' 2>$null
+        $LASTEXITCODE | Should -Not -Be 0 -Because 'the removed file is gone from the branch'
+        $body | Should -Match '## Project files the template retired'
+        $body | Should -Match ([regex]::Escape('- `RETIRED.md`'))
+        $body | Should -Not -Match ([regex]::Escape('- `RETIRED.md` — ')) -Because 'a retired file is no changed path'
+        Get-RemoteFileContent -Repo $script:repo -Branch 'template-update' -Path 'RETIRED.md' | Should -Match "^# The project's old backlog" -Because 'the Command never deletes a project-owned file'
+        $global:LASTEXITCODE = 0
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command opens nothing when a retired project file is all that is left' {
+        $command = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/update.ps1') -Raw
+        $null = Start-ProjectBehindTemplate -Name 'Projects: only a retired file' -TemplateFiles @{ 'README.md' = "# Renewed front door`n" } -ProjectFiles @{
+            '.github/orchestrator/update.ps1' = ($command -replace '(?m)^(\$TemplateRetiredPaths = @\(\r?\n)', "`$1    'RETIRED.md'`n")
+            'RETIRED.md' = "# The project's old backlog`n"
+        }
+        # The template carries the same Command, so its retired list names the file too.
+        $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-main' -Message 'feat: retire a file' -Files @{
+            '.github/orchestrator/update.ps1' = ($command -replace '(?m)^(\$TemplateRetiredPaths = @\(\r?\n)', "`$1    'RETIRED.md'`n")
+        }
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        Get-UpdatePullRequests | Should -BeNullOrEmpty -Because 'a retired file alone is no change'
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
         Assert-FakeGitHubClean
     }
 
@@ -884,7 +796,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Assert-FakeGitHubClean
     }
 
-    It 'a copy set up as a project passes the full test command and every check' -Skip:([bool]$env:ORCHESTRATOR_PROJECT_COPY) {
+    It 'a copy set up as a project passes pytest, every check and shows its own page' {
         $script:repo = Start-ProjectCopy -Name 'Projects: a project passes its gates'
         Set-CreatedFromTemplate -Name 'end-to-end-project' -Description 'An end-to-end project'
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
@@ -892,14 +804,15 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: set up'
         $null = & git -C $script:repo.Work push --quiet origin HEAD 2>&1
 
-        # The copy runs on its own environment, and its own test run skips this journey.
-        $saved = @{ UV_PROJECT = $env:UV_PROJECT; ORCHESTRATOR_PROJECT_COPY = $env:ORCHESTRATOR_PROJECT_COPY }
+        # The copy runs on its own environment. It runs plain pytest — the outer full test
+        # run already gates the same src/ — and never Pester, which the outer run has done.
+        $saved = @{ UV_PROJECT = $env:UV_PROJECT }
         $results = @()
         try {
             $env:UV_PROJECT = $null
-            $env:ORCHESTRATOR_PROJECT_COPY = '1'
-            $out = & pwsh -NoProfile -File (Join-Path $script:repo.Work '.github/orchestrator/test.ps1') 2>&1
-            $results += [pscustomobject]@{ Name = 'test.ps1'; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
+            Push-Location -LiteralPath $script:repo.Work
+            try { $out = & uv run --project $script:repo.Work pytest 2>&1 } finally { Pop-Location }
+            $results += [pscustomobject]@{ Name = 'pytest'; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
             foreach ($check in Get-ChildItem -LiteralPath (Join-Path $script:repo.Work '.github/checks') -Filter 'check-*.ps1' | Sort-Object Name) {
                 $out = & pwsh -NoProfile -File $check.FullName 2>&1
                 $results += [pscustomobject]@{ Name = $check.Name; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
@@ -916,9 +829,6 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         }
 
         foreach ($result in $results) { $result.Exit | Should -Be 0 -Because "$($result.Name) in the project:`n$($result.Output)" }
-        $results[0].Output | Should -Match '(?m)^Pester  passed'
-        # The output ends with one outlier report per runner, pytest then Pester.
-        $results[0].Output | Should -Match '(?ms)^Outliers  pytest  [\d.]+s\r?\n.*^Outliers  Pester  [\d.]+s\r?\n(    no outliers|(    \d+\.\d{2}s  over [\d.]+ s  [^\r\n]+(\r?\n|\z))+)\s*\z'
         $pageExit | Should -Be 0 -Because $page
         $page | Should -Match '<h1>end-to-end-project v\d' -Because 'the project''s page shows its own name, not the template''s'
     }
@@ -1252,6 +1162,7 @@ Describe 'Command journey: start' {
                 decision = 'First name — because it reads friendlier'; alternatives = @('Full name — formal')
             }
             Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($question))
+            Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
             Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
             $null = Invoke-Orchestration -IssueNumber 1 -From refine
@@ -1260,6 +1171,7 @@ Describe 'Command journey: start' {
 
             Add-FakeComment -Issue 1 -Body 'First name, please.' -AuthorAssociation 'CONTRIBUTOR' -Login $creator
             Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @([ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }))
+            Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
             Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
 
             $null = Invoke-Orchestration -IssueNumber 1 -From comment

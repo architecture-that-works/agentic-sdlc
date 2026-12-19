@@ -135,13 +135,12 @@ src.domain.service → src.utils.m_http → src.domain.service
    or extract the shared concern into a new module that neither layer imports transitively.
    ```
 
-3. Writes the fix as an ISSUES.md block — no label; `refine` raises the boundary decision to
-   the owner as `human:decision` when it finds one:
+3. Drafts the fix as an issue for the owner to file through `intake` — no label, estimate or
+   priority; `refine` raises the boundary decision to the owner as `human:decision` when it
+   finds one:
 
    ```
-   ISSUE: Break the circular dependency between utils and domain
-   ESTIMATE: 3
-   PRIORITY: P2
+   ### Break the circular dependency between utils and domain
    **Goal**: src/utils/ is generic again and imports nothing from src/domain/.
    **Description**: src.domain.service → src.utils.m_http → src.domain.service. Two valid
    homes for the shared concern exist — a boundary decision.
@@ -150,7 +149,6 @@ src.domain.service → src.utils.m_http → src.domain.service
       module neither layer imports transitively.
    **Acceptance Criteria**:
    - No import cycle; `uv run pytest` passes.
-   END_ISSUE
    ```
 
 The PR is not merged until the circular dependency issue is closed.
@@ -174,12 +172,10 @@ The audit reports eleven findings, most important first. One of them:
      `if name in done: continue`. Four lines.
 ```
 
-Written as the block `sync.ps1` turns into the issue:
+Drafted in the report as the issue the owner files through `intake`:
 
 ```
-ISSUE: Skip already-ingested files in the nightly ingest job
-ESTIMATE: 3
-PRIORITY: P3
+### Skip already-ingested files in the nightly ingest job
 **Goal**: The nightly job's runtime is proportional to new files, not to history.
 **Description**: src/jobs/ingest.py:L40-61 parses every inbox file each night; nothing marks a
 file as done, so the run grows by one night's files every night (40 minutes after 200 nights).
@@ -189,7 +185,6 @@ file as done, so the run grows by one night's files every night (40 minutes afte
 **Acceptance Criteria**:
 - Running the job twice on the same inbox parses each file once.
 - `uv run pytest` passes.
-END_ISSUE
 ```
 
 The three small suggestions stay in the report. It ends:
@@ -200,3 +195,62 @@ Lean: -140 lines, -1 dependency possible.
 Not checked: the legacy export module — no caller found anywhere in the tree; listed for
 deletion as finding 9.
 ```
+
+---
+
+## Example 4: Placement for an Issue (orchestrated)
+
+**Context:** Issue "Greet a returning visitor by name" reaches the architect stage. `src/` holds
+four `.py` files, so the fan-in analysis does not run and the call gets the below-threshold note.
+The agent reads the Module Maps of `CONTEXT.md` and `TEMPLATE.md`, then `src/main.py`,
+`src/config.py` and `src/utils/`.
+
+It finds a cookie parser already in `src/utils/m_cookies.py` (`parse_cookie`), and sees that the
+greeting text and the cookie handling are two reasons to change `src/main.py`. Its checked answer:
+
+```json
+{
+  "placements": [
+    {
+      "logic": "Read the visitor's name from the request cookie",
+      "module_map_row": "main",
+      "file": "src/main.py",
+      "reuse": [{ "function": "parse_cookie", "path": "src/utils/m_cookies.py" }]
+    },
+    {
+      "logic": "The greeting setting for a returning visitor",
+      "module_map_row": "config",
+      "file": "src/config.py",
+      "reuse": []
+    }
+  ],
+  "purpose_risks": [
+    {
+      "file": "src/main.py",
+      "second_purpose": "Building the greeting text beside the HTTP handling",
+      "proposed_split": "Move the greeting text to a new src/greeting/ module with its own Module Map row"
+    }
+  ]
+}
+```
+
+The orchestrator renders it under the fan-in lines of the Architecture Impact section:
+
+```
+**At-risk:** none (4 .py file(s) in src/ — below the analysis threshold)
+**Safe:** all modules
+
+**Recommendation:** proceed
+
+**Placement:**
+- Read the visitor's name from the request cookie → main, `src/main.py`, reuse: parse_cookie (`src/utils/m_cookies.py`)
+- The greeting setting for a returning visitor → config, `src/config.py`, reuse: none
+**Purpose risks:**
+- `src/main.py` — Building the greeting text beside the HTTP handling — split: Move the greeting text to a new src/greeting/ module with its own Module Map row
+```
+
+Plan's `paths_to_modify` then includes `src/main.py` and `src/config.py`; a second copy of
+cookie parsing in `src/main.py` would be a review finding (reuse named, not followed), and
+logic for the greeting text put in `src/main.py` without a `placement_deviations` reason is a
+BLOCK. Had the call ended on its turn budget, both lines would read `unknown` and a 🤖⚠️
+comment would name the cause.

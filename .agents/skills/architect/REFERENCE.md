@@ -178,7 +178,7 @@ Flag any overlap in the blast-radius report: "Open issue #N may be affected by t
 ```
 Pattern grade F  OR  fragility > 0.6
   └─ Block merge
-  └─ Write a refactoring issue (ISSUES.md block, no label — refine sets them)
+  └─ Draft a refactoring issue for the owner to file through intake (no label — refine sets them)
   └─ Raise with `refine` to revise the boundary if needed
   └─ Do NOT proceed until the refactoring issue is closed
 
@@ -195,18 +195,20 @@ Circular dependency
 
 ---
 
-## Repo Audit — Finding to ISSUES.md Block
+## Repo Audit — Finding to Drafted Issue
 
-Each audit finding but the small suggestions (SKILL.md § Repo Audit) becomes one block in
-ISSUES.md, in the shape its header defines:
+Each audit finding but the small suggestions (SKILL.md § Repo Audit) is drafted in the
+audit report as one issue: a title, then the body.
 
 ```
-ISSUE: <finding title, action-oriented — "Close the check-then-write race in …">
-ESTIMATE: <ISSUES.md scale — 2 for a one-line fix with its test, 3 for a function, 5 across modules>
-PRIORITY: <P2 for a bug or risk with a reproduction; P4 for lean; P3 otherwise>
+### <finding title, action-oriented — "Close the check-then-write race in …">
 <body — the issue template's headings>
-END_ISSUE
 ```
+
+No label, estimate or priority line: refine sizes and prioritises every issue on the board,
+with the scales in `.github/orchestrator/lib/Config.ps1` (`$EstimatePoints`,
+`$PriorityScale`). The audit opens no issue; the owner files the drafts they want through
+`intake`, the one way in.
 
 The body is the issue template, `.github/ISSUE_TEMPLATE/issue.md`, with every heading filled. The three parts of the
 finding map onto it: the outcome once fixed is the goal; the defect and its case, with
@@ -215,5 +217,5 @@ test that fails when it breaks (for bug, risk, scale and missing-test findings) 
 requirements; the concrete case now producing the right result, and `uv run pytest` passing,
 the acceptance criteria.
 
-No label: `refine` sets `agent:backlog`, or `human:decision` when the fix needs the owner.
+Once filed, `refine` sets `agent:backlog`, or `human:decision` when the fix needs the owner.
 Small suggestions are not issues; they stay in the audit report.

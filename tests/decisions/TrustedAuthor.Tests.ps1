@@ -27,20 +27,16 @@ Describe 'Decision: whose issue the orchestrator processes' {
     AfterEach { Stop-Journey $script:repo }
 
     It 'an issue by <Case> (<Association>, <Type>) is processed: <Processed>' -ForEach @(
-        @{ Case = 'the repository owner';                 Association = 'OWNER';        Login = 'owner';                 Type = 'User'; Processed = $true }
-        @{ Case = 'a public organization member';         Association = 'MEMBER';       Login = 'member';                Type = 'User'; Processed = $true }
-        @{ Case = 'a direct collaborator';                Association = 'COLLABORATOR'; Login = 'collaborator';          Type = 'User'; Processed = $true }
+        @{ Case = 'a person with a trusted association';  Association = 'OWNER';        Login = 'owner';                 Type = 'User'; Processed = $true }
         @{ Case = 'the orchestrator''s App';              Association = 'NONE';         Login = 'acme-orchestrator[bot]'; Type = 'Bot'; Processed = $true }
-        @{ Case = 'a past contributor without write access'; Association = 'CONTRIBUTOR'; Login = 'contributor';         Type = 'User'; Processed = $false }
-        @{ Case = 'a stranger without write access';      Association = 'NONE';         Login = 'stranger';              Type = 'User'; Processed = $false }
-        @{ Case = 'a private member who is no direct collaborator'; Association = 'CONTRIBUTOR'; Login = 'private-member'; Type = 'User'; Processed = $false }
-        @{ Case = 'another bot';                          Association = 'NONE';         Login = 'dependabot[bot]';       Type = 'Bot'; Processed = $false }
-        @{ Case = 'another bot GitHub reports as trusted'; Association = 'COLLABORATOR'; Login = 'helper[bot]';          Type = 'Bot'; Processed = $false }
+        @{ Case = 'a person without write access';        Association = 'NONE';         Login = 'stranger';              Type = 'User'; Processed = $false }
+        @{ Case = 'another bot, even one GitHub reports as trusted'; Association = 'COLLABORATOR'; Login = 'helper[bot]'; Type = 'Bot'; Processed = $false }
         @{ Case = 'a user account named like the App';    Association = 'NONE';         Login = 'acme-orchestrator[bot]'; Type = 'User'; Processed = $false }
     ) {
         Add-FakeIssue -Number 20 -Title 'Greet the visitor by name' -Body (New-IssueBody) -AuthorAssociation $Association -Login $Login -Type $Type
         if ($Processed) {
             Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+            Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
             Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
         }
 

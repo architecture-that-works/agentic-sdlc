@@ -38,6 +38,7 @@ through its callers).
 
 - GitHub Issue with acceptance criteria or testing decisions from the Lean PRD
 - The `### Docs read` list in the issue's Implementation Plan — follow each practice at the version named. A practice deliberately not followed goes under `left_undone` with the reason
+- The issue's Architecture Impact § Placement and § Purpose risks (from `architect`) — where each piece of new logic goes and what it reuses (§ Placement below)
 - Existing test suite (read before writing new tests)
 
 ## Primary Outputs
@@ -46,6 +47,7 @@ through its callers).
 - Minimal implementation code that satisfies acceptance criteria
 - Refactored modules with deeper interfaces and less duplication
 - A closing note, given as the checked answer that `answer.schema.json` beside this skill defines — three lists, `implemented`, `left_undone` and `issues_discovered`, and the flag `already_met`, each field described there. Set `already_met` true only when existing code already meets every acceptance criterion and you changed nothing; an issue with no change and `already_met` false stays open for the owner, never closed as done. In an orchestrator run the orchestrator posts every item to the issue, under `Implemented:`, `Left undone:` and `Issues discovered:`, for `review` and the owner, and writes it into the pull request
+- Optionally `placement_deviations` in the same answer — one item (`logic`, `module_map_row`, `file`, `reason`) per piece of logic placed outside the file § Placement names; written into the pull request as a `Placement deviation:` item under Issues discovered, for `review` to judge
 
 ## Core Pattern
 
@@ -57,11 +59,21 @@ Read the task and the code it touches, then list every place the change must rea
 - Bug fix: find every caller first, then fix the root cause once in the shared code. A fix in one caller while the shared function stays broken is the most common half-fix.
 - Check what the change could break for users — data it would destroy or expose, callers that stop working — before the first edit, not after the suite goes red.
 
+### Placement — where new logic goes
+
+The Architecture Impact section of the issue names, per piece of new logic, the Module Map row and file that own it and the existing functions to reuse.
+
+- Put the logic in that file and call the functions it names; do not write them again.
+- Give no file a second purpose: a file in Purpose risks gets the proposed split, or keeps the second purpose out.
+- When the code proves a placement wrong, place the logic where it belongs and add a `placement_deviations` item to your answer naming the owning Module Map row and the reason. Review accepts or rejects that reason; a misplacement without one, or with a rejected one, is a BLOCK finding. You never waive it yourself.
+- When Placement reads `unknown`, place by the Module Maps (Context Protocol).
+
 ### Red — Write One Failing Test
 
 Write exactly one pytest test that verifies a specific behaviour through a public interface.
 
 **Rules:**
+- Before writing a new test, look for the existing test or table that should gain a row ([REFERENCE.md](REFERENCE.md) § Test Strategy)
 - Test must fail before any implementation is written — verify this
 - Run the tests of what you changed (a test, a file or a folder), not the whole suite; the orchestrator's verification runs the full suite
 - Test targets a public interface, never internal implementation details
@@ -121,7 +133,7 @@ Once GREEN, refactor to make the implementation deep: maximum behaviour behind t
 
 ### Acceptance Criteria Traceability
 
-Every test must map to a user story or testing decision in the Lean PRD. If a test cannot be traced to the PRD, it is either out of scope (delete it) or the PRD is incomplete (update it before continuing).
+Each acceptance criterion is covered by a test, existing or new, at the lowest level that can catch it ([REFERENCE.md](REFERENCE.md) § Test Strategy); a docs or config criterion is verified by its check. The full rules, and what to do with a test that traces to no criterion, are in [REFERENCE.md](REFERENCE.md) § Acceptance Criteria Traceability — Full Rules.
 
 ## Quick Reference
 

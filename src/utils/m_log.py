@@ -13,10 +13,6 @@ Logging profiles (set LOG_PROFILE in .env):
 - DEBUG : Full execution detail with module names
 """
 
-###############################################################################
-# IMPORTS
-###############################################################################
-
 import logging
 import textwrap
 import time
@@ -24,10 +20,6 @@ from enum import StrEnum
 from functools import wraps
 
 from src.config import settings
-
-###############################################################################
-# CONSTANTS
-###############################################################################
 
 # Custom log level for stage markers (sits between INFO=20 and WARNING=30)
 STAGE = 25
@@ -80,37 +72,38 @@ _is_configured: bool = False
 # Single named logger — replace "app" with your project name
 _logger = logging.getLogger("app")
 
-###############################################################################
-# FORMATTER
-###############################################################################
-
 
 class IndentedFormatter(logging.Formatter):
     """Wraps long lines and indents continuation lines for log file readability."""
 
     def format(self, record: logging.LogRecord) -> str:
-        formatted = super().format(record)
-        parts = formatted.split(" - ", 2)
-        if len(parts) < 3 or len(formatted) <= settings.log_line_width:
-            return formatted
-
-        prefix = f"{parts[0]} - {parts[1]} - "
-        wrapped = textwrap.fill(
-            parts[2],
-            width=settings.log_line_width - len(prefix),
-            initial_indent="",
-            subsequent_indent=" " * len(prefix),
-            break_long_words=False,
-            break_on_hyphens=False,
-        )
-        lines = wrapped.split("\n")
-        lines[0] = prefix + lines[0]
-        return "\n".join(lines)
+        return _wrap(super().format(record), settings.log_line_width)
 
 
-###############################################################################
-# SETUP
-###############################################################################
+def _wrap(formatted: str, width: int) -> str:
+    """``formatted`` wrapped to ``width``, continuation lines indented under the message."""
+    parts = formatted.split(" - ", 2)
+    if len(parts) < 3 or len(formatted) <= width:
+        return formatted
+
+    prefix = f"{parts[0]} - {parts[1]} - "
+    wrapped = textwrap.fill(
+        parts[2],
+        width=width - len(prefix),
+        initial_indent="",
+        subsequent_indent=" " * len(prefix),
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+    lines = wrapped.split("\n")
+    lines[0] = prefix + lines[0]
+    return "\n".join(lines)
+
+
+def _active_profile(requested: str | None, configured: str) -> str:
+    """The profile in force: the requested one, else the configured one, else PRD."""
+    active = requested or configured
+    return active if active in _PROFILE_LEVELS else "PRD"
 
 
 def setup_logging(profile: str | None = None) -> None:
@@ -130,9 +123,7 @@ def setup_logging(profile: str | None = None) -> None:
     if _is_configured:
         return
 
-    active_profile = profile or settings.log_profile
-    if active_profile not in _PROFILE_LEVELS:
-        active_profile = "PRD"
+    active_profile = _active_profile(profile, settings.log_profile)
 
     for handler in _logger.handlers[:]:
         _logger.removeHandler(handler)
@@ -173,9 +164,31 @@ def _ensure_setup() -> None:
         setup_logging()
 
 
-###############################################################################
-# PUBLIC API
-###############################################################################
+def _log_plan(
+    message: str,
+    level: str | LogLevel,
+    sep_before: str | None,
+    sep_after: str | None,
+    width: int,
+) -> tuple[int, list[str], bool]:
+    """The numeric level, the lines to write in order, and whether the level may raise."""
+    try:
+        level = LogLevel(level)
+    except ValueError:
+        level = LogLevel.INFO
+
+    if level in _STAGE_LEVELS:
+        log_level = STAGE
+        formatted = f"{STAGE_EMOJI[level]} {message}"
+    else:
+        log_level = logging.getLevelName(level.upper())
+        formatted = message
+
+    lines = [sep_before * width] if sep_before is not None else []
+    lines.append(formatted)
+    if sep_after is not None:
+        lines.append(sep_after * width)
+    return log_level, lines, level in (LogLevel.ERROR, LogLevel.CRITICAL)
 
 
 def f_log(
@@ -204,32 +217,13 @@ def f_log(
         Separator character repeated across full width after the message.
     """
     _ensure_setup()
-
-    try:
-        level = LogLevel(level)
-    except ValueError:
-        level = LogLevel.INFO
-
-    if level in _STAGE_LEVELS:
-        log_level = STAGE
-        formatted = f"{STAGE_EMOJI[level]} {message}"
-    else:
-        log_level = logging.getLevelName(level.upper())
-        formatted = message
-
-    if sep_before is not None:
-        _logger.log(log_level, sep_before * settings.log_separator_width)
-    _logger.log(log_level, formatted)
-    if sep_after is not None:
-        _logger.log(log_level, sep_after * settings.log_separator_width)
-
-    if level in (LogLevel.ERROR, LogLevel.CRITICAL) and raise_exc:
+    log_level, lines, raisable = _log_plan(
+        message, level, sep_before, sep_after, settings.log_separator_width
+    )
+    for line in lines:
+        _logger.log(log_level, line)
+    if raise_exc and raisable:
         raise RuntimeError(message)
-
-
-###############################################################################
-# DECORATORS
-###############################################################################
 
 
 def f_log_calls(separator: str = "-"):
@@ -255,11 +249,25 @@ def f_log_calls(separator: str = "-"):
     return decorator
 
 
-###############################################################################
-# EXECUTION TIMER
-###############################################################################
-
 _start_times: dict[str, float] = {}
+
+_ReportLine = tuple[str, LogLevel, str | None, str | None]
+
+
+def _execution_report(
+    project: str, start: bool, started: float | None, now: float
+) -> list[_ReportLine]:
+    """The (message, level, sep_before, sep_after) lines the execution timer writes."""
+    name = project.upper()
+    if start:
+        return [(f"Start of {name}.", LogLevel.INFO, "=", "=")]
+    end: _ReportLine = (f"End of {name}.", LogLevel.INFO, "=", "-")
+    if started is None:
+        warning = "No start time recorded. Call f_log_execution(start=True) first."
+        return [end, (warning, LogLevel.WARNING, None, "=")]
+    elapsed = now - started
+    total = f"Total execution time: {elapsed:.2f}s ({elapsed / 60:.2f} min)"
+    return [end, (total, LogLevel.INFO, None, "=")]
 
 
 def f_log_execution(project: str, start: bool = True) -> None:
@@ -273,25 +281,11 @@ def f_log_execution(project: str, start: bool = True) -> None:
     start : bool
         True to record start time; False to log elapsed time since start.
     """
-    action = "Start" if start else "End"
-
+    now = time.time()
     if start:
-        _start_times[project] = time.time()
-        f_log(f"{action} of {project.upper()}.", sep_before="=", sep_after="=")
-        return
-
-    f_log(f"{action} of {project.upper()}.", sep_before="=", sep_after="-")
-
-    if project not in _start_times:
-        f_log(
-            "No start time recorded. Call f_log_execution(start=True) first.",
-            level=LogLevel.WARNING,
-            sep_after="=",
-        )
-        return
-
-    elapsed = time.time() - _start_times.pop(project)
-    f_log(
-        f"Total execution time: {elapsed:.2f}s ({elapsed / 60:.2f} min)",
-        sep_after="=",
-    )
+        _start_times[project] = now
+    started = None if start else _start_times.pop(project, None)
+    for message, level, before, after in _execution_report(
+        project, start, started, now
+    ):
+        f_log(message, level=level, sep_before=before, sep_after=after)

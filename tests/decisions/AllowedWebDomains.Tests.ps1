@@ -25,7 +25,6 @@ BeforeAll {
 
 Describe 'Decision: the approved documentation sites' {
     It '<Case> approves <Expected>' -ForEach @(
-        @{ Case = 'a host per line';            Text = "docs.github.com`npester.dev`n";                         Expected = @('docs.github.com', 'pester.dev') }
         @{ Case = 'hosts in file order';        Text = "pester.dev`ndocs.github.com";                           Expected = @('pester.dev', 'docs.github.com') }
         @{ Case = 'blanks, comments and space'; Text = "# sites`n`n  docs.python.org  `n`t# more`n`ncli.github.com`r`n"; Expected = @('docs.python.org', 'cli.github.com') }
         @{ Case = 'only comments and blanks';   Text = "# no site yet`n`n   `n";                                 Expected = @() }

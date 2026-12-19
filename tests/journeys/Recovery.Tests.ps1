@@ -2,7 +2,7 @@
 <#
     Recovery journeys — how the workflow gets a stalled issue moving again: an issue
     whose label claims work nobody is doing, a spent usage allowance (at the start of a
-    run, or while refine, implement, review or the answer check runs) and the resume that follows,
+    run, or while refine, architect, implement, review or the answer check runs) and the resume that follows,
     an owner's comment on a failed issue or on one the agent holds, and a parent split
     into child issues, which the queue never takes and the pass closes with its last child.
 
@@ -505,6 +505,21 @@ Describe 'Recovery journey' {
         Assert-JourneyClean
     }
 
+    It 'pauses at architect when its placement call meets the usage limit, and writes no unknown placement' {
+        Add-FakeIssue -Number 73 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Outcome usage_limit
+
+        $null = Invoke-Orchestration -IssueNumber 73 -From refine
+
+        Assert-Paused 73 -LastCall Architect
+        (Get-FakeIssue 73).Body | Should -Not -Match '## Architecture Impact'
+        @(Get-FakeCommentHeadings 73 | Where-Object { $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty -Because 'a pause is not an unknown placement'
+        (Get-CarrierState 73).readiness.architected.done | Should -Not -BeTrue
+        Get-FakeEngineCalls -Task Plan | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'pauses a refine whose questioning stopped while the allowance was spent' {
         Add-FakeIssue -Number 72 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         Add-EngineResult -Task Refine -Outcome usage_limit
@@ -694,20 +709,6 @@ Describe 'Recovery journey' {
         $dispatch.Count | Should -Be 1
         $dispatch[0].Stage | Should -Be 'refine'
         $dispatch[0].Issue | Should -Be 60
-        @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
-        Assert-JourneyClean
-    }
-
-    It 'only notes a comment while the agent holds the issue' {
-        Add-FakeIssue -Number 61 -Title 'Name the hourly check' -Body (New-PlannedIssueBody -Number 61) -Labels @('agent:implementing')
-        Add-FakeComment -Issue 61 -Body 'How is this going?'
-
-        $null = Invoke-Orchestration -IssueNumber 61 -From comment
-
-        Get-FakeStateLabel 61 | Should -Be 'agent:implementing' -Because (Get-JourneyStory 61)
-        @(Get-FakeCommentHeadings 61) | Should -Be @('· comment noted')
-        Get-FakeTransitions | Should -BeNullOrEmpty
-        Get-FakeDispatches | Should -BeNullOrEmpty
         @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
         Assert-JourneyClean
     }

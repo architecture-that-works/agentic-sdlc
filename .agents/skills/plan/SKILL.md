@@ -13,7 +13,7 @@ Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Bri
 
 ## Scope
 
-**Owns:** Lean PRD synthesis, tracer bullet framing, user story format, issue decomposition and `human:*` labelling, deduplication against open issues and `.out-of-scope.md`, testing decisions per PRD.
+**Owns:** Lean PRD synthesis, tracer bullet framing, user story format, issue decomposition and `human:*` labelling, deduplication against open issues and `.out-of-scope.md`, testing decisions per behaviour.
 
 **Does not own:** Domain glossary or shared language (→ `refine`), static analysis or blast-radius data (→ `architect`), code implementation (→ `implement`), PR creation or branch naming (the orchestrator).
 
@@ -31,6 +31,7 @@ Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Bri
 
 - Signed-off Agent Brief (from `refine`)
 - Blast-radius report (from `architect`)
+- Architecture Impact § Placement and § Purpose risks (from `architect`) — binding for `paths_to_modify` (§ Placement)
 - Access to `gh` CLI for deduplication and issue creation
 - `.out-of-scope.md` knowledge base (flat file — one `## ` heading per rejected concept)
 
@@ -40,6 +41,15 @@ Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Bri
 - Decomposed child issues, unlabelled — refine labels them
 - `.out-of-scope.md` entries for explicitly deferred concepts
 - For an issue below the epic size: the Implementation Plan, and its `docs_read` field (§ Docs read)
+
+## Placement
+
+The architect stage writes, in the issue's Architecture Impact section, a **Placement** list (each piece of new logic → its owning Module Map row, file and the functions to reuse) and a **Purpose risks** list (files the change would give a second purpose, each with a proposed split).
+
+- **Binding:** `paths_to_modify` includes each Placement line's owning file, and the plan never puts that logic in another file. Reuse the functions it names instead of writing them again.
+- **Purpose risks:** plan the proposed split for each file named, or keep the second purpose out of that file.
+- **`unknown`:** the placement was not decided (the call failed). Place the logic by the Module Maps of `CONTEXT.md` and `TEMPLATE.md` yourself — never read `unknown` as "anywhere".
+- **Deviation is implement's, not plan's:** when the code proves a placement wrong, implement records it in its answer's `placement_deviations` and review judges the reason. Plan does not override a placement.
 
 ## Docs read
 
@@ -83,7 +93,7 @@ This is Issue #1 in decomposition.
 Schema changes and API contracts only. No file paths.
 
 ## Testing Decisions
-What makes a good test for this module. Drives the RED phase in `implement`.
+Per behaviour: the existing table or test (named by the behaviour it holds) that gains rows, at the lowest level that can catch the bug; a new test only for new behaviour — `.agents/skills/implement/REFERENCE.md` § Test Strategy. Drives the RED phase in `implement`.
 
 ## Out of Scope
 Anything explicitly deferred. Feeds `.out-of-scope.md` after merge.
@@ -117,7 +127,7 @@ gh issue create --title "feat: <title>" --body "<body>"
 
 The orchestrator runs the plan stage non-interactively via `Invoke-Plan` in `.github/orchestrator/stages/Plan.ps1`. Plan is the **third readiness stage** (refine → architect → plan) — it is not a board lane and there is no `agent:planning` label. The GitHub issue is the cross-runtime state carrier:
 
-- Architecture / blast-radius is read from the issue (the `## Blast-Radius Report` comment published by the architect stage), never from a local file.
+- Architecture / blast-radius and placement are read from the issue (the `## Architecture Impact` body section the architect stage writes between `<!-- ARCH-IMPACT:BEGIN -->` markers), never from a local file.
 - The Lean PRD is written into the parent issue body between `<!-- AGENT-PRD:BEGIN -->` / `<!-- AGENT-PRD:END -->` markers.
 
 Standalone invocation:
@@ -150,4 +160,4 @@ A concept rejected in `.out-of-scope.md` will be re-proposed without this check.
 The PRD must reference interfaces and contracts only. File paths rot. An agent reading a stale path will implement in the wrong location.
 
 **Missing testing decisions.**
-If the PRD has no testing decisions, the `implement` RED phase has no acceptance criteria. Every PRD must state what a good test looks like for this module.
+If the PRD has no testing decisions, the `implement` RED phase has no acceptance criteria. Every PRD must state, per behaviour, which existing table or test gains rows, or the new test new behaviour needs.

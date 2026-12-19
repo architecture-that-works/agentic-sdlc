@@ -64,9 +64,9 @@ No Claude integration yet — proves SSE framing only.
 - Error response: HTTP 400 if q missing; `data: error <message>` on Claude failure
 
 ## Testing Decisions
-- Unit: mock Claude SDK; assert emitted event sequence matches expected token list
-- Integration: real HTTP request; assert SSE event sequence via client parser
-- Acceptance: GET /stream?q=hello returns ≥ 1 data: events followed by data: [DONE]
+- Event framing (module): the server's request-routing table gains rows for /stream with and without q; a new test for the token-to-event framing, new behaviour, with the Claude SDK mocked at its boundary
+- Stream end to end (integration): one new test — a real HTTP request reads ≥ 1 data: event followed by data: [DONE]
+- No new smoke test: the existing health-check smoke test already proves the server starts
 
 ## Out of Scope
 - Multi-turn streaming — deferred: single call first

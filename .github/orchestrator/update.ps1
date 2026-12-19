@@ -25,6 +25,8 @@
          read as data and never run, so a path the template newly owns arrives with the
          checks that need it; when that list cannot be read, the run stops with a
          non-zero exit before any push;
+         A template-owned folder is mirrored: a file the project's copy of it holds and
+         the template no longer has is deleted on the branch, and listed as deleted;
       3. when those paths do not differ from the default branch, does nothing;
       4. pushes the branch `template-update` and opens one pull request — or, with one
          already open: rebuilds and force-pushes it (with lease) when every commit on it
@@ -40,8 +42,13 @@
     context-budget check finds CONTEXT.md over its budget, the pull request says that check
     fails until the rows are removed. It belongs to no issue and gets no label, and its
     branch is not a feature/ branch, so the orchestrator leaves it alone; a person
-    merges it once the required checks are green. A file the template deleted stays in
-    the project until a person removes it.
+    merges it once the required checks are green.
+
+    The project files the template has retired — the paths the fetched template's copy of
+    this Command lists in $TemplateRetiredPaths, read as data like the owned list; an
+    older template without that list retires none — are listed in the pull request when
+    the project still has them, for a person to delete. The Command never deletes a
+    project-owned file, and a retired file alone opens no pull request.
 
     Run by hand or by .github/workflows/template-update.yml (weekly, and by hand), the
     same way:  pwsh -NoProfile -File .github/orchestrator/update.ps1
@@ -83,6 +90,13 @@ $TemplateOwnedPaths = @(
     'tests/repository/'
 )
 
+# The project-owned files the template has retired — the one list. Read as data from the
+# template ref's copy of this file like $TemplateOwnedPaths, in the same form; an entry
+# still in the project is listed in the pull request for a person to delete (#539).
+$TemplateRetiredPaths = @(
+    'ISSUES.md'
+)
+
 $UpdateBranch  = 'template-update'
 $CommitPrefix  = 'chore(template): take '
 $NewerNotice   = 'A newer template exists:'
@@ -121,22 +135,32 @@ function Get-ContextKeys {
     }
 }
 
-# The template-owned paths a copy of this Command declares, read as data: -Text is parsed,
-# never run, and the literal array assigned to $TemplateOwnedPaths at the top level is
-# returned. Anything else — a parse error, no such assignment, an element that is not a
-# string literal, an empty list — throws, naming -Ref and the cause.
+# A path list a copy of this Command declares, read as data: -Text is parsed, never run,
+# and the literal array assigned to the variable -Name (default TemplateOwnedPaths) at the
+# top level is returned. Anything else — a parse error, no such assignment, an element
+# that is not a string literal, an empty list — throws, naming -Ref and the cause. With
+# -Optional, a copy with no such assignment, or an empty list, gives an empty list: an
+# older template that never declared the list.
 function Read-TemplateOwnedPaths {
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [Parameter(Mandatory)][string]$Ref)
-    $where = "$Ref declares no readable `$TemplateOwnedPaths in .github/orchestrator/update.ps1"
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
+        [Parameter(Mandatory)][string]$Ref,
+        [string]$Name = 'TemplateOwnedPaths',
+        [switch]$Optional
+    )
+    $where = "$Ref declares no readable `$$Name in .github/orchestrator/update.ps1"
     $tokens = $null; $errors = $null
     $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$errors)
     if ($errors.Count -gt 0) { throw "${where}: it does not parse ($($errors[0].Message))" }
     $assign = @($ast.EndBlock.Statements | Where-Object {
         $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
         $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
-        $_.Left.VariablePath.UserPath -eq 'TemplateOwnedPaths'
+        $_.Left.VariablePath.UserPath -eq $Name
     }) | Select-Object -First 1
-    if (-not $assign) { throw "${where}: no top-level assignment to it" }
+    if (-not $assign) {
+        if ($Optional) { return @() }
+        throw "${where}: no top-level assignment to it"
+    }
     $right = $assign.Right
     if ($right -is [System.Management.Automation.Language.PipelineAst] -and $right.PipelineElements.Count -eq 1) { $right = $right.PipelineElements[0] }
     $array = if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) { $right.Expression }
@@ -153,8 +177,32 @@ function Read-TemplateOwnedPaths {
         }
     }
     $paths = @($paths | Where-Object { $_ })
-    if ($paths.Count -eq 0) { throw "${where}: the list is empty" }
+    if ($paths.Count -eq 0 -and -not $Optional) { throw "${where}: the list is empty" }
     return $paths
+}
+
+# Pure: the project files under a template-owned folder (an -Owned path ending in '/')
+# that the template's tree (-TemplateFiles) no longer has, in -ProjectFiles order. Template-
+# owned paths are never edited in a project, so mirroring the folder loses no project work.
+function Get-RemovedOwnedFiles {
+    param([string[]]$Owned = @(), [string[]]$ProjectFiles = @(), [string[]]$TemplateFiles = @())
+    $folders  = @($Owned | Where-Object { $_ -and $_.EndsWith('/') })
+    $template = [System.Collections.Generic.HashSet[string]]::new([string[]]@($TemplateFiles | Where-Object { $_ }))
+    return @($ProjectFiles | Where-Object {
+        $file = $_
+        $file -and -not $template.Contains($file) -and @($folders | Where-Object { $file.StartsWith($_) }).Count -gt 0
+    })
+}
+
+# Pure: the -Retired paths the project still has — a file by its path, a folder (ending
+# in '/') by any file under it — in -Retired order.
+function Get-RetiredLeftovers {
+    param([string[]]$Retired = @(), [string[]]$ProjectFiles = @())
+    $files = @($ProjectFiles | Where-Object { $_ })
+    return @($Retired | Where-Object {
+        $path = $_
+        $path -and $(if ($path.EndsWith('/')) { @($files | Where-Object { $_.StartsWith($path) }).Count -gt 0 } else { $files -contains $path })
+    })
 }
 
 # Runs gh; returns its text. A non-zero exit stops the run.
@@ -217,7 +265,8 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 try {
-    $TakenPaths = @(Read-TemplateOwnedPaths -Text ($source -join "`n") -Ref $TemplateRef)
+    $TakenPaths   = @(Read-TemplateOwnedPaths -Text ($source -join "`n") -Ref $TemplateRef)
+    $RetiredPaths = @(Read-TemplateOwnedPaths -Text ($source -join "`n") -Ref $TemplateRef -Name 'TemplateRetiredPaths' -Optional)
 } catch {
     Write-Error $_.Exception.Message
     exit 1
@@ -236,6 +285,12 @@ try {
     # Only the template-owned paths the template has: a path it lacks is no change.
     $Present = @($TakenPaths | Where-Object { @(Invoke-Git $Work @('ls-tree', '--name-only', $TemplateRef, '--', $_)).Count -gt 0 })
     if ($Present.Count -gt 0) { $null = Invoke-Git $Work (@('checkout', $TemplateRef, '--') + $Present) }
+
+    # A template-owned folder is mirrored: what the template removed from it goes too.
+    $ProjectFiles  = @(Invoke-Git $_Root @('-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', $OriginRef) | Where-Object { $_ })
+    $TemplateFiles = @(Invoke-Git $_Root @('-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', $TemplateRef) | Where-Object { $_ })
+    $Removed = @(Get-RemovedOwnedFiles -Owned $TakenPaths -ProjectFiles $ProjectFiles -TemplateFiles $TemplateFiles)
+    if ($Removed.Count -gt 0) { $null = Invoke-Git $Work (@('rm', '--quiet', '--') + $Removed) }
 
     $null = Invoke-Git $Work @('diff', '--cached', '--quiet') -AllowFail
     $Changed = $LASTEXITCODE -ne 0
@@ -278,6 +333,17 @@ try {
         $OverBudget = $LASTEXITCODE -ne 0 -and [bool]($verdict | Where-Object { $_ -match 'CONTEXT\.md: \d+ words' })
         $global:LASTEXITCODE = 0
     }
+    # A project-owned file the template retired is listed, never deleted.
+    $Retired = @(Get-RetiredLeftovers -Retired $RetiredPaths -ProjectFiles $ProjectFiles | ForEach-Object { "- ``$_``" })
+    $RetiredPart = if ($Retired.Count -gt 0) {
+        @(
+            "The template no longer has these files. They are the project's own, so this pull request leaves them as they are; delete each that the project no longer needs with a commit on the ``$UpdateBranch`` branch — a branch that carries your commit is never rebuilt."
+            ''
+            $Retired
+        ) -join "`n"
+    } else {
+        'The project holds no file the template retired — none to delete.'
+    }
     $Failing = if ($OverBudget) { ': the context-budget check fails until they are removed, and' } else { ';' }
     $ContextPart = if ($Leftover.Count -gt 0) {
         @(
@@ -303,6 +369,10 @@ try {
         '## CONTEXT.md: template rows to remove'
         ''
         $ContextPart
+        ''
+        '## Project files the template retired'
+        ''
+        $RetiredPart
     ) -join "`n"
     $BodyFile = [IO.Path]::GetTempFileName()
 

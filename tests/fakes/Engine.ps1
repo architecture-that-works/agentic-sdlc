@@ -7,7 +7,7 @@
     scope, so every model call — the EngineCheck ping behind the readiness check
     included — gets what the test scripted instead. The Engine setting is not touched.
 
-    A test scripts each Task (EngineCheck, Refine, Plan, ImplementLarge,
+    A test scripts each Task (EngineCheck, Refine, Architect, Plan, ImplementLarge,
     ImplementSmall, Review, CommitMessage) as a queue of results with Add-EngineResult:
     an Outcome (as the engine adapter names it: finished, max_turns, usage_limit with
     the ResumeAt the engine named, no_answer or failed), a Reply, the Output, a checked
@@ -53,7 +53,7 @@ function Install-FakeEngine {
 #               resume (none: the engine named no time)
 function Add-EngineResult {
     param(
-        [Parameter(Mandatory)][ValidateSet('EngineCheck', 'Refine', 'Plan', 'ImplementLarge', 'ImplementSmall', 'Review', 'CommitMessage')]
+        [Parameter(Mandatory)][ValidateSet('EngineCheck', 'Refine', 'Architect', 'Plan', 'ImplementLarge', 'ImplementSmall', 'Review', 'CommitMessage')]
         [string]$Task,
         [ValidateSet('finished', 'max_turns', 'usage_limit', 'no_answer', 'failed')][string]$Outcome = 'finished',
         [string]$Reply = '',

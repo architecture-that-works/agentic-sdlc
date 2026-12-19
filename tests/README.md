@@ -7,6 +7,12 @@ Tests follow behaviour: a journey per path an issue takes, a table per decision 
 orchestrator makes, the application by what it does. A source file needs no test file of
 its own; a test is named after the behaviour it holds.
 
+## Test strategy
+
+Which tests a change adds, at what level, and when a case is a row rather than a new test is
+stated once, for every test in every project, in `.agents/skills/implement/REFERENCE.md`
+§ Test Strategy. This guide does not restate it; it holds only this project's additions.
+
 ## The map
 
 One folder per kind of test. Each folder of the repository, and where it is tested:
@@ -17,7 +23,7 @@ One folder per kind of test. Each folder of the repository, and where it is test
 | `docs/adr/`, `AGENTS.md`, `TEMPLATE.md`, `CONTEXT.md` and the other documents | `.github/checks/` | the checks job, not a test |
 | the PowerShell scripts as source: the Library/Runnable contract, the GraphQL budget, the engine boundary, the settings table | `.github/checks/` | the checks job, not a test |
 | the size of the Python code: a module under `src/`, and every function's complexity, arguments and statements | `.github/checks/`; the `[tool.ruff.lint]` section of `pyproject.toml` | the checks job and the lint job, not a test |
-| `.github/orchestrator/` — the scripts beside the module, and the whole repository as a project: a copy set up by `setup.ps1`, its full test command and every check, and the template-update Command (`update.ps1`) | `tests/journeys/` | Pester, on the fake GitHub |
+| `.github/orchestrator/` — the scripts beside the module, and the whole repository as a project: a copy set up by `setup.ps1`, its pytest, every check and its page, and the template-update Command (`update.ps1`) | `tests/journeys/` | Pester, on the fake GitHub |
 | the orchestrator, its checks, workflows and skills | `tests/journeys/`, `tests/decisions/`, `tests/fakes/`, `tests/repository/`, `tests/evals/` | each folder's guide beside it: `tests/journeys/README.md`, `tests/repository/README.md`, `tests/evals/README.md` |
 
 Each check, and what it guards, and each file of those last folders are mapped once, in the
@@ -47,6 +53,7 @@ measured line coverage and the floor, and exits non-zero when either runner fail
 ```bash
 uv run pytest tests/app                                              # quick pass
 uv run pytest tests/app --cov=src --cov-report=term-missing --cov-fail-under=80
+uv run pytest tests/app --cov=src --cov-context=test                 # per-test coverage: each test recorded as its own context
 uv run pytest -x tests/app/test_main.py                              # one file, stop on first failure
 ```
 
@@ -137,7 +144,8 @@ def test_log_level_from_profile(profile, level, monkeypatch):
     ...
 ```
 
-Avoid copy-pasting similar test functions — parametrize instead.
+Avoid copy-pasting similar test functions — parametrize instead; a new case is a row in an
+existing table before it is a new test (`.agents/skills/implement/REFERENCE.md` § Test Strategy).
 
 ## The local gate
 

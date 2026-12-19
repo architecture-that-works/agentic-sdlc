@@ -18,6 +18,21 @@
       "items": { "type": "string" },
       "description": "What was discovered that the owner must know: one short text per item — a risk, a bug outside scope, a stale document. An empty list means nothing was discovered."
     },
+    "placement_deviations": {
+      "type": "array",
+      "description": "Optional. Logic placed in a file other than the one the issue's Architecture Impact § Placement names: one item per deviation, naming the owning Module Map row and the reason. Written into the pull request as a `Placement deviation:` item under Issues discovered; review accepts or rejects each reason. Leave it out, or empty, when every piece of logic sits where the placement says.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "logic": { "type": "string", "minLength": 1, "description": "The piece of logic placed elsewhere, as the Placement line names it." },
+          "module_map_row": { "type": "string", "minLength": 1, "description": "The Module name of the Module Map row that owns the file it was placed in." },
+          "file": { "type": "string", "minLength": 1, "description": "The relative repository path it was placed in." },
+          "reason": { "type": "string", "minLength": 1, "description": "Why the placement's file was wrong for it, in one or two sentences." }
+        },
+        "required": ["logic", "module_map_row", "file", "reason"],
+        "additionalProperties": false
+      }
+    },
     "already_met": {
       "type": "boolean",
       "description": "True only when every acceptance criterion of the issue is already met by existing code on the branch, so no change was needed. False whenever you built something or could not build what was asked — a branch with no change and this false keeps the issue open for the owner."

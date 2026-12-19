@@ -27,8 +27,8 @@
          children[] array sized >= 3.
       3. PRD published into the parent issue body section (AGENT-PRD markers); a
          signal comment announces it for downstream agents and humans.
-      4. Child-issue emission -- sync.ps1 block format (LABELS:/ESTIMATE:/
-         PRIORITY: header + one section per issue-template heading).
+      4. Child-issue emission -- one section per issue-template heading and the
+         Parent footer; no label, estimate or priority line (refine sizes children).
          children[0] is the tracer bullet; children are created over REST and their
          numbers recorded in the parent's carrier (`children`); the parent then ends
          at agent:split and is never built itself (#523).
@@ -149,13 +149,13 @@ function Get-PlanLabel {
     return 'human:decision'
 }
 
-# ── Child-issue block format (matches sync.ps1 ISSUE: ... END_ISSUE) ──
-# Returns the body string for one child issue — header fields first, then one
-# section per heading of the issue template (Get-IssueHeadings, lib/Util.ps1), in
-# template order and in the style the template writes it. No heading is spelled
-# here: the template is the one place they are written (#369). The block is
-# identical in shape to a hand-written ISSUES.md block so existing tooling
-# (sync.ps1, the refine phase parser) handles them unchanged.
+# ── Child-issue body ─────────────────────────────────────────────────────────
+# Returns the body string for one child issue: one section per heading of the issue
+# template (Get-IssueHeadings, lib/Util.ps1), in template order and in the style the
+# template writes it (Format-HeadingBlock, lib/Util.ps1). No heading is spelled here:
+# the template is the one place they are written (#369). Nothing else goes above the
+# headings — no label, estimate or priority line: refine sizes a child on the board
+# like any other issue (#539).
 #
 # -Sections maps heading name → value (a hashtable, or the planner's JSON object).
 # A list heading takes an array of strings, an inline heading a string. A heading
@@ -163,50 +163,21 @@ function Get-PlanLabel {
 
 function Format-ChildIssue {
     param(
-        [string]$Label,
-        [int]$Estimate = 0,
-        [string]$Priority,
         $Sections = @{},
         [string]$Footer = ''
     )
-    $placeholder = '_(populated by plan synthesis)_'
-    $sb = [System.Text.StringBuilder]::new()
-    if ($Label) { $null = $sb.AppendLine("LABELS: $Label") }
-    if ($Estimate -gt 0) { $null = $sb.AppendLine("ESTIMATE: $Estimate") }
-    if ($Priority)       { $null = $sb.AppendLine("PRIORITY: $Priority") }
-    if ($sb.Length -gt 0) { $null = $sb.AppendLine() }
-    foreach ($heading in @(Get-IssueHeadings)) {
+    $blocks = foreach ($heading in @(Get-IssueHeadings)) {
         $value = $null
         if ($Sections -is [System.Collections.IDictionary]) {
             if ($Sections.Contains($heading.Name)) { $value = $Sections[$heading.Name] }
         } elseif ($Sections -and $Sections.PSObject.Properties[$heading.Name]) {
             $value = $Sections.PSObject.Properties[$heading.Name].Value
         }
-        $items = @(@($value) | Where-Object { $null -ne $_ -and "$_".Trim() } | ForEach-Object { "$_".Trim() })
-
-        if ($heading.Style -eq 'inline') {
-            $text = if ($items.Count -gt 0) { $items -join ' ' } else { $placeholder }
-            $null = $sb.AppendLine("**$($heading.Name)**: $text")
-            continue
-        }
-        $null = $sb.AppendLine("**$($heading.Name)**:")
-        if ($items.Count -eq 0) { $items = @($placeholder) }
-        $i = 1
-        foreach ($item in $items) {
-            $line = switch ($heading.Style) {
-                'numbered' { "$i. $item" }
-                'checkbox' { "- [ ] $item" }
-                default    { "- $item" }
-            }
-            $null = $sb.AppendLine($line)
-            $i++
-        }
+        Format-HeadingBlock -Heading $heading -Items @(@($value) | Where-Object { $null -ne $_ } | ForEach-Object { "$_" })
     }
-    if ($Footer) {
-        $null = $sb.AppendLine()
-        $null = $sb.AppendLine($Footer.Trim())
-    }
-    return $sb.ToString().TrimEnd()
+    $body = @($blocks) -join "`n"
+    if ($Footer) { $body += "`n`n$($Footer.Trim())" }
+    return $body.TrimEnd()
 }
 
 function New-ChildIssue {
@@ -215,18 +186,11 @@ function New-ChildIssue {
         [Parameter(Mandatory)][pscustomobject]$Child
     )
     $sections = if ($Child.PSObject.Properties['sections'] -and $Child.sections) { $Child.sections } else { @{} }
-    $estimate = 0
-    if ($Child.PSObject.Properties['estimate'] -and $null -ne $Child.estimate) { try { $estimate = [int]$Child.estimate } catch { $estimate = 0 } }
-    $priority = ''
-    if ($Child.PSObject.Properties['priority'] -and $Child.priority) { $priority = "$($Child.priority)" }
     # The planner's human:decision heuristic becomes a note for refine, not a label.
     $note = if ($Child.label -eq 'human:decision') {
         "_Planner note: wide blast radius or open questions — refine should confirm the decisions with the owner._`n`n"
     } else { '' }
     $body = Format-ChildIssue `
-        -Label    '' `
-        -Estimate $estimate `
-        -Priority $priority `
         -Sections $sections `
         -Footer   "${note}Parent: #$ParentNumber"
 
@@ -356,14 +320,12 @@ Return ONLY valid JSON — no fences, no prose — matching this shape:
   "user_stories": ["<As a ..., I want ..., so that ...>", "<...>", "<...>"],
   "tracer_bullet": "<single narrowest vertical slice that proves the pipe end-to-end>",
   "implementation_decisions": ["<schema/contract only — no file paths>"],
-  "testing_decisions": ["<unit/integration/acceptance per touched module>"],
+  "testing_decisions": ["<per behaviour: the existing table or test that gains rows, at the lowest level that can catch the bug; a new test only for new behaviour>"],
   "out_of_scope": ["<X — deferred because Y>"],
   "children": [
     {
       "title": "<short, action-oriented child issue title>",
       "label": "<leave empty, or 'human:decision'>",
-      "estimate": 2,
-      "priority": "P3",
       "sections": {
 $sectionShape
       }
@@ -380,9 +342,8 @@ Rules:
   (UX, credentials, business call). Otherwise leave the label empty.
   The orchestrator may upgrade to human:decision based on the blast-radius heuristic;
   it never downgrades.
-- Estimates are one of $($EstimateScale -join '/') (Fibonacci). Use $($OrchestratorConfig.DecomposeThreshold) or more only when
-  the child needs decomposition itself — prefer breaking it further.
-- Priorities are $($PriorityScale -join ', '), $($PriorityScale[0]) the highest. Use P3 unless the child is explicitly higher.
+- Keep each child small enough to build without decomposing it again: an issue sized
+  $($OrchestratorConfig.DecomposeThreshold) story points or more is split. Refine sizes and prioritises every child.
 "@
 
     $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'PRD synthesis'
@@ -584,12 +545,19 @@ $($issue.body)
 $(Format-OwnerComments -IssueNumber $Number)
 Before you plan, read the repository with your tools: first the Module Map and the
 Issue-Type Index of CONTEXT.md (the project's paths) and TEMPLATE.md (the
-template-owned paths), then the files you plan to change. Use the
-Architecture Impact section above if present.
+template-owned paths), then the files you plan to change.
+
+The Architecture Impact section above is binding where it places logic: for each
+line of its Placement list, ``paths_to_modify`` includes that line's owning file, and
+the plan never puts that logic in another file; reuse the functions it names. Plan a
+split for each file its Purpose risks list names. When Placement reads ``unknown``,
+place the logic by the Module Map yourself. Follow the plan skill's § Placement.
 
 Write an ordered implementation plan: the concrete steps an engineer (or coding
 agent) will take to satisfy every requirement and acceptance criterion, in order.
-Reference the files the plan changes. Keep it tight — 3 to 8 numbered steps, no preamble.
+Reference the files the plan changes. Name the existing test file or table that gains rows;
+add a test file only for new behaviour (.agents/skills/implement/REFERENCE.md § Test Strategy).
+Keep it tight — 3 to 8 numbered steps, no preamble.
 
 Read the official docs of each package that is new to the repository or central to
 the change, with your web tool and from the approved documentation sites only (the

@@ -6,8 +6,9 @@
     for no label, each merged and closed. Each row enters through the exported function
     the workflow calls, with the arguments it passes, and asserts what the owner sees: the
     label afterwards and the last comment. A pull request closed unmerged on an issue the
-    owner already closed has its own rows: the issue keeps the closed-without-merge shape
+    owner already closed has its own two rows (a state label, and no label): the issue keeps the closed-without-merge shape
     (#522) — no agent:failed and no retry comment, which could never route on a closed issue.
+    Last, the one branch rule both read (Get-BranchIssue): which branch names an issue.
 
     The labels are read from $StateLabels (lib/Config.ps1), so a label added there
     gets its rows here without an edit. Every label change a row causes is checked
@@ -27,10 +28,14 @@ BeforeDiscovery {
             @{ From = $from; Label = if ($from) { $from } else { 'no label' }; Merged = $merged; How = if ($merged) { 'merged' } else { 'closed without merging' } }
         }
     }
-    # agent:shipped is skipped before anything is read (Test-IssueShipped), as in the rows above.
-    $script:ClosedRows = foreach ($from in @($null) + @($labels | Where-Object { $_ -ne 'agent:shipped' })) {
-        @{ From = $from; Label = if ($from) { $from } else { 'no label' } }
-    }
+    # A closed issue is cleared the same way at every state label (Complete-ClosedIssue,
+    # whose own table is ClosedIssue.Tests.ps1): one row for the class, one for the
+    # boundary of no label. agent:shipped is skipped before anything is read
+    # (Test-IssueShipped), as in the rows above.
+    $script:ClosedRows = @(
+        @{ From = $null; Label = 'no label' }
+        @{ From = 'human:approval'; Label = 'a state label (human:approval)' }
+    )
 }
 
 BeforeAll {
@@ -80,5 +85,21 @@ Describe 'Decision: a pull request closes' {
         @(Get-FakeCommentHeadings 80) | Should -Be @('🤖⏹ Closed without a merge')
         (Get-CarrierState 80).failed_at | Should -BeNullOrEmpty
         Assert-JourneyClean
+    }
+}
+
+Describe 'Decision: the issue a branch names' {
+    It '<Branch> names issue <Issue>' -ForEach @(
+        @{ Branch = 'feature/80-name-the-decisions'; Issue = 80 }
+        @{ Branch = 'feature/80-';                   Issue = 80 }
+        @{ Branch = 'feature/80';                    Issue = 0 }
+        @{ Branch = 'feature/name-the-decisions';    Issue = 0 }
+        @{ Branch = 'dependabot/pip/ruff-0.9.0';     Issue = 0 }
+        @{ Branch = 'template-update';               Issue = 0 }
+        @{ Branch = 'main';                          Issue = 0 }
+        @{ Branch = 'fix/feature/80-name';           Issue = 0 }
+        @{ Branch = '';                              Issue = 0 }
+    ) {
+        Get-BranchIssue -Branch $Branch | Should -Be $Issue
     }
 }

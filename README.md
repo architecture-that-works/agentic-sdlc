@@ -30,8 +30,11 @@ open, the flow goes straight on to architect.
 
 ### 2. Architect
 
-Measures the blast radius of the change across `src/`. **Writes:** the Architecture Impact
-section (the modules at risk, the safe ones, a recommendation). **Waits:** never.
+Measures the blast radius of the change across `src/` and decides where its new logic lives,
+reading the whole repository. **Writes:** the Architecture Impact section (the modules at risk,
+the safe ones, a recommendation; for each piece of new logic its Module Map row, file and the
+functions to reuse; any file the change would give a second purpose). What could not be
+worked out reads `unknown`, never `none`. **Waits:** never.
 
 ### 3. Plan
 
@@ -218,7 +221,7 @@ project's own files, in [`CONTEXT.md`](CONTEXT.md).
 | [`CONTEXT.md`](CONTEXT.md) | The project's own glossary, Module Map and constraints — what the project *is* |
 | [`AGENTS.md`](AGENTS.md) | Standing instructions and skill index for AI agents |
 | [`SECURITY.md`](SECURITY.md) | Secrets, the GitHub App and its permissions, accepted risks, and how to halt, override or roll back the agents |
-| [`ISSUES.md`](ISSUES.md) | Issue format, estimate and priority scales, local backlog |
+| [`.agents/skills/intake/SKILL.md`](.agents/skills/intake/SKILL.md) | The one way to put an idea in: challenged, researched, drafted under the issue template's headings ([`.github/ISSUE_TEMPLATE/issue.md`](.github/ISSUE_TEMPLATE/issue.md)) and opened on your go; the estimate and priority scales are in the orchestrator guide's [§ Estimate and priority](.github/orchestrator/README.md#estimate-and-priority) |
 | [`docs/adr/`](docs/adr/ADR-000-template-architecture-decision.md) | This project's own Architecture Decision Records — ADR-000 is the blank form; your ADRs start at ADR-001 |
 | [`.github/orchestrator/README.md`](.github/orchestrator/README.md) | The orchestrator guide: setup details, labels, Commands, runner profile — every project carries it |
 | [`tests/README.md`](tests/README.md) | Tests follow behaviour, not files; the map of what is tested where and how |

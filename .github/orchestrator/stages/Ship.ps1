@@ -290,7 +290,7 @@ function Test-MergeInProgress {
 
 # ── Hold announcement ─────────────────────────────────────────────────────────
 
-# The PR's changed paths that match GovernancePaths ($OrchestratorConfig).
+# The PR's changed paths, read from its diff.
 function Get-PRPath {
     param([Parameter(Mandatory)][int]$PRNumber)
     $files = @(gh pr diff $PRNumber --repo $KanbanRepo --name-only 2>$null | Where-Object { "$_".Trim() })
@@ -298,12 +298,10 @@ function Get-PRPath {
     return @($files | ForEach-Object { "$_".Trim() })
 }
 
+# The PR's changed paths that are governance files (Get-PathClass).
 function Get-GovernanceFiles {
     param([Parameter(Mandatory)][int]$PRNumber)
-    return @(Get-PRPath -PRNumber $PRNumber | Where-Object {
-        $f = $_
-        @($OrchestratorConfig.GovernancePaths | Where-Object { $f -like $_ }).Count -gt 0
-    })
+    return @(Get-PRPath -PRNumber $PRNumber | Where-Object { (Get-PathClass -Path $_).Governance })
 }
 
 # Files the PR changes that sit outside the agent write allowlist — the "proposal"
@@ -579,8 +577,9 @@ function Complete-Ship {
 function Complete-HeldPR {
     param([int]$PRNumber, [string]$Branch, [bool]$Merged)
 
-    if ($Branch -notmatch '^feature/(\d+)-') { return }
-    $issue = [int]$Matches[1]
+    # The branch rule only (Get-BranchIssue): the pull request is closed by now.
+    $issue = Get-BranchIssue -Branch $Branch
+    if ($issue -eq 0) { return }
     if (Test-IssueShipped -IssueNumber $issue) {
         Write-Log "PR #$PRNumber closed; issue #$issue already shipped — nothing to do." -Color DarkGray
         return
@@ -626,8 +625,8 @@ function Start-ConflictRounds {
 
     foreach ($pr in @($raw | ConvertFrom-Json)) {
         if ($pr.number -eq $MergedPR -or $pr.isCrossRepository) { continue }
-        if ($pr.headRefName -notmatch '^feature/(\d+)-') { continue }
-        $issue    = [int]$Matches[1]
+        $issue = Get-BranchIssue -Branch $pr.headRefName
+        if ($issue -eq 0) { continue }
         $stateLabel = @(Get-IssueLabel -IssueNumber $issue | Where-Object { $StateLabels.Contains($_) })
         if (($stateLabel -join ',') -ne 'human:approval') { continue }
 
