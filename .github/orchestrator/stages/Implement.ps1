@@ -508,6 +508,32 @@ function Format-PROpenedComment {
     return $opened
 }
 
+# Decision: the round has a change of its own to commit — `git diff --cached --name-only`
+# printed anything.
+function Test-StagedChange {
+    param($Staged)
+    return [bool]$Staged
+}
+
+# Decision: how a round with nothing staged ends, from the branch's commit count ahead of the
+# default branch — 'not-pushed' when nothing is ahead and no PR is wanted (-NoPR), 'nothing-ahead'
+# when nothing is ahead (GitHub refuses a PR with no commits between branches), else 'push-prior':
+# the commits the agent made during the run are pushed and go on to the PR.
+function Get-UnstagedRoundEnd {
+    param([int]$AheadCount, [bool]$NoPR)
+    if ($AheadCount -eq 0 -and $NoPR) { return 'not-pushed' }
+    if ($AheadCount -eq 0) { return 'nothing-ahead' }
+    return 'push-prior'
+}
+
+# Decision: what happens to the branch's PR — 'edit' rewrites the description of the one
+# `gh pr list` found, 'create' opens one.
+function Get-PRAction {
+    param($Existing)
+    if ($Existing.Count -gt 0) { return 'edit' }
+    return 'create'
+}
+
 function Invoke-CommitAndPR {
     # -NoPR commits and pushes only (#346): a round the engine's refusal ended keeps
     # the rest of its work on the branch for the owner, without a PR or a review.
@@ -605,7 +631,7 @@ function Invoke-CommitAndPR {
     # The pull request's title is the first line of the message written for the commit
     # it is opened on (#417); without a new commit of this round, the fallback's.
     $prTitle = $null
-    if (git diff --cached --name-only 2>&1) {
+    if (Test-StagedChange -Staged (git diff --cached --name-only 2>&1)) {
         $diff    = git diff --staged 2>&1 | Out-String
         $message = (Get-CommitMessage -Diff $diff -Number $Number -Title $Title).Message
         $prTitle = @($message -split '\r?\n')[0]
@@ -629,8 +655,9 @@ function Invoke-CommitAndPR {
         $aheadCount = [int]((git rev-list --count "origin/${defaultBranch}..HEAD" 2>$null) | Out-String).Trim()
 
         # -NoPR: commits the agent made during the run still need the push below (#346).
-        if ($aheadCount -eq 0 -and $NoPR) { return @{ PrUrl = $null; Commands = $commands.ToArray(); Pushed = $false } }
-        if ($aheadCount -eq 0) {
+        $unstagedEnd = Get-UnstagedRoundEnd -AheadCount $aheadCount -NoPR $NoPR.IsPresent
+        if ($unstagedEnd -eq 'not-pushed') { return @{ PrUrl = $null; Commands = $commands.ToArray(); Pushed = $false } }
+        if ($unstagedEnd -eq 'nothing-ahead') {
             Write-Log "  Branch has no commits ahead of $defaultBranch — nothing to push or PR." -Color DarkGray
             return @{ PrUrl = $null; Commands = $commands.ToArray(); NothingAhead = $true }
         }
@@ -674,7 +701,7 @@ function Invoke-CommitAndPR {
     $tmp = New-TemporaryFile
     try {
         $body | Out-File $tmp.FullName -Encoding utf8
-        if ($existing.Count -gt 0) {
+        if ((Get-PRAction -Existing $existing) -eq 'edit') {
             # A later round rewrites the description from its own facts (#375) and
             # leaves the title as it is (#417).
             $prUrl = $existing[0].url
@@ -759,6 +786,19 @@ function Get-RoundEnding {
     return & $ending 'done'
 }
 
+# Decision: the issue's feature branch is still needed — the checked-out branch is not it.
+function Test-NeedsFeatureBranch {
+    param($Current, $Expected)
+    return [bool]($Current -ne $Expected)
+}
+
+# Decision: the branch can take the default branch — `git status --porcelain` printed nothing,
+# so git merge will not refuse over local changes.
+function Test-CanUpdateBranch {
+    param($Porcelain)
+    return -not $Porcelain
+}
+
 function Invoke-Implement {
     param([int]$IssueNumber = 0, [switch]$Force)
 
@@ -782,7 +822,7 @@ function Invoke-Implement {
     $expectedBranch = Get-BranchName -Number $IssueNumber -Title $meta.title
     $branch         = git rev-parse --abbrev-ref HEAD
 
-    if ($branch -ne $expectedBranch) {
+    if (Test-NeedsFeatureBranch -Current $branch -Expected $expectedBranch) {
         Write-Log "  Creating feature branch for issue #$IssueNumber..." -Color DarkGray
         Add-Comment -Number $IssueNumber -Body "· picked up — branch ``$expectedBranch``"
         $branch = New-FeatureBranch -Number $IssueNumber -Title $meta.title
@@ -817,11 +857,11 @@ function Invoke-Implement {
     $conflicts = @()
     if (Test-RemoteBranch -Branch $branch) {
         $dirtyTree = git status --porcelain 2>$null
-        if ($dirtyTree) {
-            Write-Log "  Working tree has uncommitted changes — skipping the update from $KanbanDefaultBranch (ship will still merge it)." -Color Yellow
-        } else {
+        if (Test-CanUpdateBranch -Porcelain $dirtyTree) {
             $update    = Update-Branch -IssueNumber $IssueNumber -Branch $branch
             $conflicts = @($update.Conflicts | Where-Object { $_ })
+        } else {
+            Write-Log "  Working tree has uncommitted changes — skipping the update from $KanbanDefaultBranch (ship will still merge it)." -Color Yellow
         }
     }
 
