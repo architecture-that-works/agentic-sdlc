@@ -27,9 +27,10 @@ $KanbanUsageLimitPattern = '(?i)usage limit|limit reached|rate_limit_error|hit y
 # Pure: the UTC time this engine's usage-limit text -Text says work may resume, or
 # $null when it names none. Claude reports it as an epoch after '|', or as "resets
 # 3pm" / "resets at 15:30", taken as UTC (the runner's clock) — the next such time
-# after -Now. How long the orchestrator waits is its own (Get-PauseUntil, lib/Util.ps1).
+# after -Now, which the caller passes in (a decision reads no clock). How long the
+# orchestrator waits is its own (Get-PauseUntil, lib/Util.ps1).
 function Get-EngineResumeAt {
-    param([string]$Text, [datetime]$Now = (Get-Date).ToUniversalTime())
+    param([string]$Text, [Parameter(Mandatory)][datetime]$Now)
     if ($Text -match '\|(\d{10})\b') {
         return [DateTimeOffset]::FromUnixTimeSeconds([long]$Matches[1]).UtcDateTime
     }
@@ -48,7 +49,7 @@ function Get-EngineResumeAt {
     return $null
 }
 
-# Formats a single tool call for terminal display.
+# Pure: formats a single tool call for terminal display.
 function Format-ToolLine {
     param([string]$Name, $ToolInput)
     switch ($Name) {
@@ -66,7 +67,7 @@ function Format-ToolLine {
 # carries permissions.allow entries on an untrusted runner. Captured via 2>&1 it
 # leaks into the output — and as the first line of a commit message it once became
 # the squash-merge title on main. These known non-content lines are dropped; real
-# errors are kept.
+# errors are kept. Pure.
 function Test-EngineNoiseLine {
     param([string]$Line)
     return ($Line -match 'permissions\.allow entries' -or $Line -match 'hasTrustDialogAccepted')
@@ -100,8 +101,91 @@ function Get-RefusedEdits {
     return $paths.ToArray()
 }
 
-# One run of the CLI: starts it, reads its event stream line by line, renders the
-# tool calls and text, and calls -OnToolCall for each tool call as it streams.
+# Pure: the CLI's arguments for one call, and the budget text of its start log line.
+# -Call is { Model; Tools; MaxTurns; Schema; AllowedWebDomains } — the settings are the
+# caller's to read. MaxTurns is $null for a one-shot call, which runs with no tools.
+# Returns { Args; Budget }.
+#
+# An agentic call can read the approved documentation sites (#432): WebFetch joins
+# the tools that exist, and each host of the AllowedWebDomains setting is
+# pre-approved as one WebFetch(domain:<host>) rule. No bare WebFetch is approved, so
+# a fetch of any other site is refused (a permission denial, not a refused edit),
+# and the run goes on. WebSearch is never given.
+function Get-EngineCliArgs {
+    param([Parameter(Mandatory)]$Call)
+
+    $agentic     = $null -ne $Call.MaxTurns
+    $callerTools = @($Call.Tools | Where-Object { $_ })
+    $toolList    = ($callerTools -join ',')
+    $allowList   = $toolList
+    if ($agentic) {
+        $toolList  = (@($callerTools) + 'WebFetch') -join ','
+        $siteRules = @($Call.AllowedWebDomains | Where-Object { $_ } | ForEach-Object { "WebFetch(domain:$_)" })
+        $allowList = (@($callerTools) + $siteRules) -join ','
+    }
+
+    # Every flag the CLI is started with is written here, and only here.
+    $cliArgs = @('-p', '--model', $Call.Model, '--tools', $toolList)
+    if ($agentic)      { $cliArgs += @('--allowedTools', $allowList, '--max-turns', "$($Call.MaxTurns)") }
+    if ($Call.Schema)  { $cliArgs += @('--json-schema', $Call.Schema) }
+    $cliArgs += @('--output-format', 'stream-json', '--verbose')
+
+    $budget = if ($agentic) { "turns=$($Call.MaxTurns) tools=$(if ($toolList) { $toolList } else { 'none' })" } else { 'one-shot' }
+    return [pscustomobject]@{ Args = $cliArgs; Budget = $budget }
+}
+
+# Pure: how to read one raw line of the CLI's output. Returns
+# { Kind; Text; Blocks; IsResult; Event }:
+#   Kind 'noise'   a blank line or a known non-content line — dropped
+#        'output'  plain text, not an event — Text is the line
+#        'event'   a JSON event — Blocks are its text and tool items in order:
+#                  { Type 'text'; Text } or { Type 'tool'; Name; Input; Line }, Line
+#                  being the display line, $null when the call has no input to show.
+#                  The engine's StructuredOutput is how it returns a checked answer,
+#                  not a tool the agent chose: it is no block. IsResult marks the
+#                  result event.
+function Get-EngineLineReading {
+    param([string]$Line)
+
+    $reading = @{ Kind = 'noise'; Text = $null; Blocks = @(); IsResult = $false; Event = $null }
+    if (Test-EngineNoiseLine -Line $Line) { return [pscustomobject]$reading }
+
+    $ev = $null
+    if ($Line -match '^\s*\{') {
+        try { $ev = $Line | ConvertFrom-Json -ErrorAction Stop } catch { $ev = $null }
+    }
+    if ($null -eq $ev) {
+        if ($Line.Trim()) { $reading.Kind = 'output'; $reading.Text = $Line }
+        return [pscustomobject]$reading
+    }
+
+    $raw = if ($ev.PSObject.Properties['message'] -and $ev.message.content) { $ev.message.content }
+           elseif ($ev.PSObject.Properties['content'] -and $ev.content) { $ev.content }
+           else { @() }
+    $blocks = [System.Collections.Generic.List[object]]::new()
+    foreach ($block in @($raw | Where-Object { $_ })) {
+        switch ($block.type) {
+            'text' { $blocks.Add([pscustomobject]@{ Type = 'text'; Text = $block.text }) }
+            'tool_use' {
+                if ($block.name -eq 'StructuredOutput') { break }
+                $shown = $null
+                if ($block.input -and ($block.input.PSObject.Properties | Measure-Object).Count -gt 0) {
+                    $shown = Format-ToolLine -Name $block.name -ToolInput $block.input
+                }
+                $blocks.Add([pscustomobject]@{ Type = 'tool'; Name = [string]$block.name; Input = $block.input; Line = $shown })
+            }
+        }
+    }
+    $reading.Kind     = 'event'
+    $reading.Blocks   = $blocks.ToArray()
+    $reading.IsResult = ($ev.type -eq 'result')
+    $reading.Event    = $ev
+    return [pscustomobject]$reading
+}
+
+# Edge: one run of the CLI — starts it, reads its event stream line by line, renders
+# the tool calls and text as Get-EngineLineReading reads them, and calls -OnToolCall
+# for each tool call as it streams.
 function Invoke-EngineRun {
     param([string]$Prompt, [string[]]$CliArgs, [scriptblock]$OnToolCall)
 
@@ -112,44 +196,28 @@ function Invoke-EngineRun {
     try {
         $global:LASTEXITCODE = 0
         $Prompt | claude @CliArgs 2>&1 | ForEach-Object {
-            $raw = [string]$_
-            if (Test-EngineNoiseLine -Line $raw) { return }
-            $ev = $null
-            if ($raw -match '^\s*\{') {
-                try { $ev = $raw | ConvertFrom-Json -ErrorAction Stop } catch { $ev = $null }
-            }
-            if ($null -eq $ev) {
-                if ($raw.Trim()) {
-                    Write-Host $raw -ForegroundColor DarkGray
-                    $output.Add($raw)
+            $reading = Get-EngineLineReading -Line ([string]$_)
+            switch ($reading.Kind) {
+                'noise'  { return }
+                'output' {
+                    Write-Host $reading.Text -ForegroundColor DarkGray
+                    $output.Add($reading.Text)
                 }
-                return
-            }
-
-            $blocks = if ($ev.PSObject.Properties['message'] -and $ev.message.content) { $ev.message.content }
-                      elseif ($ev.PSObject.Properties['content'] -and $ev.content) { $ev.content }
-                      else { @() }
-            foreach ($block in @($blocks | Where-Object { $_ })) {
-                switch ($block.type) {
-                    'text' { Write-Host $block.text -NoNewline }
-                    'tool_use' {
-                        # StructuredOutput is how the engine returns a checked answer —
-                        # not a tool the agent chose: neither shown, counted nor reported.
-                        if ($block.name -eq 'StructuredOutput') { break }
-                        $tools.Add([string]$block.name)
-                        if ($block.input -and ($block.input.PSObject.Properties | Measure-Object).Count -gt 0) {
-                            Write-Host "`n  $(Format-ToolLine -Name $block.name -ToolInput $block.input)" -ForegroundColor DarkCyan
-                        }
+                'event' {
+                    foreach ($block in $reading.Blocks) {
+                        if ($block.Type -eq 'text') { Write-Host $block.Text -NoNewline; continue }
+                        $tools.Add($block.Name)
+                        if ($block.Line) { Write-Host "`n  $($block.Line)" -ForegroundColor DarkCyan }
                         if ($OnToolCall) {
                             # Whatever the callback writes is not the run's output.
-                            $null = & $OnToolCall ([pscustomobject]@{ Name = [string]$block.name; Input = $block.input })
+                            $null = & $OnToolCall ([pscustomobject]@{ Name = $block.Name; Input = $block.Input })
                         }
                     }
+                    if ($reading.IsResult) {
+                        $state.Result = $reading.Event
+                        Write-Host ''
+                    }
                 }
-            }
-            if ($ev.type -eq 'result') {
-                $state.Result = $ev
-                Write-Host ''
             }
         } | Out-Null
         $state.Exit = $LASTEXITCODE
@@ -168,7 +236,138 @@ function Invoke-EngineRun {
     }
 }
 
-# Invoke-EngineTask — the one function that starts a model.
+# Pure: how one attempt ended. -Attempt is { Result; Exit; Thrown; Output; SchemaAsked;
+# Label; MaxTurns; Number; MaxAttempts; Now } — the run's result event, exit code,
+# thrown message and output text, and the call's own facts. Returns
+# { Outcome; Cause; ResumeAt; Retry; BackoffSeconds }. A run that ends on its turn
+# budget, a run without a checked answer, a CLI that cannot start and a spent usage
+# allowance are not retried; any other non-zero exit is, up to MaxAttempts, 20s ×
+# attempt apart. The usage-limit wording is read only from a run that neither
+# succeeded, nor ended on its turn budget or without its checked answer.
+function Get-EngineAttemptEnding {
+    param([Parameter(Mandatory)]$Attempt)
+
+    $result = $Attempt.Result
+    $label  = $Attempt.Label
+    $text   = "$($Attempt.Output)`n$(if ($result) { $result.result })"
+    $end    = @{ Outcome = 'failed'; Cause = $null; ResumeAt = $null; Retry = $false; BackoffSeconds = 0 }
+
+    if ($Attempt.Thrown) {
+        $end.Cause = "the engine CLI could not run: $($Attempt.Thrown)"
+        return [pscustomobject]$end
+    }
+    if ($result -and $result.subtype -eq 'error_max_turns') {
+        $end.Outcome = 'max_turns'; $end.Cause = "$label ran out of turns ($($Attempt.MaxTurns))"
+        return [pscustomobject]$end
+    }
+    if ($Attempt.SchemaAsked -and $result -and $result.subtype -eq 'error_max_structured_output_retries') {
+        $end.Outcome = 'no_answer'; $end.Cause = "$label produced no checked answer: error_max_structured_output_retries"
+        return [pscustomobject]$end
+    }
+    $succeeded = $result -and $result.subtype -eq 'success' -and -not $result.is_error
+    if ($succeeded) {
+        if ($Attempt.SchemaAsked -and $null -eq $result.structured_output) {
+            $end.Outcome = 'no_answer'; $end.Cause = "$label produced no checked answer: the result holds no structured_output"
+        } else {
+            $end.Outcome = 'finished'
+        }
+        return [pscustomobject]$end
+    }
+    if ($text -match $KanbanUsageLimitPattern) {
+        $end.Outcome  = 'usage_limit'
+        $end.Cause    = "$label hit the engine's usage limit: $($text.Trim())"
+        $end.ResumeAt = Get-EngineResumeAt -Text $text -Now $Attempt.Now
+        return [pscustomobject]$end
+    }
+    if ($Attempt.Exit -eq 0) {
+        $why = if ($result) { "the run ended with '$($result.subtype)'" } else { 'the engine gave no result' }
+        $end.Cause = "${label}: $why"
+        return [pscustomobject]$end
+    }
+
+    $end.Cause = "$label exited $($Attempt.Exit) after $($Attempt.Number) attempt(s)."
+    if ($Attempt.Number -lt $Attempt.MaxAttempts) {
+        $end.Retry          = $true
+        $end.BackoffSeconds = 20 * $Attempt.Number
+    }
+    return [pscustomobject]$end
+}
+
+# Edge: runs the CLI up to -MaxAttempts times, as Get-EngineAttemptEnding says — logs
+# a retry and sleeps the backoff, or stops. Returns { Run; Ending } of the last attempt.
+function Invoke-EngineAttempts {
+    param(
+        [string]$Prompt, [string[]]$CliArgs, [scriptblock]$OnToolCall,
+        [string]$Label, [int]$MaxTurns, [bool]$SchemaAsked, [int]$MaxAttempts
+    )
+
+    $run    = $null
+    $ending = [pscustomobject]@{ Outcome = 'failed'; Cause = $null; ResumeAt = $null; Retry = $false; BackoffSeconds = 0 }
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        $run    = Invoke-EngineRun -Prompt $Prompt -CliArgs $CliArgs -OnToolCall $OnToolCall
+        $ending = Get-EngineAttemptEnding -Attempt ([pscustomobject]@{
+            Result = $run.Result; Exit = $run.Exit; Thrown = $run.Thrown; Output = $run.Output
+            SchemaAsked = $SchemaAsked; Label = $Label; MaxTurns = $MaxTurns
+            Number = $attempt; MaxAttempts = $MaxAttempts; Now = (Get-Date).ToUniversalTime()
+        })
+        if (-not $ending.Retry) { break }
+        Write-Log "  ⚠️ $Label exited $($run.Exit) (attempt $attempt/$MaxAttempts) — retrying in $($ending.BackoffSeconds)s (transient API error?)." -Color Yellow
+        Start-Sleep -Seconds $ending.BackoffSeconds
+    }
+    return [pscustomobject]@{ Run = $run; Ending = $ending }
+}
+
+# Pure: the object Invoke-EngineTask returns, and the line it logs when it is done.
+# -Done is { Run; Ending; SchemaAsked; Label; RepoRoot }. Returns
+# { Value; LogText; LogColor }.
+function Get-EngineTaskResult {
+    param([Parameter(Mandatory)]$Done)
+
+    $run         = $Done.Run
+    $result      = $run.Result
+    $outcome     = $Done.Ending.Outcome
+    $cause       = $Done.Ending.Cause
+    $toolsCalled = @($run.Tools)
+    $value = [pscustomobject]@{
+        Reply        = if ($result -and $null -ne $result.result) { "$($result.result)" } else { '' }
+        ToolsCalled  = $toolsCalled
+        Outcome      = $outcome
+        RefusedEdits = @(Get-RefusedEdits -ResultEvent $result -RepoRoot $Done.RepoRoot)
+        Answer       = if ($Done.SchemaAsked -and $outcome -eq 'finished') { $result.structured_output } else { $null }
+        Output       = $run.Output
+        Cause        = $cause
+        ResumeAt     = $Done.Ending.ResumeAt
+    }
+    if ($outcome -eq 'finished') {
+        return [pscustomobject]@{ Value = $value; LogText = "  ✓ $($Done.Label) — $($toolsCalled.Count) tool call(s)."; LogColor = 'DarkGray' }
+    }
+    return [pscustomobject]@{
+        Value    = $value
+        LogText  = "  ✗ $($Done.Label) — $outcome$(if ($cause) { ": $cause" })"
+        LogColor = 'Yellow'
+    }
+}
+
+# Edge: runs the attempts, then logs how the call ended and returns the task's object.
+function Invoke-EngineCall {
+    param(
+        [string]$Prompt, [string[]]$CliArgs, [scriptblock]$OnToolCall,
+        [string]$Label, [int]$MaxTurns, [bool]$SchemaAsked
+    )
+
+    $repoRoot = "$((Get-Location).ProviderPath)"
+    $attempts = Invoke-EngineAttempts -Prompt $Prompt -CliArgs $CliArgs -OnToolCall $OnToolCall `
+        -Label $Label -MaxTurns $MaxTurns -SchemaAsked $SchemaAsked -MaxAttempts $OrchestratorConfig.EngineTaskMaxAttempts
+    $done = Get-EngineTaskResult -Done ([pscustomobject]@{
+        Run = $attempts.Run; Ending = $attempts.Ending; SchemaAsked = $SchemaAsked; Label = $Label; RepoRoot = $repoRoot
+    })
+    Write-Log $done.LogText -Color $done.LogColor
+    return $done.Value
+}
+
+# Invoke-EngineTask — the one function that starts a model. An edge: it guards its
+# arguments, reads the model and the web-domains setting, and hands the rest to the
+# decisions above (Get-EngineCliArgs) and Invoke-EngineCall.
 #
 #   -Task      a TaskTiers key; the model is Get-TaskModel's answer for it, on the
 #              Engine setting. A caller never passes a model or a CLI flag.
@@ -201,11 +400,8 @@ function Invoke-EngineRun {
 #                 ($null when it names none); else $null
 #
 # It never throws for a failed run; each caller decides what each Outcome means for
-# its stage. A run that ends on its turn budget, a run without a checked answer, a
-# CLI that cannot start and a spent usage allowance are not retried. Any other
-# non-zero exit is retried up to the EngineTaskMaxAttempts setting (lib/Config.ps1)
-# attempts, 20s × attempt apart. The usage-limit wording is read only from a run that
-# neither succeeded, nor ended on its turn budget or without its checked answer.
+# its stage. Retries: see Get-EngineAttemptEnding; the attempts are the
+# EngineTaskMaxAttempts setting (lib/Config.ps1).
 function Invoke-EngineTask {
     param(
         [Parameter(Mandatory)][string]$Task,
@@ -225,97 +421,16 @@ function Invoke-EngineTask {
         throw "Invoke-EngineTask ($Label): -MaxTurns must be a positive turn budget, got $MaxTurns."
     }
 
-    $model    = Get-TaskModel -Task $Task
-    $callerTools = @($Tools | Where-Object { $_ })
-    $toolList    = ($callerTools -join ',')
-    $allowList   = $toolList
+    $model = Get-TaskModel -Task $Task
+    $cli   = Get-EngineCliArgs -Call ([pscustomobject]@{
+        Model = $model; Tools = $Tools; Schema = $Schema
+        MaxTurns = if ($agentic) { $MaxTurns } else { $null }
+        AllowedWebDomains = $OrchestratorConfig.AllowedWebDomains
+    })
+    Write-Log "  ▶ $Label — model=$model $($cli.Budget)" -Color DarkGray
 
-    # An agentic call can read the approved documentation sites (#432): WebFetch joins
-    # the tools that exist, and each host of the AllowedWebDomains setting is
-    # pre-approved as one WebFetch(domain:<host>) rule. No bare WebFetch is approved, so
-    # a fetch of any other site is refused (a permission denial, not a refused edit),
-    # and the run goes on. WebSearch is never given. A one-shot call keeps no tools.
-    if ($agentic) {
-        $toolList  = (@($callerTools) + 'WebFetch') -join ','
-        $siteRules = @($OrchestratorConfig.AllowedWebDomains | Where-Object { $_ } | ForEach-Object { "WebFetch(domain:$_)" })
-        $allowList = (@($callerTools) + $siteRules) -join ','
-    }
-
-    # Every flag the CLI is started with is written here, and only here.
-    $cliArgs = @('-p', '--model', $model, '--tools', $toolList)
-    if ($agentic) { $cliArgs += @('--allowedTools', $allowList, '--max-turns', "$MaxTurns") }
-    if ($Schema)  { $cliArgs += @('--json-schema', $Schema) }
-    $cliArgs += @('--output-format', 'stream-json', '--verbose')
-
-    $budget = if ($agentic) { "turns=$MaxTurns tools=$(if ($toolList) { $toolList } else { 'none' })" } else { 'one-shot' }
-    Write-Log "  ▶ $Label — model=$model $budget" -Color DarkGray
-
-    $repoRoot = "$((Get-Location).ProviderPath)"
-    $run      = $null
-    $outcome  = 'failed'
-    $cause    = $null
-    $resumeAt = $null
-
-    $maxAttempts = $OrchestratorConfig.EngineTaskMaxAttempts
-    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
-        $run    = Invoke-EngineRun -Prompt $Prompt -CliArgs $cliArgs -OnToolCall $OnToolCall
-        $result = $run.Result
-        $text   = "$($run.Output)`n$(if ($result) { $result.result })"
-
-        if ($run.Thrown) {
-            $outcome = 'failed'; $cause = "the engine CLI could not run: $($run.Thrown)"; break
-        }
-        if ($result -and $result.subtype -eq 'error_max_turns') {
-            $outcome = 'max_turns'; $cause = "$Label ran out of turns ($MaxTurns)"; break
-        }
-        if ($Schema -and $result -and $result.subtype -eq 'error_max_structured_output_retries') {
-            $outcome = 'no_answer'; $cause = "$Label produced no checked answer: error_max_structured_output_retries"; break
-        }
-        $succeeded = $result -and $result.subtype -eq 'success' -and -not $result.is_error
-        if ($succeeded) {
-            if ($Schema -and $null -eq $result.structured_output) {
-                $outcome = 'no_answer'; $cause = "$Label produced no checked answer: the result holds no structured_output"; break
-            }
-            $outcome = 'finished'; $cause = $null; break
-        }
-        if ($text -match $KanbanUsageLimitPattern) {
-            $outcome  = 'usage_limit'
-            $cause    = "$Label hit the engine's usage limit: $($text.Trim())"
-            $resumeAt = Get-EngineResumeAt -Text $text
-            break
-        }
-        if ($run.Exit -eq 0) {
-            $why = if ($result) { "the run ended with '$($result.subtype)'" } else { 'the engine gave no result' }
-            $outcome = 'failed'; $cause = "${Label}: $why"; break
-        }
-
-        $outcome = 'failed'
-        $cause   = "$Label exited $($run.Exit) after $attempt attempt(s)."
-        if ($attempt -lt $maxAttempts) {
-            $backoff = 20 * $attempt
-            Write-Log "  ⚠️ $Label exited $($run.Exit) (attempt $attempt/$maxAttempts) — retrying in ${backoff}s (transient API error?)." -Color Yellow
-            Start-Sleep -Seconds $backoff
-        }
-    }
-
-    $result = $run.Result
-    $toolsCalled = @($run.Tools)
-    if ($outcome -eq 'finished') {
-        Write-Log "  ✓ $Label — $($toolsCalled.Count) tool call(s)." -Color DarkGray
-    } else {
-        Write-Log "  ✗ $Label — $outcome$(if ($cause) { ": $cause" })" -Color Yellow
-    }
-
-    return [pscustomobject]@{
-        Reply        = if ($result -and $null -ne $result.result) { "$($result.result)" } else { '' }
-        ToolsCalled  = $toolsCalled
-        Outcome      = $outcome
-        RefusedEdits = @(Get-RefusedEdits -ResultEvent $result -RepoRoot $repoRoot)
-        Answer       = if ($Schema -and $outcome -eq 'finished') { $result.structured_output } else { $null }
-        Output       = $run.Output
-        Cause        = $cause
-        ResumeAt     = $resumeAt
-    }
+    return Invoke-EngineCall -Prompt $Prompt -CliArgs $cli.Args -OnToolCall $OnToolCall `
+        -Label $Label -MaxTurns $MaxTurns -SchemaAsked ([bool]$Schema)
 }
 
 # ── Commit message ────────────────────────────────────────────────────────────
@@ -386,18 +501,12 @@ function Get-CommitFallback {
     return "$prefix$text"
 }
 
-# Commit message — the engine first, checked against the rules; asked once more,
-# naming the broken rule, when a reply breaks one; the fallback otherwise.
-# Returns { Message; FromEngine } — FromEngine says whether the engine wrote it.
-function Get-CommitMessage {
-    param(
-        [AllowEmptyString()][string]$Diff,
-        [Parameter(Mandatory)][int]$Number,
-        [Parameter(Mandatory)][AllowEmptyString()][string]$Title
-    )
+# Pure: the first prompt of the commit-message generator, stating every rule.
+function Get-CommitPrompt {
+    param([AllowEmptyString()][string]$Diff, [Parameter(Mandatory)][int]$Number)
 
-    $rules  = ($CommitMessageRules | ForEach-Object { "- $($_.Text -f $Number)" }) -join "`n"
-    $prompt = @"
+    $rules = ($CommitMessageRules | ForEach-Object { "- $($_.Text -f $Number)" }) -join "`n"
+    return @"
 Generate a conventional commit message for the following staged diff of issue #$Number.
 
 Rules:
@@ -408,31 +517,82 @@ $rules
 DIFF:
 $Diff
 "@
+}
 
-    $ask = $prompt
-    for ($round = 1; $round -le 2; $round++) {
-        $run = Invoke-EngineTask -Task 'CommitMessage' -Prompt $ask -Label 'Commit message'
-        if ($run.Outcome -ne 'finished' -or -not "$($run.Reply)".Trim()) {
-            Write-Log "  Engine gave no commit message — using the issue title fallback." -Color Yellow
-            break
-        }
-        $message = Remove-CommitTrailers -Message $run.Reply
-        $broken  = Get-CommitRuleBroken -Message $message -Number $Number
-        if (-not $broken) {
-            Write-Log "  Commit message via the engine." -Color DarkGray
-            return [pscustomobject]@{ Message = $message; FromEngine = $true }
-        }
-        Write-Log "  Commit message breaks the rule '$($broken.Name)' (reply $round of 2)." -Color Yellow
-        $ask = @"
-$prompt
+# Pure: the prompt that asks again — -Prompt, the -Broken rule ({ Name; Text }) and
+# the -Message that broke it.
+function Get-CommitReask {
+    param([string]$Prompt, [Parameter(Mandatory)]$Broken, [string]$Message)
+    return @"
+$Prompt
 
-Your previous reply broke this rule: $($broken.Text)
+Your previous reply broke this rule: $($Broken.Text)
 Your previous reply was:
-$message
+$Message
 
 Write the commit message again, meeting every rule.
 "@
-    }
+}
 
-    return [pscustomobject]@{ Message = (Get-CommitFallback -Number $Number -Title $Title); FromEngine = $false }
+# Pure: the verdict on one engine reply. -Reply is { Outcome; Reply; Number; Round;
+# Prompt; Title }. Returns { Name; Message; Broken; NextAsk; Fallback }:
+#   Name 'none'      the engine gave no message
+#        'accepted'  Message meets every rule
+#        'broken'    Message breaks the rule Broken; NextAsk asks again
+# Fallback is the message to use when the engine's replies are spent.
+function Get-CommitReplyVerdict {
+    param([Parameter(Mandatory)]$Reply)
+
+    $verdict = @{
+        Name = 'none'; Message = $null; Broken = $null; NextAsk = $null
+        Fallback = (Get-CommitFallback -Number $Reply.Number -Title $Reply.Title)
+    }
+    if ($Reply.Outcome -ne 'finished' -or -not "$($Reply.Reply)".Trim()) { return [pscustomobject]$verdict }
+
+    $verdict.Message = Remove-CommitTrailers -Message $Reply.Reply
+    $verdict.Broken  = Get-CommitRuleBroken -Message $verdict.Message -Number $Reply.Number
+    if (-not $verdict.Broken) {
+        $verdict.Name = 'accepted'
+        return [pscustomobject]$verdict
+    }
+    $verdict.Name    = 'broken'
+    $verdict.NextAsk = Get-CommitReask -Prompt $Reply.Prompt -Broken $verdict.Broken -Message $verdict.Message
+    return [pscustomobject]$verdict
+}
+
+# Edge: asks the engine for the message up to twice, as Get-CommitReplyVerdict says.
+function Invoke-CommitRounds {
+    param([string]$Prompt, [int]$Number, [AllowEmptyString()][string]$Title)
+
+    $ask = $Prompt
+    for ($round = 1; $round -le 2; $round++) {
+        $run = Invoke-EngineTask -Task 'CommitMessage' -Prompt $ask -Label 'Commit message'
+        $verdict = Get-CommitReplyVerdict -Reply ([pscustomobject]@{
+            Outcome = $run.Outcome; Reply = $run.Reply; Number = $Number; Round = $round; Prompt = $Prompt; Title = $Title
+        })
+        if ($verdict.Name -eq 'none') {
+            Write-Log "  Engine gave no commit message — using the issue title fallback." -Color Yellow
+            break
+        }
+        if ($verdict.Name -eq 'accepted') {
+            Write-Log "  Commit message via the engine." -Color DarkGray
+            return [pscustomobject]@{ Message = $verdict.Message; FromEngine = $true }
+        }
+        Write-Log "  Commit message breaks the rule '$($verdict.Broken.Name)' (reply $round of 2)." -Color Yellow
+        $ask = $verdict.NextAsk
+    }
+    return [pscustomobject]@{ Message = $verdict.Fallback; FromEngine = $false }
+}
+
+# Commit message — the engine first, checked against the rules; asked once more,
+# naming the broken rule, when a reply breaks one; the fallback otherwise.
+# Returns { Message; FromEngine } — FromEngine says whether the engine wrote it.
+# An edge: Get-CommitPrompt's text goes to Invoke-CommitRounds.
+function Get-CommitMessage {
+    param(
+        [AllowEmptyString()][string]$Diff,
+        [Parameter(Mandatory)][int]$Number,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Title
+    )
+    return Invoke-CommitRounds -Prompt (Get-CommitPrompt -Diff $Diff -Number $Number) -Number $Number -Title $Title
 }
