@@ -542,6 +542,53 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'ends the round after the second attempt when it fails before the agent runs the same way twice' {
+        $max = Get-OrchestratorSetting -Name MaxRetries
+        $pr  = New-HeldIssue -Number 31 -Title 'Name the journeys in the glossary' -Row '| Journey | A test that follows an issue through the orchestrator |'
+        $implemented = @(Get-FakeEngineCalls -Task ImplementSmall).Count
+        # A new round is queued for the held pull request, and GitHub refuses to take it
+        # back to draft: every attempt fails there, before the agent runs.
+        $null = Remove-FakeLabel -Number 31 -Label 'human:approval'
+        Add-FakeLabel -Number 31 -Label 'agent:backlog'
+        $global:FakeGitHub.RefusePrReady = $true
+
+        Invoke-Orchestration -IssueNumber 31 -From implement
+
+        Get-FakeStateLabel 31 | Should -Be 'agent:failed' -Because (Get-JourneyStory 31)
+        @(Get-FakeEngineCalls -Task ImplementSmall).Count | Should -Be $implemented -Because 'the agent never ran'
+        $carrier = Get-CarrierState 31
+        $carrier.attempt_count | Should -Be 2
+        $carrier.failed_at | Should -Be 'implement'
+        @($carrier.attempts | Where-Object { $_.reason -like "gh pr ready $($pr.Number)*" }).Count | Should -Be 2
+        $headings = Get-FakeCommentHeadings 31
+        @($headings | Where-Object { $_ -like "🤖🔁 Attempt 1/$max failed at **implement** — gh pr ready $($pr.Number)*" }).Count | Should -Be 1
+        @($headings | Where-Object { $_ -like '🤖🔁 Attempt 2/*' }) | Should -BeNullOrEmpty
+        $headings | Should -Not -Contain "🤖❌ Failed after $max attempts — needs you"
+        $headings[-1] | Should -Be '🤖❌ Stopped — the same failure happened twice before the agent ran at **implement**'
+        $stop = (Get-FakeComments 31)[-1].Body
+        $stop | Should -Match "(?s)``````text\s+gh pr ready $($pr.Number) .*HTTP 502"
+        $stop | Should -Match 'comment on this issue — that starts a new round'
+        Assert-JourneyClean
+    }
+
+    It 'gives an agent that fails the same way every time every attempt of the round' {
+        $max = Get-OrchestratorSetting -Name MaxRetries
+        Add-FakeIssue -Number 32 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 32) -Labels @('agent:backlog')
+        foreach ($n in 1..$max) { Add-EngineResult -Task ImplementSmall -Outcome failed }
+
+        Invoke-Orchestration -IssueNumber 32 -From implement
+
+        Get-FakeStateLabel 32 | Should -Be 'agent:failed' -Because (Get-JourneyStory 32)
+        @(Get-FakeEngineCalls -Task ImplementSmall).Count | Should -Be $max
+        $carrier = Get-CarrierState 32
+        $carrier.attempt_count | Should -Be $max
+        @($carrier.attempts | Select-Object -ExpandProperty reason -Unique) | Should -Be @('The engine failed to implement: Implement failed (scripted)')
+        $headings = Get-FakeCommentHeadings 32
+        $headings[-1] | Should -Be "🤖❌ Failed after $max attempts — needs you"
+        @($headings | Where-Object { $_ -like '🤖❌ Stopped*' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'stops a round whose issue the owner shipped meanwhile, and never opens a second pull request' {
         Add-FakeIssue -Number 26 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 26) -Labels @('agent:backlog')
         # The first attempt opens the PR; its CI fails.

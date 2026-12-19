@@ -320,9 +320,17 @@ function Invoke-Orchestration {
                         # does is the orchestrator's error, below.
                         throw
                     }
+                    # A failure before the agent ran, the same as the attempt before it,
+                    # would only repeat: the round ends at once (#565).
+                    $prev   = if ($ended.BeforeAgent) { Get-PreviousAttemptReason -State (Get-IssueState -IssueNumber $IssueNumber) } else { '' }
+                    $repeat = Get-RepeatDecision -BeforeAgent $ended.BeforeAgent -Reason $reason -PreviousReason $prev
                     $attempt++
                     if (-not $ended.AttemptRecorded) {
                         Add-FailedAttempt -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason -Attempt $attempt -Max $MaxRetries
+                    }
+                    if ($repeat -eq 'stop') {
+                        Stop-RepeatedRound -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason
+                        return $false
                     }
                     if ($attempt -ge $MaxRetries) {
                         Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $reason
@@ -460,11 +468,20 @@ function Invoke-Orchestration {
                     return
                 }
                 if ($ended.Follows -ne 'retry') { throw }
+                # A failure before the implementing agent ran, the same as the attempt
+                # before it in this round, would only repeat: the round ends at once
+                # (#565). A failure after the agent keeps every attempt.
+                $prev   = if ($ended.BeforeAgent) { Get-PreviousAttemptReason -State (Get-IssueState -IssueNumber $IssueNumber) } else { '' }
+                $repeat = Get-RepeatDecision -BeforeAgent $ended.BeforeAgent -Reason $reason -PreviousReason $prev
                 $attempt++
                 # A stage that recorded the attempt itself (the five-field record) is not
                 # recorded again: a second entry would duplicate the same run number.
                 if (-not $ended.AttemptRecorded) {
                     Add-FailedAttempt -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason -Attempt $attempt -Max $MaxRetries
+                }
+                if ($repeat -eq 'stop') {
+                    Stop-RepeatedRound -IssueNumber $IssueNumber -Stage $currentStage -Reason $reason
+                    return
                 }
                 if ($attempt -ge $MaxRetries) {
                     Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $currentStage -Reason $reason

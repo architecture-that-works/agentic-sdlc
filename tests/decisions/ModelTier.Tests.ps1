@@ -104,11 +104,15 @@ Describe 'Decision: the engine the Engine setting names' {
     It 'an Engine with no adapter in engines/ stops the module at import, naming the setting' {
         $copy = Join-Path ([System.IO.Path]::GetTempPath()) "engine-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         try {
-            # The module beside the list of approved documentation sites it reads, as in a repository.
+            # The module beside the files it reads at import, as in a repository: the list of
+            # approved documentation sites and the stage schemas under .agents/skills/.
             $github = Join-Path $copy '.github'
             $null = New-Item -ItemType Directory -Path $github
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator') -Destination $github -Recurse
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../.github/allowed-web-domains.txt') -Destination $github
+            $agents = Join-Path $copy '.agents'
+            $null = New-Item -ItemType Directory -Path $agents
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../.agents/skills') -Destination $agents -Recurse
             $module = Join-Path $github 'orchestrator'
             $config = Join-Path $module 'lib/Config.ps1'
             $text = Get-Content -LiteralPath $config -Raw

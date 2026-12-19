@@ -105,6 +105,38 @@ Describe 'Conflict journey' {
         Assert-JourneyClean
     }
 
+    It 'runs the agent with a valid schema when the merge leaves conflict markers in the implement skill''s schema' {
+        $schemaPath = '.agents/skills/implement/answer.schema.json'
+        $ours   = "{`n  `"type`": `"object`",`n  `"description`": `"the branch's closing note`"`n}`n"
+        $theirs = "{`n  `"type`": `"object`",`n  `"description`": `"main's closing note`"`n}`n"
+        Add-FakeIssue -Number 46 -Title 'Describe the closing note' -Body (New-PlannedIssueBody -Number 46) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits @{ $schemaPath = $ours } -Message 'docs(#46): describe the closing note'
+        Add-ReviewVerdict
+        Invoke-Orchestration -IssueNumber 46 -From implement
+        Get-FakeStateLabel 46 | Should -Be 'human:approval' -Because (Get-JourneyStory 46)
+        $pr = @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -like 'feature/46-*' })[0]
+        # The same lines change on main, and a new round is queued for the held PR.
+        $null = Push-RemoteCommit $script:repo -Files @{ $schemaPath = $theirs } -Message 'docs: describe the closing note on main'
+        $null = Remove-FakeLabel -Number 46 -Label 'human:approval'
+        Add-FakeLabel -Number 46 -Label 'agent:backlog'
+        $settled = "{`n  `"type`": `"object`",`n  `"description`": `"the closing note, on both sides`"`n}`n"
+        Add-ImplementRun -Edits @{ $schemaPath = $settled }
+        Add-ReviewVerdict
+
+        Invoke-Orchestration -IssueNumber 46 -From implement
+
+        Get-FakeStateLabel 46 | Should -Be 'human:approval' -Because (Get-JourneyStory 46)
+        $headings = Get-FakeCommentHeadings 46
+        $headings | Should -Contain '🤖⚠️ Merge conflict with main — the agent resolves it first'
+        @($headings | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖🔁*' }) | Should -BeNullOrEmpty
+        # The agent ran with the orchestrator's own schema, and settled the branch's copy itself.
+        $call = (Get-FakeEngineCalls -Task ImplementSmall)[-1]
+        $call.Prompt | Should -Match "(?m)^- $([regex]::Escape($schemaPath))$"
+        $call.Schema | Should -Be (Get-Content -Raw (Join-Path $PSScriptRoot "../../$schemaPath") | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress)
+        Get-RemoteFileContent $repo -Branch $pr.Head -Path $schemaPath | Should -Be $settled.TrimEnd("`n")
+        Assert-JourneyClean
+    }
+
     It 'settles the conflict when the round''s run is cancelled in the queue, once the running implement run drains' {
         Start-HeldConflict
         # Another issue's implement run is going when the merge's conflict check runs.

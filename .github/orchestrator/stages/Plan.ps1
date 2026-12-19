@@ -370,40 +370,43 @@ function Invoke-PlanDecomposition {
     param([int]$IssueNumber)
     Write-Log "  Plan — decomposing epic #$IssueNumber into child issues" -Color Yellow
 
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($state -and $state.PSObject.Properties['children'] -and @($state.children | Where-Object { $_ }).Count -gt 0) {
-        $known = @($state.children | Where-Object { $_ } | ForEach-Object { [int]$_ })
-        Write-Log "  #$IssueNumber was already split into $($known.Count) child issue(s) — none created again." -Color DarkGray
-        return [pscustomobject]@{ Outcome = 'split'; Children = $known }
-    }
-
-    $issue = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
-
-    # ── 1. Dedupe ───────────────────────────────────────────────────────────
-    $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
-    Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
-
-    $oosPath     = "$_Root\.out-of-scope.md"
-    $oosOverlap  = Find-OutOfScopeOverlap -OutOfScopePath $oosPath -KeyTerms $keyTerms
-    $openOverlap = Find-OpenIssueOverlap  -KeyTerms       $keyTerms -ExcludeIssue $IssueNumber
-
-    if (@($oosOverlap).Count -gt 0 -or @($openOverlap).Count -gt 0) {
-        $msg = [System.Text.StringBuilder]::new()
-        $null = $msg.AppendLine('🤖❌ Plan Aborted — duplicate')
-        $null = $msg.AppendLine()
-        if (@($oosOverlap).Count -gt 0) {
-            $null = $msg.AppendLine('**Out-of-scope overlap:**')
-            foreach ($h in $oosOverlap) { $null = $msg.AppendLine("- $h") }
+    # Everything up to the PRD synthesis call fails before the agent runs (#565).
+    try {
+        $state = Get-IssueState -IssueNumber $IssueNumber
+        if ($state -and $state.PSObject.Properties['children'] -and @($state.children | Where-Object { $_ }).Count -gt 0) {
+            $known = @($state.children | Where-Object { $_ } | ForEach-Object { [int]$_ })
+            Write-Log "  #$IssueNumber was already split into $($known.Count) child issue(s) — none created again." -Color DarkGray
+            return [pscustomobject]@{ Outcome = 'split'; Children = $known }
         }
-        if (@($openOverlap).Count -gt 0) {
-            if (@($oosOverlap).Count -gt 0) { $null = $msg.AppendLine() }
-            $null = $msg.AppendLine('**Open-issue overlap:**')
-            foreach ($i in $openOverlap) { $null = $msg.AppendLine("- #$($i.number) $($i.title)") }
+
+        $issue = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+
+        # ── 1. Dedupe ───────────────────────────────────────────────────────────
+        $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
+        Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
+
+        $oosPath     = "$_Root\.out-of-scope.md"
+        $oosOverlap  = Find-OutOfScopeOverlap -OutOfScopePath $oosPath -KeyTerms $keyTerms
+        $openOverlap = Find-OpenIssueOverlap  -KeyTerms       $keyTerms -ExcludeIssue $IssueNumber
+
+        if (@($oosOverlap).Count -gt 0 -or @($openOverlap).Count -gt 0) {
+            $msg = [System.Text.StringBuilder]::new()
+            $null = $msg.AppendLine('🤖❌ Plan Aborted — duplicate')
+            $null = $msg.AppendLine()
+            if (@($oosOverlap).Count -gt 0) {
+                $null = $msg.AppendLine('**Out-of-scope overlap:**')
+                foreach ($h in $oosOverlap) { $null = $msg.AppendLine("- $h") }
+            }
+            if (@($openOverlap).Count -gt 0) {
+                if (@($oosOverlap).Count -gt 0) { $null = $msg.AppendLine() }
+                $null = $msg.AppendLine('**Open-issue overlap:**')
+                foreach ($i in $openOverlap) { $null = $msg.AppendLine("- #$($i.number) $($i.title)") }
+            }
+            Add-Comment -Number $IssueNumber -Body $msg.ToString().TrimEnd()
+            Write-Log "  Plan aborted — duplicate detected for issue #$IssueNumber" -Color Red
+            return $null
         }
-        Add-Comment -Number $IssueNumber -Body $msg.ToString().TrimEnd()
-        Write-Log "  Plan aborted — duplicate detected for issue #$IssueNumber" -Color Red
-        return $null
-    }
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     # ── 2. PRD synthesis ────────────────────────────────────────────────────
     $prd = Invoke-PrdSynthesis -IssueNumber $IssueNumber
@@ -525,7 +528,8 @@ function Invoke-Plan {
     # Epic → hand off to decomposition (it sets readiness.planned on success, and
     # deliberately withholds it on a duplicate/zero-children abort so the gate stays
     # closed).
-    $estimate = Get-IssueEstimate -IssueNumber $Number
+    try   { $estimate = Get-IssueEstimate -IssueNumber $Number }
+    catch { Set-BeforeAgent -ErrorRecord $_; throw }   # before the agent runs (#565)
     if ($estimate -ge $OrchestratorConfig.DecomposeThreshold) {
         Write-Log "  Estimate $estimate ≥ $($OrchestratorConfig.DecomposeThreshold) — epic; decomposing into child issues." -Color DarkGray
         $split = Invoke-PlanDecomposition -IssueNumber $Number
@@ -533,9 +537,11 @@ function Invoke-Plan {
         return [pscustomobject]@{ Outcome = 'done' }
     }
 
-    $issue = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+    # Everything up to the engine call fails before the agent runs (#565).
+    try {
+        $issue = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
 
-    $prompt = @"
+        $prompt = @"
 You are writing a concise implementation plan for a GitHub issue that has already
 been refined and had its architectural impact analysed.
 
@@ -578,8 +584,9 @@ Your answer has three fields, checked against the plan skill's answer.schema.jso
   under the plan as its Docs read subsection; do not repeat it in ``plan_markdown``.
 "@
 
-    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/plan/answer.schema.json') |
-              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+        # The copy read when the module was imported, never the branch's.
+        $schema = Get-StageSchema -Stage plan -Name Answer
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     # No plan, no readiness: a run that did not finish with a checked answer fails this
     # attempt with the engine's cause, and the orchestrator retries. Nothing is written to
