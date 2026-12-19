@@ -87,6 +87,17 @@ entry until it is converted. A table asserts what the decision produces, never t
 there (Get-OrchestratorSetting), and a second copy is removed, not guarded by a test. A
 table dot-sources `tests/journeys/Journey.ps1` and runs on the same fakes.
 
+**Test budgets** — the most one test result may take; where a new test goes is
+`.agents/skills/implement/REFERENCE.md` § Test Strategy. The test command's output ends with
+one outlier report per runner, pytest then Pester, naming every test over its budget in this
+table, read as data; the report is information, not a gate.
+
+| Runner | Tests in | Budget a test |
+|---|---|---|
+| Pester | `tests/decisions/` | 0.2 s |
+| Pester | `tests/journeys/` | 3 s |
+| pytest | every test pytest runs | 1 s |
+
 The orchestrator has three outside seams — the `gh` command, the engine and the repository —
 and each has one fake in `tests/fakes/`; a fourth file stands in for the engine's CLI, below
 the fake engine, for the engine adapter's own tables only.
