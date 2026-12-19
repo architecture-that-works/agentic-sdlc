@@ -474,6 +474,25 @@ Describe 'Build journey' {
         $global:FakeGitHub.Rerun.Requests.Count | Should -Be 1
     }
 
+    It 'falls back to CI Failed when the re-run request itself fails, and does not retry it' {
+        Add-FakeIssue -Number 25 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 25) -Labels @('agent:backlog')
+        Set-FakeChecks -Conclusions @{ eval = 'failure' }
+        Set-FakeRerun -Fail
+        $edit = Get-DocsEdit -Line 'A journey follows an issue.'
+        Add-ImplementRun -Edits $edit -Message 'docs(#25): describe the journeys' -Implemented @('Changed docs/journeys.md')
+        Add-ReviewVerdict
+        foreach ($n in 2..(Get-OrchestratorSetting -Name MaxRetries)) {
+            Add-ImplementRun -Edits $edit -Implemented @('Changed docs/journeys.md')
+            Add-ReviewVerdict
+        }
+
+        Invoke-Orchestration -IssueNumber 25 -From implement
+
+        Get-FakeStateLabel 25 | Should -Be 'agent:failed' -Because (Get-JourneyStory 25)
+        @(Get-FakeComments 25 | Where-Object { $_.Body.StartsWith('🤖❌ CI Failed') }).Count | Should -BeGreaterThan 1
+        $global:FakeGitHub.Rerun.Requests.Count | Should -Be 1
+    }
+
     It 'merges nothing when a required check is missing or has not passed at the ceiling' {
         Stop-Journey $script:repo
         $script:repo = Start-Journey -Name 'Build: checks missing at the ceiling' -Files (Get-JourneyFiles) -ChecksTimeoutSeconds 0
