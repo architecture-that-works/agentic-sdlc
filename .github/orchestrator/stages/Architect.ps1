@@ -253,12 +253,14 @@ Your answer is checked against the architect skill's answer.schema.json:
 # and calls the engine against the architect answer schema.
 function Invoke-PlacementCall {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][string]$FanIn)
-    $issue  = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
-    $owner  = Format-OwnerComments -IssueNumber $IssueNumber
-    $prompt = Get-PlacementPrompt -Title $issue.title -Body $issue.body -OwnerComments $owner -FanIn $FanIn
-
-    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/architect/answer.schema.json') |
-              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+    # Everything up to the engine call fails before the agent runs (#565). The schema is
+    # the copy read when the module was imported, never the branch's.
+    try {
+        $issue  = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $owner  = Format-OwnerComments -IssueNumber $IssueNumber
+        $prompt = Get-PlacementPrompt -Title $issue.title -Body $issue.body -OwnerComments $owner -FanIn $FanIn
+        $schema = Get-StageSchema -Stage architect -Name Answer
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     $run = Invoke-EngineTask -Task 'Architect' -Prompt $prompt -Label 'Architect' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $OrchestratorConfig.MaxTurns_Architect -Schema $schema

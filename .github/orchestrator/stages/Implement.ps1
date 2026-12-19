@@ -343,45 +343,50 @@ function Format-TestResultComment {
 function Invoke-Develop {
     param([int]$Number, [string]$Branch, [string]$BaseCommit = '', [string[]]$Conflicts = @())
     Write-Log "  Phase 1 — Develop issue #$Number on $Branch" -Color Yellow
-    Move-ToLane -IssueNumber $Number -OptionId (Get-LaneOptionId -LaneName 'Implementing') -LaneName 'Implementing'
-    Add-Comment -Number $Number -Body "· branch checked out — starting"
+    # Everything up to the engine call fails before the agent runs (#565): marked so,
+    # for the attempt loop's repeat decision (Get-RepeatDecision).
+    try {
+        Move-ToLane -IssueNumber $Number -OptionId (Get-LaneOptionId -LaneName 'Implementing') -LaneName 'Implementing'
+        Add-Comment -Number $Number -Body "· branch checked out — starting"
 
-    if ((Get-ChildItem .agents/skills -Recurse -Filter *.md -ErrorAction SilentlyContinue).Count -eq 0) {
-        Write-Log "⚠️ Skills directory is empty — agent constraints will not be applied." -Color Yellow
-    }
-
-    $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
-    $prompt = Format-DevelopPrompt -Number $Number -Branch $Branch -Title $issue.title -Body $issue.body `
-        -SignalComments @(Get-SignalComments -IssueNumber $Number) `
-        -OwnerComments (Format-OwnerComments -IssueNumber $Number) `
-        -ConflictInstructions (Format-ConflictInstructions -Conflicts $Conflicts -DefaultBranch $KanbanDefaultBranch)
-
-    $sp       = Get-IssueEstimate -IssueNumber $Number
-    $devTask  = Get-ImplementTask -Estimate $sp
-    $devTurns = Get-ImplementMaxTurns -Estimate $sp
-    Write-Log "  Task: $devTask  SP=$sp  max-turns=$devTurns" -Color DarkGray
-
-    # Progress while the run is going: the engine hands each tool call to the callback,
-    # which posts the three progress comments once each and keeps the calls for the
-    # Procedure line. A hashtable, so the callback's changes outlive its scope.
-    $implementProgress = @{
-        Explored = $false; Writing = $false; Tested = $false
-        Calls    = [System.Collections.Generic.List[object]]::new()
-    }
-    $onToolCall = {
-        param($call)
-        $implementProgress.Calls.Add($call)
-        $step = Get-ProgressStep -Call $call -Marked $implementProgress
-        if ($step) {
-            $implementProgress[$step.Name] = $true
-            Add-Comment -Number $Number -Body $step.Comment
+        if ((Get-ChildItem .agents/skills -Recurse -Filter *.md -ErrorAction SilentlyContinue).Count -eq 0) {
+            Write-Log "⚠️ Skills directory is empty — agent constraints will not be applied." -Color Yellow
         }
-    }
 
-    # The closing note is a checked answer (#418): the engine checks it against the
-    # skill's schema, and a run without one comes back failed.
-    $schema = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../../.agents/skills/implement/answer.schema.json') |
-              ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+        $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $prompt = Format-DevelopPrompt -Number $Number -Branch $Branch -Title $issue.title -Body $issue.body `
+            -SignalComments @(Get-SignalComments -IssueNumber $Number) `
+            -OwnerComments (Format-OwnerComments -IssueNumber $Number) `
+            -ConflictInstructions (Format-ConflictInstructions -Conflicts $Conflicts -DefaultBranch $KanbanDefaultBranch)
+
+        $sp       = Get-IssueEstimate -IssueNumber $Number
+        $devTask  = Get-ImplementTask -Estimate $sp
+        $devTurns = Get-ImplementMaxTurns -Estimate $sp
+        Write-Log "  Task: $devTask  SP=$sp  max-turns=$devTurns" -Color DarkGray
+
+        # Progress while the run is going: the engine hands each tool call to the callback,
+        # which posts the three progress comments once each and keeps the calls for the
+        # Procedure line. A hashtable, so the callback's changes outlive its scope.
+        $implementProgress = @{
+            Explored = $false; Writing = $false; Tested = $false
+            Calls    = [System.Collections.Generic.List[object]]::new()
+        }
+        $onToolCall = {
+            param($call)
+            $implementProgress.Calls.Add($call)
+            $step = Get-ProgressStep -Call $call -Marked $implementProgress
+            if ($step) {
+                $implementProgress[$step.Name] = $true
+                Add-Comment -Number $Number -Body $step.Comment
+            }
+        }
+
+        # The closing note is a checked answer (#418): the engine checks it against the
+        # skill's schema, and a run without one comes back failed. The schema is the copy
+        # read when the module was imported, never the branch's (#565): a merge that left
+        # conflict markers in it is the agent's to settle.
+        $schema = Get-StageSchema -Stage implement -Name Answer
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     $run = Invoke-EngineTask -Task $devTask -Prompt $prompt -Label 'Implement' `
         -Tools 'Read', 'Write', 'Edit', 'Bash', 'Glob', 'Grep' -MaxTurns $devTurns -OnToolCall $onToolCall -Schema $schema
@@ -806,74 +811,79 @@ function Invoke-Implement {
     if ($IssueNumber -eq 0) {
         throw "No issue found — Invoke-Implement must be called with an explicit IssueNumber."
     }
-    # Every attempt starts here: an issue that shipped since the last one gets no more work (#377).
-    Assert-NotShipped -IssueNumber $IssueNumber
+    # Branch setup fails before the agent runs (#565): every failure up to the engine
+    # call is marked so (Set-BeforeAgent), for the attempt loop's repeat decision. The
+    # shipped stop keeps its own outcome.
+    try {
+        # Every attempt starts here: an issue that shipped since the last one gets no more work (#377).
+        Assert-NotShipped -IssueNumber $IssueNumber
 
-    # Thin readiness re-check — alignment (refine/architect/plan) is a pre-backlog
-    # gate; the orchestrator only picks agent:backlog issues, so a fully-aligned
-    # state is expected here. Warn (don't re-align) if it is missing, e.g. an issue
-    # was dispatched manually or its state block was hand-edited.
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if (-not (Test-Readiness -State $state)) {
-        Write-Log "  ⚠️ Issue #$IssueNumber reached Implementing without full alignment (refined+architected+planned). Proceeding; run 'pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine' next time to align before backlog." -Color Yellow
-    }
-
-    $meta           = gh issue view $IssueNumber --repo $KanbanRepo --json title | ConvertFrom-Json
-    $expectedBranch = Get-BranchName -Number $IssueNumber -Title $meta.title
-    $branch         = git rev-parse --abbrev-ref HEAD
-
-    if (Test-NeedsFeatureBranch -Current $branch -Expected $expectedBranch) {
-        Write-Log "  Creating feature branch for issue #$IssueNumber..." -Color DarkGray
-        Add-Comment -Number $IssueNumber -Body "· picked up — branch ``$expectedBranch``"
-        $branch = New-FeatureBranch -Number $IssueNumber -Title $meta.title
-    }
-
-    # Take the PR back before anything changes it (#377): a PR marked ready is the one
-    # to merge, and this round is about to change it. Ship marks it ready again when it
-    # holds the PR for the owner or merges it. Every entry, so a PR opened ready before
-    # drafts existed, or a held PR under revision, is covered too.
-    $prRaw  = "$(gh pr list --head $branch --json number,url,isDraft --limit 1 2>$null)".Trim()
-    $openPR = @(ConvertFrom-PRList -Raw $prRaw)
-    if (Test-PRToDraft -OpenPR $openPR) {
-        Write-Log "  PR #$($openPR[0].number) is ready for review — back to draft while the workflow works on it." -Color DarkGray
-        $null = Set-PRReady -PRNumber $openPR[0].number -Undo
-    }
-
-    # Bring the branch up to date with the default branch BEFORE writing code, not
-    # only at merge time. Invoke-Ship merges too (Ship.ps1), but by then the agent has
-    # finished — PR #175 sat seven weeks and acquired a pyproject.toml conflict that
-    # had to be resolved by hand. Merging here means drift surfaces while the agent is
-    # still in the loop, and the implementation is written against current main.
-    #
-    # The default branch is merged in (Update-Branch, #367), never rebased onto: a
-    # conflict is left in place and becomes the agent's first task, instead of ending
-    # the round before the agent runs. A freshly-created branch already contains
-    # origin/<default>, so the update is a no-op; only resumed branches do real work.
-    #
-    # The dirty-tree check matters for local runs: when the caller is ALREADY on the
-    # feature branch, New-FeatureBranch (and its auto-stash) never ran, and git merge
-    # refuses to start over local changes. Skipping is safe — Invoke-Ship still brings
-    # the branch up to date before merging, so this is an earlier opportunity.
-    $conflicts = @()
-    if (Test-RemoteBranch -Branch $branch) {
-        $dirtyTree = git status --porcelain 2>$null
-        if (Test-CanUpdateBranch -Porcelain $dirtyTree) {
-            $update    = Update-Branch -IssueNumber $IssueNumber -Branch $branch
-            $conflicts = @($update.Conflicts | Where-Object { $_ })
-        } else {
-            Write-Log "  Working tree has uncommitted changes — skipping the update from $KanbanDefaultBranch (ship will still merge it)." -Color Yellow
+        # Thin readiness re-check — alignment (refine/architect/plan) is a pre-backlog
+        # gate; the orchestrator only picks agent:backlog issues, so a fully-aligned
+        # state is expected here. Warn (don't re-align) if it is missing, e.g. an issue
+        # was dispatched manually or its state block was hand-edited.
+        $state = Get-IssueState -IssueNumber $IssueNumber
+        if (-not (Test-Readiness -State $state)) {
+            Write-Log "  ⚠️ Issue #$IssueNumber reached Implementing without full alignment (refined+architected+planned). Proceeding; run 'pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine' next time to align before backlog." -Color Yellow
         }
-    }
 
-    $start = Get-RoundStart -Conflicts $conflicts -OpenPR $openPR -Force $Force.IsPresent
-    if ($start -eq 'conflicts') {
-        $list = ($conflicts | ForEach-Object { "- ``$_``" }) -join "`n"
-        Add-Comment -Number $IssueNumber -Body ("🤖⚠️ Merge conflict with $KanbanDefaultBranch — the agent resolves it first`n`n" +
-            "Merging ``$KanbanDefaultBranch`` into ``$branch`` conflicts in:`n`n$list")
-    } elseif ($start -eq 'skip') {
-        Write-Log "  PR #$($openPR[0].number) already exists — skipping implement." -Color DarkGray
-        return [pscustomobject]@{ Outcome = 'done'; PrUrl = $openPR[0].url }
-    }
+        $meta           = gh issue view $IssueNumber --repo $KanbanRepo --json title | ConvertFrom-Json
+        $expectedBranch = Get-BranchName -Number $IssueNumber -Title $meta.title
+        $branch         = git rev-parse --abbrev-ref HEAD
+
+        if (Test-NeedsFeatureBranch -Current $branch -Expected $expectedBranch) {
+            Write-Log "  Creating feature branch for issue #$IssueNumber..." -Color DarkGray
+            Add-Comment -Number $IssueNumber -Body "· picked up — branch ``$expectedBranch``"
+            $branch = New-FeatureBranch -Number $IssueNumber -Title $meta.title
+        }
+
+        # Take the PR back before anything changes it (#377): a PR marked ready is the one
+        # to merge, and this round is about to change it. Ship marks it ready again when it
+        # holds the PR for the owner or merges it. Every entry, so a PR opened ready before
+        # drafts existed, or a held PR under revision, is covered too.
+        $prRaw  = "$(gh pr list --head $branch --json number,url,isDraft --limit 1 2>$null)".Trim()
+        $openPR = @(ConvertFrom-PRList -Raw $prRaw)
+        if (Test-PRToDraft -OpenPR $openPR) {
+            Write-Log "  PR #$($openPR[0].number) is ready for review — back to draft while the workflow works on it." -Color DarkGray
+            $null = Set-PRReady -PRNumber $openPR[0].number -Undo
+        }
+
+        # Bring the branch up to date with the default branch BEFORE writing code, not
+        # only at merge time. Invoke-Ship merges too (Ship.ps1), but by then the agent has
+        # finished — PR #175 sat seven weeks and acquired a pyproject.toml conflict that
+        # had to be resolved by hand. Merging here means drift surfaces while the agent is
+        # still in the loop, and the implementation is written against current main.
+        #
+        # The default branch is merged in (Update-Branch, #367), never rebased onto: a
+        # conflict is left in place and becomes the agent's first task, instead of ending
+        # the round before the agent runs. A freshly-created branch already contains
+        # origin/<default>, so the update is a no-op; only resumed branches do real work.
+        #
+        # The dirty-tree check matters for local runs: when the caller is ALREADY on the
+        # feature branch, New-FeatureBranch (and its auto-stash) never ran, and git merge
+        # refuses to start over local changes. Skipping is safe — Invoke-Ship still brings
+        # the branch up to date before merging, so this is an earlier opportunity.
+        $conflicts = @()
+        if (Test-RemoteBranch -Branch $branch) {
+            $dirtyTree = git status --porcelain 2>$null
+            if (Test-CanUpdateBranch -Porcelain $dirtyTree) {
+                $update    = Update-Branch -IssueNumber $IssueNumber -Branch $branch
+                $conflicts = @($update.Conflicts | Where-Object { $_ })
+            } else {
+                Write-Log "  Working tree has uncommitted changes — skipping the update from $KanbanDefaultBranch (ship will still merge it)." -Color Yellow
+            }
+        }
+
+        $start = Get-RoundStart -Conflicts $conflicts -OpenPR $openPR -Force $Force.IsPresent
+        if ($start -eq 'conflicts') {
+            $list = ($conflicts | ForEach-Object { "- ``$_``" }) -join "`n"
+            Add-Comment -Number $IssueNumber -Body ("🤖⚠️ Merge conflict with $KanbanDefaultBranch — the agent resolves it first`n`n" +
+                "Merging ``$KanbanDefaultBranch`` into ``$branch`` conflicts in:`n`n$list")
+        } elseif ($start -eq 'skip') {
+            Write-Log "  PR #$($openPR[0].number) already exists — skipping implement." -Color DarkGray
+            return [pscustomobject]@{ Outcome = 'done'; PrUrl = $openPR[0].url }
+        }
+    } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     Write-Log "▶ Implement — issue #$IssueNumber on $branch" -Color Cyan
 
