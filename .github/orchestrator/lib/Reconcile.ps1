@@ -275,12 +275,6 @@ function Test-MergedClose {
     return @($Merged) -contains $IssueNumber
 }
 
-# Decision: the state labels of $StateLabels among -Labels, in the order given.
-function Select-StateLabels {
-    param([object]$Labels)
-    return @(@($Labels) | Where-Object { $StateLabels.Contains($_) })
-}
-
 # Decision: GitHub's close reason -StateReason in words ($KanbanCloseReasons), else -Default.
 function Get-CloseReasonWords {
     param([string]$StateReason, [string]$Default)
