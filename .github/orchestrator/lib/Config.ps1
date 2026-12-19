@@ -274,7 +274,7 @@ function Get-UnwritablePaths {
 # What one changed path is, a pure decision over the settings — the one definition of
 # each half: Governance (it matches GovernancePaths: ship holds the PR), Proposal (it is
 # outside WritablePaths, Get-UnwritablePaths: ship holds the PR), Denied (the secrets
-# denylist: the commit step never stages it) and Backlog (the owner's ISSUES.md: the
+# denylist: the commit step never stages it) and Backlog (the retired ISSUES.md: the
 # commit step reverts an implement run's change to it, #536). The denylist is read on the leaf: .env,
 # *.key, *.pem, *.pfx always; *secret* and *credential* unless it is a .md — a document
 # named after secrets is not a secret.

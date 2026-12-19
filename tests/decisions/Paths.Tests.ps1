@@ -3,7 +3,7 @@
     Decision table — what happens to a path the agent changes: merged without the owner
     (inside WritablePaths, outside GovernancePaths), held for the owner (a governance
     file, or a proposal outside WritablePaths), never staged (the secrets denylist), or
-    reverted (the owner's ISSUES.md, never an implement run's stand-in for follow-ups).
+    reverted (the retired ISSUES.md, never an implement run's stand-in for follow-ups).
     One row per class of path and per boundary, named in the row (an exact name or a glob
     of a list, a near-miss of the denylist); each row calls the decision, Get-PathClass,
     in the module's scope on one path of its class, and asserts what it is. The Build
@@ -37,7 +37,7 @@ Describe 'Decision: a changed path' {
         @{ Class = 'a denylisted name';                                   Path = '.env';                                    Outcome = 'never staged' }
         @{ Class = 'a key or certificate extension';                      Path = 'config/deploy.key';                       Outcome = 'never staged' }
         @{ Class = 'a name holding a denylist word, not markdown';        Path = 'config/secrets.json';                     Outcome = 'never staged' }
-        @{ Class = 'the owner''s backlog file';                           Path = 'ISSUES.md';                               Outcome = 'reverted' }
+        @{ Class = 'the retired backlog file';                            Path = 'ISSUES.md';                               Outcome = 'reverted' }
         @{ Class = 'a backlog file below the root';                       Path = 'docs/ISSUES.md';                          Outcome = 'merged' }
     ) {
         $expected = @{

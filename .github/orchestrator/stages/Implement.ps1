@@ -488,8 +488,8 @@ function Invoke-CommitAndPR {
         foreach ($p in $outOfBounds) { Write-Log "    proposal: $p" -Color DarkGray }
     }
 
-    # ISSUES.md is the owner's hand-written backlog, never a stand-in for follow-ups
-    # (#536): the run's change to it is reverted before anything is staged — restored
+    # ISSUES.md is retired (intake is the one way in; an older project may still hold
+    # one) and never a stand-in for follow-ups (#536): the run's change to it is reverted before anything is staged — restored
     # from HEAD, or removed when the run created it — and named in one 🤖 signal.
     $backlogPaths = @($changedPaths | Where-Object { (Get-PathClass -Path $_).Backlog })
     foreach ($p in $backlogPaths) {
