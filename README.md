@@ -14,9 +14,26 @@ first issue the orchestrator has picked up.
 You write an issue with no label. The orchestrator takes it through six stages, in order, and
 writes what it knows into the issue body. It stops for you in only two places: `human:decision`
 when it has a question, and `human:approval` when a finished pull request needs your merge.
-Labels, the board lanes and the flowchart are in
+Labels, the board lanes and the label chart are in
 [the orchestrator guide](.github/orchestrator/README.md) § How the orchestrator works. Each stage
 is a skill in `.agents/skills/` and a stage file in `.github/orchestrator/stages/`.
+
+```mermaid
+flowchart TD
+    idea[idea] --> intake["intake (your session, optional)"]
+    intake --> opened[issue opened]
+    opened --> refine[Refine] --> architect[Architect] --> plan[Plan]
+    plan --> implement[Implement] --> review[Review] --> ship[Ship] --> merged[merged PR]
+    refine --> decision["human:decision"] --> comment1[your comment] --> refine
+    plan -->|epic split| children[child issues]
+    children -->|each enters at refine| refine
+    review -->|rejected| implement
+    ship -->|red CI| implement
+    implement -->|after 3 attempts| failed["agent:failed"] --> comment2[your comment] --> implement
+    ship --> approval["human:approval"] --> youmerge[you merge] --> merged
+    classDef owner fill:#fff3bf,stroke:#e8590c,stroke-width:2px,color:#000
+    class intake,decision,failed,approval owner
+```
 
 ### 1. Refine
 
