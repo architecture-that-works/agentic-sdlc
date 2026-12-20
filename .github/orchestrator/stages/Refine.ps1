@@ -18,8 +18,9 @@
                              decision changes (body_changes)
         Invoke-Questioning   refine's questioning: the checked answer for the issue
 
-    Both model answers here are checked by the engine against the schemas beside the
-    refine skill: answer.schema.json (the questioning) and answer-check.schema.json.
+    Every model answer here is checked by the engine against a schema beside the
+    refine skill: structure.schema.json (the body rewrite, estimate and priority),
+    answer.schema.json (the questioning) and answer-check.schema.json.
 
     Every artefact lives in the issue body, the only cross-runtime state; there are no local planning files.
 #>
@@ -131,11 +132,12 @@ function Complete-RefinedEstimate {
         $prompt = Get-RefineStructurePrompt -Title $Issue.title -Body $Issue.body -Template '' `
             -NeedsBody $false -NeedsEstimate $true -NeedsPriority $false `
             -EstimateScale $EstimateScale -PriorityScale $PriorityScale -EstimatePoints $EstimatePoints
-        $run = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Refine estimate'
+        $run = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Refine estimate' `
+            -Schema (Get-StageSchema -Stage refine -Name Structure)
         Stop-StageOnUsageLimit -Run $run -Label 'Refine estimate'
         $runError = Get-RefineRunError -Run $run
         if ($runError) { throw $runError }
-        $reply = Get-RefineStructureReply -Reply $run.Reply -NeedsBody $false -NeedsEstimate $true -NeedsPriority $false `
+        $reply = Get-RefineStructureReply -Answer $run.Answer -NeedsBody $false -NeedsEstimate $true -NeedsPriority $false `
             -EstimateScale $EstimateScale -PriorityScale $PriorityScale
         foreach ($w in @($reply.warnings.parse, $reply.warnings.estimate)) { if ($w) { Write-Log $w -Color Yellow } }
         $estimate = $reply.estimate
@@ -143,7 +145,8 @@ function Complete-RefinedEstimate {
     if ($null -ne $estimate) { Save-RefineEstimate -IssueNumber $IssueNumber -Estimate $estimate }
 }
 
-# The prompt of the 'Refine body' structure call.
+# The prompt of the 'Refine body' structure call. Its answer is checked against the
+# refine skill's structure.schema.json: the shape is the schema's, never the prompt's.
 function Get-RefineStructurePrompt {
     param(
         $Title, $Body, $Template,
@@ -180,16 +183,15 @@ TASKS:
 1. Body: $bodyInstruction
 2. Estimate: $estimateInstruction
 3. Priority: $priorityInstruction
-
-Return ONLY valid JSON — no markdown fences, no explanation:
-{"body":"<full issue body>","estimate":<number or null>,"priority":"<one of the allowed values or null>"}
 "@
 }
 
-# The thrown message for a structure call that did not finish, or $null when it did.
+# The thrown message for a structure call that failed, or $null when it finished — with
+# or without a checked answer: a run without one (no_answer) falls through to the
+# questioning (Get-RefineStructureReply's parse warning). A usage limit pauses before this.
 function Get-RefineRunError {
     param($Run)
-    if ($Run.Outcome -ne 'finished') { return "The engine's refinement failed: $($Run.Cause)`n$($Run.Output)" }
+    if ($Run.Outcome -notin 'finished', 'no_answer') { return "The engine's refinement failed: $($Run.Cause)`n$($Run.Output)" }
     return $null
 }
 
@@ -220,15 +222,14 @@ function Get-RefineReplyPriority {
     [pscustomobject]@{ value = $priority; warning = $warning }
 }
 
-# The structure call's reply, read: { parsed; bodyStructured; body; estimate; priority;
-# warnings }. body is the engine's body (untrimmed) when the body is to be rewritten,
-# else $null; warnings holds the parse, estimate and priority log texts, each or $null.
+# The structure call's checked answer, read: { parsed; bodyStructured; body; estimate;
+# priority; warnings }. -Answer is the run's checked answer (structure.schema.json), or
+# $null when the run gave none; the reply text is never read. body is the engine's body
+# (untrimmed) when the body is to be rewritten, else $null; warnings holds the parse,
+# estimate and priority log texts, each or $null.
 function Get-RefineStructureReply {
-    param($Reply, [bool]$NeedsBody, [bool]$NeedsEstimate, [bool]$NeedsPriority, $EstimateScale, $PriorityScale)
-    $json = $Reply.Trim()
-    if ($json -match '(?s)```(?:json)?\s*(\{.+\})\s*```') { $json = $Matches[1] }
-    # ConvertFrom-Json throws on text that is no JSON at all, whatever -ErrorAction says.
-    $parsed = try { $json | ConvertFrom-Json -ErrorAction Stop } catch { $null }
+    param($Answer, [bool]$NeedsBody, [bool]$NeedsEstimate, [bool]$NeedsPriority, $EstimateScale, $PriorityScale)
+    $parsed = $Answer
 
     $parseWarning = if (-not $parsed) {
         "  ⚠️ Refine: could not parse structured-output response — falling through to the questioning."
@@ -297,6 +298,8 @@ function Invoke-Refine {
             if ($needs.fieldsUnreadable) {
                 Write-Log "  ⚠️ Could not read project fields — the board is left alone (any manual values preserved); the estimate goes to the carrier only." -Color Yellow
             }
+            # The copy read when the module was imported, never the branch's.
+            $structureSchema = Get-StageSchema -Stage refine -Name Structure
         }
     } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
@@ -319,12 +322,12 @@ function Invoke-Refine {
             -NeedsBody $needs.needsBody -NeedsEstimate $needs.needsEstimate -NeedsPriority $needs.needsPriority `
             -EstimateScale $EstimateScale -PriorityScale $PriorityScale -EstimatePoints $EstimatePoints
 
-        $run = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Refine body'
+        $run = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Refine body' -Schema $structureSchema
         Stop-StageOnUsageLimit -Run $run -Label 'Refine body'
         $runError = Get-RefineRunError -Run $run
         if ($runError) { throw $runError }
 
-        $reply = Get-RefineStructureReply -Reply $run.Reply -NeedsBody $needs.needsBody `
+        $reply = Get-RefineStructureReply -Answer $run.Answer -NeedsBody $needs.needsBody `
             -NeedsEstimate $needs.needsEstimate -NeedsPriority $needs.needsPriority `
             -EstimateScale $EstimateScale -PriorityScale $PriorityScale
         $bodyStructured = $reply.bodyStructured

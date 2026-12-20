@@ -377,8 +377,8 @@ $KanbanBoundaryPaths = @(
     '.github/orchestrator/lib/Config.ps1', '.github/CODEOWNERS', '.github/workflows/*'
 )
 
-# The hold comment's heading — written once: the hold comment starts with it and
-# Test-HoldHeading finds an earlier hold by it.
+# The hold comment's heading — written once, for people: the hold comment starts with
+# it. No code reads it back; an earlier hold is the carrier's held_for_approval record.
 $KanbanHoldHeading = '🤖⏸ Held for human approval'
 
 # filename → "+adds -dels", so the hold comment shows the size of what is proposed,
@@ -408,35 +408,6 @@ function Format-HeldFiles {
     }) -join "`n")
 }
 
-# True when the comment bodies carry the hold heading — a pure function.
-function Test-HoldHeading {
-    param([string]$Bodies)
-    return $Bodies -match $KanbanHoldHeading
-}
-
-function Test-HoldAnnounced {
-    <#
-    .SYNOPSIS
-        True when the human-approval hold has already been announced on this issue.
-    .DESCRIPTION
-        The hold posts one signal comment and must not repeat it on re-entry. The
-        presence of that comment is the only durable record that a previous pass got
-        that far — the agent:reviewing label is not, because the review stage sets it
-        before the ship stage runs.
-    #>
-    param([int]$IssueNumber)
-
-    $bodies = gh api "repos/$KanbanRepo/issues/$IssueNumber/comments" `
-        --jq 'map(.body) | .[]' 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        # Fail open: announcing twice is noise, announcing never is a PR nobody knows
-        # is waiting — which is the failure this hold exists to prevent.
-        Write-Log "  ⚠️ Could not read comments on #${IssueNumber}; assuming not yet announced." -Color Yellow
-        return $false
-    }
-    return Test-HoldHeading -Bodies $bodies
-}
-
 # ── Ship decisions ────────────────────────────────────────────────────────────
 # Pure functions: each takes the values its edge already read and returns a name, a
 # flag or a comment body. None reads GitHub, git, a file, the clock or the environment.
@@ -445,6 +416,30 @@ function Test-HoldAnnounced {
 function Test-HasLabel {
     param([object[]]$Labels, [string]$Label)
     return @($Labels) -contains $Label
+}
+
+# The carrier with the approval hold of PR -PRNumber on commit -Sha recorded at -Now
+# (held_for_approval: { pr; sha; at }, ISO-8601 UTC), as a copy. Written when the hold
+# comment is posted; the record, never the comment, says the hold was announced.
+function New-HoldRecordState {
+    param([Parameter(Mandatory)][pscustomobject]$State, [Parameter(Mandatory)][int]$PRNumber,
+          [string]$Sha, [Parameter(Mandatory)][datetime]$Now)
+    $state = $State.PSObject.Copy()
+    $record = [pscustomobject]@{ pr = $PRNumber; sha = $Sha; at = $Now.ToUniversalTime().ToString('o') }
+    $state | Add-Member -NotePropertyName held_for_approval -NotePropertyValue $record -Force
+    return $state
+}
+
+# True when PR -PRNumber is already held and announced: the issue carries human:approval
+# and the carrier's held_for_approval record names this PR. The label alone is not
+# enough — the owner may add it by hand, and then the hold is still to be announced; a
+# record alone is not either — a revision cycle moves the label on, and the PR is held
+# and announced again.
+function Test-HoldRecorded {
+    param([object[]]$Labels, $State, [int]$PRNumber)
+    if (-not (Test-HasLabel -Labels $Labels -Label 'human:approval')) { return $false }
+    $record = if ($State) { $State.held_for_approval } else { $null }
+    return ($null -ne $record -and "$($record.pr)" -eq "$PRNumber")
 }
 
 # The '🤖❌ Merge Conflict' body naming the conflicted paths.
@@ -557,14 +552,14 @@ function Resolve-ShipPR {
 }
 
 # The human-approval hold, already announced: once it is, a repeated run (e.g. a
-# manual stage=ship) has nothing to add — the PR waits for a human merge. Keyed off
-# the hold comment, which exists only once a pass got there; read only when the
-# issue carries the label.
+# manual stage=ship) has nothing to add — the PR waits for a human merge. Decided from
+# the issue's labels and its carrier's held_for_approval record (Test-HoldRecorded);
+# comments are never read. A carrier that cannot be read holds no record: the hold is
+# announced again — noise, never a PR nobody knows is waiting.
 function Test-ShipAlreadyHeld {
-    param([int]$IssueNumber)
+    param([int]$IssueNumber, [int]$PRNumber)
     $labels = @(Get-IssueLabel -IssueNumber $IssueNumber)
-    if (-not (Test-HasLabel -Labels $labels -Label 'human:approval')) { return $false }
-    return Test-HoldAnnounced -IssueNumber $IssueNumber
+    return Test-HoldRecorded -Labels $labels -State (Get-IssueState -IssueNumber $IssueNumber) -PRNumber $PRNumber
 }
 
 # Checks out the PR's branch (ship may run standalone from the default branch) and
@@ -709,6 +704,13 @@ function Invoke-ShipHold {
     $stat = if ($decision.HeldFiles.Count -gt 0) { Get-PRDiffstat -PRNumber $PRNumber } else { @{} }
     Add-Comment -Number $IssueNumber -Body (Format-HoldComment -PRNumber $PRNumber -Sha $Sha -Reason $decision.Reason `
         -HeldFiles $decision.HeldFiles -Diffstat $stat -LocalCi $LocalCi)
+    # Re-read after the label move, so whatever it wrote to the carrier is kept.
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if ($state) {
+        Set-PlanningState -IssueNumber $IssueNumber -State (New-HoldRecordState -State $state -PRNumber $PRNumber -Sha $Sha -Now (Get-Date))
+    } else {
+        Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — the hold is not recorded, so a repeated ship announces it again." -Color Yellow
+    }
     Write-Log "⏸ Issue #$IssueNumber held for human approval — $($governance.Count) governance, $($proposed.Count) proposed file(s)." -Color Yellow
     return $true
 }
@@ -735,7 +737,7 @@ function Invoke-Ship {
 
     Write-Log "▶ Merge — issue #$IssueNumber / PR #$PRNumber" -Color Cyan
 
-    if (-not $Force -and (Test-ShipAlreadyHeld -IssueNumber $IssueNumber)) {
+    if (-not $Force -and (Test-ShipAlreadyHeld -IssueNumber $IssueNumber -PRNumber $PRNumber)) {
         Write-Log "⏸ Issue #$IssueNumber already held for human approval — nothing to do." -Color DarkGray
         return $false
     }

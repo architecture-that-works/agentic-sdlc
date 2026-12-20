@@ -1,0 +1,66 @@
+{
+  "title": "Plan PRD answer",
+  "description": "The Lean PRD synthesised from a refined epic, and the child issues it is split into. The headings of each child's sections are named in the prompt from the issue template, the one place they are written.",
+  "type": "object",
+  "properties": {
+    "problem_statement": {
+      "type": "string",
+      "description": "One paragraph from the user's perspective; its final sentence states the success criterion."
+    },
+    "user_stories": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "User stories, each \"As a ..., I want ..., so that ...\"."
+    },
+    "tracer_bullet": {
+      "type": "string",
+      "description": "The single narrowest vertical slice that proves the pipe end to end."
+    },
+    "implementation_decisions": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Schema and contract decisions only — no file paths."
+    },
+    "testing_decisions": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Per behaviour: the existing table or test that gains rows, at the lowest level that can catch the bug; a new test only for new behaviour."
+    },
+    "out_of_scope": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "What is left out, each \"X — deferred because Y\"."
+    },
+    "children": {
+      "type": "array",
+      "description": "The child issues, the tracer bullet first.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "A short, action-oriented child issue title."
+          },
+          "needs_owner": {
+            "type": "boolean",
+            "description": "True when the child genuinely needs a human decision (UX, credentials, business call); otherwise false."
+          },
+          "sections": {
+            "type": "object",
+            "description": "One key per heading of the issue template, named as the prompt names them: a list heading takes an array of strings, an inline heading one string.",
+            "additionalProperties": {
+              "anyOf": [
+                { "type": "string" },
+                { "type": "array", "items": { "type": "string" } }
+              ]
+            }
+          }
+        },
+        "required": ["title", "needs_owner", "sections"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["problem_statement", "user_stories", "tracer_bullet", "implementation_decisions", "testing_decisions", "out_of_scope", "children"],
+  "additionalProperties": false
+}
