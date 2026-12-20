@@ -1,0 +1,21 @@
+{
+  "title": "Refine structure answer",
+  "description": "The structure call's result: the issue body in the template's shape, and the estimate and priority it was asked to assign. The allowed estimate and priority values are named in the prompt from the orchestrator's scales and checked against them in code.",
+  "type": "object",
+  "properties": {
+    "body": {
+      "type": ["string", "null"],
+      "description": "The full issue body: rewritten to the template's structure when asked, otherwise copied unchanged. Null when no body was asked for."
+    },
+    "estimate": {
+      "type": ["integer", "null"],
+      "description": "The story-point estimate, exactly one value of the scale the prompt names. Null when the estimate is already set."
+    },
+    "priority": {
+      "type": ["string", "null"],
+      "description": "The priority, exactly one value of the scale the prompt names. Null when the priority is already set."
+    }
+  },
+  "required": ["body", "estimate", "priority"],
+  "additionalProperties": false
+}

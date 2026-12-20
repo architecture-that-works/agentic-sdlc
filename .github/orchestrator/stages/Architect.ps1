@@ -16,14 +16,16 @@
       1. Fan-in: if src/ has > 5 .py files, run AST analysis for fan-in / fan-out
          metrics. For trivial codebases (<= 5 files) emit a one-liner so small forks do
          not get fake graphs -- per architect/SKILL.md. These give the At-risk / Safe /
-         Recommendation lines that plan's Test-NarrowBlast reads.
+         Recommendation lines people read, and the blast_radius record plan's
+         Test-NarrowBlast reads from the carrier.
       2. Placement: one agentic Architect call over the whole repository (src/ and
          .github/orchestrator/ alike), the fan-in result as one of its inputs, checked
          against .agents/skills/architect/answer.schema.json. Format-ArchitectPlacement
          renders its fields as the Placement and Purpose risks lists. A call that ends
          without a checked answer writes `unknown`, never `none`; a usage limit pauses.
       3. Upsert the `## Architecture Impact` body section (Set-IssueBodySection).
-      4. Set readiness.architected (Set-PlanningReadiness), whatever the analysis gave.
+      4. In one carrier write: readiness.architected, whatever the analysis gave, and the
+         blast_radius record { analysed; failed; at_risk }.
 
     Decisions are pure and private (Coding Principle 4): Test-FanInAnalysed,
     Get-ArchitectBlastRadius, Get-PlacementPrompt, Get-PlacementOutcome,
@@ -108,10 +110,12 @@ function Test-FanInAnalysed {
     return ($SourceCount -gt 5)
 }
 
-# The At-risk / Safe / Recommendation lines of the Architecture Impact section and the
-# one-line fan-in input for the placement call, for the trivial, analysed and failed
-# cases. Returns { Impact; FanIn; Failed }. Plan's Test-NarrowBlast reads these lines
-# back, so their wording is a contract. A failed analysis is reported as unknown, never
+# The At-risk / Safe / Recommendation lines of the Architecture Impact section, the
+# one-line fan-in input for the placement call, and the carrier's blast_radius record,
+# for the trivial, analysed and failed cases — the lines and the record from one
+# decision. Returns { Impact; FanIn; Failed; Record }. Record is { analysed; failed;
+# at_risk } (the at-risk module names), the one field plan's Test-NarrowBlast reads; the
+# lines are for people and agents only. A failed analysis is reported as unknown, never
 # as "At-risk: none": an empty blast radius must not read as a clean one.
 function Get-ArchitectBlastRadius {
     param([Parameter(Mandatory)][int]$SourceCount, $Analysis = $null, $AnalysisError = $null)
@@ -124,7 +128,8 @@ function Get-ArchitectBlastRadius {
             '**Recommendation:** proceed'
         ) -join "`n"
         $fanIn = "not computed — $SourceCount .py file(s) in src/, below the analysis threshold of 6."
-        return [pscustomobject]@{ Impact = $impact; FanIn = $fanIn; Failed = $false }
+        $record = [ordered]@{ analysed = $false; failed = $false; at_risk = @() }
+        return [pscustomobject]@{ Impact = $impact; FanIn = $fanIn; Failed = $false; Record = $record }
     }
 
     if ($AnalysisError) {
@@ -135,10 +140,12 @@ function Get-ArchitectBlastRadius {
             '**Recommendation:** review the change''s fan-in by hand before implementing'
         ) -join "`n"
         $fanIn = "unknown — the static analysis failed: $AnalysisError"
-        return [pscustomobject]@{ Impact = $impact; FanIn = $fanIn; Failed = $true }
+        $record = [ordered]@{ analysed = $true; failed = $true; at_risk = @() }
+        return [pscustomobject]@{ Impact = $impact; FanIn = $fanIn; Failed = $true; Record = $record }
     }
 
     $atRisk  = [System.Collections.Generic.List[string]]::new()
+    $riskMods = [System.Collections.Generic.List[string]]::new()
     $safe    = [System.Collections.Generic.List[string]]::new()
     $figures = [System.Collections.Generic.List[string]]::new()
 
@@ -148,6 +155,7 @@ function Get-ArchitectBlastRadius {
             $figures.Add("$mod=$fi")
             if ($fi -gt 3) {
                 $atRisk.Add("$mod (fan-in=$fi)")
+                $riskMods.Add("$mod")
             } else {
                 $safe.Add($mod)
             }
@@ -171,7 +179,8 @@ function Get-ArchitectBlastRadius {
     ) -join "`n"
     $fanIn = "fan-in per module of $SourceCount .py file(s) in src/ (above 3 is at risk): " +
         $(if ($figures.Count -gt 0) { $figures -join ', ' } else { 'no module found' })
-    return [pscustomobject]@{ Impact = $impact; FanIn = $fanIn; Failed = $false }
+    $record = [ordered]@{ analysed = $true; failed = $false; at_risk = @($riskMods) }
+    return [pscustomobject]@{ Impact = $impact; FanIn = $fanIn; Failed = $false; Record = $record }
 }
 
 # ── Placement (rendered from the checked answer) ─────────────────────────────
@@ -349,9 +358,16 @@ function Invoke-Architect {
         Write-Log "  Architecture Impact written to issue #$IssueNumber body." -Color DarkGray
     }
 
-    # ── Mark readiness.architected in the issue-carried state ──────────────────
-    Set-PlanningReadiness -IssueNumber $IssueNumber -Stage 'architected' -StageLabel 'architect' `
-        -PopulatedBy (Get-ArchitectReadinessNote -SourceCount $pyCount -Answer $answer)
+    # ── One carrier write: readiness.architected and the blast_radius record ────
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if ($null -eq $state) {
+        Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — skipping readiness and blast-radius update." -Color Yellow
+    } else {
+        $state = Update-PlanningReadiness -State $state -IssueNumber $IssueNumber -Stage 'architected' -StageLabel 'architect' `
+            -PopulatedBy (Get-ArchitectReadinessNote -SourceCount $pyCount -Answer $answer) -Now (Get-Date) -Runtime (Get-RuntimeName)
+        $state | Add-Member -NotePropertyName blast_radius -NotePropertyValue ([pscustomobject]$blast.Record) -Force
+        Set-PlanningState -IssueNumber $IssueNumber -State $state
+    }
 
     Add-Comment -Number $IssueNumber -Body '· architected — blast-radius impact and placement written to issue body'
     Write-Log "  Issue #$IssueNumber — readiness.architected ✓" -Color Green

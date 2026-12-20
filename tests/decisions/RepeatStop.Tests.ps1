@@ -95,17 +95,32 @@ Describe 'Decision: the stages'' schemas are read when the module is imported' {
         $expected = Get-Content -Raw (Join-Path $script:skills 'refine/answer-check.schema.json') | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
         $read['refine/AnswerCheck'] | Should -Be $expected
         InModuleScope Orchestrator { Get-StageSchema -Stage refine -Name AnswerCheck } | Should -Be $expected
-        @($read.Keys).Count | Should -Be 7
+        @($read.Keys).Count | Should -Be 9
     }
 
-    It 'a <Case> schema stops the import and names the path' -ForEach @(
-        @{ Case = 'missing'; Content = $null }
-        @{ Case = 'conflicted'; Content = "<<<<<<< HEAD`n{ `"type`": `"object`" }`n=======`n{ }`n>>>>>>> main`n" }
+    It 'the <Key> schema is read from <File>, as the engine takes it' -ForEach @(
+        @{ Key = 'plan/Prd';         Of = 'plan';   Name = 'Prd';       File = 'plan/prd.schema.json' }
+        @{ Key = 'refine/Structure'; Of = 'refine'; Name = 'Structure'; File = 'refine/structure.schema.json' }
     ) {
-        $path = Join-Path $script:skills 'implement/answer.schema.json'
+        $read = InModuleScope Orchestrator -Parameters @{ Root = $script:skills } { param($Root) Read-StageSchemas -SkillsRoot $Root }
+        $expected = Get-Content -Raw (Join-Path $script:skills $File) | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
+        $read[$Key] | Should -Be $expected
+        InModuleScope Orchestrator -Parameters @{ S = $Of; N = $Name } { param($S, $N) Get-StageSchema -Stage $S -Name $N } |
+            Should -Be $expected
+    }
+
+    It 'a <Case> <Key> schema stops the import and names the path' -ForEach @(
+        @{ Case = 'missing';    Key = 'implement/Answer'; File = 'implement/answer.schema.json'; Content = $null }
+        @{ Case = 'conflicted'; Key = 'implement/Answer'; File = 'implement/answer.schema.json'; Content = "<<<<<<< HEAD`n{ `"type`": `"object`" }`n=======`n{ }`n>>>>>>> main`n" }
+        @{ Case = 'missing';    Key = 'plan/Prd';         File = 'plan/prd.schema.json';         Content = $null }
+        @{ Case = 'conflicted'; Key = 'plan/Prd';         File = 'plan/prd.schema.json';         Content = "<<<<<<< HEAD`n{ }`n=======`n{ }`n>>>>>>> main`n" }
+        @{ Case = 'missing';    Key = 'refine/Structure'; File = 'refine/structure.schema.json'; Content = $null }
+        @{ Case = 'conflicted'; Key = 'refine/Structure'; File = 'refine/structure.schema.json'; Content = "<<<<<<< HEAD`n{ }`n=======`n{ }`n>>>>>>> main`n" }
+    ) {
+        $path = Join-Path $script:skills $File
         if ($null -eq $Content) { Remove-Item -LiteralPath $path } else { Set-Content -LiteralPath $path -Value $Content -NoNewline }
         { InModuleScope Orchestrator -Parameters @{ Root = $script:skills } { param($Root) Read-StageSchemas -SkillsRoot $Root } } |
-            Should -Throw "*implement/Answer*$([WildcardPattern]::Escape($path))*"
+            Should -Throw "*$Key*$([WildcardPattern]::Escape($path))*"
     }
 
     It 'an unknown schema is refused, naming the map' {

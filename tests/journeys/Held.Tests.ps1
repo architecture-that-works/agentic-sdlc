@@ -14,6 +14,18 @@ BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
 
     $script:Row = '| Journey | A test that follows an issue through the orchestrator |'
+
+    # Rewrites the issue's carrier with its held_for_approval record replaced by -Record,
+    # or removed when -Record is $null — the carrier a hold left, or one that never had it.
+    function Set-HoldRecord {
+        param([int]$Number, $Record)
+        $state = Get-CarrierState $Number
+        $state.PSObject.Properties.Remove('held_for_approval')
+        if ($null -ne $Record) { $state | Add-Member -NotePropertyName held_for_approval -NotePropertyValue $Record }
+        $block = & (Get-Module Orchestrator) { param($s) Format-CarrierBlock -State $s } $state
+        $issue = Get-FakeIssue $Number
+        $issue.Body = [regex]::Replace($issue.Body, '(?s)<!-- AGENT-STATE:BEGIN -->.*?<!-- AGENT-STATE:END -->', { param($m) $block })
+    }
 }
 
 Describe 'Held journey' {
@@ -124,6 +136,44 @@ Describe 'Held journey' {
             $pr.State   | Should -Be 'OPEN'
             $pr.IsDraft | Should -BeFalse
             Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText).TrimEnd("`n")
+            Assert-JourneyClean
+        }
+
+        It 'records the hold in the carrier, and a ship the owner runs again on the held PR adds nothing' {
+            $record = (Get-CarrierState 50).held_for_approval
+            $record.pr  | Should -Be $pr.Number
+            $record.sha | Should -Match '^[0-9a-f]{40}$'
+            ([datetime]$record.at).ToUniversalTime() | Should -BeLessOrEqual (Get-Date).ToUniversalTime()
+            $comments = @(Get-FakeComments 50).Count
+
+            $merged = Invoke-Ship -IssueNumber 50 -PRNumber (Resolve-PR -IssueNumber 50)
+
+            $merged | Should -BeFalse
+            Get-FakeStateLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
+            @(Get-FakeComments 50).Count | Should -Be $comments
+            $pr.State | Should -Be 'OPEN'
+            Assert-JourneyClean
+        }
+
+        # Already held is the label and the carrier's record for this PR — never a comment's
+        # text: a hold comment with no record behind it is announced again.
+        It 'holds and announces the PR again when the owner runs ship and <Case>' -ForEach @(
+            @{ Case = 'the carrier records no hold, though a comment carries the hold heading'; Record = 'none' }
+            @{ Case = 'the carrier records the hold of another PR';                             Record = 'other' }
+        ) {
+            $value = if ($Record -eq 'other') { [pscustomobject]@{ pr = $pr.Number + 100; sha = ('0' * 40); at = '2026-11-01T10:00:00.0000000Z' } } else { $null }
+            Set-HoldRecord -Number 50 -Record $value
+            Add-FakeComment -Issue 50 -Body "🤖⏸ Held for human approval`n`nAs the orchestrator said above."
+            @(Get-FakeComments 50 | Where-Object { $_.Body -like '🤖⏸ Held for human approval*' }).Count | Should -Be 2
+
+            $merged = Invoke-Ship -IssueNumber 50 -PRNumber (Resolve-PR -IssueNumber 50)
+
+            $merged | Should -BeFalse
+            Get-FakeStateLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
+            @(Get-FakeCommentHeadings 50 | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 3 -Because 'the orchestrator announced it again'
+            (Get-FakeComments 50)[-1].Body | Should -Match "PR #$($pr.Number) is green on commit"
+            (Get-CarrierState 50).held_for_approval.pr | Should -Be $pr.Number
+            $pr.State | Should -Be 'OPEN'
             Assert-JourneyClean
         }
 

@@ -210,7 +210,7 @@ Describe 'Build journey' {
         # Each follow-up is refined on open like any issue: the one that waits on the owner
         # stops at human:decision, with nothing else open; the other is queued.
         foreach ($issue in $opened) {
-            Add-EngineResult -Task Refine -Reply ([ordered]@{ body = (New-TemplateBody -Text $issue.Title); estimate = $null; priority = $null } | ConvertTo-Json -Compress)
+            Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-TemplateBody -Text $issue.Title))
             Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
             Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
             Add-EngineResult -Task Plan -Answer (New-PlanAnswer)

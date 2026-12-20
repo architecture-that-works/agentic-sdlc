@@ -12,8 +12,8 @@
 
     Plan is the third readiness stage (refine -> architect -> plan) -- NOT a kanban
     lane. The GitHub issue is the cross-runtime carrier:
-      * Blast-radius is read FROM the issue's ARCH-IMPACT body section (written by
-        Architect.ps1) -- there is no .planning/ directory.
+      * Blast-radius is read FROM the carrier's blast_radius record (written by
+        Architect.ps1 beside the ARCH-IMPACT section) -- there is no .planning/ directory.
       * The Lean PRD is published as a BODY SECTION of the parent issue (between
         AGENT-PRD markers) -- not as a free-floating comment.
 
@@ -28,7 +28,7 @@
       2. PRD synthesis -- Claude produces a Lean PRD with the plan/SKILL.md six-
          section structure (Problem Statement, User Stories, Tracer Bullet,
          Implementation Decisions, Testing Decisions, Out of Scope) plus a
-         children[] array sized >= 3.
+         children[] array sized >= 3, as a checked answer (plan/prd.schema.json).
       3. PRD published into the parent issue body section (AGENT-PRD markers); a
          signal comment announces it for downstream agents and humans.
       4. Child-issue emission -- one section per issue-template heading; no label,
@@ -46,7 +46,7 @@
 
 $ErrorActionPreference = 'Stop'
 # Module-internal library -- loaded by Orchestrator.psm1 (which loads Config.ps1 and
-# GitHub.ps1 first, so $KanbanStopWords, $KanbanRepo, the AGENT-PRD / ARCH-IMPACT
+# GitHub.ps1 first, so $KanbanStopWords, $KanbanRepo, the AGENT-PRD
 # markers, the issue-body helpers and Get-WorkTreeRoot are all in module scope). The
 # `.out-of-scope.md` ledger is project-owned, so it is read from the run's work tree
 # (Get-WorkTreeRoot), never from the module's install root. Not dot-sourced
@@ -137,37 +137,18 @@ function Find-OpenIssueOverlap {
     return @(Select-OtherIssues -Items @($items) -ExcludeIssue $ExcludeIssue)
 }
 
-# ── Blast radius (read from the issue's ARCH-IMPACT body section) ────────────
-# The Architect step (Architect.ps1) writes the blast-radius impact
-# INTO the issue body between ARCH-IMPACT markers — not a free-standing comment
-# and not a .planning/ file. Read that section back so the Plan heuristic uses
-# the freshest analysis on the cross-runtime carrier.
+# ── Blast radius (read from the carrier's blast_radius record) ───────────────
+# The Architect step (Architect.ps1) records the blast radius it decided in the issue's
+# AGENT-STATE carrier as `blast_radius: { analysed; failed; at_risk }`, beside the
+# Architecture Impact section it writes for people. Plan decides on the record only,
+# never on the section's wording.
 
-function Get-IssueBlastRadius {
-    param([int]$IssueNumber)
-    $body = gh issue view $IssueNumber --repo $KanbanRepo --json body --jq '.body' 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0 -or -not $body) { return '' }
-    return Select-ArchImpact -Body $body
-}
-
-# Decision: the trimmed text between the ARCH-IMPACT markers of -Body; '' when absent.
-function Select-ArchImpact {
-    param([string]$Body)
-    $pattern = [regex]::Escape($KanbanArchBeginMarker) + '(?<impact>.*?)' + [regex]::Escape($KanbanArchEndMarker)
-    $match   = [regex]::Match($Body, $pattern, [System.Text.RegularExpressions.RegexOptions]::Singleline)
-    if ($match.Success) { return $match.Groups['impact'].Value.Trim() }
-    return ''
-}
-
-# Narrow blast → at-risk is empty OR recommendation is "proceed".
-# Missing report → treat as narrow (no signal of widespread risk).
-
+# Decision: narrow when the carrier holds no record (no signal of widespread risk), or
+# when the analysis did not fail and found no module at risk. A failed analysis is wide.
 function Test-NarrowBlast {
-    param([string]$BlastText)
-    if (-not $BlastText) { return $true }
-    if ($BlastText -match '\*\*At-risk:\*\*\s*none\b')           { return $true }
-    if ($BlastText -match '\*\*Recommendation:\*\*\s*proceed\b') { return $true }
-    return $false
+    param($BlastRadius = $null)
+    if ($null -eq $BlastRadius) { return $true }
+    return (-not [bool]$BlastRadius.failed) -and @($BlastRadius.at_risk | Where-Object { $_ }).Count -eq 0
 }
 
 # ── Needs-the-owner heuristic ────────────────────────────────────────────────
@@ -309,14 +290,19 @@ function Set-PRDSection {
 
 # ── PRD synthesis (Claude) ──────────────────────────────────────────────────
 
+# The PRD synthesis call, against the plan skill's PRD schema: the checked answer, never
+# the reply text. A usage limit pauses the stage; any other end without a checked answer
+# throws (ConvertFrom-PrdRun).
 function Invoke-PrdSynthesis {
     param([int]$IssueNumber)
     $issue  = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
     $prompt = Format-PrdPrompt -Title $issue.title -Body $issue.body -Headings @(Get-IssueHeadings) `
         -DecomposeThreshold $OrchestratorConfig.DecomposeThreshold
-    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'PRD synthesis'
+    # The copy read when the module was imported, never the branch's.
+    $schema = Get-StageSchema -Stage plan -Name Prd
+    $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'PRD synthesis' -Schema $schema
     Stop-StageOnUsageLimit -Run $run -Label 'PRD synthesis'
-    return ConvertFrom-PrdReply -Run $run
+    return ConvertFrom-PrdRun -Run $run
 }
 
 # Decision: the PRD synthesis prompt. The child's sections follow the issue template's
@@ -340,7 +326,7 @@ ISSUE TITLE: $Title
 ISSUE BODY:
 $Body
 
-Return ONLY valid JSON — no fences, no prose — matching this shape:
+Your answer is checked against the plan skill's prd.schema.json, in this shape:
 {
   "problem_statement": "<one paragraph from user's perspective; final sentence states the success criterion>",
   "user_stories": ["<As a ..., I want ..., so that ...>", "<...>", "<...>"],
@@ -373,14 +359,14 @@ Rules:
 "@
 }
 
-# Decision: the synthesised PRD from the engine run — its reply, out of a fenced block
-# when the model wrapped it in one. Throws when the run did not finish.
-function ConvertFrom-PrdReply {
+# Decision: the synthesised PRD — the engine run's checked answer. Throws when the run
+# did not finish with one (failed, no_answer); the reply text is never read.
+function ConvertFrom-PrdRun {
     param([Parameter(Mandatory)]$Run)
-    if ($Run.Outcome -ne 'finished') { throw "The engine's PRD synthesis failed: $($Run.Cause)`n$($Run.Output)" }
-    $json = $Run.Reply.Trim()
-    if ($json -match '(?s)```(?:json)?\s*(\{.+\})\s*```') { $json = $Matches[1] }
-    return ($json | ConvertFrom-Json -ErrorAction Stop)
+    if ($Run.Outcome -ne 'finished' -or $null -eq $Run.Answer) {
+        throw "The engine's PRD synthesis gave no checked answer: $($Run.Cause)`n$($Run.Output)"
+    }
+    return $Run.Answer
 }
 
 # ── The epic test and the dedupe gate's decisions (#564) ─────────────────────
@@ -607,9 +593,9 @@ function Invoke-PlanDecomposition {
     Write-Log "  Lean PRD written into #$IssueNumber body and announced via signal comment" -Color Green
 
     # ── 4. Needs-the-owner heuristic ────────────────────────────────────────
-    $blastText = Get-IssueBlastRadius -IssueNumber $IssueNumber
-    $narrow    = Test-NarrowBlast -BlastText $blastText
-    $openCount = Measure-OpenQuestions -State (Get-IssueState -IssueNumber $IssueNumber)
+    $state     = Get-IssueState -IssueNumber $IssueNumber
+    $narrow    = Test-NarrowBlast -BlastRadius $state.blast_radius
+    $openCount = Measure-OpenQuestions -State $state
     $allNeedOwner = Test-PlanNeedsOwner -NarrowBlast $narrow -OpenQuestionCount $openCount
     Write-Log "  Heuristic: narrowBlast=$narrow openQuestions=$openCount → every child needs the owner = $allNeedOwner" -Color DarkGray
 
