@@ -233,6 +233,38 @@ function Add-MissingIssueHeadings {
     return $text
 }
 
+# Pure: where each list section of a body sits — one { Name; Start; End } per template
+# heading whose style is numbered, checkbox or bullet and that the body holds as a
+# `**<Name>**:` line. Start and End are 0-based indexes into the body's lines (split on
+# LF; a trailing CR stays on its line) and bound the section's item lines inclusively:
+# from the line after the heading to the line before the next template heading or the
+# first section the orchestrator writes (a `<!-- <NAME>:BEGIN -->` line), whichever
+# comes first. An empty section has End = Start - 1. Inline headings (text on the
+# heading line) never get a range.
+function Get-IssueSectionLines {
+    param([string]$Body = '', [Parameter(Mandatory)][object[]]$Headings)
+    $lines   = @("$Body" -split "`n" | ForEach-Object { $_.TrimEnd("`r") })
+    $names   = @($Headings | ForEach-Object { [regex]::Escape($_.Name) })
+    $anyHead = '^\*\*(?:' + ($names -join '|') + ')\*\*:'
+    $ranges  = [System.Collections.Generic.List[object]]::new()
+    foreach ($heading in @($Headings | Where-Object { $_.Style -in 'numbered', 'checkbox', 'bullet' })) {
+        $own = '^\*\*' + [regex]::Escape($heading.Name) + '\*\*:\s*$'
+        $at  = -1
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match '^<!-- [A-Z][A-Z-]*:BEGIN -->') { break }
+            if ($lines[$i] -match $own) { $at = $i; break }
+        }
+        if ($at -lt 0) { continue }
+        $end = $at
+        for ($i = $at + 1; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -match $anyHead -or $lines[$i] -match '^<!-- [A-Z][A-Z-]*:BEGIN -->') { break }
+            $end = $i
+        }
+        $ranges.Add([pscustomobject]@{ Name = $heading.Name; Start = $at + 1; End = $end })
+    }
+    return $ranges.ToArray()
+}
+
 # ── The pull request template — the one place a PR's sections are written (#375) ──
 # Invoke-CommitAndPR fills it from the round's facts on every round. A section is a
 # `## <Name>` line; the names below say which fact goes under which section, and are

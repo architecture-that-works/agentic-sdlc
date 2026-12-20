@@ -46,9 +46,11 @@
 
 $ErrorActionPreference = 'Stop'
 # Module-internal library -- loaded by Orchestrator.psm1 (which loads Config.ps1 and
-# GitHub.ps1 first, so $KanbanStopWords, $KanbanRepo, $_Root, the AGENT-PRD /
-# ARCH-IMPACT markers and the issue-body helpers are all in module scope). Not
-# dot-sourced individually; carries no top-level param() block.
+# GitHub.ps1 first, so $KanbanStopWords, $KanbanRepo, the AGENT-PRD / ARCH-IMPACT
+# markers, the issue-body helpers and Get-WorkTreeRoot are all in module scope). The
+# `.out-of-scope.md` ledger is project-owned, so it is read from the run's work tree
+# (Get-WorkTreeRoot), never from the module's install root. Not dot-sourced
+# individually; carries no top-level param() block.
 
 # ── Key-term extraction ──────────────────────────────────────────────────────
 # Title → top-K content tokens after stop-word filtering. Used to query
@@ -515,7 +517,7 @@ function Invoke-PlanDedupe {
         $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
         Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
 
-        $oosOverlap  = @(Find-OutOfScopeOverlap -OutOfScopePath (Join-Path $_Root '.out-of-scope.md') -KeyTerms $keyTerms)
+        $oosOverlap  = @(Find-OutOfScopeOverlap -OutOfScopePath (Join-Path (Get-WorkTreeRoot) '.out-of-scope.md') -KeyTerms $keyTerms)
         $openOverlap = @(Find-OpenIssueOverlap  -Query (Format-OpenIssueQuery -KeyTerms $keyTerms) -ExcludeIssue $IssueNumber)
         # The copy read when the module was imported, never the branch's.
         $schema = Get-StageSchema -Stage plan -Name Dedupe

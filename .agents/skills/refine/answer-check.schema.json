@@ -59,8 +59,31 @@
         "required": ["text", "recommendation", "alternatives"],
         "additionalProperties": false
       }
+    },
+    "body_changes": {
+      "type": "array",
+      "description": "The lines under the issue's Requirements or Acceptance Criteria heading that an answered question's decision changes. Empty when no decision changes the body. Never a line under Goal or Description, and never a new line.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "integer",
+            "description": "The number of the question marked \"answered\" whose decision changes the line, as in Q1, Q2 of the prompt."
+          },
+          "old": {
+            "type": "string",
+            "description": "One whole line copied exactly from under Requirements or Acceptance Criteria in the issue body, list marker and checkbox included."
+          },
+          "new": {
+            "type": "string",
+            "description": "The full line that replaces it, stating the decision, with the same list marker. Empty to remove the line."
+          }
+        },
+        "required": ["question", "old", "new"],
+        "additionalProperties": false
+      }
     }
   },
-  "required": ["answers", "new_questions"],
+  "required": ["answers", "new_questions", "body_changes"],
   "additionalProperties": false
 }

@@ -7,6 +7,13 @@ every tool the case expects was called (Rule 1, codebase first); every open ques
 a recommendation and two alternatives (Rule 2); the agent brief names no source file
 or line (Rule 4); and a case with `expected_in_open_question` has an open question that
 names that value (a choice an Architectural Constraint reserves for the owner).
+
+Then refine's answer check (#589): each stored case is an issue with one open question and
+the owner's reply picking an option that overrides a requirement. The eval builds the real
+answer-check prompt (`Get-AnswerCheckPrompt`) and starts the `Refine` task's model with the
+answer-check schema, as `Invoke-AnswerCheck` does. The check reads `body_changes`: one item
+replaces the overridden requirement's exact line with text stating the chosen option, and
+no item touches a line written on its heading (Goal, Description).
 """
 
 import json
@@ -17,11 +24,16 @@ from eval_goldens import load_goldens
 from orchestrator_call import ENGINE_TASK_TIMEOUT, run_in_orchestrator
 
 GOLDENS = load_goldens("refine")
+GOLDENS_ANSWER_CHECK = load_goldens("refine_answer_check")
 
 # A file name ending in .py or .ps1, with its `:<line>` reference if any (`Util.ps1:113`).
 # A `:<digits>` counts only after such a name: a timestamp (`2026-11-21T10:15`) or a
 # port (`localhost:8080`) in a brief is not a line reference.
 SOURCE_REFERENCE = re.compile(r"[\w*-]+\.(?:py|ps1)(?::L?\d+)?\b")
+
+# A heading written with its text on the same line (`**Goal**: ...`): an inline section
+# the answer check must never change.
+INLINE_HEADING_LINE = re.compile(r"^\*\*[^*]+\*\*:\s*\S")
 
 # The title and body come from the environment (EVAL_TITLE, EVAL_BODY), never quoted
 # into the script.
@@ -135,3 +147,119 @@ def test_refine_violations() -> None:
     violations = refine_violations(bad, ["Read"], "Azure")
     assert len(violations) == 4
     assert "no open question names: Azure" in violations
+
+
+# The issue, its open question and the owner's reply come from the environment
+# (EVAL_TITLE, EVAL_BODY, EVAL_QUESTION, EVAL_REPLY), never quoted into the script. The
+# prompt and schema are the ones Invoke-AnswerCheck passes; the result is cut to what the
+# check reads.
+_ANSWER_CHECK = """
+    $open     = @($env:EVAL_QUESTION | ConvertFrom-Json)
+    $comments = @([pscustomobject]@{
+        login = 'owner'; created_at = '2026-12-20T10:00:00Z'; body = $env:EVAL_REPLY })
+    $prompt = Get-AnswerCheckPrompt -Title $env:EVAL_TITLE -Body $env:EVAL_BODY `
+        -Open $open -Comments $comments
+    $run = Invoke-EngineTask -Task 'Refine' -Prompt $prompt -Label 'Answer check eval' `
+        -Schema (Get-StageSchema -Stage refine -Name AnswerCheck)
+    [pscustomobject]@{
+        Outcome = $run.Outcome
+        Answer  = $run.Answer
+        Cause   = $run.Cause
+    } | ConvertTo-Json -Depth 20 -Compress
+"""
+
+
+def answer_check(case: dict) -> dict:
+    """Run the answer check's model call on one case: { Outcome, Answer, Cause }."""
+    return run_in_orchestrator(
+        _ANSWER_CHECK,
+        env={
+            "EVAL_TITLE": case["title"],
+            "EVAL_BODY": case["input"],
+            "EVAL_QUESTION": json.dumps(case["open_question"]),
+            "EVAL_REPLY": case["reply"],
+        },
+        timeout=ENGINE_TASK_TIMEOUT,
+    )
+
+
+def answer_check_violations(answer: dict | None, case: dict) -> list[str]:
+    """The rules the answer check's body_changes breaks; empty when it passes."""
+    if not answer:
+        return ["no checked answer"]
+    changes = answer.get("body_changes") or []
+    expected_in_new = case["expected_in_new"].lower()
+    violations = []
+    if not any(
+        change.get("old") == case["expected_line"]
+        and expected_in_new in (change.get("new") or "").lower()
+        for change in changes
+    ):
+        violations.append(
+            f"no body change replaces {case['expected_line']!r} "
+            f"with a line naming {case['expected_in_new']!r}"
+        )
+    inline = {
+        line for line in case["input"].splitlines() if INLINE_HEADING_LINE.match(line)
+    }
+    violations += [
+        f"body change touches a line written on its heading: {change.get('old')!r}"
+        for change in changes
+        if change.get("old") in inline
+    ]
+    return violations
+
+
+@pytest.mark.eval
+@pytest.mark.parametrize(
+    "case", GOLDENS_ANSWER_CHECK, ids=[g["id"] for g in GOLDENS_ANSWER_CHECK]
+)
+def test_refine_answer_check(case) -> None:
+    run = answer_check(case)
+    violations = answer_check_violations(run.get("Answer"), case)
+    assert violations == [], f"{violations}\n{json.dumps(run, indent=2)}"
+
+
+def test_answer_check_violations() -> None:
+    case = {
+        "input": "**Goal**: Greet.\n**Requirements**:\n1. Read.\n2. Greet by full name.",
+        "expected_line": "2. Greet by full name.",
+        "expected_in_new": "first name",
+    }
+    good = {
+        "body_changes": [
+            {
+                "question": 1,
+                "old": "2. Greet by full name.",
+                "new": "2. Greet by First Name.",
+            }
+        ]
+    }
+    assert answer_check_violations(good, case) == []
+
+    assert answer_check_violations(None, case) == ["no checked answer"]
+    assert len(answer_check_violations({"body_changes": []}, case)) == 1
+    paraphrased = {
+        "body_changes": [
+            {
+                "question": 1,
+                "old": "2. Greet by name.",
+                "new": "2. Greet by first name.",
+            }
+        ]
+    }
+    assert len(answer_check_violations(paraphrased, case)) == 1
+    goal = {
+        "body_changes": [
+            *good["body_changes"],
+            {
+                "question": 1,
+                "old": "**Goal**: Greet.",
+                "new": "**Goal**: Greet by first name.",
+            },
+        ]
+    }
+    violations = answer_check_violations(goal, case)
+    assert violations == [
+        "body change touches a line written on its heading: '**Goal**: Greet.'"
+    ]
