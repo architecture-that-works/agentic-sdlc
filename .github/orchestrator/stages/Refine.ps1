@@ -651,7 +651,7 @@ function Get-BodyRewrite {
     foreach ($c in @($BodyChanges | Where-Object { $_ })) {
         $q   = 0; $null = [int]::TryParse("$($c.question)", [ref]$q)
         $old = "$($c.old)".TrimEnd("`r")
-        $new = "$($c.new)".Trim()
+        $new = "$($c.new)".TrimEnd()
         $hits = @(if ($q -in $Answered -and $old.Trim() -and $new -notmatch '[\r\n]') {
             for ($i = 0; $i -lt $lines.Count; $i++) {
                 if ($editable[$i] -and $lines[$i].TrimEnd("`r") -ceq $old) { $i }

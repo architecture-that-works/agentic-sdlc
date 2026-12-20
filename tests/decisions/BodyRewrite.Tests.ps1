@@ -113,6 +113,16 @@ Describe 'Decision: the body lines a decision rewrites' {
         $lines[11] | Should -BeExactly $old
     }
 
+    It 'keeps the indentation of a nested item it rewrites' {
+        $nested = $script:Body.Replace("1. Read the name from the query.`n", "1. Read the name from the query.`n   - from the name parameter`n")
+
+        $result = & (Get-Module Orchestrator) { param($b, $h, $c) Get-BodyRewrite -Body $b -Headings $h -BodyChanges $c -Answered @(1) } `
+            $nested $script:Headings @(New-Change -Old '   - from the name parameter' -New '   - from the first-name parameter')
+
+        @($result.applied).Count | Should -Be 1
+        $result.body | Should -BeExactly ($nested.Replace('   - from the name parameter', '   - from the first-name parameter'))
+    }
+
     It 'keeps Windows line ends on every line, the rewritten one included' {
         $crlf = $script:Body -replace "`n", "`r`n"
 
