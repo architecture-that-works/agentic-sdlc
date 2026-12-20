@@ -51,7 +51,7 @@ Prevents structural drift and unplanned side-effects by making the dependency to
 
 The architect stage (`.github/orchestrator/stages/Architect.ps1`) makes one judgement call per issue, before plan, over the whole repository: the application in `src/` and the PowerShell orchestrator in `.github/orchestrator/`. Its fan-in figures — computed only over `src/`'s Python, and only above five files — are one input; the Module Maps decide.
 
-1. **Read the maps first.** The Module Map and Issue-Type Index of `CONTEXT.md` (the project's paths) and `TEMPLATE.md` (the template-owned paths), then the files the rows name.
+1. **Read the maps first.** The Module Map and Issue-Type Index of `CONTEXT.md` (the project's paths) and `TEMPLATE.md` (the template-owned paths), then the files the rows name. A row names its paths and each file's purpose, never a function (`.github/checks/check-module-map-names.ps1`); functions to reuse go in the placement answer, not in the map.
 2. **Place each piece of new logic.** Name the Module Map row (its Module name) that owns it and the file it goes in — the file whose one purpose it shares. A new file only under the row that owns it.
 3. **Reuse before writing.** Name every existing function the logic should call instead of writing again, with its path.
 4. **Name purpose risks.** A file the change would give a second purpose — a second reason to change — goes in `purpose_risks` with that purpose and a proposed split. Empty when none; never invented.

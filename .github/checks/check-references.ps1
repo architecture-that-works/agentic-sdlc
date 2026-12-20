@@ -35,7 +35,7 @@
               defined somewhere in .github/orchestrator/. Public and private both:
               documents cite private stage functions (Invoke-Refine) that are real. TEMPLATE.md
               and CONTEXT.md are excluded: they cite core cmdlets such as Import-Module in prose,
-              and the Module Map exception in AGENTS.md already governs function accuracy there.
+              and check-module-map-names.ps1 keeps function names out of their Module Maps.
 
     EXAMPLES.md is excluded from the document rules: a worked example describes a fictional
     feature, so its paths and functions are illustrative. ADR bodies are excluded: they are

@@ -81,7 +81,7 @@ Invariants every project inherits.
 | Context | Owns | Does Not Own |   ← template-owned paths (.agents/skills/, .github/orchestrator/)
 
 ## Module Map
-| Module | Path | Bounded Context | Entry points |   ← template-owned paths only
+| Module | Path | Bounded Context | Purpose |   ← template-owned paths only
 
 ## Issue-Type → Files Index
 | Working on... | Read first |   ← work on template-owned paths
@@ -100,7 +100,7 @@ The project's own constraints (the inherited ones are in TEMPLATE.md).
 | Context | Owns | Does Not Own |   ← src/, docs/adr/ and other project-owned paths
 
 ## Module Map
-| Module | Path | Bounded Context | Entry points |   ← src/ and project rows; every new top-level src/<domain>/ gets a row here
+| Module | Path | Bounded Context | Purpose |   ← src/ and project rows; every new top-level src/<domain>/ gets a row here
 
 ## Issue-Type → Files Index
 | Working on... | Read first |   ← work on project-owned paths
