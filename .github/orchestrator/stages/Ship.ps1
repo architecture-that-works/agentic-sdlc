@@ -270,7 +270,7 @@ function Test-ConflictMarkerLine {
 # working tree (Test-ConflictMarkerLine decides each file).
 function Get-ConflictMarkerFiles {
     param([string[]]$Conflicts)
-    $root = "$(git rev-parse --show-toplevel 2>$null)".Trim()
+    $root = Get-WorkTreeRoot
     return @(foreach ($f in @($Conflicts | Where-Object { $_ })) {
         $path = Join-Path $root $f
         if ((Test-Path -LiteralPath $path -PathType Leaf) -and

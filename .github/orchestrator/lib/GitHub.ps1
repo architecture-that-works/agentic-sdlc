@@ -1655,6 +1655,15 @@ function Get-BranchName {
     "feature/$Number-$($words -join '-')"
 }
 
+# The top of the git work tree the run is checked out in, never the module's install
+# root ($_Root): the project files a stage reads (src/, .out-of-scope.md) come from here.
+# Falls back to the current location when git gives nothing.
+function Get-WorkTreeRoot {
+    $root = "$(git rev-parse --show-toplevel 2>$null)".Trim()
+    if ($root) { return $root }
+    return (Get-Location).ProviderPath
+}
+
 function Get-CurrentIssueNumber {
     return Get-BranchIssue -Branch "$(git rev-parse --abbrev-ref HEAD 2>$null)"
 }

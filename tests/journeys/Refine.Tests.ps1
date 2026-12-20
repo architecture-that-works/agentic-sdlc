@@ -717,6 +717,35 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'judges the out-of-scope ledger of the run''s own repository in the epic''s dedupe gate' {
+        $heading = 'Greet visitors on every page with a banner'
+        Set-Content -LiteralPath (Join-Path $script:repo.Work '.out-of-scope.md') -Value "# Out of scope`n`n## $heading`n`nRejected: no banners."
+        $null = Save-FakeRepoWork -Repo $script:repo -Message 'docs: out-of-scope ledger'
+        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
+        Add-FakeIssue -Number 41 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer ([pscustomobject]@{ overlaps = @([pscustomobject]@{
+            source = 'out_of_scope'; ref = $heading
+            requirement = 'The greeting names the visitor when the request carries a name.'
+            covered_by  = 'Rejected: no banners.'
+        }) })
+
+        $null = Invoke-Orchestration -IssueNumber 41 -From refine
+
+        Get-FakeStateLabel 41 | Should -Be 'human:decision' -Because (Get-JourneyStory 41)
+        $judged = @(Get-FakeEngineCalls -Task Plan)
+        @($judged.Label) | Should -Be @('Plan dedupe')
+        $judged[0].Prompt | Should -Match ([regex]::Escape("- out_of_scope: $heading"))
+        $state = Get-CarrierState 41
+        $state.readiness.planned.done | Should -Not -BeTrue
+        @($state.open_questions).Count | Should -Be 1
+        @($state.open_questions[0].dedupe.choices) | Should -Be @('drop', 'split')
+        $state.open_questions[0].decision | Should -Match 'out-of-scope ledger'
+        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 1 -Because 'no child is opened'
+        Assert-JourneyClean
+    }
+
     It 'carries out the owner''s choice <Choice> on the held epic: <Ends>' -ForEach @(
         @{ Choice = 'A (fold into #42)'; Reply = 'ok';  Option = 'A'; Ends = 'closed as a duplicate of #42' }
         @{ Choice = 'B (split anyway)';  Reply = '1B';  Option = 'B'; Ends = 'split into its children' }
@@ -847,7 +876,7 @@ Describe 'Refine journey' {
         # fan-in result as an input.
         $call[0].Prompt | Should -Match 'Issue-Type Index of CONTEXT\.md \(the project''s paths\) and of TEMPLATE\.md \(the\s+template-owned paths\)'
         $call[0].Prompt | Should -Match '\.github/orchestrator/'
-        $call[0].Prompt | Should -Match 'FAN-IN ANALYSIS \(Python sources in src/ only\): not computed — \d+ \.py file\(s\) in src/, below the analysis threshold'
+        $call[0].Prompt | Should -Match 'FAN-IN ANALYSIS \(Python sources in src/ only\): not computed — 0 \.py file\(s\) in src/, below the analysis threshold'
         $call[0].Prompt | Should -Match 'ISSUE TITLE: Greet the visitor by name'
         # The Architect call runs between refine and plan.
         $tasks = @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck').Task
@@ -856,7 +885,8 @@ Describe 'Refine journey' {
         # The fan-in lines plan's narrow-blast test reads stay; the placement is rendered
         # from the checked answer's fields below them.
         $body = (Get-FakeIssue 15).Body
-        $body | Should -Match '\*\*At-risk:\*\* none \(\d+ \.py file\(s\) in src/ — below the analysis threshold\)'
+        # The count is of the run's own repository, which holds no src/ — never the module's.
+        $body | Should -Match '\*\*At-risk:\*\* none \(0 \.py file\(s\) in src/ — below the analysis threshold\)'
         $body | Should -Match '\*\*Safe:\*\* all modules'
         $body | Should -Match '\*\*Recommendation:\*\* proceed'
         $body | Should -Match ([regex]::Escape("**Placement:**`n- Read the name from the query → main, ``src/main.py``, reuse: parse_qs (``src/utils/m_query.py``)"))
@@ -866,6 +896,30 @@ Describe 'Refine journey' {
         @(Get-FakeCommentHeadings 15 | Where-Object { $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty
         # The plan is told the placement binds its paths.
         (Get-FakeEngineCalls -Task Plan)[0].Prompt | Should -Match 'Architecture Impact section above is binding'
+        Assert-JourneyClean
+    }
+
+    It 'counts the Python sources of the run''s own repository: six in src/ are analysed' {
+        $src = Join-Path $script:repo.Work 'src'
+        $null = New-Item -ItemType Directory -Path $src -Force
+        foreach ($n in 1..6) { Set-Content -LiteralPath (Join-Path $src "m_$n.py") -Value "VALUE_$n = $n" }
+        $null = Save-FakeRepoWork -Repo $script:repo -Message 'feat: six sources'
+        Add-FakeIssue -Number 17 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-RefineEstimate
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 17 -From refine
+
+        Get-FakeStateLabel 17 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 17)
+        $prompt = @(Get-FakeEngineCalls -Task Architect)[0].Prompt
+        $prompt | Should -Match 'FAN-IN ANALYSIS \(Python sources in src/ only\): fan-in per module of 6 \.py file\(s\) in src/'
+        $prompt | Should -Not -Match 'below the analysis threshold'
+        $body = (Get-FakeIssue 17).Body
+        $body | Should -Match '\*\*Recommendation:\*\* proceed'
+        $body | Should -Not -Match 'below the analysis threshold'
+        @(Get-FakeCommentHeadings 17 | Where-Object { $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty -Because 'the analysis reads the same src/ it counted'
         Assert-JourneyClean
     }
 
