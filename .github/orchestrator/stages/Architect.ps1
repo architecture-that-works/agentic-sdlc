@@ -39,16 +39,16 @@ $ErrorActionPreference = 'Stop'
 # ── AST-based codebase analysis ───────────────────────────────────────────────
 
 # Runs a Python inline script to collect fan-in / fan-out metrics for every
-# .py file in src/. Returns the parsed data object for the blast-radius report, or
+# .py file under -SrcPath (the run's src/, the same folder Invoke-Architect counts). Returns the parsed data object for the blast-radius report, or
 # throws with the reason. stderr is kept apart from the JSON: on a cold runner uv
 # prints download progress there, and merged into stdout it broke the parse (#222).
 function Invoke-CodebaseAnalysis {
-    param([string]$SrcPath)
+    param([Parameter(Mandatory)][string]$SrcPath)
 
     $pyScript = @'
 import ast, json, pathlib, collections, sys
 
-src = pathlib.Path("src")
+src = pathlib.Path(sys.argv[1])
 if not src.exists():
     print(json.dumps({"modules": [], "fan_out": {}, "fan_in": {}}))
     sys.exit(0)
@@ -86,7 +86,7 @@ print(json.dumps({
     $errTmp = New-TemporaryFile
     try {
         $pyScript | Out-File $pyTmp.FullName -Encoding utf8
-        $jsonOut = uv run python $pyTmp.FullName 2> $errTmp.FullName | Out-String
+        $jsonOut = uv run python $pyTmp.FullName $SrcPath 2> $errTmp.FullName | Out-String
         $exit    = $LASTEXITCODE
         $stderr  = "$(Get-Content $errTmp.FullName -Raw -ErrorAction SilentlyContinue)".Trim()
         if ($exit -ne 0 -or -not $jsonOut.Trim()) {
@@ -294,13 +294,16 @@ function Invoke-Architect {
     Write-Log "  Architect — blast-radius and placement for issue #$IssueNumber" -Color Yellow
 
     # ── Fan-in (src/ only): the At-risk / Safe / Recommendation lines ──────────
-    $pyCount  = @(Get-ChildItem "$_Root\src" -Recurse -Filter '*.py' -ErrorAction SilentlyContinue).Count
+    # One source root, the run's own work tree (never the module's install root), read
+    # by both the count and the analysis so the two cannot disagree.
+    $srcRoot  = Join-Path (Get-WorkTreeRoot) 'src'
+    $pyCount  = @(Get-ChildItem -LiteralPath $srcRoot -Recurse -Filter '*.py' -ErrorAction SilentlyContinue).Count
     $analysed = Test-FanInAnalysed -SourceCount $pyCount
 
     $mapData = $null; $analysisError = $null
     if ($analysed) {
         Write-Log "  Non-trivial codebase ($pyCount .py files) — running static analysis..." -Color DarkGray
-        try   { $mapData = Invoke-CodebaseAnalysis -SrcPath 'src' }
+        try   { $mapData = Invoke-CodebaseAnalysis -SrcPath $srcRoot }
         catch { $analysisError = $_.Exception.Message }
     }
 
