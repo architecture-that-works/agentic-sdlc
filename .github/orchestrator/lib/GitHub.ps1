@@ -1854,28 +1854,48 @@ function Get-ProjectId {
 # fetched"; an empty array means "fetched but board is empty". On failure the
 # $script:_ItemsFailed flag short-circuits subsequent calls so one outage does
 # not retrigger the 3-attempt retry per issue.
+#
+# The first read asks for 200 items; when the listing's totalCount says the board
+# holds more, one second read asks for exactly totalCount, so every item comes back.
 function Get-AllProjectItems {
     if ($null -ne $script:_CachedItems) { return $script:_CachedItems }
     if ($script:_ItemsFailed) { return $null }
 
     $owner = Get-ResolvedOwner
     if (-not $owner) { $script:_ItemsFailed = $true; return $null }
+    $parsed = Read-ProjectItemPage -Owner $owner -Limit 200
+    if ($null -ne $parsed) {
+        $limit = Get-BoardReadLimit -TotalCount ([int]$parsed.totalCount) -Returned @($parsed.items).Count
+        if ($limit -gt 0) { $parsed = Read-ProjectItemPage -Owner $owner -Limit $limit }
+    }
+    if ($null -eq $parsed) { $script:_ItemsFailed = $true; return $null }
+    $script:_CachedItems = @($parsed.items)
+    return $script:_CachedItems
+}
+
+# One board listing of at most -Limit items: the parsed { items; totalCount } answer,
+# or $null (warned) when gh fails after its transient retries or answers malformed JSON.
+function Read-ProjectItemPage {
+    param([Parameter(Mandatory)][string]$Owner, [Parameter(Mandatory)][int]$Limit)
     $out = Invoke-GhProjectRetry -Description 'gh project item-list' -Block {
-        gh project item-list (Get-BoardSettings).ProjectNumber --owner $owner --format json --limit 200 2>&1 | Out-String
+        gh project item-list (Get-BoardSettings).ProjectNumber --owner $Owner --format json --limit $Limit 2>&1 | Out-String
     }
     if ($LASTEXITCODE -ne 0) {
         Write-Log "  ⚠️ gh project item-list failed: $($out.Trim())" -Color Yellow
-        $script:_ItemsFailed = $true
         return $null
     }
-    $parsed = $null
-    try { $parsed = $out | ConvertFrom-Json } catch {
+    try { return ($out | ConvertFrom-Json) } catch {
         Write-Log "  ⚠️ gh project item-list returned malformed JSON — skipping project-board ops this pass." -Color Yellow
-        $script:_ItemsFailed = $true
         return $null
     }
-    $script:_CachedItems = @($parsed.items)
-    return $script:_CachedItems
+}
+
+# Decision: the limit to re-read the board with, from the listing's -TotalCount and the
+# number of items it -Returned; 0 when the read already holds the whole board.
+function Get-BoardReadLimit {
+    param([int]$TotalCount, [int]$Returned)
+    if ($TotalCount -le $Returned) { return 0 }
+    return $TotalCount
 }
 
 # Decision: issue -IssueNumber of repository -Repo among the board's -Items; $null when it

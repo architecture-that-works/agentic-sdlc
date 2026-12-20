@@ -1610,11 +1610,17 @@ function Invoke-FakeGhRoute {
         }
         '^project item-list$' {
             if ($fake.RefuseBoard) { Stop-FakeGh 1 'gh: Could not resolve to a ProjectV2 with the number 0.' }
-            return (@{ items = @($fake.Board); totalCount = $fake.Board.Count } | ConvertTo-Json -Depth 6 -Compress)
+            # As gh: at most --limit items (30 when absent), totalCount the whole board.
+            $limit = if ($Flags['--limit']) { [int]$Flags['--limit'] } else { 30 }
+            $items = @($fake.Board | Select-Object -First $limit)
+            return (@{ items = $items; totalCount = $fake.Board.Count } | ConvertTo-Json -Depth 6 -Compress)
         }
         '^project item-add$' {
             if ($Flags['--url'] -notmatch '/issues/(\d+)$') { throw 'unknown' }
             $n = [int]$Matches[1]
+            # As GitHub's add-item: an issue already on the board answers its existing item.
+            $existing = Get-FakeBoardItem -Issue $n
+            if ($existing) { return ($existing | Select-Object id | ConvertTo-Json -Compress) }
             $item = [pscustomobject]@{ id = "ITEM_$n"; content = [pscustomobject]@{ number = $n; repository = $fake.Repo }; estimate = $null; priority = $null }
             $fake.Board.Add($item)
             $fake.Changes.Add("#${n}: added to the board")
