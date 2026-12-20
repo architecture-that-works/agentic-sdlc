@@ -714,3 +714,58 @@ Describe 'Recovery journey' {
         Assert-JourneyClean
     }
 }
+
+Describe 'Blocked-issue journey' {
+    BeforeEach {
+        $script:repo = Start-Journey -Name "Blocked: $($____Pester.CurrentTest.Name)"
+        Add-FakeIssue -Number 30 -Title 'Build the shared fake'
+    }
+    AfterEach { Stop-Journey $script:repo }
+
+    It 'picks the buildable issue when the lower one is blocked, and the lower one once its blocker closes' {
+        Add-FakeIssue -Number 10 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 10) -Labels @('agent:backlog') -BlockedBy 30
+        Add-FakeIssue -Number 11 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 11) -Labels @('agent:backlog')
+
+        (& (Get-Module Orchestrator) { Get-NextQueuedIssue }) | Should -Be 11
+
+        Close-FakeIssue -Number 30
+        (& (Get-Module Orchestrator) { Get-NextQueuedIssue }) | Should -Be 10
+        Assert-JourneyClean
+    }
+
+    It 'picks nothing when every queued issue is blocked' {
+        Add-FakeIssue -Number 10 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 10) -Labels @('agent:backlog') -BlockedBy 30
+        (& (Get-Module Orchestrator) { Get-NextQueuedIssue }) | Should -BeNullOrEmpty
+    }
+
+    It 'leaves an idle, blocked agent:backlog issue alone, and starts it on the pass after its blocker closes' {
+        $stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
+        Add-FakeIssue -Number 10 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 10) -Labels @('agent:backlog') -BlockedBy 30 -IdleMinutes ($stuckAfter + 1)
+
+        $acted = @(Invoke-Reconciliation)
+
+        $acted | Should -BeNullOrEmpty
+        Get-FakeStateLabel 10 | Should -Be 'agent:backlog'
+        Get-FakeComments 10 | Should -BeNullOrEmpty
+        Get-FakeRuns | Should -BeNullOrEmpty
+        Get-FakeDispatches | Should -BeNullOrEmpty
+
+        Close-FakeIssue -Number 30
+        Set-FakeIssueIdle -Number 10 -Minutes ($stuckAfter + 1)
+        $acted = @(Invoke-Reconciliation)
+
+        "$($acted.Number) $($acted.Action)" | Should -Be '10 re-entered:implement'
+        @(Get-FakeRuns | ForEach-Object Name) | Should -Be @('implement #10')
+        Assert-JourneyClean
+    }
+
+    It 'goes on to the next pick when the drain''s issue is blocked, without the no-progress stop' {
+        Add-FakeIssue -Number 10 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 10) -Labels @('agent:backlog') -BlockedBy 30
+        Add-FakeIssue -Number 11 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 11) -Labels @('agent:backlog')
+
+        Complete-ImplementRun -ResolvedIssue 10
+
+        @(Get-FakeDispatches).Count | Should -Be 1
+        Assert-JourneyClean
+    }
+}

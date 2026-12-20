@@ -167,4 +167,23 @@ Describe 'Run-start journey' {
         Get-FakeEngineCalls | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
+
+    It 'stops an implement run on a blocked issue with no branch and no attempt, and posts one note a repeat start does not repeat' {
+        Add-FakeIssue -Number 30 -Title 'Build the shared fake'
+        Add-FakeIssue -Number 90 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 90) -Labels @('agent:backlog') -BlockedBy 30
+        $before = Get-IssueSnapshot 90
+
+        $started = Invoke-Orchestration -IssueNumber 90 -From implement
+
+        $started | Should -BeFalse
+        Assert-Unchanged -Number 90 -Before $before -NewComments 1
+        @(Get-FakeComments 90)[-1].Body | Should -BeLike '🤖⏸ Build waits on open blockers*- #30 — Build the shared fake*'
+        @((Get-CarrierState 90).attempts | Where-Object { $_ }) | Should -BeNullOrEmpty
+        git -C $script:repo.Work branch --list 'feature/90-*' | Should -BeNullOrEmpty
+
+        $again = Get-IssueSnapshot 90
+        $null = Invoke-Orchestration -IssueNumber 90 -From implement
+        Assert-Unchanged -Number 90 -Before $again
+        Assert-JourneyClean
+    }
 }

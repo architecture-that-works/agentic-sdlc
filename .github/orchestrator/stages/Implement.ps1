@@ -38,6 +38,29 @@ $ErrorActionPreference = 'Stop'
 # started from — commits made during the run, uncommitted changes, untracked files.
 # Rename detection is off, so a rename reads as one deleted and one added path.
 
+# The lead that marks the orchestrator's blocked note: a build waiting on open blockers.
+$KanbanBlockedNoteLead = '🤖⏸ Build waits on open blockers'
+
+# Decision: the blocked note for the open -Blockers ({ Number; Title } each): the lead, one
+# `- #N — title` line per blocker and when the build starts.
+function Format-BlockedNote {
+    param([object[]]$Blockers)
+    $lines = @($Blockers | ForEach-Object { "- #$($_.Number) — $($_.Title)" })
+    return (@($KanbanBlockedNoteLead, '') + $lines + @('', 'The build starts on its own when the last one closes.')) -join "`n"
+}
+
+# Decision: whether a blocked note is due — $true when none of the orchestrator's
+# -SignalComments is a blocked note, or when the newest one names a different set of
+# blocker numbers than the open -Blockers.
+function Test-BlockedNoteDue {
+    param([object[]]$SignalComments = @(), [object[]]$Blockers = @())
+    $notes = @($SignalComments | Where-Object { "$_".StartsWith($KanbanBlockedNoteLead) })
+    if ($notes.Count -eq 0) { return $true }
+    $named = @([regex]::Matches("$($notes[-1])", '(?m)^- #(\d+)\b') | ForEach-Object { [int]$_.Groups[1].Value } | Sort-Object -Unique)
+    $open  = @($Blockers | ForEach-Object { [int]$_.Number } | Sort-Object -Unique)
+    return (($named -join ',') -ne ($open -join ','))
+}
+
 # Decision: the attempt's changed files — { path; change } in git's order, each path once —
 # from the NUL-separated output of `git diff --name-status -z` (-NameStatus) and of
 # `git ls-files --others -z` (-Untracked); an untracked file is 'added'.

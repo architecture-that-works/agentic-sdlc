@@ -125,7 +125,11 @@ $global:FakeGhJq = @{
     RunJobs     = '.jobs[] | {id, name, status, conclusion, head_sha} | tojson'
     Files       = '.[] | "\(.filename)\t+\(.additions) -\(.deletions)"'
     Login       = '.login'
-    Survey      = '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name]} | @json'
+    Survey      = '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
+    # The implement queue's list, with each issue's open-blocker count; an issue's dependency summary; its open blockers.
+    Queue       = '.[] | select(.pull_request == null) | {n: .number, b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
+    DependencySummary = '.issue_dependencies_summary'
+    OpenBlockers = '.[] | select(.state == "open") | {number, title} | @json'
     SecretNames = '.secrets[].name'
     # The live orchestrator runs other than the asking run: a journey runs in no workflow run (id 0).
     LiveRuns    = '[.workflow_runs[] | select(.status != "completed" and .id != 0)] | length'
@@ -341,7 +345,9 @@ function Add-FakeIssue {
         [string]$State = 'OPEN',
         [int]$IdleMinutes = 0,
         [int]$Estimate = 0,
-        [string]$Priority = ''
+        [string]$Priority = '',
+        # The issues this one is blocked by ("blocked by" relationship); open ones count as blockers.
+        [int[]]$BlockedBy = @()
     )
     $global:FakeGitHub.Issues["$Number"] = [pscustomobject]@{
         Number            = $Number
@@ -359,6 +365,7 @@ function Add-FakeIssue {
         StateReason       = $(if ($State -eq 'CLOSED') { 'completed' } else { $null })
         ClosedBy          = $(if ($State -eq 'CLOSED') { $Login } else { $null })
         Reopened          = [System.Collections.Generic.List[string]]::new()
+        BlockedBy         = @($BlockedBy)
     }
     if ($IdleMinutes -gt 0) { Set-FakeIssueIdle -Number $Number -Minutes $IdleMinutes }
     if ($Estimate -gt 0 -or $Priority) {
@@ -367,6 +374,12 @@ function Add-FakeIssue {
             status = 'Backlog'; estimate = $(if ($Estimate -gt 0) { $Estimate } else { $null }); priority = $(if ($Priority) { $Priority } else { $null })
         })
     }
+}
+
+# The issues blocking issue -Issue that are still open, as records.
+function Get-FakeOpenBlockers {
+    param([Parameter(Mandatory)]$Issue)
+    return @(@($Issue.BlockedBy) | ForEach-Object { $global:FakeGitHub.Issues["$_"] } | Where-Object { $_ -and $_.State -eq 'OPEN' })
 }
 
 # A person closes the issue on GitHub's issue page: -Reason is GitHub's state_reason
@@ -1241,8 +1254,25 @@ function Invoke-FakeGhRoute {
             if ($rest -eq 'issues' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Survey) {
                 if ($fake.RefuseSurvey) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
                 return @($fake.Issues.Values | Where-Object State -eq 'OPEN' | ForEach-Object {
-                    [ordered]@{ n = $_.Number; u = $_.UpdatedAt; l = @($_.Labels) } | ConvertTo-Json -Compress
+                    [ordered]@{ n = $_.Number; u = $_.UpdatedAt; l = @($_.Labels); b = @(Get-FakeOpenBlockers -Issue $_).Count } | ConvertTo-Json -Compress
                 })
+            }
+            # The agent:backlog queue: each open issue's number and open-blocker count.
+            if ($rest -eq 'issues' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Queue) {
+                return @($fake.Issues.Values | Where-Object {
+                    $_.State -eq 'OPEN' -and (-not $query['labels'] -or $_.Labels.Contains($query['labels']))
+                } | ForEach-Object { [ordered]@{ n = $_.Number; b = @(Get-FakeOpenBlockers -Issue $_).Count } | ConvertTo-Json -Compress })
+            }
+            # An issue's dependency summary; the issues blocking it that are open.
+            if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.DependencySummary) {
+                $issue = $fake.Issues[$Matches[1]]
+                if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return ([ordered]@{ blocked_by = @(Get-FakeOpenBlockers -Issue $issue).Count; total_blocked_by = @($issue.BlockedBy).Count; blocking = 0; total_blocking = 0 } | ConvertTo-Json -Compress)
+            }
+            if ($rest -match '^issues/(\d+)/dependencies/blocked_by$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.OpenBlockers) {
+                $issue = $fake.Issues[$Matches[1]]
+                if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return @(Get-FakeOpenBlockers -Issue $issue | ForEach-Object { [ordered]@{ number = $_.Number; title = $_.Title } | ConvertTo-Json -Compress })
             }
             # How many orchestrator runs are live (not completed), other than the asking run.
             if ($rest -eq 'actions/workflows/orchestrator.yml/runs' -and $fake.RefuseRuns) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }

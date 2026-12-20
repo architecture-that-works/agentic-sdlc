@@ -15,7 +15,7 @@ It runs the same way in a desktop Claude Code session and in a Claude Code cloud
 
 ## Scope
 
-**Owns:** Challenging the raw idea, the research brief and its do / reshape / drop recommendation, the draft under the issue template's headings, the gate on an explicit go, and the REST create call with no labels.
+**Owns:** Challenging the raw idea, the research brief and its do / reshape / drop recommendation, the draft under the issue template's headings, the gate on an explicit go, the REST create call with no labels, and one dependency call per named blocker on the issue it just created.
 
 **Does not own:** Stages (→ `refine`, `architect`, `plan`, `implement`, `review`, `ship`), label assignment of any kind (→ orchestrator), editing, labelling or commenting on existing issues, unattended or batch issue creation.
 
@@ -89,7 +89,9 @@ Produce one draft whose body is the issue template, `.github/ISSUE_TEMPLATE/issu
 
 Fill every heading. When the input does not supply enough for a heading, use an explicit placeholder prompt (REFERENCE.md § Body Schema Template) and never omit the heading.
 
-Show the full draft (title + body) and end with: `go / drop / or tell me what to change`.
+A dependency the owner names in the challenge (an issue this one waits on) is shown beside the draft as a `Blocked by: #N — title` line, one per blocker. It is never written into the body: the "blocked by" relationship added in Step 5 is the one record of it.
+
+Show the full draft (title + body, and any `Blocked by:` lines) and end with: `go / drop / or tell me what to change`.
 
 ### Step 4 — Gate
 
@@ -102,13 +104,22 @@ Show the full draft (title + body) and end with: `go / drop / or tell me what to
 
 ### Step 5 — Create the issue
 
-Make exactly one REST call, with the owner/repo slug written out: the session's repository, or one the owner names.
+Make one create call over REST, with the owner/repo slug written out: the session's repository, or one the owner names.
 
 ```bash
 gh api repos/<owner>/<repo>/issues -f title="<title>" -f body="<body>"
 ```
 
 **No labels, assignees, milestone or project fields. No exceptions.**
+
+Then, for each blocker named in the draft's `Blocked by:` lines, add the dependency to the issue just created (`<new>` is its number, `<N>` the blocker's):
+
+```bash
+gh api repos/<owner>/<repo>/issues/<N> --jq .id
+gh api --method POST repos/<owner>/<repo>/issues/<new>/dependencies/blocked_by -F issue_id=<id>
+```
+
+`issue_id` is the blocker's database `id`, not its number; `-F` sends it as an integer. A failed dependency call is reported to the owner with the blocker named, and is not retried. The created issue stands.
 
 Print the returned `html_url` as the issue link.
 

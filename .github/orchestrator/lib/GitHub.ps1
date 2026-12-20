@@ -1386,6 +1386,30 @@ function Get-IssueClose {
     return $raw | ConvertFrom-Json
 }
 
+# The issue's dependency summary as REST gives it ({ blocked_by; blocking; ... }), or
+# nothing when it serves none. Throws when the issue cannot be read.
+$KanbanDependencySummaryJq = '.issue_dependencies_summary'
+function Get-IssueDependencySummary {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    $raw = gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq $KanbanDependencySummaryJq 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not read issue #${IssueNumber}: $($raw.Trim())" }
+    if (-not $raw.Trim() -or $raw.Trim() -eq 'null') { return $null }
+    return $raw | ConvertFrom-Json
+}
+
+# The open issues that block issue -IssueNumber ("blocked by" relationship), by number:
+# { Number; Title } rows. Throws when the list cannot be read.
+$KanbanOpenBlockersJq = '.[] | select(.state == "open") | {number, title} | @json'
+function Get-OpenBlockers {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    $raw = gh api "repos/$KanbanRepo/issues/$IssueNumber/dependencies/blocked_by?per_page=100" --jq $KanbanOpenBlockersJq 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "Could not list the blockers of issue #${IssueNumber}: $($raw.Trim())" }
+    return @($raw -split '\r?\n' | Where-Object { $_.Trim().StartsWith('{') } | ForEach-Object {
+        $row = $_ | ConvertFrom-Json
+        [pscustomobject]@{ Number = [int]$row.number; Title = "$($row.title)" }
+    } | Sort-Object Number)
+}
+
 # Decision: the issues whose feature/<n>-* branch (Get-BranchIssue) is among the head refs
 # in -Refs (one per line): the numbers, sorted, each once.
 function Select-FeatureIssues {
