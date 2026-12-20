@@ -28,8 +28,9 @@ def test_installs_the_tools_the_orchestrator_runs_on() -> None:
         "ghcr.io/devcontainers/features/github-cli:1",
         "ghcr.io/devcontainers/features/powershell:1",
         "ghcr.io/devcontainers/features/docker-in-docker:2",
+        "ghcr.io/anthropics/devcontainer-features/claude-code:1.0",
     ):
         assert feature in content, f"devcontainer.json lacks {feature}"
     assert "uv sync" in content, "the post-create step must run uv sync"
-    assert "claude-code" in content, "the devcontainer must install the claude CLI"
+    assert "npm install" not in content, "the Claude Code Feature installs the CLI"
     assert "GitHub.Copilot" not in content
