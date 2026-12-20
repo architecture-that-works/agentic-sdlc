@@ -4,8 +4,6 @@ description = "Python template for a fully agentic software development life cyc
 version = "0.2.0"
 requires-python = "==3.14.*"
 dependencies = [
-    "msgpack>=1.2.4",
-    "pip>=26.3.1",
     "pydantic-settings>=2.16.4",
 ]
 
@@ -16,8 +14,11 @@ dev = [
     "ruff>=0.17.7",
     "pytest-cov>=7.1.0",
     "pip-audit>=2.10.1",
-    "pre-commit>=4.7.0",
 ]
+
+[tool.uv]
+# Version floors for packages pip-audit pulls in (cachecontrol -> msgpack, pip-api -> pip); not used by the app.
+constraint-dependencies = ["msgpack>=1.2.4", "pip>=26.3.1"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
