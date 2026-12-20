@@ -27,7 +27,7 @@ grep -E "^\|" CONTEXT.md | grep "src/<directory>"
 **Module Map row format:**
 
 ```
-| <module-name> | src/<domain>/ | src/<domain>/ | <EntryClass> (<purpose>) |
+| <module-name> | src/<domain>/ | src/<domain>/ | <purpose of its files> |
 ```
 
 ### [BLOCK] Sandboxing verification — expanded
