@@ -12,7 +12,7 @@ BeforeAll {
     function Get-Context {
         param([string[]]$Domains = @())
         $rows = ($Domains | ForEach-Object { "| $_ | ``src/$_/`` | ``src/$_/`` | TBD |" }) -join "`n"
-        return "# CONTEXT.md`n`n## Module Map`n`n| Module | Path | Bounded Context | Entry points |`n|---|---|---|---|`n| config | ``src/config.py`` | ``src/`` | ``Settings`` |`n$rows`n"
+        return "# CONTEXT.md`n`n## Module Map`n`n| Module | Path | Bounded Context | Purpose |`n|---|---|---|---|`n| config | ``src/config.py`` | ``src/`` | ``Settings`` |`n$rows`n"
     }
 }
 

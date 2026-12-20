@@ -102,7 +102,7 @@ Architecture session completes cleanly:
 
 - No circular dependencies.
 - `src/main.py` is at-risk but bounded — test coverage gate is sufficient.
-- Module Map updated with `streaming | src/streaming/ | src/streaming/ | StreamHandler`.
+- Module Map updated with `streaming | src/streaming/ | src/streaming/ | streams responses to the client`.
 - Blast-radius report posted as PR comment.
 
 **Next:** `plan` session consumes this report to set scope for issue decomposition.

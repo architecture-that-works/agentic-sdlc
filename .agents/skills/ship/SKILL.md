@@ -55,6 +55,7 @@ Verify every new `src/<domain>/` directory in this PR has a matching Module Map 
 pwsh .github/checks/check-module-map.ps1
 ```
 Non-zero exit → add the missing row(s) to the Module Map in `CONTEXT.md` before merge.
+A row names its paths and each file's purpose, never a function — `pwsh .github/checks/check-module-map-names.ps1` enforces it.
 
 **[BLOCK] Sandboxing verification**
 Confirm all agent-generated code was produced inside the Dev Container environment. No host credentials should have been accessible during generation. Check:

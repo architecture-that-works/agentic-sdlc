@@ -57,7 +57,7 @@ deferred during review. Both go into the PR on the feature branch — nothing is
 `main` after the merge. The Module Map row (added during implement, confirmed in Step 1):
 
 ```markdown
-| orders | src/orders/ | src/orders/ | Order (domain model), Item (value object) |
+| orders | src/orders/ | src/orders/ | the order and line-item domain model |
 ```
 
 The deferral:
