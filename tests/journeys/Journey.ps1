@@ -291,8 +291,8 @@ function Add-RefineEstimate {
 # The answer check's checked answer (.agents/skills/refine/answer-check.schema.json), as
 # the engine hands it back: scripted with Add-EngineResult -Task Refine -Answer.
 function New-AnswerCheckAnswer {
-    param([object[]]$Answers = @(), [object[]]$NewQuestions = @())
-    return ([ordered]@{ answers = @($Answers); new_questions = @($NewQuestions) } |
+    param([object[]]$Answers = @(), [object[]]$NewQuestions = @(), [object[]]$BodyChanges = @())
+    return ([ordered]@{ answers = @($Answers); new_questions = @($NewQuestions); body_changes = @($BodyChanges) } |
         ConvertTo-Json -Depth 6 -Compress | ConvertFrom-Json)
 }
 

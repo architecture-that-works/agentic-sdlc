@@ -2,7 +2,7 @@
 <#
     Refine journeys — an issue the owner opened, from its first run to agent:backlog,
     human:decision or agent:failed: a reply that settles the questions or leaves one
-    open, a refine the owner starts by hand on a failed issue, an owner's hold from the
+    open, a reply whose decision rewrites an acceptance criterion (or changes no line), a refine the owner starts by hand on a failed issue, an owner's hold from the
     start, an engine that breaks while it reads a reply, a body reshaped to the issue template, a bare issue given every template heading
     when the engine's rewrite leaves one out or cannot be read, an epic split into child issues
     that ends at agent:split and closes with its last child, a split run again or that creates no child, a
@@ -289,6 +289,57 @@ Describe 'Refine journey' {
         $body | Should -Match 'Greet by first name or full name\? → Greet by first name\.'
         $body | Should -Not -Match '### Waiting on you'
         (Get-FakeCommentHeadings 8)[-1] | Should -BeLike '🤖✅ Ready — refined, architected and planned*'
+        Assert-JourneyClean
+    }
+
+    It 'records the owner''s 1B and <Ends>' -ForEach @(
+        @{ Ends = 'rewrites the acceptance criterion option B changes, with one old → new comment'; Rewrites = $true }
+        @{ Ends = 'leaves the body''s lines and posts no rewrite comment when B changes no line'; Rewrites = $false }
+    ) {
+        Add-FakeIssue -Number 12 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        $question = [ordered]@{
+            text = 'What does a request with a name get?'; raised_by = 'refine'
+            decision = 'A greeting with that name — because it is what visitors asked for'
+            alternatives = @('A greeting with the first name only — friendlier', 'The greeting of today — nothing changes')
+        }
+        Add-RefineEstimate
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($question))
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+        $null = Invoke-Orchestration -IssueNumber 12 -From refine
+        Get-FakeStateLabel 12 | Should -Be 'human:decision' -Because (Get-JourneyStory 12)
+        $before = (Get-FakeIssue 12).Body
+
+        Add-FakeComment -Issue 12 -Body '1B'
+        $old = '- [ ] A request with a name gets a greeting with that name.'
+        $new = '- [ ] A request with a name gets a greeting with the first name only.'
+        $changes = if ($Rewrites) { @([ordered]@{ question = 1; old = $old; new = $new }) } else { @() }
+        Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -BodyChanges $changes -Answers @(
+            [ordered]@{ id = 1; status = 'answered'; decision = 'A greeting with the first name only.'; option = 'B' }))
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 12 -From comment
+
+        Get-FakeStateLabel 12 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 12)
+        $decided = @((Get-CarrierState 12).decided_questions | Where-Object { $_.text -eq $question.text })
+        $decided.Count | Should -Be 1
+        $decided[0].chosen_option | Should -Be 'B'
+        # The owner's own lines: everything above the first section the orchestrator writes.
+        $ownLines = { param($b) @(($b -split '<!-- [A-Z][A-Z-]*:BEGIN -->')[0].TrimEnd() -split "`n") }
+        $expected = @(& $ownLines $before)
+        if ($Rewrites) { $expected = @($expected | ForEach-Object { if ($_ -eq $old) { $new } else { $_ } }) }
+        $after = (Get-FakeIssue 12).Body
+        (& $ownLines $after) -join "`n" | Should -BeExactly ($expected -join "`n")
+        $rewrite = @(Get-FakeComments 12 | Where-Object { $_.Body.StartsWith('🤖✏️') })
+        if ($Rewrites) {
+            $rewrite.Count | Should -Be 1
+            $rewrite[0].Body | Should -Match ([regex]::Escape($old + ' `` → `` ' + $new))
+            $rewrite[0].Body | Should -Match ([regex]::Escape("$($question.text) → A greeting with the first name only."))
+        } else {
+            $rewrite.Count | Should -Be 0
+            $after | Should -Match ([regex]::Escape($old))
+        }
         Assert-JourneyClean
     }
 

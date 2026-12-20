@@ -6,7 +6,8 @@
     take them from there. One row per template; each row writes the template into a
     temporary repository and asserts the headings in order, or the error that names the
     file. Then refine's heading gate, Add-MissingIssueHeadings: one row per body, the
-    body it comes back as. Both are private, so each row calls them in the module's scope.
+    body it comes back as. Last, Get-IssueSectionLines: one row per body, the line range
+    of each list section. All are private, so each row calls them in the module's scope.
 #>
 
 BeforeAll {
@@ -119,5 +120,43 @@ Describe 'Decision: the template headings refine adds to a body' {
         $result = & (Get-Module Orchestrator) { param($b, $h) Add-MissingIssueHeadings -Body $b -Headings $h } $Body $script:Gate
 
         $result | Should -Be $Expected
+    }
+}
+
+Describe 'Decision: where each list section of a body sits' {
+    BeforeAll {
+        $script:Sections = @(
+            [pscustomobject]@{ Name = 'Goal';                Style = 'inline' }
+            [pscustomobject]@{ Name = 'Description';         Style = 'inline' }
+            [pscustomobject]@{ Name = 'Requirements';        Style = 'numbered' }
+            [pscustomobject]@{ Name = 'Acceptance Criteria'; Style = 'checkbox' }
+        )
+    }
+
+    It '<Case>' -ForEach @(
+        @{
+            Case     = 'list sections get their item lines and inline ones none; a range stops at the next heading'
+            Body     = "**Goal**: Greet.`n**Description**: Why.`n**Requirements**:`n1. Read.`n2. Greet.`n**Acceptance Criteria**:`n- [ ] Greets."
+            Expected = 'Requirements=3..4; Acceptance Criteria=6..6'
+        }
+        @{
+            Case     = 'a range stops at the first section the orchestrator wrote'
+            Body     = "**Goal**: Greet.`n**Acceptance Criteria**:`n- [ ] Greets.`n`n<!-- AGENT-BRIEF:BEGIN -->`n- [ ] Greets.`n<!-- AGENT-BRIEF:END -->"
+            Expected = 'Acceptance Criteria=2..3'
+        }
+        @{
+            Case     = 'a missing heading gets no range, and one only inside an orchestrator section is missing'
+            Body     = "**Goal**: Greet.`n**Requirements**:`n1. Read.`n<!-- PLAN:BEGIN -->`n**Acceptance Criteria**:`n- [ ] x`n<!-- PLAN:END -->"
+            Expected = 'Requirements=2..2'
+        }
+        @{
+            Case     = 'Windows line ends keep the same line numbers'
+            Body     = "**Goal**: Greet.`r`n**Requirements**:`r`n1. Read.`r`n**Acceptance Criteria**:`r`n- [ ] x`r`n"
+            Expected = 'Requirements=2..2; Acceptance Criteria=4..5'
+        }
+    ) {
+        $ranges = @(& (Get-Module Orchestrator) { param($b, $h) Get-IssueSectionLines -Body $b -Headings $h } $Body $script:Sections)
+
+        (($ranges | ForEach-Object { "$($_.Name)=$($_.Start)..$($_.End)" }) -join '; ') | Should -Be $Expected
     }
 }

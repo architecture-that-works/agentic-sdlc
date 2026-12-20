@@ -13,7 +13,9 @@
         Invoke-Refine        structure the body, estimate and priority, then the
                              questioning: Agent Brief plus open / decided questions
         Request-Decisions    ask the open questions in the issue (human:decision)
-        Invoke-AnswerCheck   read the owner's reply back into decided_questions
+        Invoke-AnswerCheck   read the owner's reply back into decided_questions, and
+                             rewrite the Requirements / Acceptance Criteria lines a
+                             decision changes (body_changes)
         Invoke-Questioning   refine's questioning: the checked answer for the issue
 
     Both model answers here are checked by the engine against the schemas beside the
@@ -538,9 +540,17 @@ RULES:
 - If the replies raise a new decision, add it to new_questions with your recommendation and
   two genuine alternatives.
 - Never invent an answer the owner did not give.
+- When a question you mark "answered" decides something a line under the issue's
+  Requirements or Acceptance Criteria heading says otherwise, add an item to body_changes:
+  the question's number, the whole line copied exactly from the issue body as "old" (list
+  marker and checkbox included), and the full line that states the decision as "new",
+  keeping its marker. Give an empty "new" to remove a line the decision drops. Never add
+  lines, never change a line under Goal or Description, and never change a line for a
+  question you leave "open". Leave body_changes empty when the decisions agree with the body.
 
 Your answer is checked against the refine skill's answer-check.schema.json: one item in
-answers per question, by its number, and the new decisions in new_questions.
+answers per question, by its number, the new decisions in new_questions, and the lines the
+decisions change in body_changes.
 "@
 }
 
@@ -609,6 +619,76 @@ function Get-AnswerCheckMerge {
     }
 }
 
+# The question numbers (Q1 = 1) of the open questions the merge decided this round: the
+# ones whose text is now in decided, stamped Now.
+function Get-AnswerCheckDecidedNumbers {
+    param([object[]]$Open, $Decided, $Now)
+    for ($i = 0; $i -lt $Open.Count; $i++) {
+        $text = "$($Open[$i].text)"
+        if (@($Decided | Where-Object { $_ -and "$($_.text)" -eq $text -and "$($_.timestamp)" -eq "$Now" }).Count -gt 0) { $i + 1 }
+    }
+}
+
+# The issue body with the lines the owner's decisions change rewritten (#589):
+# { body; applied; unapplied }. A body_changes item applies only when its question was
+# decided this round (-Answered) and its `old` is exactly one whole line, not yet changed
+# by an earlier item, inside a list section of the issue template (Get-IssueSectionLines:
+# Requirements and Acceptance Criteria, never Goal or Description, never past the first
+# orchestrator section). It replaces that line with `new`, or removes it when `new` is
+# empty. Lines are never added: a `new` that spans lines does not apply. Every other line
+# comes back byte for byte. A missing or $null -BodyChanges is empty.
+function Get-BodyRewrite {
+    param([string]$Body = '', [Parameter(Mandatory)][object[]]$Headings, $BodyChanges, [int[]]$Answered = @())
+    $lines     = @("$Body" -split "`n")
+    $editable  = [bool[]]::new($lines.Count)
+    foreach ($r in @(Get-IssueSectionLines -Body $Body -Headings $Headings)) {
+        for ($i = $r.Start; $i -le $r.End; $i++) { $editable[$i] = $true }
+    }
+    $drop      = [bool[]]::new($lines.Count)
+    $applied   = [System.Collections.Generic.List[object]]::new()
+    $unapplied = [System.Collections.Generic.List[object]]::new()
+
+    foreach ($c in @($BodyChanges | Where-Object { $_ })) {
+        $q   = 0; $null = [int]::TryParse("$($c.question)", [ref]$q)
+        $old = "$($c.old)".TrimEnd("`r")
+        $new = "$($c.new)".Trim()
+        $hits = @(if ($q -in $Answered -and $old.Trim() -and $new -notmatch '[\r\n]') {
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                if ($editable[$i] -and $lines[$i].TrimEnd("`r") -ceq $old) { $i }
+            }
+        })
+        if ($hits.Count -ne 1) { $unapplied.Add($c); continue }
+        $at = $hits[0]
+        $editable[$at] = $false
+        if ($new) { $lines[$at] = $new + $(if ($lines[$at].EndsWith("`r")) { "`r" } else { '' }) }
+        else      { $drop[$at] = $true }
+        $applied.Add([pscustomobject]@{ question = $q; old = $old; new = $new })
+    }
+
+    $kept = for ($i = 0; $i -lt $lines.Count; $i++) { if (-not $drop[$i]) { $lines[$i] } }
+    [pscustomobject]@{ body = (@($kept) -join "`n"); applied = $applied.ToArray(); unapplied = $unapplied.ToArray() }
+}
+
+# The 🤖✏️ signal comment listing each applied body change as old → new (or → removed),
+# with the question (-Open, by its number) and the decision recorded for it (-Decided,
+# by the question's text). $null when nothing applied.
+function Get-BodyRewriteComment {
+    param([object[]]$Applied = @(), [object[]]$Open = @(), [object[]]$Decided = @())
+    $applied = @($Applied | Where-Object { $_ })
+    if ($applied.Count -eq 0) { return $null }
+    # A double-backtick code span, so a line holding a single backtick still renders.
+    $code = { param($text) '`` ' + $text + ' ``' }
+    $items = foreach ($c in $applied) {
+        $q    = if ($c.question -ge 1 -and $c.question -le $Open.Count) { $Open[$c.question - 1] } else { $null }
+        $text = if ($q) { "$($q.text)" } else { "Question $($c.question)" }
+        $rec  = @($Decided | Where-Object { $_ -and "$($_.text)" -eq $text }) | Select-Object -Last 1
+        $to   = if ($c.new) { & $code $c.new } else { '_removed_' }
+        $why  = if ($rec) { "$text → $($rec.decision)" } else { $text }
+        "- $(& $code $c.old) → $to`n  Decision: $why"
+    }
+    "🤖✏️ Requirements updated to match your decision:`n`n$($items -join "`n")"
+}
+
 # Returns [pscustomobject]@{ Evaluated; Answered; Open; Error; Outcome; ResumeAt }.
 # Outcome is a stage outcome ($StageOutcomes, lib/Config.ps1): 'done' when the check
 # ran or had nothing to check, 'usage_limit' (with the engine's ResumeAt) when its
@@ -645,7 +725,28 @@ function Invoke-AnswerCheck {
     $state | Add-Member -NotePropertyName decided_questions  -NotePropertyValue @($merge.decided)   -Force
     $state | Add-Member -NotePropertyName questions_asked_at -NotePropertyValue $now                -Force
     Set-PlanningState -IssueNumber $IssueNumber -State $state
+    Update-DecidedBodyLines -IssueNumber $IssueNumber -Open $open -Answer $run.Answer -Decided @($merge.decided) -Now $now
     return Get-AnswerCheckResult -Outcome 'done' -Evaluated $true -Answered $merge.answered -Open $merge.stillOpen.Count
+}
+
+# Rewrites the Requirements and Acceptance Criteria lines this round's decisions change
+# (Get-BodyRewrite on the checked answer's body_changes, #589): one body write and one
+# 🤖✏️ comment when a change applies, nothing when none does. A change that does not
+# apply is logged to the run log only; the decision stays recorded.
+function Update-DecidedBodyLines {
+    param([int]$IssueNumber, [object[]]$Open, $Answer, [object[]]$Decided, $Now)
+    $changes = if ($Answer -and $Answer.PSObject.Properties['body_changes']) { @($Answer.body_changes | Where-Object { $_ }) } else { @() }
+    if ($changes.Count -eq 0) { return }
+    $body = Read-IssueBody -IssueNumber $IssueNumber -What 'decided requirements'
+    if ($null -eq $body) { return }
+    $answered = @(Get-AnswerCheckDecidedNumbers -Open $Open -Decided $Decided -Now $Now)
+    $rewrite  = Get-BodyRewrite -Body $body.TrimEnd("`r", "`n") -Headings @(Get-IssueHeadings) -BodyChanges $changes -Answered $answered
+    foreach ($skip in @($rewrite.unapplied)) {
+        Write-Log "  · #${IssueNumber}: body change for Q$($skip.question) not applied — its line is not one decided Requirements or Acceptance Criteria line: $($skip.old)" -Color DarkGray
+    }
+    if (@($rewrite.applied).Count -eq 0) { return }
+    if (-not (Write-IssueBody -IssueNumber $IssueNumber -Body $rewrite.body -What 'decided requirements')) { return }
+    Add-Comment -Number $IssueNumber -Body (Get-BodyRewriteComment -Applied $rewrite.applied -Open $Open -Decided $Decided)
 }
 
 # ── Refine's questioning ──────────────────────────────────────────────────────
