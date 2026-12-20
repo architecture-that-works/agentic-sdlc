@@ -320,14 +320,16 @@ the open one: a branch that holds only its own commit is rebuilt; a branch you a
 to is left alone, and the pull request gets one line saying a newer template exists. When
 nothing changed, and in a repository not created from a template (the template itself), it
 does nothing. The pull request belongs to no issue and gets no label, so the orchestrator
-leaves it alone; merge it once the required checks are green.
+leaves it alone; merge it once the required checks are green. The pull request body lists the
+template-owned paths that changed.
 
 Everything else stays the project's own: its `README.md`, `CONTEXT.md`,
 `.github/allowed-web-domains.txt`, `.github/CODEOWNERS`, `pyproject.toml`, `uv.lock`, `src/`,
 `tests/app/` and the rest. The one map of the template-owned files is `TEMPLATE.md`, which
 arrives with the update like any template-owned file; `CONTEXT.md` is your own map, and the
 Command never writes it. When your `CONTEXT.md` still holds template rows (from before
-`TEMPLATE.md` held them), the pull request lists each under its heading for removal: remove
+`TEMPLATE.md` held them), the pull request lists each under its heading for removal (a row is recognised when its first
+cell, or a constraint's bold lead, also appears under the same heading in `TEMPLATE.md`): remove
 them with a commit on its branch; a branch that carries your commit is not rebuilt. When your
 `CONTEXT.md` is over its word budget, the pull request also says the context-budget check fails
 until you do.
