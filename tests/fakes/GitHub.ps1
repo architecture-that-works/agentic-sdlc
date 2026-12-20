@@ -122,7 +122,7 @@ $global:FakeGhJq = @{
     Bodies      = 'map(.body) | .[]'
     Issues      = '.[] | select(.pull_request == null) | .number'
     WorkflowRuns = '.workflow_runs[] | .id'
-    RunJobs     = '.jobs[] | {id, name, status, conclusion, head_sha} | tojson'
+    RunJobs     = '.jobs[] | {id, name, status, conclusion, head_sha, run_id} | tojson'
     Files       = '.[] | "\(.filename)\t+\(.additions) -\(.deletions)"'
     Login       = '.login'
     Survey      = '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
@@ -176,6 +176,7 @@ function New-FakeGitHub {
         CheckRuns      = @{}          # sha → jobs; a sha without jobs gets the default jobs
         WorkflowRuns   = @{}          # workflow run id → @{ Sha; Workflow }, as the runs listing served it
         CheckConclusion = 'success'   # every required check on every pushed commit, unless set
+        Rerun          = @{ Conclusions = @{}; Fail = $false; Requests = [System.Collections.Generic.List[string]]::new(); Jobs = [System.Collections.Generic.List[object]]::new() }   # Set-FakeRerun
         CheckDefaults  = @{ Conclusions = @{}; Missing = @(); Runs = @() }   # Set-FakeChecks
         Runs           = [System.Collections.Generic.List[object]]::new()   # orchestrator.yml runs: { Id; Name; Group; Status; Conclusion }
         RefuseRuns     = $false       # every orchestrator runs listing fails (HTTP 502)
@@ -536,6 +537,15 @@ function Set-FakeChecks {
     foreach ($name in $Logs.Keys) { $fake.JobLogs["$(Get-FakeDefaultJobId -Name $name)"] = $Logs[$name] }
 }
 
+# What a re-run of failed jobs does: the new job of each re-run name concludes
+# -Conclusions @{ name = 'failure' | $null } (default success); -Fail makes the
+# re-run request itself fail. Requests lists every run id re-run.
+function Set-FakeRerun {
+    param([hashtable]$Conclusions = @{}, [switch]$Fail)
+    $global:FakeGitHub.Rerun.Conclusions = $Conclusions
+    $global:FakeGitHub.Rerun.Fail = [bool]$Fail
+}
+
 # Changes the owner makes to a pull request by hand, as GitHub's pull-request page does:
 # -Merged squash-merges it on the remote and deletes its branch; otherwise it is closed
 # unmerged. -Ready first marks a draft ready (GitHub refuses to merge a draft).
@@ -856,8 +866,9 @@ function New-FakeCheckRun {
 function Get-FakeCommitJobs {
     param([string]$Sha)
     $fake = $global:FakeGitHub
-    if ($fake.CheckRuns.ContainsKey($Sha)) { return @($fake.CheckRuns[$Sha]) }
-    if ($fake.CheckConclusion) { return @(Get-FakeDefaultCheckRuns -Sha $Sha) }
+    $rerun = @($fake.Rerun.Jobs | Where-Object { $_.head_sha -eq $Sha })
+    if ($fake.CheckRuns.ContainsKey($Sha)) { return @($fake.CheckRuns[$Sha]) + $rerun }
+    if ($fake.CheckConclusion) { return @(Get-FakeDefaultCheckRuns -Sha $Sha) + $rerun }
     return @()
 }
 
@@ -1309,10 +1320,27 @@ function Invoke-FakeGhRoute {
             # The jobs of one workflow run (Actions API), the latest attempt's: 404 for a run
             # the runs listing never served.
             if ($rest -match '^actions/runs/(\d+)/jobs$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.RunJobs) {
-                $run = $fake.WorkflowRuns[$Matches[1]]
+                $runId = [long]$Matches[1]
+                $run = $fake.WorkflowRuns["$runId"]
                 if (-not $run) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return @(Get-FakeCommitJobs -Sha $run.Sha | Where-Object { [int]$_.workflow -eq $run.Workflow } |
-                    ForEach-Object { $_ | Select-Object id, name, status, conclusion, head_sha | ConvertTo-Json -Compress })
+                    ForEach-Object { $_ | Select-Object id, name, status, conclusion, head_sha, @{ n = 'run_id'; e = { $runId } } | ConvertTo-Json -Compress })
+            }
+            # Re-run the failed jobs of one run: each gets a new, larger id and a scripted
+            # conclusion (Set-FakeRerun). 404 for a run the runs listing never served.
+            if ($rest -match '^actions/runs/(\d+)/rerun-failed-jobs$' -and $method -eq 'POST') {
+                $run = $fake.WorkflowRuns[$Matches[1]]
+                if (-not $run) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                $fake.Rerun.Requests.Add($Matches[1])
+                if ($fake.Rerun.Fail) { Stop-FakeGh 1 'gh: Resource not accessible by integration (HTTP 403)' }
+                $failed = @(Get-FakeCommitJobs -Sha $run.Sha | Where-Object {
+                    [int]$_.workflow -eq $run.Workflow -and "$($_.conclusion)" -in @('failure', 'cancelled', 'timed_out') })
+                foreach ($job in $failed) {
+                    $conclusion = if ($fake.Rerun.Conclusions.ContainsKey($job.name)) { $fake.Rerun.Conclusions[$job.name] } else { 'success' }
+                    $new = New-FakeCheckRun -Id (9000 + $fake.Rerun.Jobs.Count) -Name $job.name -Conclusion $conclusion -Sha $run.Sha -Workflow $run.Workflow
+                    $fake.Rerun.Jobs.Add($new)
+                }
+                return ''
             }
             # A job's own log, as plain text (no --jq): 404 for a job with no log scripted.
             if ($rest -match '^actions/jobs/(\d+)/logs$' -and $method -eq 'GET' -and -not $jq) {

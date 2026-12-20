@@ -93,3 +93,24 @@ Describe 'Decision: the checks on the pushed commit' {
         }
     }
 }
+
+Describe 'Decision: jobs a re-run superseded are ignored' {
+    It '<Case>: <State>' -ForEach @(
+        @{ Case = 'a superseded failed job alone';                    State = 'missing'; Extra = @();                                                         Superseded = @(9001) }
+        @{ Case = 'a superseded failed job and a newer passing job';  State = 'green';   Extra = @(@{ id = 9100; conclusion = 'success' });                  Superseded = @(9001) }
+        @{ Case = 'a superseded failed job and a newer failing job';  State = 'failed';  Extra = @(@{ id = 9100; conclusion = 'failure' });                  Superseded = @(9001) }
+        @{ Case = 'a failed job and no superseded ids';               State = 'failed';  Extra = @();                                                         Superseded = @() }
+    ) {
+        $required = @(Get-OrchestratorSetting -Name RequiredChecks)
+        $jobs = @(foreach ($name in ($required | Select-Object -Skip 1)) {
+            [pscustomobject]@{ id = 2000 + $required.IndexOf($name); name = $name; head_sha = $script:Sha; conclusion = 'success'; status = 'completed' } })
+        $jobs += [pscustomobject]@{ id = 9001; name = $required[0]; head_sha = $script:Sha; conclusion = 'failure'; status = 'completed' }
+        foreach ($e in $Extra) { $jobs += [pscustomobject]@{ id = $e.id; name = $required[0]; head_sha = $script:Sha; conclusion = $e.conclusion; status = 'completed' } }
+        $call = @{ RequiredNames = $required; CheckRuns = $jobs; Sha = $script:Sha; Superseded = [long[]]$Superseded }
+
+        $result = InModuleScope Orchestrator -Parameters $call { param($RequiredNames, $CheckRuns, $Sha, $Superseded)
+            Get-CheckVerdict -RequiredNames $RequiredNames -CheckRuns $CheckRuns -Sha $Sha -SupersededJobIds $Superseded }
+
+        $result.State | Should -Be $State
+    }
+}
