@@ -1,5 +1,7 @@
 # agentic-sdlc
 
+![The agentic-sdlc board: issues move through Backlog, Implementing, Review and Shipped while the orchestrator's bot, agent-that-works, carries one card to the next lane and sets its label.](.github/assets/board.png)
+
 ## Purpose
 
 Python template for a fully agentic software development life cycle. Your idea's in, merged Pull Requests out. AI Engineering project scaffold.
