@@ -2128,7 +2128,19 @@ function Set-ProjectPriority {
 # in dir, `dir/` covers everything below it. An existing file is never touched — the
 # project owns it once it exists — except with -Force, which Initialize-Project uses
 # to replace the template's own file in a copy it claims. Returns the path written,
-# or $null when it wrote nothing.
+# or $null when it wrote nothing. The writer (Format-CodeOwnersLines) and the coverage
+# decision (Get-UncoveredGovernancePaths — read by protect.ps1 and
+# .github/checks/check-codeowners.ps1, #615) share the one rule that turns an entry into
+# its pattern (ConvertTo-CodeOwnersPattern): branch protection requires a code owner's
+# review on exactly the paths this file owns.
+
+# Decision: the CODEOWNERS pattern of one GovernancePaths entry — `dir/*` becomes `dir/`.
+function ConvertTo-CodeOwnersPattern {
+    param([Parameter(Mandatory)][string]$Entry)
+    if ($Entry.EndsWith('/*')) { return $Entry.Substring(0, $Entry.Length - 1) }
+    return $Entry
+}
+
 # Decision: the lines of a project's .github/CODEOWNERS — each of -Paths (GovernancePaths)
 # owned by -Login, a `dir/*` entry written as `dir/`.
 function Format-CodeOwnersLines {
@@ -2138,10 +2150,34 @@ function Format-CodeOwnersLines {
         '# Edit freely — setup never overwrites this file once the project is its own.'
     )
     foreach ($entry in $Paths) {
-        $pattern = if ($entry.EndsWith('/*')) { $entry.Substring(0, $entry.Length - 1) } else { $entry }
-        $lines += "$pattern @$Login"
+        $lines += "$(ConvertTo-CodeOwnersPattern -Entry $entry) @$Login"
     }
     return $lines
+}
+
+# Decision: the entries of -Paths (default GovernancePaths) that -Text (a CODEOWNERS file's
+# text; empty or $null when there is none) leaves without a code owner. Coverage, not exact
+# text: a project may add its own lines. As GitHub reads the file, the last line whose
+# pattern covers an entry decides it, and it covers the entry when it names an owner. A line
+# covers an entry when its pattern, a leading `/` dropped, is the entry's pattern, a folder
+# (`dir/`) above it, or the catch-all `*` / `**`. Comment lines and text after ` #` are not read.
+function Get-UncoveredGovernancePaths {
+    param([string]$Text = '', [string[]]$Paths = @($OrchestratorConfig.GovernancePaths))
+    $rules = @(foreach ($line in @("$Text" -split '\r?\n')) {
+        $body = ($line -replace '(^|\s)#.*$', '').Trim()
+        if (-not $body) { continue }
+        $tokens = @($body -split '\s+')
+        [pscustomobject]@{ Pattern = $tokens[0].TrimStart('/'); Owned = $tokens.Count -gt 1 }
+    })
+    foreach ($entry in $Paths) {
+        $want = ConvertTo-CodeOwnersPattern -Entry $entry
+        $last = $null
+        foreach ($rule in $rules) {
+            $p = $rule.Pattern
+            if ($p -in @('*', '**') -or $p -eq $want -or ($p.EndsWith('/') -and $want.StartsWith($p))) { $last = $rule }
+        }
+        if (-not $last -or -not $last.Owned) { $entry }
+    }
 }
 
 function Write-CodeOwners {

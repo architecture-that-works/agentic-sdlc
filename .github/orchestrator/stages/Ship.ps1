@@ -533,7 +533,7 @@ function Format-HoldComment {
     } else { $Reason }
     if ($LocalCi -and $held.Count -gt 0) { $why += "`n`nIts CI ran locally (``KANBAN_LOCAL_CI``)." }
     return ("$KanbanHoldHeading`n`nPR #$PRNumber is green on commit $Sha and self-reviewed, but " +
-        "$why`n`n**Comment on this issue to change the PR; close the PR to reject it.** Merge PR #$PRNumber to accept. " +
+        "$why`n`n**Comment on this issue to change the PR; close the PR to reject it.** Approve and merge PR #$PRNumber to accept. " +
         "The agent reads the issue, not PR review comments. Nothing reaches the default branch until you merge.`n`n" +
         "A draft pull request is the workflow's work in progress; the pull request marked ready for review — " +
         "this one, now — is the one to merge.")
