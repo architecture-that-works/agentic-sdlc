@@ -10,14 +10,20 @@
     can start the next project. The new repository is <Owner>/<Name>.
 
     Before it creates anything it stops, saying which, when the folder is not empty, when
+    the .env of -Root sets only one of KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER, when
     the template is not a template repository, when the owner is not an organization (the
     orchestrator signs in as a GitHub App; SECURITY.md § GitHub App), or when the name is
     taken. Then:
       create  POST repos/<template>/generate (the default branch only, as one commit),
               and a bounded wait for that branch, since GitHub creates it asynchronously.
       1 clone          git clone of the new repository's clone_url into -Path.
-      2 settings file  .env.example copied to .env in the clone (git-ignored), naming no
-                       board, so setup creates one named after the repository.
+      2 settings file  .env.example copied to .env in the clone (git-ignored). When the
+                       .env of -Root sets both KANBAN_PROJECT_NUMBER and
+                       KANBAN_PROJECT_OWNER, they are written into the clone's .env (again
+                       on -Resume), so setup uses that existing board and creates none:
+                       every new project started from here lands on one board. With both
+                       empty the clone's .env names no board, so setup creates one named
+                       after the repository.
       3 setup          setup.ps1, with the run context pointed at the new repository.
       4 commit and push  what setup wrote, as one commit pushed straight to the default
                        branch — before protect, which then requires a pull request for
@@ -33,7 +39,7 @@
                        cannot read (its own or its organization's).
     During steps 3–5 the run context names the new repository (GITHUB_REPOSITORY,
     GITHUB_DEFAULT_BRANCH, the clone as the current location, no KANBAN_* setting of this
-    repository); the environment and location are put back when it ends.
+    repository — the board of step 2 reaches setup only through the clone's .env); the environment and location are put back when it ends.
 
     When a step after the creation fails it names the step and prints the command that
     finishes the job: this Command with -Resume, the same -Path and the same -Owner when given. Every step is safe to
@@ -62,7 +68,9 @@
     The folder to clone into: it must not exist or be empty (with -Resume, it may hold the clone).
 
 .PARAMETER Root
-    The repository whose .env is read. Default: the repository this script is in.
+    The repository whose .env is read. Default: the repository this script is in. Its
+    KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER, when both are set, name the board every
+    new project is put on (step 2); none of its other KANBAN_* values reach the project.
 
 .PARAMETER Resume
     Finish a start that failed after the repository was created: skips the name check,
@@ -119,6 +127,32 @@ function Get-CloneMismatch {
     return ''
 }
 
+# Pure: the board a new project starts on, from the Key/Value records of the .env of the
+# repository this runs in (-EnvPath names that file in the stop): its KANBAN_PROJECT_NUMBER
+# and KANBAN_PROJECT_OWNER, the last of each, by the one 'both or neither' rule
+# (Resolve-BoardChoice). Both set: that Number and Owner. Both empty: no board, so setup
+# creates one named after the repository. One without the other: a Stop.
+function Get-NewProjectBoard {
+    param([object[]]$Settings = @(), [string]$EnvPath = '.env')
+    $number = @($Settings | Where-Object Key -eq 'KANBAN_PROJECT_NUMBER') | Select-Object -Last 1
+    $owner  = @($Settings | Where-Object Key -eq 'KANBAN_PROJECT_OWNER') | Select-Object -Last 1
+    $choice = Resolve-BoardChoice -NumberSetting "$($number.Value)" -OwnerSetting "$($owner.Value)"
+    $set, $unset = switch ($choice.Verdict) {
+        'owner-only'  { 'KANBAN_PROJECT_OWNER', 'KANBAN_PROJECT_NUMBER' }
+        'number-only' { 'KANBAN_PROJECT_NUMBER', 'KANBAN_PROJECT_OWNER' }
+        default       { '', '' }
+    }
+    $stop = if ($set) {
+        "$set is set in $EnvPath but $unset is not — set both to start every new project on that board, or leave both empty and each gets its own"
+    } else { '' }
+    $use = $choice.Verdict -eq 'use'
+    return [pscustomobject]@{
+        Number = if ($use) { $choice.Number } else { 0 }
+        Owner  = if ($use) { $choice.Owner } else { '' }
+        Stop   = $stop
+    }
+}
+
 # Pure: the KANBAN_* names among -Names — this repository's settings, which never reach
 # the new repository's run context.
 function Select-KanbanKeys {
@@ -169,6 +203,12 @@ function Stop-Start([string]$Message) {
 
 $folderStop = Get-FolderStop -Resume:$Resume -Empty (Test-EmptyFolder $Folder) -Folder $Folder
 if ($folderStop) { Stop-Start $folderStop }
+# The board for the new project is read from this repository's .env file itself, not from
+# the process environment, which the run strips of every KANBAN_* value.
+$RunningEnv = [System.IO.Path]::GetFullPath((Join-Path $(if ($Root) { $Root } else { Join-Path $PSScriptRoot '../..' }) '.env'))
+$runningSettings = if (Test-Path -LiteralPath $RunningEnv -PathType Leaf) { @(ConvertFrom-SettingsLines -Lines @(Get-Content -LiteralPath $RunningEnv)) } else { @() }
+$Board = Get-NewProjectBoard -Settings $runningSettings -EnvPath $RunningEnv
+if ($Board.Stop) { Stop-Start $Board.Stop }
 $start = Get-ProjectStart -Name $Name -Owner $Owner -Resume:$Resume
 if ($start.Stop) { Stop-Start $start.Stop }
 
@@ -235,8 +275,16 @@ try {
         if (Test-Path -LiteralPath $example) { Copy-Item -LiteralPath $example -Destination $envFile }
         else { $null = New-Item -ItemType File -Path $envFile }
     }
+    # The board this repository's .env names, written on every run (-Resume too) so a
+    # corrected board takes effect; setup then uses it and creates none.
+    if ($Board.Number) {
+        Write-Host "📋 Putting $($repo.Slug) on board $($Board.Owner)/$($Board.Number), named in $RunningEnv..." -ForegroundColor Cyan
+        Set-EnvVar $envFile 'KANBAN_PROJECT_NUMBER' "$($Board.Number)"
+        Set-EnvVar $envFile 'KANBAN_PROJECT_OWNER'  $Board.Owner
+    }
 
-    # The run context names the new repository; nothing of this repository's .env reaches it.
+    # The run context names the new repository; nothing of this repository's .env reaches it
+    # but the board written into the clone's .env above.
     foreach ($n in @(Select-KanbanKeys -Names @($Saved.Keys))) { Remove-Item -LiteralPath "Env:$n" }
     $env:GITHUB_REPOSITORY     = $repo.Slug
     $env:GITHUB_DEFAULT_BRANCH = $repo.DefaultBranch

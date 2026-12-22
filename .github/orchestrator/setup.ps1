@@ -60,30 +60,6 @@ Import-Settings -Root $_Root -Required
 # give the code owners.
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
-# ── .env ──────────────────────────────────────────────────────────────────────
-
-# Pure: a .env file's lines with KEY set to VALUE — the line that sets KEY replaced, or one
-# appended when no line sets it.
-function Update-EnvLines {
-    param([string[]]$Lines = @(), [string]$Key, [string]$Value)
-    $found  = $false
-    $result = @(foreach ($line in $Lines) {
-        if ($line -match "^\s*$([regex]::Escape($Key))\s*=") {
-            "$Key=$Value"
-            $found = $true
-        } else {
-            $line
-        }
-    })
-    if (-not $found) { $result += "$Key=$Value" }
-    return $result
-}
-
-function Set-EnvVar([string]$Path, [string]$Key, [string]$Value) {
-    $lines = if (Test-Path $Path) { @(Get-Content $Path) } else { @() }
-    Update-EnvLines -Lines $lines -Key $Key -Value $Value | Out-File $Path -Encoding utf8
-}
-
 # One Projects v2 GraphQL call (no REST equivalent): the request body goes through a
 # file, so the options travel as JSON. Stops with gh's own message when it fails.
 function Invoke-BoardGraphQL([string]$Query, [hashtable]$Variables) {
@@ -100,20 +76,6 @@ function Invoke-BoardGraphQL([string]$Query, [hashtable]$Variables) {
 }
 
 # ── Decisions ─────────────────────────────────────────────────────────────────
-
-# Pure: which board .env names, from its KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER
-# values. Verdict: 'owner-only' or 'number-only' (one without the other: stop), 'create'
-# (neither: setup creates one), 'use' (both).
-function Resolve-BoardChoice {
-    param([string]$NumberSetting = '', [string]$OwnerSetting = '')
-    $number = if ($NumberSetting) { [int]$NumberSetting } else { 0 }
-    $owner  = if ($OwnerSetting)  { $OwnerSetting }       else { '' }
-    $verdict = if ($number -eq 0 -and $owner) { 'owner-only' }
-        elseif ($number -ne 0 -and -not $owner) { 'number-only' }
-        elseif ($number -eq 0) { 'create' }
-        else { 'use' }
-    return [pscustomobject]@{ Verdict = $verdict; Number = $number; Owner = $owner }
-}
 
 # Pure: the owner and the name of an owner/name repository slug, or $null when it is not one.
 function Split-RepoSlug {
