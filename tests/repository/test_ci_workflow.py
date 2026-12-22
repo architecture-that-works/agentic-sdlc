@@ -99,3 +99,20 @@ def test_required_checks_are_jobs_of_the_workflow() -> None:
     assert "checks" in required
     missing = [name for name in required if name not in _job_names()]
     assert not missing, f"RequiredChecks names checks no job reports: {missing}"
+
+
+def test_test_step_takes_its_limit_from_the_repository_variable() -> None:
+    """A project tunes the test limit with TEST_TIMEOUT_MINUTES, not a template edit."""
+    job = _job("test")
+    steps = re.split(r"^      - ", job, flags=re.MULTILINE)[1:]
+    runs = [s for s in steps if ".github/orchestrator/test.ps1" in s]
+    assert len(runs) == 1, "the test job runs the full test command in one step"
+    limit = re.search(r"^\s+timeout-minutes:\s*(.+?)\s*$", runs[0], re.MULTILINE)
+    assert limit, "the test step has no timeout-minutes"
+    assert re.fullmatch(
+        r"\$\{\{\s*fromJSON\(vars\.TEST_TIMEOUT_MINUTES \|\| '\d+'\)\s*\}\}",
+        limit.group(1),
+    ), f"timeout-minutes is {limit.group(1)!r}, not the variable with a default"
+    assert not re.search(r"^    timeout-minutes:", job, re.MULTILINE), (
+        "the limit is the step's, not a job-level timeout"
+    )

@@ -334,6 +334,14 @@ them with a commit on its branch; a branch that carries your commit is not rebui
 `CONTEXT.md` is over its word budget, the pull request also says the context-budget check fails
 until you do.
 
+### Test time limit
+
+`TEST_TIMEOUT_MINUTES` (a repository variable) sets the minutes the CI `test` step may run.
+When it is unset, the default written in `.github/workflows/ci.yml` applies; that default is
+sized for the template's own suite. A project whose tests outgrow it sets the variable by hand
+with `gh variable set TEST_TIMEOUT_MINUTES --body <n>`. Setup and the template-update Command
+never write it.
+
 ### Runner profile
 
 `KANBAN_RUNNER_PROFILE` (a repository variable) selects where the refine and implement jobs run:
