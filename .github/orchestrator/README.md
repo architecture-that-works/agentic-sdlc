@@ -24,10 +24,17 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> [
   must be an organization: the orchestrator signs in as the organization's GitHub App
   ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)). When GitHub refuses to create it
   under that owner, the command stops with GitHub's message before anything is created. Before it
-  creates anything, it stops and says which when `<folder>` is not empty, when the template is
+  creates anything, it stops and says which when `<folder>` is not empty, when the `.env` it
+  reads sets only one of `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`, when the template is
   not a template repository, when the owner is not an organization, or when the name is taken.
+- **The board** of every new project is named once, in the git-ignored `.env` of the repository
+  you run `start.ps1` in (`-Root`, by default that clone): set both `KANBAN_PROJECT_NUMBER` and
+  `KANBAN_PROJECT_OWNER` there and every project you start from it is put on that existing
+  board, with no new board created. With both empty, each new project gets a board of its own,
+  named after the repository. No other `KANBAN_*` value of that `.env` reaches the new project.
 - **The steps, in order:** create the repository from the template (its default branch, one
-  commit); clone it into `<folder>`; copy `.env.example` to `.env`; run setup (step 3 below);
+  commit); clone it into `<folder>`; copy `.env.example` to `.env`, adding the board named above
+  when there is one (again on `-Resume`); run setup (step 3 below);
   commit what setup wrote and push it to the default branch; run protect (step 4 below); make you
   a direct admin collaborator of the new repository; name the secrets. The push comes first
   because protection then requires a pull request for every change, admins included. You are made
@@ -273,7 +280,7 @@ script is for is in the Module Map of [`TEMPLATE.md`](../../TEMPLATE.md#module-m
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
-start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect, owner access
+start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect, owner access; on the board this repository's .env names (KANBAN_PROJECT_NUMBER/OWNER), else a new one
 setup.ps1                              # once, after creating the repository; needs a .env
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label
 orchestrator.ps1 implement [-Issue N]  # one issue in this terminal; without -Issue, pick one an implement run may start from
