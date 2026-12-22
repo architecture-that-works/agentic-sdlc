@@ -27,7 +27,8 @@
         designed transition (an AllowedFrom entry of $StateLabels in
         .github/orchestrator/lib/Config.ps1) no table or journey exercised.
       - Time budget: the step of the `test` job in .github/workflows/ci.yml that
-        runs this command stops at its timeout-minutes.
+        runs this command stops at its timeout-minutes — the TEST_TIMEOUT_MINUTES
+        repository variable or, when that is unset, the workflow's default.
 
     It prints the Pester version it runs on, before the run and on Pester's summary
     line, so a difference between a machine and the runner shows in the output. It ends
