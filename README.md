@@ -118,7 +118,8 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> -
 ```
 
 It creates `<org>/<name>` from the template, clones it into `<folder>`, runs setup, pushes the
-commit setup wrote and protects the default branch. Add `-Private` for a private repository. It
+commit setup wrote and protects the default branch. Add `-Private` for a private repository; on GitHub's Free plan its protect step cannot finish
+(`SECURITY.md` § Private repository on GitHub Free). It
 stops before creating anything when the owner is not an organization or the name is taken.
 When a later step fails, it prints the same command with `-Resume`, which finishes the job.
 

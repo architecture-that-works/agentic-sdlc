@@ -302,8 +302,32 @@ free. Apply these one-time repository settings before you change the visibility:
 - **Hosted-only runner profile:** `KANBAN_RUNNER_PROFILE` is not `self-hosted` (`gh variable set KANBAN_RUNNER_PROFILE --body hosted`) — a self-hosted runner on a public repo lets fork pull requests execute code on the owner's machine.
 - **No registered self-hosted runner:** no runner is registered under Settings → Actions → Runners — reinforces the hosted-only constraint even if the variable is misconfigured.
 - **Merge settings:** `pwsh -NoProfile -File .github/orchestrator/protect.ps1` also sets them with the owner's own `gh` login, in a call of its own after the branch rules: squash merging only (no merge commits, no rebase merging), the pull request's title as the squash commit's title with the commits' messages as its body, merged branches deleted, and the "Update branch" button always offered. A merge by hand then lands like the orchestrator's. No workflow or App token applies them.
-- **Secret scanning and push protection:** `pwsh -NoProfile -File .github/orchestrator/protect.ps1` switches both on with the owner's own `gh` login, next to the branch rules. Secret scanning finds secrets already in the repository and its history; push protection refuses a push that holds a secret, so the secret never reaches GitHub. Both are free on a public repository; a private repository has no secret scan unless its owner buys GitHub Secret Protection.
+- **Secret scanning and push protection:** `pwsh -NoProfile -File .github/orchestrator/protect.ps1` switches both on with the owner's own `gh` login, next to the branch rules. Secret scanning finds secrets already in the repository and its history; push protection refuses a push that holds a secret, so the secret never reaches GitHub. Both are free on a public repository; for a private one see § Private repository on GitHub Free.
 - **Commit email privacy:** in your GitHub account, Settings → Emails → "Keep my email addresses private" and "Block command line pushes that expose my email" are on, and local commits use your `noreply` address — every commit's author email becomes public with the history.
+
+---
+
+## Private repository on GitHub Free
+
+The orchestrator needs an organization (§ GitHub App), so this is a private repository in an
+organization on GitHub's Free plan. Before you start one, know what it does not get — each is
+free on a public repository, on any plan:
+
+- **Branch protection and required checks.** GitHub refuses the branch rules, so
+  `protect.ps1` stops with an error at its first call, and `start.ps1 -Private`, which runs it,
+  cannot finish either. Nothing then stops a push to the default branch or a merge with a
+  failed check.
+- **Secret scanning and push protection.** A private repository gets them only with GitHub
+  Secret Protection, which the Free plan cannot add.
+- **Dependency review.** A private repository needs GitHub Code Security for it. The `audit` job
+  runs `pip-audit` either way, so the dependency audit does not depend on the plan.
+- **Draft pull requests.** The orchestrator leaves its pull request as it is and logs a warning.
+- **Organization secrets and variables** — see "The plan limit" in § Secrets.
+
+The organization **Team** plan adds protected branches, required reviewers and code owners for
+private repositories, so `protect.ps1` can apply its branch rules there. Neither Free nor Team
+includes secret scanning for private repositories: on Team it is the paid GitHub Secret
+Protection, and dependency review the paid GitHub Code Security.
 
 ---
 
