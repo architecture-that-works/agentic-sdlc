@@ -1,6 +1,8 @@
 #Requires -Version 7.0
 <#
     Decision table — start.ps1 before it creates anything: a row per stop. The
+    .env of the repository it runs in names a board for new projects by both
+    KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER or by neither, never by one. The
     template is the repository the Command runs in when it is a template repository,
     else the template it was created from; the new repository is <owner>/<name>, the owner defaulting to the login, and
     that owner must be an organization (the orchestrator signs in as a GitHub App), and
@@ -54,6 +56,31 @@ Describe 'Decision: start stops before it creates anything' {
         @($global:FakeGitHub.Calls | Where-Object { $_ -like '*/generate*' }) | Should -HaveCount $(if ($Generates) { 1 } else { 0 })
         $global:FakeGitHub.Repos.Contains('acme-org/acme') | Should -Be ($Others.Contains('acme-org/acme'))
         $global:FakeGitHub.Repos.Contains('owner/acme') | Should -BeFalse
+        Test-Path -LiteralPath $folder | Should -BeFalse
+        Assert-FakeGitHubClean
+    }
+
+    It 'stops when the .env it runs in <Case>, before it reads anything' -ForEach @(
+        @{ Case = 'sets only KANBAN_PROJECT_NUMBER'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=`n"
+           Says = 'KANBAN_PROJECT_NUMBER is set in' }
+        @{ Case = 'sets only KANBAN_PROJECT_OWNER'; Env = "KANBAN_PROJECT_OWNER=acme-org`n"
+           Says = 'KANBAN_PROJECT_OWNER is set in' }
+    ) {
+        $script:repo = Start-Journey -Name "Decision: start — the .env $Case"
+        $global:FakeGitHub.RepoSettings['is_template'] = $true
+        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), $Env)
+        $folder = Join-Path $script:repo.Root 'acme'
+
+        $global:LASTEXITCODE = 0
+        $lines = & $script:Start -Name acme -Owner acme-org -Path $folder -Root $script:repo.Work *>&1
+        $exit = $LASTEXITCODE
+        $output = @($lines | ForEach-Object { "$_" }) -join "`n"
+
+        $exit | Should -Be 1 -Because $output
+        $output | Should -Match ([regex]::Escape($Says))
+        $output | Should -Match 'set both to start every new project on that board'
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like '*/generate*' }) | Should -HaveCount 0
         Test-Path -LiteralPath $folder | Should -BeFalse
         Assert-FakeGitHubClean
     }

@@ -1165,6 +1165,60 @@ Describe 'Command journey: start' {
         Assert-FakeGitHubClean
     }
 
+    It 'puts the project on the board the .env it runs in names, creates no board, and lets no other KANBAN_* value through' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start on a shared board'
+        $global:FakeGitHub.Project = New-FakeProject
+        $global:FakeGitHub.Project.Owner = 'acme-org'
+        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'),
+            "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=acme-org`nKANBAN_STATUS_FIELD_ID=template-status`nKANBAN_RUNNER_PROFILE=self-hosted`n")
+        $folder = Join-Path $script:repo.Root 'acme'
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $global:FakeGitHub.Project.Number | Should -Be 5
+        $global:FakeGitHub.Project.Title | Should -Be 'Sandbox board' -Because 'the named board is used as it is'
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board * created' }) | Should -HaveCount 0
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 0
+        $written = @(Get-Content -LiteralPath (Join-Path $folder '.env'))
+        $written | Should -Contain 'KANBAN_PROJECT_NUMBER=5'
+        $written | Should -Contain 'KANBAN_PROJECT_OWNER=acme-org'
+        $new = $global:FakeGitHub.Repos['acme-org/acme']
+        $new.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be '5'
+        $new.Variables['KANBAN_PROJECT_OWNER'] | Should -Be 'acme-org'
+        ($written -join "`n") | Should -Not -Match 'template-status|self-hosted'
+        foreach ($value in $new.Variables.Values) { "$value" | Should -Not -Match 'template-status|self-hosted' }
+        Assert-FakeGitHubClean
+    }
+
+    It 'writes the named board into the clone''s .env again on -Resume' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start on a shared board resumes'
+        $global:FakeGitHub.Project = New-FakeProject
+        $global:FakeGitHub.Project.Owner = 'acme-org'
+        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=acme-org`n")
+        $folder = Join-Path $script:repo.Root 'acme'
+        $global:FakeGitHub.RefuseProtection = $true
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
+        $cloneEnv = Join-Path $folder '.env'
+        $blanked = @(Get-Content -LiteralPath $cloneEnv | ForEach-Object { $_ -replace '^(KANBAN_PROJECT_(NUMBER|OWNER))=.*$', '$1=' })
+        Set-Content -LiteralPath $cloneEnv -Value $blanked
+
+        $global:FakeGitHub.RefuseProtection = $false
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        $written = @(Get-Content -LiteralPath $cloneEnv)
+        $written | Should -Contain 'KANBAN_PROJECT_NUMBER=5'
+        $written | Should -Contain 'KANBAN_PROJECT_OWNER=acme-org'
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 0
+        $global:FakeGitHub.Project.Number | Should -Be 5
+        Assert-FakeGitHubClean
+    }
+
     It 'starts under an organization owner: its repository, board and variables, and -Resume finishes it' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start under an organization'
         $folder = Join-Path $script:repo.Root 'acme'

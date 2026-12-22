@@ -370,6 +370,21 @@ function Get-ProjectOwner {
     return '@me'
 }
 
+# Pure: which board .env names, from its KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER
+# values — the one 'both or neither' rule setup.ps1 and start.ps1 share. Verdict:
+# 'owner-only' or 'number-only' (one without the other: stop), 'create' (neither: setup
+# creates one), 'use' (both).
+function Resolve-BoardChoice {
+    param([string]$NumberSetting = '', [string]$OwnerSetting = '')
+    $number = if ($NumberSetting) { [int]$NumberSetting } else { 0 }
+    $owner  = if ($OwnerSetting)  { $OwnerSetting }       else { '' }
+    $verdict = if ($number -eq 0 -and $owner) { 'owner-only' }
+        elseif ($number -ne 0 -and -not $owner) { 'number-only' }
+        elseif ($number -eq 0) { 'create' }
+        else { 'use' }
+    return [pscustomobject]@{ Verdict = $verdict; Number = $number; Owner = $owner }
+}
+
 $KanbanStopWords = @(
     'a','an','the','and','or','for','to','of','in','on','at','with','via','by','from',
     'fix','feat','add','update','remove'
