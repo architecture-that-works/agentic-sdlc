@@ -1,0 +1,13 @@
+# Accepted dependency advisories — the project's own list; the template ships it with no entries.
+# Read by the dependency audit (.github/orchestrator/audit.ps1); the rule is SECURITY.md
+# § Accepted dependency advisories.
+#
+# One entry per line:   <advisory-id> <package> <YYYY-MM-DD> <reason…>
+#   e.g.                CVE-2026-0001 pillow 2027-01-31 no fixed release yet; used only via python-pptx
+# The ID may be the advisory's own ID or any alias pip-audit reports; the package must match.
+# List only an advisory that has no fixed release. An entry fails the audit after its
+# review-by date (UTC), and once its advisory has a fixed version — take the fix, remove the line.
+# Blank lines and lines starting with # are ignored.
+#
+# A governance path: a change to this file is held at human:approval, and the owner's merge is
+# the approval. The template-update Command (.github/orchestrator/update.ps1) never takes it.

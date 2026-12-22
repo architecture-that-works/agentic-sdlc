@@ -290,6 +290,28 @@ review) may read pages from a short list of approved sites, and from no other si
 - **Fail-safe:** a missing file stops the orchestrator at import, naming the path; a file with no
   host approves no site.
 
+### Accepted dependency advisories
+
+The required `audit` job runs the dependency audit Command (`.github/orchestrator/audit.ps1`), and
+so does ship's local CI. It runs `pip-audit --format json` once, with no ignores, and fails on every
+advisory it reports, except one the owner has accepted because no fixed release exists yet.
+
+- **The list:** `.github/audit-accepted.txt`, one entry per line:
+  `<advisory-id> <package> <YYYY-MM-DD> <reason…>`. The reason is the rest of the line and must not
+  be empty. Blank lines and `#` lines are ignored. A malformed line, a date that does not parse or a
+  second entry for the same ID fails the audit, naming the line.
+- **What it accepts:** an entry's ID matches the advisory's `id` or any of its `aliases`, on the same
+  package after PEP 503 name normalisation. Every advisory no entry accepts still fails.
+- **Only while there is no fix:** an accepted advisory that now has a fixed version fails, naming
+  that version, so the fix is taken and the entry removed.
+- **Review-by date:** an entry fails once its date is before today's date in UTC, whether or not an
+  advisory still matches it. The date itself still passes.
+- **The owner's decision:** the list is in `GovernancePaths`, so a change to it is held at
+  `human:approval` and the owner's merge is the approval.
+- **The project's own:** the template ships the list with no entries, and the template-update
+  Command never takes it. A missing file accepts nothing, so the audit is then as strict as
+  `pip-audit` alone.
+
 ---
 
 ## Public repository
@@ -320,7 +342,8 @@ free on a public repository, on any plan:
 - **Secret scanning and push protection.** A private repository gets them only with GitHub
   Secret Protection, which the Free plan cannot add.
 - **Dependency review.** A private repository needs GitHub Code Security for it. The `audit` job
-  runs `pip-audit` either way, so the dependency audit does not depend on the plan.
+  runs the dependency audit Command (`.github/orchestrator/audit.ps1`, pip-audit) either way, so the
+  dependency audit does not depend on the plan.
 - **Draft pull requests.** The orchestrator leaves its pull request as it is and logs a warning.
 - **Organization secrets and variables** — see "The plan limit" in § Secrets.
 
