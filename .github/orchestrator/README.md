@@ -289,6 +289,7 @@ orchestrator.ps1 reconcile [-WhatIf]   # -WhatIf previews
 protect.ps1                            # once, after setup
 update.ps1                             # take a newer template as a pull request (also weekly)
 test.ps1                               # no arguments
+audit.ps1                              # no arguments; the dependency audit, as CI's audit job runs it
 ```
 
 The cloud backfill — refine every open issue with no `agent:*` label, on GitHub, then walk
