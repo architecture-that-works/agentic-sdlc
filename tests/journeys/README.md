@@ -16,7 +16,8 @@ decision — the repository as a project, and `.github/checks/`, a table per che
 
 ## The Pester run
 
-The one test command (`tests/README.md` § Running each kind) runs pytest, then one
+The one test command (`tests/README.md` § Running each kind) runs pytest, then — always in
+the template, in a project only on a template change (`tests/README.md` § When Pester runs) — one
 Pester run over every decision table and every journey with the line coverage Pester
 measures for `.github/orchestrator/`, the state-machine report last.
 The project journey's copy runs pytest, every check and its page but no Pester, so the run

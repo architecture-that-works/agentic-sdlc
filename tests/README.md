@@ -37,16 +37,43 @@ anew with the orchestrator (`.github/orchestrator/README.md` § Take a newer tem
 
 ## Running each kind
 
-One command runs every test — pytest, then Pester — and is the command CI's `test` job,
-the implement stage's verification and ship's local CI all run:
+One command runs every test — pytest, then Pester when § When Pester runs says so — and is
+the command CI's `test` job, the implement stage's verification and ship's local CI all run,
+with no argument:
 
 ```bash
 pwsh -NoProfile -File .github/orchestrator/test.ps1
+pwsh -NoProfile -File .github/orchestrator/test.ps1 -Full    # Pester whatever the change touches
 ```
 
 It runs `uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80` first.
 It ends with one line per runner: passed or failed, how long it took, and for Pester the
-measured line coverage and the floor, and exits non-zero when either runner failed.
+measured line coverage, the floor and why it ran (`ran: <reason>`) — or
+`Pester  skipped  <reason>` — and exits non-zero when a runner that ran failed.
+
+### When Pester runs
+
+The Pester run tests only template-owned code, against the template's own fakes, so in a
+project it repeats a run that already passed on the template's main unless the change alters
+a template file. The rule, decided by the command itself with local git only:
+
+- **The record.** The template-update Command writes `.github/template-record.json` in the
+  same commit as the template files it takes: the template commit it took — the newest whose
+  CI passed on the template's main — and the blob id of every template-owned file there. Only
+  that Command writes it, and only when template-owned files change.
+- **The change.** The files that differ between the merge-base of `HEAD` and
+  `origin/<default branch>` (read from `origin/HEAD`) and the working tree, plus untracked
+  files. Pester runs when one of them is under a template-owned path (the list in
+  `.github/orchestrator/update.ps1`) and differs from the record — changed, added or removed.
+  A change that touches no template file, or only template files equal to the record (the
+  template-update pull request), runs pytest alone; its exit code is pytest's and the Pester
+  coverage floor does not apply.
+- **The safe fallbacks.** No record — the template repository, or a project before its first
+  update — or a base that cannot be resolved runs the full Pester run.
+- **On demand.** `-Full` runs it whatever the change touches.
+
+In the template repository, which never holds a record, every run is the full Pester run.
+CI's `test` job checks out the full history and sets `origin/HEAD` so the base resolves.
 
 **The application** (pytest):
 

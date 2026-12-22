@@ -194,6 +194,10 @@ function New-FakeGitHub {
         # and template_repository for a repository created from the template; without
         # template_repository it is the template itself (is_template marks it one).
         RepoSettings   = (New-FakeRepoSettings -Settings @{ default_branch = $facts.DefaultBranch })
+        # The push runs of the template's CI workflow on its default branch, newest first
+        # ({ head_sha; conclusion }), that `gh api repos/<template>/actions/workflows/ci.yml/runs`
+        # answers for the template_repository RepoSettings names.
+        TemplateRuns   = @()
         # Branch protection of the default branch, as PUT, its required checks kept as
         # required_status_checks.checks — { context; app_id } each, app_id $null for a check
         # open to any source. A journey may seed it so, to start from such a check.
@@ -1128,6 +1132,17 @@ function Invoke-FakeGhRoute {
                 $record = Get-FakeRepoRecord -Slug $slug
                 if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return @(if ($Matches[1] -eq 'variables') { @($record.Variables.Keys) } else { $fake.OrgVariables })
+            }
+
+            # The template's CI push runs on its default branch, as the template-update
+            # Command lists them: status=success keeps only the runs that passed.
+            $templateRepo = $fake.RepoSettings['template_repository']
+            if ($templateRepo -and $slug -eq "$($templateRepo.full_name)" -and $rest -eq 'actions/workflows/ci.yml/runs' -and $method -eq 'GET' -and -not $jq) {
+                if ($query['event'] -ne 'push' -or $query['branch'] -ne "$($templateRepo.default_branch)") { throw 'unknown' }
+                $runs = @($fake.TemplateRuns | Where-Object { -not $query['status'] -or $_.conclusion -eq $query['status'] })
+                return ([ordered]@{ total_count = $runs.Count; workflow_runs = @($runs | ForEach-Object {
+                    [ordered]@{ head_sha = $_.head_sha; event = 'push'; status = 'completed'; conclusion = $_.conclusion; head_branch = "$($templateRepo.default_branch)" }
+                }) } | ConvertTo-Json -Depth 5 -Compress)
             }
 
             $record = Get-FakeRepoRecord -Slug $slug

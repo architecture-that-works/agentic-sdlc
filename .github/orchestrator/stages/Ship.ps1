@@ -159,7 +159,8 @@ function Get-FailedJobLogs {
 # repo), KANBAN_LOCAL_CI makes ship run CI here instead of reading the commit's jobs.
 # Mirrors ci.yml's lint / typecheck / test / audit jobs — keep the two in step.
 # The test job is the one full test command (.github/orchestrator/test.ps1), the same
-# command CI runs. The checks job is every .github/checks/check-*.ps1, the same rule
+# command CI runs, with no argument: it decides itself whether Pester runs
+# (tests/README.md § When Pester runs). The checks job is every .github/checks/check-*.ps1, the same rule
 # as CI. eval stays CI-only.
 $LocalCiJobs = [ordered]@{
     'lint'      = @('uv', 'run', 'ruff', 'check', '.')

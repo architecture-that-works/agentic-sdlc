@@ -1,19 +1,36 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    The full test run: pytest with the coverage gate for src/, then one Pester run over
-    the orchestrator's decision tables and journeys — one exit code.
+    The full test run: pytest with the coverage gate for src/, then — on a template change,
+    in the template, or on request — one Pester run over the orchestrator's decision
+    tables and journeys. One exit code.
 
 .DESCRIPTION
     The one command that runs every test. The `test` job of ci.yml, the implement
-    stage's independent verification and ship's local CI all call it.
+    stage's independent verification and ship's local CI all call it, with no argument,
+    so all three follow the one rule below.
 
-      1. Pester 5 must be available; when it is not, the command stops with the line
-         that installs it (it never installs anything itself).
-      2. uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80
-      3. One Pester run: every decision table (tests/decisions/) and every journey
-         (tests/journeys/), sorted by name, then the two reports last, so they read
-         what every one of them did: the state-machine report
+      1. It decides whether to run Pester (Get-PesterDecision in
+         .github/orchestrator/TemplateRecord.ps1), with local git only — no network call,
+         no settings. Pester runs:
+           - with -Full ('requested');
+           - when the repository holds no template record (.github/template-record.json,
+             written only by the template-update Command) — the template itself, or a
+             project before its first update ('no template record');
+           - when the base cannot be resolved — origin/HEAD names no branch, or HEAD
+             shares no history with it ('no base ref');
+           - when the change — the files that differ between the merge-base of HEAD and
+             origin/<default branch> and the working tree, plus untracked files —
+             touches a template-owned path (the list in update.ps1) whose file differs
+             from the recorded commit ('template files differ from <short>: <paths>').
+         Otherwise Pester is skipped: the change touches no template file, or every
+         template file it touches equals the record — the template-update pull request.
+      2. When Pester runs, Pester 5 must be available; when it is not, the command stops
+         with the line that installs it (it never installs anything itself).
+      3. uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80, always.
+      4. When Pester runs, one Pester run: every decision table (tests/decisions/) and
+         every journey (tests/journeys/), sorted by name, then the two reports last, so
+         they read what every one of them did: the state-machine report
          (tests/journeys/StateMachine.Tests.ps1) checks the label transitions, the
          export-reach report (tests/journeys/ExportReach.Tests.ps1) that every
          exported function was reached. Line coverage is measured over the
@@ -33,20 +50,29 @@
     It prints the Pester version it runs on, before the run and on Pester's summary
     line, so a difference between a machine and the runner shows in the output. It ends
     with one summary line per runner — passed or failed, and how long it took; for
-    Pester also the measured line coverage and the floor — and exits non-zero when
-    either runner failed or the coverage is below the floor.
+    Pester also the measured line coverage, the floor and why it ran (`ran: <reason>`),
+    or `Pester  skipped  <reason>` when it did not — and exits non-zero when a runner
+    that ran failed or the coverage is below the floor. When Pester is skipped, the
+    exit code is pytest's and no floor applies.
 
     Its output ends with one outlier report per runner, pytest then Pester: a heading
     line with the runner's total time, then every test that took longer than the budget
     the Test budgets table of tests/journeys/README.md states for it, slowest first, or
-    `no outliers` (the decision is .github/orchestrator/TestReport.ps1). The times are read from fields — pytest's from a temporary JUnit XML
+    `no outliers` (the decision is .github/orchestrator/TestReport.ps1); a skipped
+    Pester's report says it did not run. The times are read from fields — pytest's from a temporary JUnit XML
     file it writes, Pester's from its result object. The reports are information only:
     they print whether the run passed or failed and never change the exit code.
 
+.PARAMETER Full
+    Run Pester whatever the change touches — the template's tests on demand.
+
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/test.ps1
+
+.EXAMPLE
+    pwsh -NoProfile -File .github/orchestrator/test.ps1 -Full
 #>
-param()
+param([switch]$Full)
 
 $ErrorActionPreference = 'Stop'
 
@@ -58,6 +84,10 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 # The budget decision of the outlier reports: ConvertFrom-TestBudgetTable, Get-TestBudget,
 # Format-OutlierReport.
 . "$PSScriptRoot/TestReport.ps1"
+
+# The template record and the Pester decision: $TemplateRecordPath, Read-TemplateRecord,
+# Read-TemplateOwnedPaths, Get-OriginBaseRef, Get-PesterDecision.
+. "$PSScriptRoot/TemplateRecord.ps1"
 
 # Every executed test of a Pester block, with the block names down to it.
 function Get-PesterBlockTests {
@@ -124,15 +154,22 @@ function Test-PesterPassed {
 }
 
 # Pure: the summary — one line per runner, passed or FAILED with its time (Pester also its
-# version and the -Coverage text), a line when the coverage is below -Floor — and the Exit
-# code: 1 when either runner failed or the coverage is below the floor, else 0.
+# version, the -Coverage text and why it ran, -PesterReason), a line when the coverage is
+# below -Floor — and the Exit code: 1 when either runner failed or the coverage is below
+# the floor, else 0. A skipped Pester (-PesterRun $false) is one line with its reason, and
+# the Exit is pytest's alone.
 function Get-TestSummary {
     param([int]$PytestExit, [double]$PytestTime, [bool]$PesterPassed, [double]$PesterTime,
-        [object]$PesterVersion, [object]$Coverage, [int]$Floor)
+        [object]$PesterVersion, [object]$Coverage, [int]$Floor, [bool]$PesterRun = $true, [string]$PesterReason = '')
     $verdict = { param($ok) if ($ok) { 'passed' } else { 'FAILED' } }
+    $pytestLine = 'pytest  {0}  {1:N1}s' -f (& $verdict ($PytestExit -eq 0)), $PytestTime
+    if (-not $PesterRun) {
+        return [pscustomobject]@{ Lines = @($pytestLine, "Pester  skipped  $PesterReason"); Exit = $(if ($PytestExit -ne 0) { 1 } else { 0 }) }
+    }
+    $ran = if ($PesterReason) { "  ran: $PesterReason" } else { '' }
     $lines = @(
-        ('pytest  {0}  {1:N1}s' -f (& $verdict ($PytestExit -eq 0)), $PytestTime)
-        ('Pester  {0}  {1:N1}s  Pester {2}  {3}' -f (& $verdict ($PesterPassed -and $Coverage.Covered)), $PesterTime, $PesterVersion, $Coverage.Text)
+        $pytestLine
+        ('Pester  {0}  {1:N1}s  Pester {2}  {3}{4}' -f (& $verdict ($PesterPassed -and $Coverage.Covered)), $PesterTime, $PesterVersion, $Coverage.Text, $ran)
         if (-not $Coverage.Covered) {
             "        line coverage is below the floor of $Floor% (`$CoverageFloor in .github/orchestrator/test.ps1)"
         }
@@ -141,21 +178,65 @@ function Get-TestSummary {
     return [pscustomobject]@{ Lines = $lines; Exit = $exit }
 }
 
+# Runs git at the repository root with local data only; returns its output lines, and
+# none when it fails.
+function Invoke-LocalGit {
+    param([Parameter(Mandatory)][string[]]$GitArgs, [string[]]$InputLines)
+    $out = if ($PSBoundParameters.ContainsKey('InputLines')) { @($InputLines | & git -C $root @GitArgs 2>$null) } else { @(& git -C $root @GitArgs 2>$null) }
+    $failed = $LASTEXITCODE -ne 0
+    $global:LASTEXITCODE = 0
+    if ($failed) { return @() }
+    return @($out | ForEach-Object { "$_" } | Where-Object { $_ })
+}
+
 $guide = Join-Path $root 'tests/journeys/README.md'
 $budgets = if (Test-Path -LiteralPath $guide) { @(ConvertFrom-TestBudgetTable -Lines (Get-Content -LiteralPath $guide)) } else { @() }
 $pytestTests = @()
 $pesterTests = @()
 
+# ── Whether Pester runs ───────────────────────────────────────────────────────
+# Every input from local git and the files at the root; the decision is Get-PesterDecision.
+$recordFile = Join-Path $root $TemplateRecordPath
+$record = Read-TemplateRecord -Text $(if (Test-Path -LiteralPath $recordFile -PathType Leaf) { Get-Content -LiteralPath $recordFile -Raw } else { '' })
+$baseSha = $null
+$touched = @()
+$owned   = @()
+$blobs   = [hashtable]::new([StringComparer]::Ordinal)
+if (-not $Full -and $record) {
+    $baseRef = Get-OriginBaseRef -SymrefLines @(Invoke-LocalGit @('symbolic-ref', '-q', 'refs/remotes/origin/HEAD'))
+    if ($baseRef) { $baseSha = @(Invoke-LocalGit @('merge-base', 'HEAD', $baseRef)) | Select-Object -First 1 }
+    if ($baseSha) {
+        $touched = @(@(Invoke-LocalGit @('-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', $baseSha)) +
+            @(Invoke-LocalGit @('-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard')))
+        $owned = @(Read-TemplateOwnedPaths -Text (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'update.ps1') -Raw) -Ref 'the working tree')
+        $present = @($touched | Sort-Object -Unique -CaseSensitive | Where-Object {
+            (Test-TemplateOwnedPath -Path $_ -Owned $owned) -and (Test-Path -LiteralPath (Join-Path $root $_) -PathType Leaf)
+        })
+        if ($present.Count -gt 0) {
+            $ids = @(Invoke-LocalGit @('hash-object', '--stdin-paths') -InputLines $present)
+            for ($i = 0; $i -lt [math]::Min($ids.Count, $present.Count); $i++) { $blobs[$present[$i]] = $ids[$i] }
+        }
+    }
+}
+$decision = Get-PesterDecision -Full:$Full -Record $record -BaseResolved ([bool]$baseSha) -Touched $touched -Owned $owned -TreeBlobs $blobs
+Write-Host "Pester $(if ($decision.Run) { 'runs' } else { 'is skipped' }): $($decision.Reason)" -ForegroundColor Cyan
+
 # ── Pester 5 ──────────────────────────────────────────────────────────────────
 $journeys  = Join-Path $root 'tests/journeys'
 $decisions = Join-Path $root 'tests/decisions'
 $reports   = @('StateMachine.Tests.ps1', 'ExportReach.Tests.ps1' | ForEach-Object { Join-Path $journeys $_ })
-$pester = Select-PesterModule -Available @(Get-Module -ListAvailable Pester)
-if (-not $pester) {
-    Write-Host 'Pester 5 is not installed. Install it, then run this command again:' -ForegroundColor Red
-    Write-Host '  Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force'
-    exit 1
+$pester = $null
+if ($decision.Run) {
+    $pester = Select-PesterModule -Available @(Get-Module -ListAvailable Pester)
+    if (-not $pester) {
+        Write-Host 'Pester 5 is not installed. Install it, then run this command again:' -ForegroundColor Red
+        Write-Host '  Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force'
+        exit 1
+    }
 }
+$pesterPassed = $false
+$pesterTime   = 0
+$coverage     = $null
 
 Push-Location -LiteralPath $root
 try {
@@ -178,56 +259,58 @@ try {
     }
 
     # ── Pester ────────────────────────────────────────────────────────────────
-    Write-Host ''
-    Write-Host "━━━ Pester $($pester.Version)" -ForegroundColor Cyan
-    Import-Module $pester.Path -Force
-    $found = @($decisions, $journeys | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.Tests.ps1' -File })
-    $files = @(Get-PesterRunOrder -Found $found -Reports $reports -PresentReports @($reports | Where-Object { Test-Path -LiteralPath $_ }))
+    if ($decision.Run) {
+        Write-Host ''
+        Write-Host "━━━ Pester $($pester.Version)" -ForegroundColor Cyan
+        Import-Module $pester.Path -Force
+        $found = @($decisions, $journeys | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.Tests.ps1' -File })
+        $files = @(Get-PesterRunOrder -Found $found -Reports $reports -PresentReports @($reports | Where-Object { Test-Path -LiteralPath $_ }))
 
-    $coverageFile = Join-Path ([System.IO.Path]::GetTempPath()) "pester-coverage-$PID.xml"
-    $config = New-PesterConfiguration
-    $config.Run.Container            = @($files | ForEach-Object { New-PesterContainer -Path $_ })
-    $config.Run.PassThru             = $true
-    $config.Output.Verbosity         = 'Normal'
-    $config.CodeCoverage.Enabled     = $true
-    # The module only: Orchestrator.psm1 and its lib/, stages/ and engines/. The
-    # runnables beside it (this file, orchestrator.ps1, setup.ps1, …) and the
-    # Settings Library are not the module and are not counted.
-    $module = Join-Path $root '.github/orchestrator'
-    $config.CodeCoverage.Path        = @(@(Join-Path $module 'Orchestrator.psm1') +
-        @('lib', 'stages', 'engines' | ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $module $_) -Recurse -File -Include '*.ps1' } |
-            ForEach-Object { $_.FullName }))
-    $config.CodeCoverage.OutputPath  = $coverageFile
-    $config.CodeCoverage.CoveragePercentTarget = 0   # gated below, on line coverage ($CoverageFloor)
+        $coverageFile = Join-Path ([System.IO.Path]::GetTempPath()) "pester-coverage-$PID.xml"
+        $config = New-PesterConfiguration
+        $config.Run.Container            = @($files | ForEach-Object { New-PesterContainer -Path $_ })
+        $config.Run.PassThru             = $true
+        $config.Output.Verbosity         = 'Normal'
+        $config.CodeCoverage.Enabled     = $true
+        # The module only: Orchestrator.psm1 and its lib/, stages/ and engines/. The
+        # runnables beside it (this file, orchestrator.ps1, setup.ps1, …) and the
+        # Settings Library are not the module and are not counted.
+        $module = Join-Path $root '.github/orchestrator'
+        $config.CodeCoverage.Path        = @(@(Join-Path $module 'Orchestrator.psm1') +
+            @('lib', 'stages', 'engines' | ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $module $_) -Recurse -File -Include '*.ps1' } |
+                ForEach-Object { $_.FullName }))
+        $config.CodeCoverage.OutputPath  = $coverageFile
+        $config.CodeCoverage.CoveragePercentTarget = 0   # gated below, on line coverage ($CoverageFloor)
 
-    # A fresh record of what the tables and journeys do, read by the reports: the
-    # label transitions, the exported functions reached, the journeys started.
-    $global:OrchestratorJourneyTransitions = $null
-    $global:OrchestratorExportReach = $null
-    $global:OrchestratorJourneyStarts = 0
-    $clock.Restart()
-    $result = Invoke-Pester -Configuration $config
-    $pesterTime = $clock.Elapsed.TotalSeconds
-    Remove-Item -LiteralPath $coverageFile -ErrorAction SilentlyContinue
-    $pesterPassed = Test-PesterPassed -Result $result
+        # A fresh record of what the tables and journeys do, read by the reports: the
+        # label transitions, the exported functions reached, the journeys started.
+        $global:OrchestratorJourneyTransitions = $null
+        $global:OrchestratorExportReach = $null
+        $global:OrchestratorJourneyStarts = 0
+        $clock.Restart()
+        $result = Invoke-Pester -Configuration $config
+        $pesterTime = $clock.Elapsed.TotalSeconds
+        Remove-Item -LiteralPath $coverageFile -ErrorAction SilentlyContinue
+        $pesterPassed = Test-PesterPassed -Result $result
 
-    # Each executed test's time from the result object, budgeted by the folder of its file.
-    $pesterTests = @(Get-PesterTestTimes -Result $result -Root $root -Budgets $budgets)
+        # Each executed test's time from the result object, budgeted by the folder of its file.
+        $pesterTests = @(Get-PesterTestTimes -Result $result -Root $root -Budgets $budgets)
 
-    # The coverage gate, on line coverage.
-    $coverage = Get-LineCoverage -Result $result -Floor $CoverageFloor
+        # The coverage gate, on line coverage.
+        $coverage = Get-LineCoverage -Result $result -Floor $CoverageFloor
+    }
 } finally {
     Pop-Location
 }
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 $summary = Get-TestSummary -PytestExit $pytestExit -PytestTime $pytestTime -PesterPassed $pesterPassed -PesterTime $pesterTime `
-    -PesterVersion $pester.Version -Coverage $coverage -Floor $CoverageFloor
+    -PesterVersion $(if ($pester) { $pester.Version }) -Coverage $coverage -Floor $CoverageFloor -PesterRun $decision.Run -PesterReason $decision.Reason
 Write-Host ''
 Write-Host 'Test summary'
 foreach ($line in $summary.Lines) { Write-Output $line }
 # The outlier reports: information only, printed on pass and on fail, last.
 Write-Output ''
 Format-OutlierReport -Runner 'pytest' -Seconds $pytestTime -Tests $pytestTests -BudgetsRead ($budgets.Count -gt 0) | Write-Output
-Format-OutlierReport -Runner 'Pester' -Seconds $pesterTime -Tests $pesterTests -BudgetsRead ($budgets.Count -gt 0) | Write-Output
+Format-OutlierReport -Runner 'Pester' -Seconds $pesterTime -Tests $pesterTests -BudgetsRead ($budgets.Count -gt 0) -NotRun:(-not $decision.Run) | Write-Output
 exit $summary.Exit

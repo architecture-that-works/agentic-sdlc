@@ -40,18 +40,28 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # Full history and origin/HEAD, so the full test command compares the change with
+      # the default branch from local git alone (actions/checkout writes no origin/HEAD).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: git remote set-head origin "${{ github.event.repository.default_branch }}"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
       - run: uv sync
       # The one full test command: pytest with the src/ coverage gate, then the
       # orchestrator's decision tables and journeys in Pester (hosted runners ship pwsh and
-      # Pester 5; the command prints the version it ran on).
+      # Pester 5; the command prints the version it ran on). The template, which holds no
+      # template record, runs Pester on every run. In a project, Pester runs only when the
+      # change touches a template-owned file that differs from .github/template-record.json,
+      # and the summary says whether it ran and why; `-Full` forces it (tests/README.md
+      # § When Pester runs).
       # Budget: the default is about twice the template's own run time, as the command's
-      # summary prints it. A project sets the TEST_TIMEOUT_MINUTES repository variable as
-      # its own tests grow (.github/orchestrator/README.md § Test time limit). The
-      # step-level timeout guards the suite's own runtime, independent of install/cache cost.
+      # summary prints it; a project that leaves template files alone runs only its pytest
+      # within it. A project sets the TEST_TIMEOUT_MINUTES repository variable as its own
+      # tests grow (.github/orchestrator/README.md § Test time limit). The step-level
+      # timeout guards the suite's own runtime, independent of install/cache cost.
       - run: pwsh -NoProfile -File .github/orchestrator/test.ps1
         timeout-minutes: ${{ fromJSON(vars.TEST_TIMEOUT_MINUTES || '5') }}
 

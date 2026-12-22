@@ -40,8 +40,10 @@ function Get-TestBudget {
 # One runner's outlier report, as lines: a heading with the runner's total time, then each
 # test over its budget, slowest first. Any runner feeds it a list of { Name; Seconds; Budget }.
 # A time is compared at the precision it is printed, so 0.2004 s is not over 0.2 s.
+# -NotRun: the runner was skipped, and the report is the one line saying so.
 function Format-OutlierReport {
-    param([Parameter(Mandatory)][string]$Runner, [double]$Seconds, [object[]]$Tests = @(), [bool]$BudgetsRead = $true)
+    param([Parameter(Mandatory)][string]$Runner, [double]$Seconds, [object[]]$Tests = @(), [bool]$BudgetsRead = $true, [switch]$NotRun)
+    if ($NotRun) { return @("Outliers  $Runner  did not run") }
     $inv = [cultureinfo]::InvariantCulture
     $lines = @([string]::Format($inv, 'Outliers  {0}  {1:N1}s', $Runner, $Seconds))
     $over = @($Tests | Where-Object { $null -ne $_.Budget -and [math]::Round($_.Seconds, 2) -gt $_.Budget } | Sort-Object Seconds -Descending)

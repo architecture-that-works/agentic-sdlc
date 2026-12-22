@@ -67,6 +67,22 @@ def test_checks_job_has_full_history_on_pull_requests() -> None:
     assert "fetch-depth: 0" in job
 
 
+def test_test_job_has_full_history_and_origin_head() -> None:
+    """test.ps1 scopes Pester by the merge-base with origin/HEAD, from local git only.
+
+    Without either, every project pull request falls back to the full Pester run.
+    """
+    job = _job("test")
+    steps = re.split(r"^      - ", job, flags=re.MULTILINE)[1:]
+    checkout = next(s for s in steps if s.startswith("uses: actions/checkout@"))
+    assert "fetch-depth: 0" in checkout
+    set_head = [s for s in steps if "git remote set-head origin" in s]
+    assert set_head, "the test job sets origin/HEAD before the full test command"
+    assert "github.event.repository.default_branch" in set_head[0]
+    test_step = next(i for i, s in enumerate(steps) if "test.ps1" in s)
+    assert steps.index(set_head[0]) < test_step, "origin/HEAD is set before the run"
+
+
 def test_folder_holds_only_checks() -> None:
     """Anything in the folder that is not a check-*.ps1 would never run."""
     stray = [
