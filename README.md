@@ -2,6 +2,8 @@
 
 ![The agentic-sdlc board in motion: the orchestrator's bot, agent-that-works, carries issue #543 from Backlog (agent:refining) through Implementing and Review to Shipped, changing its label in each lane.](.github/assets/board.gif)
 
+**[Purpose](#purpose) · [How it works](#how-it-works) · [Set it up](#set-it-up) · [Documents](#documents)**
+
 ## Purpose
 
 Python template for a fully agentic software development life cycle. Your idea's in, merged Pull Requests out. AI Engineering project scaffold.
