@@ -54,7 +54,9 @@
     The new repository's description. Empty: setup writes its placeholder.
 
 .PARAMETER Private
-    Create a private repository. Absent: public.
+    Create a private repository. Absent: public. In an organization on GitHub's Free plan the
+    protect step cannot finish, because GitHub refuses branch protection there
+    (SECURITY.md § Private repository on GitHub Free).
 
 .PARAMETER Path
     The folder to clone into: it must not exist or be empty (with -Resume, it may hold the clone).

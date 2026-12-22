@@ -30,6 +30,11 @@
     A private repository gets them only if its owner buys GitHub Secret Protection; the branch rules
     and the merge settings, which come first, apply regardless.
 
+    GitHub refuses branch protection on a private repository in an organization on the Free
+    plan, so there the command stops with an error at its first call. Behaviour does not
+    change for it: SECURITY.md § Private repository on GitHub Free says what such a repository
+    lacks and what the Team plan adds.
+
     These are one-time settings. The owner runs this once from a terminal
     with their own `gh` login, which needs repository admin rights. No workflow applies
     them, and no admin-capable credential is stored as an Actions secret for it (SECURITY.md
