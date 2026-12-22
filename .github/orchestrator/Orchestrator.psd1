@@ -100,6 +100,9 @@
         # setup.ps1 writes a project's .github/CODEOWNERS from GovernancePaths (#393),
         # and makes a repository created from the template the project's own (#472)
         'Write-CodeOwners'
+        # protect.ps1 and check-codeowners.ps1: the governance paths CODEOWNERS leaves
+        # without a code owner (#615)
+        'Get-UncoveredGovernancePaths'
         'Initialize-Project'
 
         # start.ps1 starts a project from the template (#481): what it starts from and

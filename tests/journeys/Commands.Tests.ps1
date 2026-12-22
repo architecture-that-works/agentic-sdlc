@@ -842,10 +842,16 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
 }
 
 Describe 'Command journey: protect' {
+    BeforeAll {
+        # The file setup writes: every GovernancePaths entry owned by one login.
+        $script:CodeOwners = (& (Get-Module Orchestrator) {
+                Format-CodeOwnersLines -Paths @($OrchestratorConfig.GovernancePaths) -Login 'owner'
+            }) -join "`n"
+    }
     AfterEach { Stop-Journey $script:repo }
 
     It 'applies the required checks, the branch rules and the merge settings on a public repository, then verifies them' {
-        $script:repo = Start-Journey -Name 'Commands: protect'
+        $script:repo = Start-Journey -Name 'Commands: protect' -Files @{ 'README.md' = "# Sandbox`n"; '.github/CODEOWNERS' = $script:CodeOwners }
 
         $run = Invoke-Command protect -Arguments @{ Root = $script:repo.Work }
 
@@ -858,7 +864,10 @@ Describe 'Command journey: protect' {
         $rules.required_status_checks.Contains('contexts') | Should -BeFalse -Because 'bare names leave a check open to any source'
         $rules.required_status_checks.strict | Should -BeFalse
         $rules.enforce_admins | Should -BeTrue
-        $rules.required_pull_request_reviews.required_approving_review_count | Should -Be 0
+        $rules.required_pull_request_reviews.required_approving_review_count | Should -Be 0 -Because 'only the code owners'' paths need a review'
+        $rules.required_pull_request_reviews.require_code_owner_reviews | Should -BeTrue
+        $rules.required_pull_request_reviews.dismiss_stale_reviews | Should -BeFalse
+        $rules.required_pull_request_reviews.require_last_push_approval | Should -BeFalse
         $rules.allow_force_pushes | Should -BeFalse
         $settings = $global:FakeGitHub.RepoSettings
         $settings.allow_squash_merge | Should -BeTrue
@@ -875,6 +884,7 @@ Describe 'Command journey: protect' {
         $run.Output | Should -Match "✅ All $($required.Count) required status checks configured\."
         $run.Output | Should -Match '✅ Up-to-date requirement off'
         $run.Output | Should -Match '✅ Admin bypass disabled'
+        $run.Output | Should -Match '✅ Code-owner review required'
         $run.Output | Should -Match '✅ Merge setting allow_merge_commit: false\.'
         $run.Output | Should -Match '✅ Push protection enabled'
         $run.Output | Should -Not -Match '⚠️'
@@ -942,6 +952,46 @@ Describe 'Command journey: protect' {
         @([regex]::Matches($run.Output, 'GitHub Secret Protection provides it')).Count | Should -Be 1
         $run.Output | Should -Match '⚠️  Secret scanning not enabled \(secret_scanning: disabled\)'
         $run.Output | Should -Match '✅ Merge setting delete_branch_on_merge: true\.'
+        Assert-FakeGitHubClean
+    }
+
+    It 'warns once and goes on when a private repository has no branch protection' {
+        $script:repo = Start-Journey -Name 'Commands: protect private no protection'
+        $global:FakeGitHub.RepoSettings.visibility = 'private'
+        $global:FakeGitHub.RefuseProtection = $true
+
+        $run = Invoke-Command protect -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $global:FakeGitHub.Protection | Should -BeNullOrEmpty
+        @([regex]::Matches($run.Output, 'no branch protection')).Count | Should -Be 1
+        $run.Output | Should -Match 'the human:approval label is the only hold'
+        $global:FakeGitHub.RepoSettings.allow_merge_commit | Should -BeFalse
+        $run.Output | Should -Match '✅ Merge setting delete_branch_on_merge: true\.'
+        $run.Output | Should -Not -Match 'Could not verify'
+        Assert-FakeGitHubClean
+    }
+
+    It 'fails when a public repository refuses the branch protection, before any repository setting changes' {
+        $script:repo = Start-Journey -Name 'Commands: protect public no protection'
+        $global:FakeGitHub.RefuseProtection = $true
+
+        $run = Invoke-Command protect -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Error | Should -Match 'Failed to apply branch protection'
+        @($global:FakeGitHub.Changes | Where-Object { "$_" -like 'repository settings*' }) | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
+    }
+
+    It 'names a governance path CODEOWNERS leaves without a code owner' {
+        $partial = (@($script:CodeOwners -split "`n") | Where-Object { $_ -notmatch '^\.agents/skills/' }) -join "`n"
+        $script:repo = Start-Journey -Name 'Commands: protect code owners' -Files @{ 'README.md' = "# Sandbox`n"; '.github/CODEOWNERS' = $partial }
+
+        $run = Invoke-Command protect -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because 'verification warns, it does not fail the Command'
+        $run.Output | Should -Match '⚠️  CODEOWNERS leaves governance paths without a code owner: \.agents/skills/\*(\r?\n|$)'
         Assert-FakeGitHubClean
     }
 }
