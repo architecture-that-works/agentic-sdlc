@@ -212,6 +212,8 @@ function New-FakeGitHub {
         App            = ''           # the slug of the GitHub App the orchestrator writes as (Set-FakeAppIdentity); '' = the login
         Repos          = [ordered]@{} # slug → the record of every other repository (Add-FakeRepository)
         Dispatches     = [System.Collections.Generic.List[object]]::new()
+        Failures       = [System.Collections.Generic.List[object]]::new()   # Set-FakeGhFailure: { Match; Times; Exit; Message }
+        Sleeps         = [System.Collections.Generic.List[int]]::new()      # every Start-Sleep's seconds, recorded rather than waited
         Calls          = [System.Collections.Generic.List[string]]::new()
         Changes        = [System.Collections.Generic.List[string]]::new()
         Unknown        = [System.Collections.Generic.List[string]]::new()
@@ -260,6 +262,18 @@ function Install-FakeGitHub {
     }
     Mock gh -ModuleName Orchestrator -MockWith { Invoke-FakeGh -Arguments $args }
     Mock gh -MockWith { Invoke-FakeGh -Arguments $args }
+    # A retry's back-off is recorded, never waited; the CLI stand-in's count holds too.
+    Mock Start-Sleep -ModuleName Orchestrator -MockWith {
+        if ($global:FakeGitHub) { $global:FakeGitHub.Sleeps.Add([int]$Seconds) }
+        if ($global:FakeCli) { $global:FakeCli.Sleeps.Add([int]$Seconds) }
+    }
+}
+
+# The next -Times gh calls whose command line matches the regex -Match fail the way gh
+# fails — exit -Exit with -Message — before the fake answers them; later ones answer as usual.
+function Set-FakeGhFailure {
+    param([Parameter(Mandatory)][string]$Match, [int]$Times = 1, [int]$Exit = 1, [string]$Message = 'gh: Service Unavailable (HTTP 503)')
+    $global:FakeGitHub.Failures.Add(@{ Match = $Match; Times = $Times; Exit = $Exit; Message = $Message })
 }
 
 # The board a fresh GitHub holds: project 5 of 'octo' with a Status field holding the
@@ -1001,6 +1015,8 @@ function Invoke-FakeGh {
 
     try {
         $global:LASTEXITCODE = 0
+        $failure = @($fake.Failures | Where-Object { $_.Times -gt 0 -and $line -match $_.Match }) | Select-Object -First 1
+        if ($failure) { $failure.Times--; Stop-FakeGh $failure.Exit $failure.Message }
         $out = Invoke-FakeGhRoute -Pos $pos -Flags $flags
         return $out
     } catch {

@@ -603,7 +603,7 @@ function Send-CancelledRunSignal {
 # ── Survey ────────────────────────────────────────────────────────────────────
 
 # Every open issue with the hourly check's verdict for each. One REST call for the whole
-# repository: `gh issue list` goes through GraphQL and the orchestrator is
+# repository, retried on any failure (Invoke-GhRetry): `gh issue list` goes through GraphQL and the orchestrator is
 # GraphQL-bound. The REST /issues collection includes pull requests, so
 # anything carrying .pull_request is dropped.
 #
@@ -621,8 +621,10 @@ function Get-StuckIssue {
     param([datetime]$Now = (Get-Date).ToUniversalTime())
     $StuckAfterMinutes = $OrchestratorConfig.StuckAfterMinutes
 
-    $raw = gh api "repos/$KanbanRepo/issues?state=open&per_page=100" `
-        --jq '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json' 2>&1 | Out-String
+    $raw = Invoke-GhRetry -Description 'listing open issues for the recovery pass' -Block {
+        gh api "repos/$KanbanRepo/issues?state=open&per_page=100" `
+            --jq '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json' 2>&1 | Out-String
+    }
     if ($LASTEXITCODE -ne 0) { throw "Could not list open issues: $($raw.Trim())" }
 
     return ConvertFrom-OpenIssueList -Raw $raw -Now $Now -StuckAfterMinutes $StuckAfterMinutes
@@ -710,12 +712,19 @@ function Set-ReconcileCount {
 # pr-closed) — so recovery does not wait on a schedule GitHub may drop (#518). The
 # grace period, the cap and the liveness check are the hourly pass's. It leaves
 # agent:paused alone (resuming probes the engine, which those jobs do not install),
-# and a failure in it is logged and never fails the run it ends.
+# and a failure in it is logged and never fails the run it ends. When its list of open
+# issues runs out of attempts it returns one row { Failed = $true; Error } and never
+# comments — the drain tells the owner (#630); any later failure returns nothing.
 function Invoke-Reconciliation {
     param([switch]$WhatIf, [switch]$AfterRun)
 
     if ($AfterRun) {
-        try { return Invoke-ReconcilePass }
+        try { $rows = @(Get-StuckIssue) }
+        catch {
+            Write-Log "  ⚠️ The recovery pass after this run failed: $($_.Exception.Message)" -Color Yellow
+            return [pscustomobject]@{ Failed = $true; Error = $_.Exception.Message }
+        }
+        try { return Invoke-ReconcilePass -Rows $rows }
         catch {
             Write-Log "  ⚠️ The recovery pass after this run failed: $($_.Exception.Message)" -Color Yellow
             return @()
@@ -724,13 +733,14 @@ function Invoke-Reconciliation {
     return Invoke-ReconcilePass -WhatIf:$WhatIf -ResumePaused
 }
 
+# -Rows is the survey (Get-StuckIssue) when the caller read it already.
 function Invoke-ReconcilePass {
-    param([switch]$WhatIf, [switch]$ResumePaused)
+    param([switch]$WhatIf, [switch]$ResumePaused, [object[]]$Rows)
 
     $StuckAfterMinutes = $OrchestratorConfig.StuckAfterMinutes
     $MaxReconcile      = $OrchestratorConfig.MaxReconcile
 
-    $rows = @(Get-StuckIssue)
+    $rows = if ($PSBoundParameters.ContainsKey('Rows')) { @($Rows) } else { @(Get-StuckIssue) }
     Write-Log "⚖ Reconciliation — $($rows.Count) open issue(s); stuck after ${StuckAfterMinutes}m, cap $MaxReconcile." -Color Cyan
 
     # A cancelled implement run cannot say so itself: name it on its issue. One failed
@@ -927,12 +937,15 @@ function Invoke-StuckRowReEntry {
 # agent:backlog, or nothing. The one pick — orchestrator.yml's implement job resolves an
 # unnamed run (issue 0) with it, and the drain asks it whether anything is left. A parent
 # split into child issues rests at agent:split, never agent:backlog, so the queue never
-# returns an issue whose children are still open (#523). One REST call: the collection
-# includes pull requests, which are dropped. Throws when the list cannot be read.
+# returns an issue whose children are still open (#523). One REST call, retried on any
+# failure (Invoke-GhRetry): the collection includes pull requests, which are dropped.
+# Throws when the list cannot be read, with gh's last output verbatim.
 function Get-NextQueuedIssue {
-    $raw = gh api "repos/$KanbanRepo/issues?labels=agent:backlog&state=open&per_page=100" `
-        --jq '.[] | select(.pull_request == null) | {n: .number, b: (.issue_dependencies_summary.blocked_by // 0)} | @json' 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "Could not list the agent:backlog issues: $raw" }
+    $raw = Invoke-GhRetry -Description 'listing the agent:backlog queue' -Block {
+        gh api "repos/$KanbanRepo/issues?labels=agent:backlog&state=open&per_page=100" `
+            --jq '.[] | select(.pull_request == null) | {n: .number, b: (.issue_dependencies_summary.blocked_by // 0)} | @json' 2>&1
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Could not list the agent:backlog issues: $(($raw | Out-String).Trim())" }
     return Select-LowestIssue -Lines (Select-BuildableIssues -Lines $raw)
 }
 
@@ -1038,9 +1051,17 @@ function Close-SplitWhenDone {
 # -ResolvedIssue is the issue this run worked on. Paused on the usage limit: the drain
 # stops quietly — the pause resumes later. Still at agent:backlog: the run made no
 # progress, and dispatching again could loop forever, so it throws.
+#
+# Its three GitHub calls — the queue's list, the dispatch and the recovery pass's list of
+# open issues — are each retried on any failure (Invoke-GhRetry, #630). When the queue's
+# list or the dispatch runs out of attempts, the drain comments on -ResolvedIssue
+# (Format-DrainFailureComment, best effort) and throws, so the run ends red. When only the
+# recovery pass's list runs out, it posts the same comment and the run stays green (#518).
+# A run posts at most one such comment.
 function Complete-ImplementRun {
     param([Parameter(Mandatory)][int]$ResolvedIssue)
 
+    $commented = $false
     try {
         $labels = @(Get-IssueLabel -IssueNumber $ResolvedIssue)
         # Only an issue still at agent:backlog can be blocked-and-waiting: read its summary then.
@@ -1058,18 +1079,52 @@ function Complete-ImplementRun {
             throw "Issue #$ResolvedIssue is still agent:backlog after the orchestrator — no progress; halting drain to avoid an infinite loop."
         }
 
-        $next = Get-NextQueuedIssue
+        $next = try { Get-NextQueuedIssue }
+                catch { $commented = Send-DrainFailure -IssueNumber $ResolvedIssue -Step queue -ErrorText $_.Exception.Message; throw }
         if (-not $next) {
             Write-Log 'Backlog fully drained.' -Color Green
             return
         }
         Write-Log "#$next is next at agent:backlog — dispatching next drain run." -Color Cyan
-        $out = gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
-            --field stage=implement --field issue_number=0 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) { throw "Could not dispatch the next drain run: $($out.Trim())" }
+        $out = Invoke-GhRetry -Description 'dispatching the next implement run' -Block {
+            gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
+                --field stage=implement --field issue_number=0 2>&1 | Out-String
+        }
+        if ($LASTEXITCODE -ne 0) {
+            $commented = Send-DrainFailure -IssueNumber $ResolvedIssue -Step dispatch -ErrorText ($out | Out-String)
+            throw "Could not dispatch the next drain run: $(($out | Out-String).Trim())"
+        }
     } finally {
-        $null = Invoke-Reconciliation -AfterRun
+        $failed = @(Invoke-Reconciliation -AfterRun | Where-Object { $_.PSObject.Properties['Failed'] -and $_.Failed })
+        if ($failed.Count -gt 0 -and -not $commented) {
+            $null = Send-DrainFailure -IssueNumber $ResolvedIssue -Step survey -ErrorText $failed[0].Error
+        }
     }
+}
+
+# The drain's failure comment on -IssueNumber, best effort (Add-Comment logs a failed
+# post and never throws). Returns $true: the run has commented.
+function Send-DrainFailure {
+    param([int]$IssueNumber, [string]$Step, [string]$ErrorText)
+    Add-Comment -Number $IssueNumber -Body (Format-DrainFailureComment -Step $Step -Attempts $script:GhRetryMaxAttempts -ErrorText $ErrorText)
+    return $true
+}
+
+# Decision: the drain's failure comment — 🤖⚠️, the -Step that ran out of attempts in plain
+# words, the -Attempts made, and gh's last output -ErrorText verbatim (Format-ErrorBlock, #467).
+# Not 🤖❌: Restart-FailedIssue reads those as a failed build's notes, and this is not one.
+function Format-DrainFailureComment {
+    param(
+        [Parameter(Mandatory)][ValidateSet('queue', 'dispatch', 'survey')][string]$Step,
+        [Parameter(Mandatory)][int]$Attempts,
+        [string]$ErrorText
+    )
+    $words = @{
+        queue    = 'listing the agent:backlog queue'
+        dispatch = 'dispatching the next implement run'
+        survey   = 'listing open issues for the recovery pass'
+    }[$Step]
+    return "🤖⚠️ The drain after this run failed at $words, after $Attempts attempts.`n`n$(Format-ErrorBlock -Raw $ErrorText)"
 }
 
 # Decision: what the drain does after a run, from the resolved issue's -Labels —

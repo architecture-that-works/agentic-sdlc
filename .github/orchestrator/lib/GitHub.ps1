@@ -1806,31 +1806,37 @@ function Get-ResolvedOwner {
     return $null
 }
 
-# Decision: gh's output names a transient GraphQL/5xx failure — GitHub's Projects v2
-# GraphQL endpoint occasionally returns "Something went wrong"; these clear within seconds.
-function Test-TransientProjectFailure {
-    param([string]$Text)
-    return $Text -match 'GraphQL: Something went wrong|HTTP 5\d\d|Bad gateway|service unavailable|timeout|i/o timeout'
+# The one retry of a `gh` call: how many attempts, and the back-off between them (#630).
+$script:GhRetryMaxAttempts  = 3
+$script:GhRetryDelaySeconds = @(10, 30)
+
+# Decision: whether a `gh` call is tried again — the seconds to wait before the next
+# attempt, or $null to return now: when -ExitCode is 0 or -Attempt was the last of
+# -MaxAttempts. Read from the exit code alone; gh's wording is never matched.
+function Get-GhRetryDelay {
+    param([int]$Attempt, [int]$MaxAttempts, [int]$ExitCode)
+    if ($ExitCode -eq 0 -or $Attempt -ge $MaxAttempts) { return $null }
+    $schedule = $script:GhRetryDelaySeconds
+    return [int]$schedule[[Math]::Min($Attempt, $schedule.Count) - 1]
 }
 
-# Retries transient failures (Test-TransientProjectFailure) from `gh project ...` calls,
-# with back-off.
-function Invoke-GhProjectRetry {
+# Runs -Block, a `gh` call, and tries it again whenever it exits non-zero, whatever the
+# error, up to -MaxAttempts with the back-off of Get-GhRetryDelay. Returns the output of
+# the attempt that succeeded, or of the last one, and leaves its exit code in $LASTEXITCODE.
+function Invoke-GhRetry {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][scriptblock]$Block,
-        [string]$Description = 'gh project',
-        [int]$MaxAttempts = 3
+        [string]$Description = 'gh',
+        [int]$MaxAttempts = $script:GhRetryMaxAttempts
     )
-    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
-        $out = & $Block
-        if ($LASTEXITCODE -eq 0) { return $out }
-        $text = ($out | Out-String)
-        $isTransient = Test-TransientProjectFailure -Text $text
-        if (-not $isTransient -or $attempt -eq $MaxAttempts) { return $out }
-        $delayMs = [int](500 * [Math]::Pow(2, $attempt - 1))
-        Write-Log "  ⚠️ $Description transient failure (attempt $attempt/$MaxAttempts) — retrying in ${delayMs}ms" -Color DarkYellow
-        Start-Sleep -Milliseconds $delayMs
+    for ($attempt = 1; ; $attempt++) {
+        $out  = & $Block
+        $exit = $LASTEXITCODE
+        $delay = Get-GhRetryDelay -Attempt $attempt -MaxAttempts $MaxAttempts -ExitCode $exit
+        if ($null -eq $delay) { $global:LASTEXITCODE = $exit; return $out }
+        Write-Log "  ⚠️ $Description failed (attempt $attempt/$MaxAttempts) — retrying in ${delay}s" -Color DarkYellow
+        Start-Sleep -Seconds $delay
     }
 }
 
@@ -1845,7 +1851,7 @@ function Get-ProjectId {
     }
     $owner = Get-ResolvedOwner
     if (-not $owner) { $script:_ProjectIdFailed = $true; return $null }
-    $out = Invoke-GhProjectRetry -Description 'gh project list' -Block {
+    $out = Invoke-GhRetry -Description 'gh project list' -Block {
         gh project list --owner $owner --format json --jq `
             ".projects[] | select(.number == $((Get-BoardSettings).ProjectNumber)) | .id" 2>&1 | Out-String
     }
@@ -1886,7 +1892,7 @@ function Get-AllProjectItems {
 # or $null (warned) when gh fails after its transient retries or answers malformed JSON.
 function Read-ProjectItemPage {
     param([Parameter(Mandatory)][string]$Owner, [Parameter(Mandatory)][int]$Limit)
-    $out = Invoke-GhProjectRetry -Description 'gh project item-list' -Block {
+    $out = Invoke-GhRetry -Description 'gh project item-list' -Block {
         gh project item-list (Get-BoardSettings).ProjectNumber --owner $Owner --format json --limit $Limit 2>&1 | Out-String
     }
     if ($LASTEXITCODE -ne 0) {
@@ -1979,7 +1985,7 @@ function Move-ToLane {
     }
 
     $ghArgs = @('project','item-edit','--id',$itemId,'--field-id',(Get-BoardSettings).StatusFieldId,'--project-id',$projectId,'--single-select-option-id',$OptionId)
-    $out = Invoke-GhProjectRetry -Description 'gh project item-edit' -Block {
+    $out = Invoke-GhRetry -Description 'gh project item-edit' -Block {
         gh @ghArgs 2>&1 | Out-String
     }
     if ($LASTEXITCODE -ne 0) {
@@ -2025,7 +2031,7 @@ function Add-IssueToBoard {
     if (-not $owner) { return $false }
 
     $url = "https://github.com/$KanbanRepo/issues/$IssueNumber"
-    $out = Invoke-GhProjectRetry -Description 'gh project item-add' -Block {
+    $out = Invoke-GhRetry -Description 'gh project item-add' -Block {
         gh project item-add $number --owner $owner --url $url --format json 2>&1 | Out-String
     }
     $itemId = $null
