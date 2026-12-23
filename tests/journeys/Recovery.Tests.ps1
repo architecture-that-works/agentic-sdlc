@@ -624,6 +624,24 @@ Describe 'Recovery journey' {
         Assert-JourneyClean
     }
 
+    It 'goes on with the pass when a paused issue fails to resume' {
+        $stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
+        $past = @{ paused_until = (Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o') }
+        foreach ($n in 44, 45) {
+            Add-FakeIssue -Number $n -Body (New-PlannedIssueBody -Number $n -State $past) -Labels @('agent:paused')
+        }
+        Add-FakeIssue -Number 46 -Body (New-PlannedIssueBody -Number 46 -Unplanned) -Labels @('agent:refining') -IdleMinutes ($stuckAfter + 1)
+        Set-FakeGhFailure -Match 'DELETE repos/.*/issues/44/labels' -Times 3
+
+        $acted = @(Invoke-Reconciliation)
+
+        Get-FakeStateLabel 44 | Should -Be 'agent:paused' -Because (Get-JourneyStory 44)
+        Get-FakeStateLabel 45 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 45)
+        # The stuck rows are still reached; #45's resume queued an implement run, so the in-flight #46 waits for it.
+        @($acted | Where-Object Number -eq 46).Action | Should -Be 'deferred' -Because (Get-JourneyStory 46)
+        Assert-JourneyClean
+    }
+
     It 'pauses an issue on a spent usage allowance until the time the engine names, never longer than the longest pause' {
         $longest = Get-OrchestratorSetting -Name MaxPauseHours
         $before  = (Get-Date).ToUniversalTime()

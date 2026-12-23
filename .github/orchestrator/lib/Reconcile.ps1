@@ -786,8 +786,10 @@ function Invoke-ReconcilePass {
     }
 
     # agent:paused has its own time gate (the engine's reported reset time), which
-    # Resume-PausedIssues owns. The hourly check only decides that it should run.
-    Invoke-PausedResume -Rows $rows -ResumePaused:$ResumePaused -WhatIf:$WhatIf
+    # Resume-PausedIssues owns. The hourly check only decides that it should run. A
+    # failure there leaves the re-entries below standing.
+    try { Invoke-PausedResume -Rows $rows -ResumePaused:$ResumePaused -WhatIf:$WhatIf }
+    catch { Write-Log "  ⚠️ Could not resume the paused issues this pass: $($_.Exception.Message)" -Color Yellow }
 
     $acted = [System.Collections.Generic.List[pscustomobject]]::new()
 
@@ -1055,7 +1057,7 @@ function Invoke-PickUpRow {
     # Counted before acting, as a stuck row is: the route may fail the way the run did.
     Set-ReconcileCount -IssueNumber $Row.Number -State $state -Label $Row.Label -Reply $reply.ReplyAt -Count $count
     $entered = switch ($route) {
-        'revise'  { $null = Start-Revision -IssueNumber $Row.Number; $true }
+        'revise'  { Start-Revision -IssueNumber $Row.Number }
         'restart' { [bool](Restart-Issue -IssueNumber $Row.Number -Reason $plan.Reason) }
     }
     if ($entered) {

@@ -1132,12 +1132,15 @@ function Resume-PausedIssues {
         return
     }
 
+    # Each due issue in its own catch: one whose write fails is logged and does not stop the others.
     foreach ($d in $due) {
         # Clear the pause first: Restart-Issue re-reads the carrier, so writing this
         # older state object after it would undo its attempt reset.
-        $cleared = Get-PauseClear -State $d.State
-        if ($cleared) { Set-PlanningState -IssueNumber $d.Number -State $cleared }
-        $went = Restart-Issue -IssueNumber $d.Number -Reason 'usage limit lifted'
+        $went = try {
+            $cleared = Get-PauseClear -State $d.State
+            if ($cleared) { Set-PlanningState -IssueNumber $d.Number -State $cleared }
+            Restart-Issue -IssueNumber $d.Number -Reason 'usage limit lifted'
+        } catch { Write-Log "  ⚠️ Issue #$($d.Number): $($_.Exception.Message)" -Color Yellow; $null }
         if ($went) {
             Write-Log "▶ Issue #$($d.Number) resumed ($went)." -Color Green
         } else {
