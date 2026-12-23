@@ -7,7 +7,7 @@
     repository name, the default branch `main` and none of the board settings, so
     the module never resolves anything against the real repository; the process
     environment is put back afterwards. The import does read two kinds of file:
-    .github/allowed-web-domains.txt (Read-AllowedWebDomains) and the stage
+    .github/allowed-web-domains.txt (Read-AllowedWebDomains, lib/EngineConfig.ps1) and the stage
     schemas under .agents/skills/ (Read-StageSchemas, the single list). A missing or invalid file
     stops the import, so a test that imports a copy of the module into a sandbox
     (for example ModelTier.Tests.ps1) must make both available next to that copy,
@@ -167,6 +167,21 @@ function Get-OrchestratorSetting {
 function Set-OrchestratorSetting {
     param([Parameter(Mandatory)][string]$Name, $Value)
     & (Get-Module Orchestrator) { param($n, $v) $OrchestratorConfig[$n] = $v } $Name $Value
+}
+
+# One value of the engine settings table ($EngineConfig, lib/EngineConfig.ps1), so a
+# journey or table reads the engine, a model, a tier or refine's budget from the one
+# place it is written.
+function Get-EngineSetting {
+    param([Parameter(Mandatory)][string]$Name)
+    return & (Get-Module Orchestrator) { param($n)
+        if (-not $EngineConfig.Contains($n)) { throw "The orchestrator has no engine setting '$n'." }
+        $EngineConfig[$n] } $Name
+}
+
+function Set-EngineSetting {
+    param([Parameter(Mandatory)][string]$Name, $Value)
+    & (Get-Module Orchestrator) { param($n, $v) $EngineConfig[$n] = $v } $Name $Value
 }
 
 # Fails the journey on any call a fake did not expect: a gh call the fake GitHub does

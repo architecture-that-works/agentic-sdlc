@@ -141,3 +141,60 @@ def test_audit_job_runs_the_dependency_audit_command() -> None:
     assert len(runs) == 1, "the audit job runs the dependency audit command in one step"
     direct = [name for name in _job_names() if "pip-audit" in _job(name)]
     assert not direct, f"jobs {direct} run pip-audit directly; run audit.ps1 instead"
+
+
+def _eval_paths() -> dict[str, str]:
+    """Every PATHS_<NAME> regex of the eval-scope job, by NAME (SHARED included)."""
+    found = re.findall(
+        r"^\s+PATHS_(\w+):\s*'([^']*)'", _job("eval-scope"), re.MULTILINE
+    )
+    assert found, "the eval-scope job names no PATHS_* regex"
+    return dict(found)
+
+
+def _eval_targets_fired(changed: list[str]) -> set[str]:
+    """The eval targets a pull request changing these paths fires, as eval-scope decides.
+
+    The job greps the changed paths line by line: a PATHS_SHARED match fires every
+    target, and a PATHS_<TARGET> match fires that target.
+    """
+    paths = _eval_paths()
+    targets = {name.lower() for name in paths if name != "SHARED"}
+
+    def hit(pattern: str) -> bool:
+        return any(re.search(pattern, path) for path in changed)
+
+    if hit(paths["SHARED"]):
+        return targets
+    return {
+        name.lower()
+        for name, pattern in paths.items()
+        if name != "SHARED" and hit(pattern)
+    }
+
+
+ENGINE_CONFIG = ".github/orchestrator/lib/EngineConfig.ps1"
+GENERAL_CONFIG = ".github/orchestrator/lib/Config.ps1"
+
+
+def test_paths_shared_names_the_engine_settings_file_not_the_general_one() -> None:
+    """The engine settings file is the shared eval trigger; the general table is not (#636)."""
+    shared = _eval_paths()["SHARED"]
+    assert re.search(shared, ENGINE_CONFIG), (
+        f"PATHS_SHARED does not match {ENGINE_CONFIG}"
+    )
+    assert not re.search(shared, GENERAL_CONFIG), (
+        f"PATHS_SHARED matches {GENERAL_CONFIG}"
+    )
+    assert (ROOT / ENGINE_CONFIG).is_file(), f"{ENGINE_CONFIG} is missing"
+
+
+def test_a_change_to_the_general_settings_alone_fires_no_eval() -> None:
+    """A board, label or timeout edit runs no eval: no eval reads lib/Config.ps1."""
+    assert _eval_targets_fired([GENERAL_CONFIG]) == set()
+
+
+def test_a_change_to_the_engine_settings_fires_every_eval() -> None:
+    """A model or tier edit in lib/EngineConfig.ps1 runs every eval target."""
+    fired = _eval_targets_fired([GENERAL_CONFIG, ENGINE_CONFIG])
+    assert fired == {"commit", "refine", "review", "implement"}

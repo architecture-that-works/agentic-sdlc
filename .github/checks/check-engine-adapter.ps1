@@ -7,7 +7,7 @@
 .DESCRIPTION
     Invoke-EngineTask in the adapter is the one function that starts a model; every
     stage passes a task and a prompt, never a model or a CLI flag, and the Engine setting
-    in lib/Config.ps1 is the one place that chooses the engine. Two rules:
+    in lib/EngineConfig.ps1 is the one place that chooses the engine. Two rules:
 
     cli   outside engines/, no file of the orchestrator or the skills starts `claude`
           (`| claude`, `claude @`) or names one of its flags (--model, --tools,
@@ -58,7 +58,7 @@ foreach ($f in Get-Sources '.github') {
     foreach ($line in (Get-Content -LiteralPath $f.FullName)) {
         $n++
         if ($line -match $pin) {
-            $failures.Add("❌ $(Get-RelativePath $f.FullName):${n}: pin — drop -Engine 'claude'; the Engine setting in .github/orchestrator/lib/Config.ps1 chooses the engine.")
+            $failures.Add("❌ $(Get-RelativePath $f.FullName):${n}: pin — drop -Engine 'claude'; the Engine setting in .github/orchestrator/lib/EngineConfig.ps1 chooses the engine.")
         }
     }
 }

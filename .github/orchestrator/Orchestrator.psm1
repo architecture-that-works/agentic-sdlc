@@ -11,6 +11,9 @@
 
     Load order (dependencies first):
 
+        lib/EngineConfig  the engine settings ($EngineConfig): engine, models per
+                       tier, task tiers, engine-call attempts, approved sites, refine's
+                       budget — the shared eval trigger
         lib/Config     settings, run context (Get-OrchestratorContext), the
                        $StateLabels label table, model selection (Get-TaskModel)
         lib/Util       logging, runtime, lock, issue template reader, engine ping, usage limit
@@ -29,6 +32,7 @@
 $ErrorActionPreference = 'Stop'
 
 # lib — settings, run context, logging, GitHub/board access
+. "$PSScriptRoot\lib\EngineConfig.ps1"
 . "$PSScriptRoot\lib\Config.ps1"
 . "$PSScriptRoot\lib\Util.ps1"
 . "$PSScriptRoot\lib\GitHub.ps1"
@@ -44,13 +48,13 @@ function Select-EngineAdapterName {
     param([string[]]$BaseNames, [string]$Engine)
     $match = @($BaseNames | Where-Object { $_ -ieq $Engine })
     if ($match.Count -ne 1) {
-        throw "The Engine setting '$Engine' (lib/Config.ps1) names no engine adapter in .github/orchestrator/engines/ — add engines/<Name>.ps1 or set Engine to an engine that has one."
+        throw "The Engine setting '$Engine' (lib/EngineConfig.ps1) names no engine adapter in .github/orchestrator/engines/ — add engines/<Name>.ps1 or set Engine to an engine that has one."
     }
     return $match[0]
 }
 
 $EngineAdapters    = @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'engines') -Filter '*.ps1' -File)
-$EngineAdapterName = Select-EngineAdapterName -BaseNames @($EngineAdapters.BaseName) -Engine "$($OrchestratorConfig.Engine)"
+$EngineAdapterName = Select-EngineAdapterName -BaseNames @($EngineAdapters.BaseName) -Engine "$($EngineConfig.Engine)"
 . @($EngineAdapters | Where-Object { $_.BaseName -ceq $EngineAdapterName })[0].FullName
 
 . "$PSScriptRoot\lib\Reconcile.ps1"

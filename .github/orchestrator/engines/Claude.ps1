@@ -11,8 +11,8 @@
 
     A further engine adds its own adapter in engines/ with the same functions; the
     module loads the adapter the Engine setting names (Orchestrator.psm1).
-    Depends only on Write-Log, Get-TaskModel and the settings table
-    ($OrchestratorConfig.EngineTaskMaxAttempts and .AllowedWebDomains, lib/Config.ps1).
+    Depends only on Write-Log, Get-TaskModel and the engine settings table
+    ($EngineConfig.EngineTaskMaxAttempts and .AllowedWebDomains, lib/EngineConfig.ps1).
 #>
 
 # How this engine words a spent usage allowance (#229). Spend and session limits
@@ -357,7 +357,7 @@ function Invoke-EngineCall {
 
     $repoRoot = "$((Get-Location).ProviderPath)"
     $attempts = Invoke-EngineAttempts -Prompt $Prompt -CliArgs $CliArgs -OnToolCall $OnToolCall `
-        -Label $Label -MaxTurns $MaxTurns -SchemaAsked $SchemaAsked -MaxAttempts $OrchestratorConfig.EngineTaskMaxAttempts
+        -Label $Label -MaxTurns $MaxTurns -SchemaAsked $SchemaAsked -MaxAttempts $EngineConfig.EngineTaskMaxAttempts
     $done = Get-EngineTaskResult -Done ([pscustomobject]@{
         Run = $attempts.Run; Ending = $attempts.Ending; SchemaAsked = $SchemaAsked; Label = $Label; RepoRoot = $repoRoot
     })
@@ -401,7 +401,7 @@ function Invoke-EngineCall {
 #
 # It never throws for a failed run; each caller decides what each Outcome means for
 # its stage. Retries: see Get-EngineAttemptEnding; the attempts are the
-# EngineTaskMaxAttempts setting (lib/Config.ps1).
+# EngineTaskMaxAttempts setting (lib/EngineConfig.ps1).
 function Invoke-EngineTask {
     param(
         [Parameter(Mandatory)][string]$Task,
@@ -425,7 +425,7 @@ function Invoke-EngineTask {
     $cli   = Get-EngineCliArgs -Call ([pscustomobject]@{
         Model = $model; Tools = $Tools; Schema = $Schema
         MaxTurns = if ($agentic) { $MaxTurns } else { $null }
-        AllowedWebDomains = $OrchestratorConfig.AllowedWebDomains
+        AllowedWebDomains = $EngineConfig.AllowedWebDomains
     })
     Write-Log "  ▶ $Label — model=$model $($cli.Budget)" -Color DarkGray
 

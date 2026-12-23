@@ -4,19 +4,20 @@
     module.
 
     Defines $OrchestratorConfig — the settings table, the one place every
-    orchestrator setting has its value (the engine, its models per tier and each
-    task's tier, read through Get-TaskModel; turn budgets; run limits; waits).
-    Nothing overrides a key: to change a setting, edit it here. Reads the board's
+    orchestrator setting but the engine settings has its value (turn budgets; run
+    limits; waits; labels; paths). The engine, its models per tier, each task's tier,
+    the engine-call attempts, the approved sites and refine's questioning budget are
+    $EngineConfig (lib/EngineConfig.ps1, loaded before this file), the shared eval
+    trigger; Get-TaskModel here reads it. Nothing overrides a key: to change a
+    setting, edit it where it is defined. Reads the board's
     settings from the environment when they are used (Get-BoardSettings), resolves
     the repo slug and default branch WITHOUT GraphQL when they are read
     (Resolve-RepoSlug, Resolve-DefaultBranch), and exposes
     Get-OrchestratorContext — the per-run object (issue, repo, branch, runtime)
-    hydrated from the KANBAN_* env transport. Loaded first by
-    Orchestrator.psm1.
+    hydrated from the KANBAN_* env transport. Loaded by Orchestrator.psm1 right
+    after lib/EngineConfig.ps1.
 
-    Reads two kinds of file, both when the module is imported: the project-owned list
-    of approved documentation sites (.github/allowed-web-domains.txt,
-    Read-AllowedWebDomains) behind the AllowedWebDomains setting, and the nine
+    Reads one kind of file when the module is imported: the nine
     checked-answer schemas the stages pass to the engine (.agents/skills/*/
     *.schema.json, Read-StageSchemas, read through Get-StageSchema) — so a stage never
     reads a schema from the branch it checks out or merges (#565). It reads no .env: a Command a person runs loads the
@@ -30,27 +31,6 @@
 $_Root    = "$PSScriptRoot\..\..\.."
 
 $KanbanLogFile = "$_Root\logs\kanban.log"
-
-# ── Approved documentation sites ──────────────────────────────────────────────
-# The hosts in the project-owned list file -Path (.github/allowed-web-domains.txt), in
-# file order: one bare host per line, surrounding whitespace trimmed, blank lines and
-# `#` comment lines ignored. A file with no host approves no site (@()); a missing
-# file is a setup error and stops the import, naming the path.
-function Read-AllowedWebDomains {
-    param([Parameter(Mandatory)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
-        throw "Read-AllowedWebDomains: the list of approved documentation sites is missing at '$Path' — restore it (one host per line; an empty file approves no site)."
-    }
-    return @(Get-AllowedWebDomainHosts -Lines @(Get-Content -LiteralPath $Path))
-}
-
-# The hosts the lines of the list name (a decision): each line trimmed, blank lines and
-# `#` comment lines dropped, in file order.
-function Get-AllowedWebDomainHosts {
-    param([string[]]$Lines)
-    return @($Lines | ForEach-Object { "$_".Trim() } |
-        Where-Object { $_ -and -not $_.StartsWith('#') })
-}
 
 # ── The stages' checked-answer schemas ────────────────────────────────────────
 # Every schema a stage passes to Invoke-EngineTask -Schema, read once when the module
@@ -103,52 +83,11 @@ function Get-StageSchema {
 }
 
 # ── Settings table ────────────────────────────────────────────────────────────
-# Every orchestrator setting, with its one value. Code reads $OrchestratorConfig.<Key>
+# Every orchestrator setting but the engine settings ($EngineConfig,
+# lib/EngineConfig.ps1), with its one value. Code reads $OrchestratorConfig.<Key>
 # where it uses the setting; no environment variable, module copy or parameter
 # replaces a key.
 $OrchestratorConfig = @{
-    # ── Models ────────────────────────────────────────────────────────────────
-    # Every model call is a named task. TaskTiers gives each task a tier, a class
-    # of work; each Engines row gives that engine's model for each tier. The tiers
-    # are the same for every engine:
-    #
-    #   routine   mechanical, one-shot text in a fixed format
-    #   standard  bounded work against a clear specification
-    #   complex   judgement on open or wide work: questions, design, trade-offs, a verdict
-    #
-    # Changing a model is one line in Engines; moving a task to another tier is one
-    # line in TaskTiers. Get-TaskModel reads both and stops the run, naming the key
-    # to fill, when a value is missing — it never falls back to a default model.
-
-    # The engine this orchestrator runs on. The only thing that chooses it: the module
-    # loads the adapter in engines/ of the same name (claude → engines/Claude.ps1) and
-    # stops at import when there is none.
-    Engine = 'claude'
-
-    # One row per engine: its model for each tier.
-    # Model IDs — Source: Anthropic models overview, checked 2026-11-20.
-    # A further engine is added as one complete definition once it fits the whole flow:
-    # its row here and its adapter file in engines/, which supplies Invoke-EngineTask.
-    Engines = @{
-        claude = @{
-            routine  = 'claude-haiku-5-5'
-            standard = 'claude-sonnet-5-5'
-            complex  = 'claude-opus-5-5'
-        }
-    }
-
-    # Task → tier. A task is one named model call.
-    TaskTiers = @{
-        Refine         = 'complex'    # refine, its questioning, judging the answers to its questions
-        Architect      = 'complex'    # placement of new logic over the whole repository
-        Plan           = 'complex'    # the plan, and splitting an epic into child issues
-        ImplementLarge = 'complex'    # implement, estimate >= ImplementLargeFrom
-        ImplementSmall = 'standard'   # implement, a smaller estimate or none
-        Review         = 'complex'    # review
-        CommitMessage  = 'routine'    # the commit message
-        EngineCheck    = 'routine'    # the check before a run that the engine answers
-    }
-
     # Story points from which implement is the ImplementLarge task (Get-ImplementTask):
     # 1–2 or no estimate → ImplementSmall  |  3+ → ImplementLarge
     ImplementLargeFrom = 3
@@ -163,19 +102,12 @@ $OrchestratorConfig = @{
     # column of $EstimatePoints, the one estimate table (Get-ImplementMaxTurns).
     MaxTurns_Implement_Unknown = 60
 
-    # Turn budgets — other phases (flat)
-    MaxTurns_Refine        = 40   # refine's questioning: reading CONTEXT, AGENTS, the skill, ADRs and sources takes turns
+    # Turn budgets — other phases (flat). Refine's questioning budget is
+    # MaxTurns_Refine in $EngineConfig (lib/EngineConfig.ps1).
     MaxTurns_Architect     = 40   # architect's placement reads both Module Maps, src/ and the orchestrator: the same repository as plan
     MaxTurns_Plan          = 40   # the plan reads the Module Map and the files it changes: the same repository as refine
     MaxTurns_Review        = 30   # read-only: inspect code + signal history, no writes; formula base
     MaxTurns_Review_Cap    = 90   # ceiling for the per-PR scaled formula (base + changed files)
-
-    # The documentation sites an agentic call's web tool may read: bare host names,
-    # matched exactly, in order. The one list. The hosts live in the project-owned file
-    # .github/allowed-web-domains.txt (the template-update Command, update.ps1, never takes it; the project edits it), so
-    # this template-owned table holds no host. Only the engine adapter reads the key and
-    # turns it into its CLI's tool and permission syntax (engines/). SECURITY.md § Web access.
-    AllowedWebDomains = @(Read-AllowedWebDomains -Path (Join-Path $PSScriptRoot '../../allowed-web-domains.txt'))
 
     # Governance files: a PR touching any of these is held for the owner's merge
     # (human:approval), never auto-merged — the agent's own review cannot be the last
@@ -265,11 +197,6 @@ $OrchestratorConfig = @{
 
     # Orchestrator behaviour
     MaxRetries = 3    # failed attempts per round (implement, review, CI, refine) before agent:failed
-
-    # Attempts for an engine call that fails on a non-zero exit (Invoke-EngineTask,
-    # engines/): transient API errors — overloaded 529, rate limit, network blips —
-    # exit the CLI non-zero after its own internal retries. 20s × attempt between them.
-    EngineTaskMaxAttempts = 3
 
     # Reconciliation (the hourly check, lib/Reconcile.ps1). An agent-held label
     # claims work in progress; when nothing has touched the issue for this long,
@@ -947,7 +874,7 @@ function Get-OrchestratorContext {
         DefaultBranch  = Resolve-DefaultBranch
         ProjectNumber  = (Get-BoardSettings).ProjectNumber
         Runtime        = Get-RuntimeName
-        Engine         = $OrchestratorConfig.Engine
+        Engine         = $EngineConfig.Engine
         RequiredChecks = @($OrchestratorConfig.RequiredChecks)
         RequiredChecksAppId = $OrchestratorConfig.RequiredChecksAppId
         TemplateCiWorkflow  = $OrchestratorConfig.TemplateCiWorkflow
@@ -970,20 +897,21 @@ function Get-EstimateFromFields {
 }
 
 # Which model does this task run on? The one answer to that question: the task's
-# tier from TaskTiers, then that tier's model in the engine's Engines row. A
+# tier from TaskTiers, then that tier's model in the engine's Engines row (both in
+# $EngineConfig, lib/EngineConfig.ps1). A
 # missing value stops the run with the key to fill — never a fallback model, which
 # once ran a mistyped phase on the smallest model without a word.
 function Get-TaskModel {
     param(
         [Parameter(Mandatory)][string]$Task,
-        [string]$Engine = $OrchestratorConfig.Engine
+        [string]$Engine = $EngineConfig.Engine
     )
-    $cfg = 'lib/Config.ps1 $OrchestratorConfig'
-    $row = $OrchestratorConfig.Engines[$Engine]
+    $cfg = 'lib/EngineConfig.ps1 $EngineConfig'
+    $row = $EngineConfig.Engines[$Engine]
     if (-not $row) {
         throw "Get-TaskModel: task '$Task' runs on engine '$Engine', which has no row — fill Engines.$Engine in $cfg."
     }
-    $tier = $OrchestratorConfig.TaskTiers[$Task]
+    $tier = $EngineConfig.TaskTiers[$Task]
     if (-not $tier) {
         throw "Get-TaskModel: task '$Task' has no tier — fill TaskTiers.$Task in $cfg."
     }

@@ -173,8 +173,8 @@ function Invoke-Review {
         if ($bodyIssue -ne 0) { $IssueNumber = $bodyIssue }
     }
 
-    if (-not (Test-EngineGivesCheckedAnswer -Engine $OrchestratorConfig.Engine)) {
-        throw "the review needs a checked answer and the $($OrchestratorConfig.Engine) engine cannot give one"
+    if (-not (Test-EngineGivesCheckedAnswer -Engine $EngineConfig.Engine)) {
+        throw "the review needs a checked answer and the $($EngineConfig.Engine) engine cannot give one"
     }
 
     $sp = Get-IssueEstimate -IssueNumber $IssueNumber
