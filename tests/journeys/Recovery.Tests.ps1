@@ -402,6 +402,76 @@ Describe 'Recovery journey' {
         }
     }
 
+    Context 'a closed issue left off the designed path' {
+        It 'moves a closed issue left in another lane to Shipped, found by the board''s REST listing alone' {
+            Set-JourneyBoard
+            Add-FakeIssue -Number 60 -Title 'Greet the visitor by name'
+            Add-FakeBoardItem -Issue 60 -Status 'Review'
+            Close-FakeIssue -Number 60
+            # An open issue in another lane, and a closed one already in Shipped, are not strays.
+            Add-FakeIssue -Number 61 -Title 'Greet the visitor by first name'
+            Add-FakeBoardItem -Issue 61 -Status 'Review'
+            Add-FakeIssue -Number 62 -Title 'Greet the visitor in French'
+            Add-FakeBoardItem -Issue 62 -Status 'Shipped'
+            Close-FakeIssue -Number 62
+
+            $null = Invoke-Reconciliation
+
+            (Get-FakeBoardItem 60).status | Should -Be 'Shipped' -Because (Get-JourneyStory 60)
+            @(Get-FakeCommentHeadings 60) | Should -Be @('🤖⏹ Closed without a merge')
+            (Get-FakeBoardItem 61).status | Should -Be 'Review'
+            @(Get-FakeComments 62) | Should -BeNullOrEmpty
+            # Asked over REST with the filter; no call lists the whole board.
+            $listing = @($global:FakeGitHub.Calls | Where-Object { $_ -match 'projectsV2/\d+/items' })
+            $listing.Count | Should -Be 1
+            [uri]::UnescapeDataString($listing[0]) | Should -Match 'q=repo:octo/sandbox is:issue is:closed -status:Shipped'
+            @($global:FakeGitHub.CardReads) | Should -Be @(60)
+            Assert-JourneyClean
+        }
+
+        It 'does nothing on the board for a closed issue whose card is archived' {
+            Set-JourneyBoard
+            # Left at a state label: the label half finds it, its labels are cleared, its card is left alone.
+            Add-FakeIssue -Number 63 -Title 'Greet the visitor by name' -Labels @('agent:reviewing')
+            Add-FakeBoardItem -Issue 63 -Status 'Review' -Archived
+            Close-FakeIssue -Number 63
+            # No state label: the board half lists it, and drops it for its archived card.
+            Add-FakeIssue -Number 64 -Title 'Greet the visitor in French'
+            Add-FakeBoardItem -Issue 64 -Status 'Review' -Archived
+            Close-FakeIssue -Number 64
+
+            $null = Invoke-Reconciliation
+
+            Get-FakeStateLabel 63 | Should -BeNullOrEmpty -Because (Get-JourneyStory 63)
+            @(Get-FakeCommentHeadings 63) | Should -Be @('🤖⏹ Closed without a merge')
+            @(Get-FakeComments 64) | Should -BeNullOrEmpty -Because (Get-JourneyStory 64)
+            foreach ($n in 63, 64) {
+                $item = Get-FakeBoardItem $n
+                $item.status | Should -Be 'Review' -Because 'an archived card is never moved'
+                $item.archived_at | Should -Not -BeNullOrEmpty -Because 'an archived card is never restored'
+            }
+            @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-edit *' -or $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+            Assert-JourneyClean
+        }
+
+        It 'repairs a labelled closed issue and completes the pass when every board read fails' {
+            Set-JourneyBoard
+            Add-FakeIssue -Number 65 -Title 'Greet the visitor by name' -Labels @('agent:reviewing')
+            Add-FakeBoardItem -Issue 65 -Status 'Review'
+            Close-FakeIssue -Number 65
+            $global:FakeGitHub.RefuseBoard = $true
+
+            { $null = Invoke-Reconciliation } | Should -Not -Throw
+
+            # The label half still clears it; its lane move is skipped, as the board cannot be read.
+            Get-FakeStateLabel 65 | Should -BeNullOrEmpty -Because (Get-JourneyStory 65)
+            @(Get-FakeCommentHeadings 65) | Should -Be @('🤖⏹ Closed without a merge')
+            (Get-FakeBoardItem 65).status | Should -Be 'Review'
+            @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-edit *' -or $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+            Assert-JourneyClean
+        }
+    }
+
     It 'restarts refine, never implement, for a split parent a run left at agent:refining' {
         $stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
         $body = New-PlannedIssueBody -Number 94 -State @{ children = @(95, 96, 97) }

@@ -18,7 +18,10 @@
     label read  labels alone are read through `gh api .../labels` (REST), never
                 `gh issue view --json labels`.
 
-    Projects v2 calls (`gh project ...`) have no REST equivalent and are not checked.
+    Projects v2 calls are not checked. The board's list of closed strays is read over REST
+    (`gh api orgs/<owner>/projectsV2/<n>/items` with a `q` filter); one issue's card is read
+    over GraphQL (`issue.projectItems`, about 1 point) only because REST cannot find an
+    issue's card without its item id; the `gh project` writes have no REST equivalent.
     Scans the orchestrator, the Commands, the workflows and the skill scripts; comments
     are skipped, and a call split over lines with backtick continuations is read as one
     line, reported at the line it starts on. Exits 0 when every rule holds; exits 1 with one line per violation.

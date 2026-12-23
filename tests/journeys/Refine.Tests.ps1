@@ -167,6 +167,32 @@ Describe 'Refine journey' {
         # Read as on the board: never added again, nor moved to Backlog as a newly added item is.
         @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
         @($global:FakeGitHub.Changes | Where-Object { $_ -eq 'board item ITEM_12 Status = Backlog' }) | Should -BeNullOrEmpty
+        # Its own card, read once for the whole run (#650): the board's size never reaches the read.
+        @($global:FakeGitHub.CardReads) | Should -Be @(12)
+        Assert-JourneyClean
+    }
+
+    It 'adds an issue that is not on a board of more than 200 items once, reading only its own card' {
+        Set-JourneyBoard
+        foreach ($i in 1..250) { Add-FakeBoardItem -Issue (1000 + $i) }
+        Add-FakeIssue -Number 15 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3 -Priority 'P2')
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 15 -From refine
+
+        Get-FakeStateLabel 15 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 15)
+        $item = Get-FakeBoardItem 15
+        $item.status   | Should -Be 'Backlog'
+        $item.estimate | Should -Be 3
+        $item.priority | Should -Be 'P2'
+        $global:FakeGitHub.Board.Count | Should -Be 251
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-add *' }).Count | Should -Be 1 -Because 'an issue not on the board is added once'
+        # One card read: the card added is remembered for the rest of the run (#650).
+        @($global:FakeGitHub.CardReads) | Should -Be @(15)
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-list*' -or $_ -match 'projectsV2/\d+/items' }) | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 
@@ -866,6 +892,11 @@ Describe 'Refine journey' {
         @(Get-FakeRuns) | Should -BeNullOrEmpty -Because 'no implement run of the epic is queued'
         @(Get-FakeTransitions | Where-Object { $_.Issue -eq 40 -and $_.To -eq 'agent:backlog' }) | Should -BeNullOrEmpty
         (Get-FakeIssue 40).Body | Should -Not -Match '## Implementation Plan'
+        # The failed card read is tried its attempts once and never again this run: every lane
+        # move and field write is skipped, and nothing is added to a board it could not read.
+        $attempts = & (Get-Module Orchestrator) { $script:GhRetryMaxAttempts }
+        $global:FakeGitHub.CardReads.Count | Should -Be $attempts
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-edit *' -or $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 

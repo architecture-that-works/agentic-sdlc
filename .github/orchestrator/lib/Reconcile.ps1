@@ -416,12 +416,13 @@ function Close-WithoutMerge {
 }
 
 # The closed issues reconciliation repairs: every closed issue that carries a state
-# label (one REST list per label of $StateLabels), and every issue on the board outside
-# Shipped that is not among -OpenNumbers. Complete-ClosedIssue reads each again and
-# decides; an issue it repaired drops out of these lists, so the pass converges.
+# label (one REST list per label of $StateLabels), and every closed issue of this
+# repository whose card rests outside Shipped (one REST listing of the board,
+# Get-ClosedStrayBoardItems, its archived cards and non-issues dropped). A board listing
+# that fails is skipped (warned) and the label half still stands. Complete-ClosedIssue
+# reads each again and decides; an issue it repaired drops out of these lists, so the
+# pass converges.
 function Get-ClosedStrayIssue {
-    param([int[]]$OpenNumbers = @())
-
     $found = [System.Collections.Generic.SortedSet[int]]::new()
     foreach ($label in $StateLabels.Keys) {
         $raw = gh api --paginate "repos/$KanbanRepo/issues?state=closed&labels=$([uri]::EscapeDataString($label))&per_page=100" `
@@ -430,13 +431,9 @@ function Get-ClosedStrayIssue {
         foreach ($n in @($raw -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d+$' })) { $null = $found.Add([int]$n) }
     }
     if ((Get-BoardSettings).ProjectNumber -gt 0) {
-        foreach ($item in @(Get-AllProjectItems | Where-Object { $_ })) {
-            $content = $item.content
-            if (-not $content -or $content.repository -ne $KanbanRepo -or -not $content.number) { continue }
-            if ($content.PSObject.Properties['type'] -and "$($content.type)" -ne 'Issue') { continue }
-            if ($item.PSObject.Properties['status'] -and "$($item.status)" -eq 'Shipped') { continue }
-            if ($OpenNumbers -contains [int]$content.number) { continue }
-            $null = $found.Add([int]$content.number)
+        $items = Get-ClosedStrayBoardItems
+        if ($null -ne $items) {
+            foreach ($n in @(Select-ClosedStrayNumber -Items @($items))) { $null = $found.Add([int]$n) }
         }
     }
     return @($found)
@@ -447,9 +444,9 @@ function Get-ClosedStrayIssue {
 # issues whose feature branch merged are read once, and only when there is a stray. One
 # issue that fails is logged and does not stop the others. Returns the rows it acted on.
 function Repair-ClosedIssues {
-    param([object[]]$OpenRows = @(), [switch]$WhatIf)
+    param([switch]$WhatIf)
 
-    $stray = @(Get-ClosedStrayIssue -OpenNumbers @($OpenRows | ForEach-Object { [int]$_.Number }))
+    $stray = @(Get-ClosedStrayIssue)
     if ($stray.Count -eq 0) { return }
     $merged = @(Get-MergedFeatureIssues)
     foreach ($n in @(Select-UnmergedStray -Stray $stray -Merged $merged)) {
@@ -772,7 +769,7 @@ function Invoke-ReconcilePass {
     # Closed issues still carrying a state label or resting outside Shipped (#522). A
     # failed read here leaves the open issues' work above standing.
     $closed = @()
-    try { $closed = @(Repair-ClosedIssues -OpenRows $rows -WhatIf:$WhatIf) }
+    try { $closed = @(Repair-ClosedIssues -WhatIf:$WhatIf) }
     catch { Write-Log "  ⚠️ Could not repair the closed issues this pass: $($_.Exception.Message)" -Color Yellow }
     foreach ($row in $closed) { $acted.Add($row) }
 

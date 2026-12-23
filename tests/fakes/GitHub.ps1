@@ -141,6 +141,8 @@ $global:FakeGhJq = @{
     # A pull request's state and head (#537), its reviews and its inline review comments.
     PRHead      = '{state: .state, ref: .head.ref, repo: .head.repo.full_name}'
     Reviews     = '.[] | {id: .id, state: .state, login: .user.login, type: .user.type, association: .author_association, created_at: .submitted_at, body: .body} | @json'
+    # The board's items over REST (orgs/<owner>/projectsV2/<n>/items), one JSON object a line.
+    BoardItems  = '.[] | @json'
     ReviewComments = '.[] | {review_id: .pull_request_review_id, login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body, path: .path, line: .line, original_line: .original_line} | @json'
 }
 
@@ -183,7 +185,7 @@ function New-FakeGitHub {
         RefuseSurvey   = $false       # the open-issues listing the hourly check reads fails (HTTP 502)
         RefuseIssueCreate = $false    # every new issue over REST fails (HTTP 422)
         RefuseMergedList = $false     # the merged pull requests listing (pulls?state=closed) fails (HTTP 502)
-        RefuseBoard    = $false       # every board item listing (gh project item-list) fails
+        RefuseBoard    = $false       # every board read fails: an issue's card (GraphQL) and the items listing (REST)
         RefusePrReady  = $false       # every `gh pr ready` (and `--undo`) fails (HTTP 502)
         RefuseRefineRead = $false     # refine's issue read (`issue view --json title,body,comments`) fails (HTTP 502)
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
@@ -219,6 +221,7 @@ function New-FakeGitHub {
         Failures       = [System.Collections.Generic.List[object]]::new()   # Set-FakeGhFailure: { Match; Times; Exit; Message }
         Sleeps         = [System.Collections.Generic.List[int]]::new()      # every Start-Sleep's seconds, recorded rather than waited
         Calls          = [System.Collections.Generic.List[string]]::new()
+        CardReads      = [System.Collections.Generic.List[int]]::new()      # the issue of every board card read (GraphQL)
         Changes        = [System.Collections.Generic.List[string]]::new()
         Unknown        = [System.Collections.Generic.List[string]]::new()
         Transitions    = [System.Collections.Generic.List[object]]::new()
@@ -331,12 +334,14 @@ function Get-FakeBoardSettings {
 }
 
 # Puts an issue on the board as it already stands there: its lane, estimate and priority.
-# -NoStatus leaves the `status` key out, as `gh project item-list` does for an item with no Status yet.
+# -NoStatus leaves the item without a Status; -Archived archives its card (archived_at set),
+# which GitHub keeps but the board no longer shows.
 function Add-FakeBoardItem {
-    param([Parameter(Mandatory)][int]$Issue, [string]$Status = 'Backlog', $Estimate = $null, [string]$Priority = $null, [switch]$NoStatus)
+    param([Parameter(Mandatory)][int]$Issue, [string]$Status = 'Backlog', $Estimate = $null, [string]$Priority = $null, [switch]$NoStatus, [switch]$Archived)
     $item = [pscustomobject]@{
         id = "ITEM_$Issue"; content = [pscustomobject]@{ number = $Issue; repository = $global:FakeGitHub.Repo }
         estimate = $Estimate; priority = $Priority
+        archived_at = $(if ($Archived) { '2026-12-01T00:00:00Z' } else { $null })
     }
     if (-not $NoStatus) { $item | Add-Member -NotePropertyName status -NotePropertyValue $Status }
     $global:FakeGitHub.Board.Add($item)
@@ -351,7 +356,8 @@ function Get-FakeBoardItem {
 # An issue as the owner opened it. Its last activity (updated_at) is now, unless
 # -IdleMinutes puts it that far in the past; every change the fake makes to it moves
 # it forward again, as GitHub does. -Estimate / -Priority put it on the project board
-# with those fields set, as a board the owner keeps by hand.
+# with those fields set, as a board the owner keeps by hand — and so state that board's
+# settings in the process environment (Get-FakeBoardSettings), as setup leaves them.
 function Add-FakeIssue {
     param(
         [Parameter(Mandatory)][int]$Number,
@@ -391,7 +397,10 @@ function Add-FakeIssue {
         $global:FakeGitHub.Board.Add([pscustomobject]@{
             id = "ITEM_$Number"; content = [pscustomobject]@{ number = $Number; repository = $global:FakeGitHub.Repo }
             status = 'Backlog'; estimate = $(if ($Estimate -gt 0) { $Estimate } else { $null }); priority = $(if ($Priority) { $Priority } else { $null })
+            archived_at = $null
         })
+        $settings = Get-FakeBoardSettings
+        foreach ($k in $settings.Keys) { [System.Environment]::SetEnvironmentVariable($k, $settings[$k]) }
     }
 }
 
@@ -988,6 +997,68 @@ function Select-FakeJqField {
     return "$($Object.($Matches[1]))"
 }
 
+# ── The board's two reads ─────────────────────────────────────────────────────
+
+# The GraphQL answer for one issue's projectItems: its cards on the board, each with the
+# board's number and owner and its field values by field id — an archived card only when
+# the query asks for archived items too (GitHub's default). Every card read, refused or
+# answered, is recorded in CardReads by issue number. RefuseBoard fails it.
+function Get-FakeBoardCardAnswer {
+    param([Parameter(Mandatory)]$Request)
+    $fake = $global:FakeGitHub
+    $v = $Request.variables
+    $number = [int]$v.number
+    $fake.CardReads.Add($number)
+    if ($fake.RefuseBoard) { Stop-FakeGh 1 'gh: API rate limit exceeded for installation (HTTP 403)' }
+    if ("$($v.owner)/$($v.name)" -ne $fake.Repo) { Stop-FakeGh 1 "gh: Could not resolve to a Repository with the name '$($v.owner)/$($v.name)'." }
+    $withArchived = $Request.query -notmatch 'includeArchived:\s*false'
+    $p = $fake.Project
+    $nodes = @(if ($p) {
+        foreach ($item in @($fake.Board | Where-Object { $_.content.number -eq $number -and $_.content.repository -eq $fake.Repo })) {
+            if ($item.archived_at -and -not $withArchived) { continue }
+            $values = @(foreach ($f in $p.Fields) {
+                $key = switch ($f.name) { 'Status' { 'status' } 'Estimate' { 'estimate' } 'Priority' { 'priority' } default { '' } }
+                if (-not $key -or -not $item.PSObject.Properties[$key] -or $null -eq $item.$key) { continue }
+                if ($key -eq 'estimate') { [ordered]@{ number = [double]$item.$key; field = @{ id = $f.id } } }
+                else { [ordered]@{ name = "$($item.$key)"; field = @{ id = $f.id } } }
+            })
+            [ordered]@{
+                id = $item.id; isArchived = [bool]$item.archived_at
+                project = @{ number = $p.Number; owner = @{ login = $p.Owner } }
+                fieldValues = @{ nodes = $values }
+            }
+        }
+    })
+    return (@{ data = @{ repository = @{ issue = @{ projectItems = @{ nodes = $nodes } } } } } | ConvertTo-Json -Depth 10 -Compress)
+}
+
+# The REST listing of the board's items (GET orgs/<owner>/projectsV2/<n>/items) under its
+# q filter — repo:, is:issue, is:closed (the fake issue's state) and -status: — each item
+# with content_type, archived_at and content.number, one JSON object a line as `--jq
+# '.[] | @json'` gives them: every page under --paginate, else the first per_page.
+# RefuseBoard fails it; any other filter term is a call the fake does not know.
+function Get-FakeBoardItemListing {
+    param([string]$Owner, [int]$Number, [hashtable]$Query, [bool]$Paginate)
+    $fake = $global:FakeGitHub
+    if ($fake.RefuseBoard) { Stop-FakeGh 1 'gh: Bad Gateway (HTTP 502)' }
+    if (-not $fake.Project -or $fake.Project.Owner -ne $Owner -or $fake.Project.Number -ne $Number) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+    $items = @($fake.Board)
+    foreach ($term in @("$($Query['q'])" -split '\s+' | Where-Object { $_ })) {
+        $items = @(switch -Regex ($term) {
+            '^repo:(.+)$'    { $repo = $Matches[1]; $items | Where-Object { $_.content.repository -eq $repo } }
+            '^is:issue$'     { $items }
+            '^is:closed$'    { $items | Where-Object { $i = $fake.Issues["$($_.content.number)"]; $i -and $i.State -eq 'CLOSED' } }
+            '^-status:(.+)$' { $lane = $Matches[1]; $items | Where-Object { -not $_.PSObject.Properties['status'] -or $_.status -ne $lane } }
+            default          { throw 'unknown' }
+        })
+    }
+    $perPage = if ($Query['per_page']) { [int]$Query['per_page'] } else { 30 }
+    if (-not $Paginate) { $items = @($items | Select-Object -First $perPage) }
+    return (@($items | ForEach-Object {
+        [ordered]@{ id = $_.id; content_type = 'Issue'; archived_at = $_.archived_at; content = @{ number = $_.content.number } } | ConvertTo-Json -Depth 4 -Compress
+    }) -join "`n")
+}
+
 # ── The dispatcher: one gh call ───────────────────────────────────────────────
 
 function Invoke-FakeGh {
@@ -1052,11 +1123,15 @@ function Invoke-FakeGhRoute {
         '^auth status$' { return "github.com`n  ✓ Logged in to github.com account $($fake.Login) (fake)" }
 
         '^api graphql$' {
-            # Only the Status field's two Projects v2 calls setup makes: read its options
-            # with their colour and description, and replace them (options sent with an id
-            # keep it, a new one gets a fresh id).
+            # One issue's card on the board (issue.projectItems), and the Status field's two
+            # Projects v2 calls setup makes: read its options with their colour and
+            # description, and replace them (options sent with an id keep it, a new one gets
+            # a fresh id).
             if (-not $Flags['--input']) { throw 'unknown' }
             $request = Read-FakeBodyFile -Path $Flags['--input'] | ConvertFrom-Json
+            if ($request.query -match '^\s*query\b' -and $request.query -match '\bprojectItems\(') {
+                return Get-FakeBoardCardAnswer -Request $request
+            }
             $field   = @($fake.Project.Fields | Where-Object id -eq $request.variables.field) | Select-Object -First 1
             if (-not $field) { Stop-FakeGh 1 "gh: Could not resolve to a node with the global id of '$($request.variables.field)'" }
             if ($request.query -match '^\s*query\b' -and $request.query -match 'options \{ id name color description \}') {
@@ -1107,6 +1182,10 @@ function Invoke-FakeGhRoute {
                     return ($record.RepoSettings | ConvertTo-Json -Depth 6 -Compress)
                 }
                 throw 'unknown'
+            }
+            # The board's items over REST, filtered by q (repo:, is:issue, is:closed, -status:).
+            if ($path -match '^orgs/([^/]+)/projectsV2/(\d+)/items$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.BoardItems) {
+                return Get-FakeBoardItemListing -Owner $Matches[1] -Number ([int]$Matches[2]) -Query $query -Paginate ([bool]$Flags['--paginate'])
             }
             if ($path -notmatch '^repos/([^/]+/[^/]+)/(.+)$') { throw 'unknown' }
             $slug = $Matches[1]
@@ -1639,20 +1718,13 @@ function Invoke-FakeGhRoute {
             $fake.Changes.Add("board field $name created")
             return ''
         }
-        '^project item-list$' {
-            if ($fake.RefuseBoard) { Stop-FakeGh 1 'gh: Could not resolve to a ProjectV2 with the number 0.' }
-            # As gh: at most --limit items (30 when absent), totalCount the whole board.
-            $limit = if ($Flags['--limit']) { [int]$Flags['--limit'] } else { 30 }
-            $items = @($fake.Board | Select-Object -First $limit)
-            return (@{ items = $items; totalCount = $fake.Board.Count } | ConvertTo-Json -Depth 6 -Compress)
-        }
         '^project item-add$' {
             if ($Flags['--url'] -notmatch '/issues/(\d+)$') { throw 'unknown' }
             $n = [int]$Matches[1]
             # As GitHub's add-item: an issue already on the board answers its existing item.
             $existing = Get-FakeBoardItem -Issue $n
             if ($existing) { return ($existing | Select-Object id | ConvertTo-Json -Compress) }
-            $item = [pscustomobject]@{ id = "ITEM_$n"; content = [pscustomobject]@{ number = $n; repository = $fake.Repo }; estimate = $null; priority = $null }
+            $item = [pscustomobject]@{ id = "ITEM_$n"; content = [pscustomobject]@{ number = $n; repository = $fake.Repo }; estimate = $null; priority = $null; archived_at = $null }
             $fake.Board.Add($item)
             $fake.Changes.Add("#${n}: added to the board")
             return ($item | Select-Object id | ConvertTo-Json -Compress)

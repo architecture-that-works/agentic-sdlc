@@ -146,12 +146,12 @@ function Set-JourneyBoard {
     foreach ($k in $settings.Keys) { [System.Environment]::SetEnvironmentVariable($k, $settings[$k]) }
 }
 
-# What the module read from a board — its items and its id — lasts for one process in
-# a real run; between journeys it is forgotten, so each one reads its own board.
+# What the module read from a board — each issue's card and its id — lasts for one
+# process in a real run; between journeys it is forgotten, so each one reads its own board.
 function Reset-JourneyBoardCache {
     & (Get-Module Orchestrator) {
-        $script:_CachedItems = $null; $script:_CachedProjectId = $null
-        $script:_ProjectIdFailed = $false; $script:_ItemsFailed = $false
+        $script:_CachedCards = @{}; $script:_CachedProjectId = $null
+        $script:_ProjectIdFailed = $false; $script:_BoardReadFailed = $false
     }
 }
 
