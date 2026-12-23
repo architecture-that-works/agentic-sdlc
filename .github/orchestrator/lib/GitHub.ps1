@@ -1404,26 +1404,43 @@ function Clear-StateLabels {
 
 # The issue's close as REST gives it: state (open | closed), state_reason (completed |
 # not_planned | duplicate | null), closed_by (the closer's login), pull_request (true
-# for a pull request) and labels. Read from the fields, never from text. Throws on a
-# failed read.
+# for a pull request) and labels. Read from the fields, never from text. Read through
+# Invoke-GhRead, so a read that still fails after its retries throws read_failed (#656).
 $KanbanIssueCloseJq = '{state: .state, state_reason: .state_reason, closed_by: .closed_by.login, pull_request: (.pull_request != null), labels: [.labels[].name]}'
 
 function Get-IssueClose {
     param([Parameter(Mandatory)][int]$IssueNumber)
-    $raw = gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq $KanbanIssueCloseJq 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw "Could not read issue #${IssueNumber}: $($raw.Trim())" }
+    $raw = Invoke-GhRead -Step "read issue #$IssueNumber (close)" -Block {
+        gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq $KanbanIssueCloseJq 2>&1 | Out-String
+    }
     return $raw | ConvertFrom-Json
 }
 
 # The issue's dependency summary as REST gives it ({ blocked_by; blocking; ... }), or
-# nothing when it serves none. Throws when the issue cannot be read.
+# nothing when it serves none. Read through Invoke-GhRead, so a read that still fails
+# after its retries throws read_failed (#656); a read that succeeds with no summary is $null.
 $KanbanDependencySummaryJq = '.issue_dependencies_summary'
 function Get-IssueDependencySummary {
     param([Parameter(Mandatory)][int]$IssueNumber)
-    $raw = gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq $KanbanDependencySummaryJq 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) { throw "Could not read issue #${IssueNumber}: $($raw.Trim())" }
+    $raw = "$(Invoke-GhRead -Step "read issue #$IssueNumber (dependencies)" -Block {
+        gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq $KanbanDependencySummaryJq 2>&1 | Out-String
+    })"
     if (-not $raw.Trim() -or $raw.Trim() -eq 'null') { return $null }
     return $raw | ConvertFrom-Json
+}
+
+# A split parent's child -IssueNumber as REST gives it: { Number; State (open | closed);
+# Reason (its state_reason); Title }, for Get-SplitClose. -ParentNumber names the parent,
+# for the log. Read through Invoke-GhRead, so a read that still fails after its retries
+# throws read_failed (#656).
+$KanbanSplitChildJq = '{state, state_reason, title}'
+function Get-SplitChild {
+    param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][int]$ParentNumber)
+    $raw = Invoke-GhRead -Step "read child issue #$IssueNumber of #$ParentNumber" -Block {
+        gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq $KanbanSplitChildJq 2>&1 | Out-String
+    }
+    $child = $raw | ConvertFrom-Json
+    return [pscustomobject]@{ Number = $IssueNumber; State = "$($child.state)"; Reason = "$($child.state_reason)"; Title = "$($child.title)" }
 }
 
 # The open issues that block issue -IssueNumber ("blocked by" relationship), by number:
