@@ -1011,7 +1011,7 @@ function Start-UnblockedQueue {
         return 'nothing'
     }
 
-    $out = Start-QueueRun -Description 'dispatching the implement queue'
+    $out = Start-QueueRun
     if ($LASTEXITCODE -ne 0) { throw "Could not start the implement queue: $(($out | Out-String).Trim())" }
     Write-Log "#$IssueNumber closed and freed an agent:backlog issue — implement queue started." -Color Green
     return 'started'
