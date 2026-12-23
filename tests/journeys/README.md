@@ -127,8 +127,12 @@ the fake engine, for the engine adapter's own tables only.
   run not completed. `RefuseRuns` and `RefuseSurvey` make the runs listing and the open-issues
   listing fail. Set-FakeGhFailure makes the next N calls that match a pattern fail with an
   exit code and gh's message (`HTTP 503` by default) before they answer as usual, and every
-  Start-Sleep is recorded in `Sleeps`, never waited, so a retry's back-off costs no time. `RefuseRefineRead` makes refine's issue read (title, body and comments) fail,
-  while the body-only carrier read and the title and body reads still answer. A `gh` call it does not know fails the test and names the call.
+  Start-Sleep is recorded in `Sleeps`, never waited, so a retry's back-off costs no time; `-After`
+  lets that many matching calls answer first, so one body write among several can fail. Issues
+  and comments are read and written over REST only, and `BodyWrites` keeps every body write in
+  order. `RefuseGraphql` fails every GraphQL call — `gh issue`, `gh pr`, `gh project`, `gh repo
+  view`, `gh api graphql`, the board's included — while REST still answers: the App's GraphQL
+  limit used up. A `gh` call it does not know fails the test and names the call.
 - **The fake engine** replaces `Invoke-EngineTask` and replays what each Task is scripted to
   return, in order: an outcome, a reply, a checked answer (a call with a schema that finishes
   without one ends on `no_answer`, as the adapter's does; a spent allowance is the outcome

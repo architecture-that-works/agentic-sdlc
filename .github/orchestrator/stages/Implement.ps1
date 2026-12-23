@@ -377,7 +377,7 @@ function Invoke-Develop {
             Write-Log "⚠️ Skills directory is empty — agent constraints will not be applied." -Color Yellow
         }
 
-        $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $issue  = Read-Issue -IssueNumber $Number -What 'implement prompt'
         $prompt = Format-DevelopPrompt -Number $Number -Branch $Branch -Title $issue.title -Body $issue.body `
             -SignalComments @(Get-SignalComments -IssueNumber $Number) `
             -OwnerComments (Format-OwnerComments -IssueNumber $Number) `
@@ -853,7 +853,8 @@ function Invoke-Implement {
             Write-Log "  ⚠️ Issue #$IssueNumber reached Implementing without full alignment (refined+architected+planned). Proceeding; run 'pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine' next time to align before backlog." -Color Yellow
         }
 
-        $meta           = gh issue view $IssueNumber --repo $KanbanRepo --json title | ConvertFrom-Json
+        # Over REST (Read-Issue): a failed read throws read_failed, never a nameless branch feature/<n>- (#645).
+        $meta           = Read-Issue -IssueNumber $IssueNumber -What 'branch name'
         $expectedBranch = Get-BranchName -Number $IssueNumber -Title $meta.title
         $branch         = git rev-parse --abbrev-ref HEAD
 

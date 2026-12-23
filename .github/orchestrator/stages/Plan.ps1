@@ -284,7 +284,7 @@ function Set-PRDSection {
     $body = Read-IssueBody -IssueNumber $IssueNumber -What 'PRD section'
     $newBody = Update-BodySection -Body $body -BeginMarker $KanbanPrdBeginMarker `
         -EndMarker $KanbanPrdEndMarker -Section (Format-PRDSection -Prd $Prd)
-    $null = Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'Lean PRD'
+    Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'Lean PRD'
 }
 
 # ── PRD synthesis (Claude) ──────────────────────────────────────────────────
@@ -294,7 +294,7 @@ function Set-PRDSection {
 # throws (ConvertFrom-PrdRun).
 function Invoke-PrdSynthesis {
     param([int]$IssueNumber)
-    $issue  = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+    $issue  = Read-Issue -IssueNumber $IssueNumber -What 'PRD'
     $prompt = Format-PrdPrompt -Title $issue.title -Body $issue.body -Headings @(Get-IssueHeadings) `
         -DecomposeThreshold $OrchestratorConfig.DecomposeThreshold
     # The copy read when the module was imported, never the branch's.
@@ -498,7 +498,7 @@ function Invoke-PlanDedupe {
     param([int]$IssueNumber)
     # Everything up to the judgement call fails before the agent runs (#565).
     try {
-        $issue    = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $issue    = Read-Issue -IssueNumber $IssueNumber -What 'dedupe'
         $keyTerms = Get-PlanKeyTerms -Title $issue.title -Top 5
         Write-Log "  Key terms: $($keyTerms -join ', ')" -Color DarkGray
 
@@ -728,7 +728,7 @@ function Invoke-Plan {
 
     # Everything up to the engine call fails before the agent runs (#565).
     try {
-        $issue  = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $issue  = Read-Issue -IssueNumber $Number -What 'plan'
         $prompt = Format-PlanPrompt -Title $issue.title -Body $issue.body -OwnerComments (Format-OwnerComments -IssueNumber $Number)
 
         # The copy read when the module was imported, never the branch's.
@@ -747,9 +747,9 @@ function Invoke-Plan {
     $docsRead = Format-DocsReadSection -DocsRead $result.docs_read -ApprovedHosts @($EngineConfig.AllowedWebDomains)
 
     $section = "## Implementation Plan`n`n$planMd`n`n$docsRead"
-    $ok = Set-IssueBodySection -IssueNumber $Number `
+    Set-IssueBodySection -IssueNumber $Number `
         -BeginMarker $KanbanPlanBeginMarker -EndMarker $KanbanPlanEndMarker -Markdown $section
-    if ($ok) { Write-Log "  Implementation Plan written to issue #$Number body." -Color DarkGray }
+    Write-Log "  Implementation Plan written to issue #$Number body." -Color DarkGray
 
     Set-PlanningReadiness -IssueNumber $Number -Stage 'planned' -StageLabel 'plan' -PopulatedBy "plan ($($EngineConfig.Engine))"
 

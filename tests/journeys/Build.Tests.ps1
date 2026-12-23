@@ -826,6 +826,42 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'ends an implement run red with the label as it was, and no error comment, when the issue cannot be read on any attempt' {
+        Add-FakeIssue -Number 36 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 36) -Labels @('agent:backlog')
+        Set-FakeGhFailure -Match 'issues/36 --jq .*title' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
+
+        { Invoke-Orchestration -IssueNumber 36 -From implement } | Should -Throw '*Could not read issue #36 (run start) after 3 attempts:*HTTP 502*'
+
+        Get-FakeStateLabel 36 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 36)
+        Get-FakeTransitions | Should -BeNullOrEmpty
+        @(Get-FakeEngineCalls | Where-Object { $_.Task -like 'Implement*' }) | Should -BeNullOrEmpty
+        Get-RemoteBranches $repo | Should -Be @('main') -Because 'no branch is named from a title that was not read'
+        @(Get-PullRequests).Count | Should -Be 0
+        @(Get-FakeCommentHeadings 36 | Where-Object { $_ -like '🤖❌*' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'ends a round red before ship merges, with the label as it was, and no error comment, when the issue cannot be read after the review' {
+        Add-FakeIssue -Number 37 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 37) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#37): describe the journeys'
+        # GitHub stops answering the issue read while the review runs, on every attempt.
+        $script:labelAtFailure = $null
+        Add-ReviewVerdict -During {
+            $script:labelAtFailure = Get-FakeStateLabel 37
+            Set-FakeGhFailure -Match 'issues/37 --jq .*title' -Times 99 -Message 'gh: Bad Gateway (HTTP 502)'
+        }
+
+        { Invoke-Orchestration -IssueNumber 37 -From implement } | Should -Throw '*Could not read issue #37*after 3 attempts:*HTTP 502*'
+
+        $script:labelAtFailure | Should -Be 'agent:reviewing'
+        Get-FakeStateLabel 37 | Should -Be $script:labelAtFailure -Because (Get-JourneyStory 37)
+        $pr = (Get-PullRequests)[0]
+        $pr.State | Should -Be 'OPEN' -Because 'nothing is merged after a read that failed'
+        $headings = @(Get-FakeCommentHeadings 37)
+        @($headings | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖✅ Merged*' -or $_ -like '🤖🔁*' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'stops a round whose issue the owner shipped meanwhile, and never opens a second pull request' {
         Add-FakeIssue -Number 26 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 26) -Labels @('agent:backlog')
         # The first attempt opens the PR; its CI fails.

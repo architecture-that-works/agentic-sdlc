@@ -175,31 +175,57 @@ function Update-BodySection {
     return "$Body`n`n$Section"
 }
 
-# The one reader of an issue body: for Get-IssueState and for every writer that upserts a
-# section into it (-What names the section, for the log). Read through Invoke-GhRead, so a
-# read that still fails after its retries throws read_failed — never $null (#635).
-function Read-IssueBody {
-    param([int]$IssueNumber, [string]$What)
-    return (Invoke-GhRead -Step "read the body of issue #$IssueNumber ($What)" -Block {
-        gh issue view $IssueNumber --repo $KanbanRepo --json body --jq '.body' 2>&1 | Out-String
-    })
+# The issue fields every stage reads, as one REST answer (GET repos/<repo>/issues/<n>).
+$KanbanIssueJq = '{title: .title, body: .body, state: .state, labels: [.labels[].name]}'
+
+# The one reader of an issue, shared by every stage: { title; body; state; labels[] } over
+# REST — never GraphQL, whose limit every project of the App shares (#645). state is REST's
+# lowercase 'open' or 'closed', labels their names, a missing body ''. Read through
+# Invoke-GhRead, so a read that still fails after its retries throws read_failed; an
+# answer that is not JSON, or has no title or state, throws read_failed too. It never
+# answers with an empty issue (#635). -What names what the read is for, for the log.
+function Read-Issue {
+    param([Parameter(Mandatory)][int]$IssueNumber, [string]$What = '')
+    $step  = "read issue #$IssueNumber$(if ($What) { " ($What)" })"
+    $raw   = "$(Invoke-GhRead -Step $step -Block {
+        gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq $KanbanIssueJq 2>&1 | Out-String
+    })".Trim()
+    $issue = $null
+    if ($raw) { try { $issue = $raw | ConvertFrom-Json -ErrorAction Stop } catch { $issue = $null } }
+    if ($null -eq $issue -or -not "$($issue.title)" -or -not "$($issue.state)") {
+        Stop-Stage -Outcome read_failed -Message "Could not ${step}: gh's answer names no title or state:`n$raw"
+    }
+    return [pscustomobject]@{
+        title  = "$($issue.title)"
+        body   = "$($issue.body)"
+        state  = "$($issue.state)"
+        labels = @($issue.labels | Where-Object { $_ } | ForEach-Object { "$_" })
+    }
 }
 
-# Writes the whole issue body. $false (logged, naming -What) when gh refuses it.
+# The one reader of an issue body: for Get-IssueState and for every writer that upserts a
+# section into it (-What names the section, for the log). The body of Read-Issue, so a
+# failed read throws read_failed — never $null (#635).
+function Read-IssueBody {
+    param([int]$IssueNumber, [string]$What)
+    return (Read-Issue -IssueNumber $IssueNumber -What "body: $What").body
+}
+
+# The one body writer: the whole issue body, PATCH repos/<repo>/issues/<n> over REST, the
+# request a JSON file so the text is sent as it is. Retried like a read (Invoke-GhWrite):
+# a write that still fails after its retries throws write_failed (-What names the
+# section), so no caller goes on as if it were saved (#645). Returns nothing.
 function Write-IssueBody {
     param([int]$IssueNumber, [string]$Body, [string]$What)
     $tmp = New-TemporaryFile
     try {
-        $Body | Out-File $tmp.FullName -Encoding utf8
-        $out = gh issue edit $IssueNumber --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) {
-            Write-Log "  ⚠️ Failed to write $What on #${IssueNumber}: $($out.Trim())" -Color Yellow
-            return $false
+        ConvertTo-Json -InputObject @{ body = $Body } -Compress | Out-File $tmp.FullName -Encoding utf8
+        $null = Invoke-GhWrite -Step "write the $What of issue #$IssueNumber" -Block {
+            gh api --method PATCH "repos/$KanbanRepo/issues/$IssueNumber" --input $tmp.FullName 2>&1 | Out-String
         }
     } finally {
         Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
     }
-    return $true
 }
 
 # Decision: the AGENT-STATE block for a carrier — its JSON fenced between the markers.
@@ -215,7 +241,7 @@ function Set-PlanningState {
     $body = Read-IssueBody -IssueNumber $IssueNumber -What 'state'
     $newBody = Update-BodySection -Body $body -BeginMarker $KanbanStateBeginMarker -EndMarker $KanbanStateEndMarker `
         -Section (Format-CarrierBlock -State $State)
-    $null = Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'planning state'
+    Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'planning state'
 }
 
 # Decision: is the issue ready to be built — refined, architected and planned, with nothing open?
@@ -403,7 +429,7 @@ function Set-AgentBrief {
     $body = Read-IssueBody -IssueNumber $IssueNumber -What 'Agent Brief'
     $newBody = Update-BodySection -Body $body -BeginMarker $KanbanBriefBeginMarker -EndMarker $KanbanBriefEndMarker `
         -Section (Format-AgentBrief -Brief $Brief -PopulatedBy $PopulatedBy -Now (Get-Date))
-    $null = Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'Agent Brief'
+    Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'Agent Brief'
 }
 
 # Upserts a marker-bounded Markdown section into the issue body (Update-BodySection). The
@@ -422,7 +448,7 @@ function Set-IssueBodySection {
     $body = Read-IssueBody -IssueNumber $IssueNumber -What 'body-section'
     $newBody = Update-BodySection -Body $body -BeginMarker $BeginMarker -EndMarker $EndMarker `
         -Section "$BeginMarker`n$Markdown`n$EndMarker"
-    return Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'body section'
+    Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'body section'
 }
 
 # ── Decisions in the issue (the carrier) ─────────────────────────────────────
@@ -496,7 +522,7 @@ function Set-DecisionSection {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)]$State)
     $markdown = Format-DecisionSection -State $State
     if ($null -eq $markdown) { return }
-    $null = Set-IssueBodySection -IssueNumber $IssueNumber `
+    Set-IssueBodySection -IssueNumber $IssueNumber `
         -BeginMarker $KanbanDecisionsBeginMarker -EndMarker $KanbanDecisionsEndMarker `
         -Markdown $markdown
 }
@@ -568,15 +594,15 @@ function Get-CommentsPath {
 # went through the orchestrator carries many comments, so the one wanted can sit beyond
 # the first hundred. Each is { login; type; association; created_at; body }: the author's
 # fields Test-OrchestratorAuthor reads. -Since limits to comments created or edited after
-# that moment (Get-CommentsPath). A failed read throws.
+# that moment (Get-CommentsPath). Read through Invoke-GhRead: a read that still fails after
+# its retries throws read_failed, never a plain error (#645).
 function Read-IssueComments {
     param([Parameter(Mandatory)][int]$IssueNumber, [object]$Since = $null)
 
     $path = Get-CommentsPath -Repo $KanbanRepo -IssueNumber $IssueNumber -Since $Since
     # One JSON object per line (@json), across every page.
     $jq = '.[] | {login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body} | @json'
-    $out = gh api --paginate $path --jq $jq 2>&1
-    if ($LASTEXITCODE -ne 0) { throw "Could not read comments on #${IssueNumber}: $(($out | Out-String).Trim())" }
+    $out = Invoke-GhRead -Step "read the comments on issue #$IssueNumber" -Block { gh api --paginate $path --jq $jq 2>&1 }
     return @($out | Where-Object { "$_".Trim() } | ForEach-Object {
         try { "$_" | ConvertFrom-Json } catch { $null }
     } | Where-Object { $_ })
@@ -1008,7 +1034,7 @@ function Set-AttemptsSection {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)]$State, [int]$Max = 0)
     $markdown = Format-AttemptsSection -State $State -Max $Max
     if ($null -eq $markdown) { return }
-    $null = Set-IssueBodySection -IssueNumber $IssueNumber `
+    Set-IssueBodySection -IssueNumber $IssueNumber `
         -BeginMarker $KanbanAttemptsBeginMarker -EndMarker $KanbanAttemptsEndMarker `
         -Markdown $markdown
 }
@@ -1342,7 +1368,7 @@ function Format-ShippedStopComment {
 
 function Add-ShippedStopComment {
     param([Parameter(Mandatory)][int]$IssueNumber)
-    $title    = (gh issue view $IssueNumber --repo $KanbanRepo --json title | ConvertFrom-Json).title
+    $title    = (Read-Issue -IssueNumber $IssueNumber -What 'title for the branch').title
     $branch   = Get-BranchName -Number $IssueNumber -Title $title
     $mergedPR = @(gh pr list --head $branch --state merged --json number --limit 1 2>$null | ConvertFrom-Json)
     Add-Comment -Number $IssueNumber -Body (Format-ShippedStopComment -MergedPRs $mergedPR)
@@ -1529,19 +1555,28 @@ function Format-CommentBody {
     return $Body
 }
 
-# Posts -Body (Format-CommentBody) on issue -Number; -PullRequest posts on pull request
-# -Number's conversation instead of an issue's.
+# Posts -Body (Format-CommentBody) on issue or pull request -Number: POST
+# repos/<repo>/issues/<n>/comments over REST, where a pull request's conversation comment
+# is an issue comment on its number. Every post is retried (Invoke-GhRetry). -Required
+# marks a comment that asks the owner something: a post that still fails after its
+# retries throws write_failed (Invoke-GhWrite), since nothing would ask again (#645).
+# Any other comment is best-effort: its failure is logged.
 function Add-Comment {
-    param([int]$Number, [string]$Body, [switch]$PullRequest)
+    param([int]$Number, [string]$Body, [switch]$Required)
     $secrets = @(foreach ($name in Get-OrchestratorSecretNames) { [System.Environment]::GetEnvironmentVariable($name) })
     $Body = Format-CommentBody -Body $Body -Secrets $secrets
     $tmp = New-TemporaryFile
     try {
-        $Body | Out-File $tmp.FullName -Encoding utf8
-        $kind = if ($PullRequest) { 'pr' } else { 'issue' }
-        $out = gh $kind comment $Number --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-String
+        ConvertTo-Json -InputObject @{ body = $Body } -Compress | Out-File $tmp.FullName -Encoding utf8
+        $step = "post a comment on #$Number"
+        $post = { gh api --method POST "repos/$KanbanRepo/issues/$Number/comments" --input $tmp.FullName 2>&1 | Out-String }
+        if ($Required) {
+            $null = Invoke-GhWrite -Step $step -Block $post
+            return
+        }
+        $out = Invoke-GhRetry -Description $step -Block $post
         if ($LASTEXITCODE -ne 0) {
-            Write-Log "  ⚠️ Failed to post comment on #${Number}: $($out.Trim())" -Color Yellow
+            Write-Log "  ⚠️ Failed to post comment on #${Number}: $("$out".Trim())" -Color Yellow
         }
     } finally {
         Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
@@ -1726,10 +1761,10 @@ function Test-WorkTreeDirty {
 }
 
 # Decision: who the issue is assigned to — the workflow's actor (-Actor, GITHUB_ACTOR),
-# or the person running it by hand (@me).
+# or the person running it by hand, by their gh login (-Login): REST has no @me.
 function Get-IssueAssignee {
-    param([string]$Actor = '')
-    return $(if ($Actor) { $Actor } else { '@me' })
+    param([string]$Actor = '', [string]$Login = '')
+    return $(if ($Actor) { $Actor } else { $Login })
 }
 
 function New-FeatureBranch {
@@ -1784,7 +1819,13 @@ function New-FeatureBranch {
         Write-Log "  Stashed leftover changes on $branch before retry." -Color DarkGray
     }
 
-    gh issue edit $Number --repo $KanbanRepo --add-assignee (Get-IssueAssignee -Actor $env:GITHUB_ACTOR) 2>&1 | Out-Null
+    $login    = if ($env:GITHUB_ACTOR) { '' } else { "$(gh api user --jq '.login' 2>$null)".Trim() }
+    $assignee = Get-IssueAssignee -Actor $env:GITHUB_ACTOR -Login $login
+    if ($assignee) {
+        $null = Invoke-GhRetry -Description "assign issue #$Number" -Block {
+            gh api --method POST "repos/$KanbanRepo/issues/$Number/assignees" -f "assignees[]=$assignee" 2>&1 | Out-String
+        }
+    }
     Write-Log "  Branch $branch — ready." -Color DarkGray
     return $branch
 }
@@ -1863,6 +1904,19 @@ function Invoke-GhRead {
     $out = Invoke-GhRetry -Description $Step -Block $Block
     if ($LASTEXITCODE -ne 0) {
         Stop-Stage -Outcome read_failed -Message "Could not $Step after $script:GhRetryMaxAttempts attempts:`n$("$out".Trim())"
+    }
+    return $out
+}
+
+# The one GitHub write that never passes as saved when it was not (#645): Invoke-GhRead's
+# sibling for a body write and a required comment. Runs -Block, a `gh` write, through
+# Invoke-GhRetry and returns its output; when the last attempt still exits non-zero it
+# throws write_failed (Stop-Stage) naming -Step, the attempts made and gh's last output.
+function Invoke-GhWrite {
+    param([Parameter(Mandatory)][string]$Step, [Parameter(Mandatory)][scriptblock]$Block)
+    $out = Invoke-GhRetry -Description $Step -Block $Block
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Stage -Outcome write_failed -Message "Could not $Step after $script:GhRetryMaxAttempts attempts:`n$("$out".Trim())"
     }
     return $out
 }

@@ -10,7 +10,9 @@
     architect's placement call (placement written; unknown when it ends without an answer), its Docs
     read subsection (entries, "none", an off-site link), a plan
     that ends without a checked answer, the questioning's tools and turn
-    budget, and the outsider's issue. Enters only through Invoke-Orchestration
+    budget, the outsider's issue, an issue read that fails mid-refine, a refine and a
+    reply with every GraphQL call failing, and a decision request that cannot be
+    posted. Enters only through Invoke-Orchestration
     (-From refine | comment) and asserts what the owner sees: the label, the comments,
     the sections of the issue body and the issues created.
 #>
@@ -1373,31 +1375,94 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
-    It 'ends the round after the second attempt when refine fails before the agent runs the same way twice' {
-        $max = Get-OrchestratorSetting -Name MaxRetries
+    It 'ends the run red with the label as it was and nothing decided when the issue cannot be read mid-refine' {
         Add-FakeIssue -Number 17 -Title 'Greet the visitor by name' -Body (New-IssueBody)
-        $global:FakeGitHub.RefuseRefineRead = $true
+        Add-RefineEstimate
+        # GitHub stops answering the issue read while the questioning runs, on every attempt.
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer) -During {
+            Set-FakeGhFailure -Match 'issues/17 --jq .*title' -Times 99 -Message 'gh: Bad Gateway (HTTP 502)'
+        }
 
-        $null = Invoke-Orchestration -IssueNumber 17 -From refine
+        { Invoke-Orchestration -IssueNumber 17 -From refine } | Should -Throw '*Could not read issue #17*after 3 attempts:*HTTP 502*'
 
-        Get-FakeStateLabel 17 | Should -Be 'agent:failed' -Because (Get-JourneyStory 17)
+        Get-FakeStateLabel 17 | Should -Be 'agent:refining' -Because (Get-JourneyStory 17)
+        $body = (Get-FakeIssue 17).Body
+        $body | Should -Not -Match '## Agent Brief'
         $carrier = Get-CarrierState 17
-        $carrier.attempt_count | Should -Be 2
-        $carrier.failed_at | Should -Be 'refine'
-        @($carrier.attempts).Count | Should -Be 2
-        $reasons = @($carrier.attempts | ForEach-Object { $_.reason } | Select-Object -Unique)
-        $reasons.Count | Should -Be 1
-        Get-FakeEngineCalls -Task Refine | Should -BeNullOrEmpty
+        [bool]$carrier.readiness.refined.done | Should -BeFalse
+        @($carrier.attempts | Where-Object { $_ }) | Should -BeNullOrEmpty -Because 'a failed read is not a refine attempt'
         Get-FakeEngineCalls -Task Architect | Should -BeNullOrEmpty
-        Get-FakeEngineCalls -Task Plan | Should -BeNullOrEmpty
-        $headings = @(Get-FakeCommentHeadings 17)
-        # The refine round records each attempt in the carrier and posts no per-attempt comment.
-        @($headings | Where-Object { $_ -like '🤖🔁 Attempt*' }) | Should -BeNullOrEmpty
-        @($headings | Where-Object { $_ -like "🤖❌ Refine failed after $max attempts*" }) | Should -BeNullOrEmpty
-        $headings[-1] | Should -Be '🤖❌ Stopped — the same failure happened twice before the agent ran at **refine**'
-        $stop = (Get-FakeComments 17)[-1].Body
-        $stop | Should -Match ('(?s)```text\s+' + [regex]::Escape($reasons[0]))
-        $stop | Should -Match 'comment on this issue — that starts a new round'
+        @(Get-FakeCommentHeadings 17 | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖⏸*' -or $_ -like '🤖✅*' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'goes from refine to agent:backlog and records the owner''s reply while every GraphQL call fails, the board''s included' {
+        Set-JourneyBoard
+        Add-FakeIssue -Number 18 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        $global:FakeGitHub.RefuseGraphql = $true
+        $question = [ordered]@{
+            text = 'Greet by first name or full name?'; raised_by = 'refine'
+            decision = 'First name — because it reads friendlier'
+            alternatives = @('Full name — formal', 'Whatever the visitor typed — no parsing')
+        }
+        Add-RefineEstimate
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($question))
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 18 -From refine
+
+        Get-FakeStateLabel 18 | Should -Be 'human:decision' -Because (Get-JourneyStory 18)
+        (Get-FakeCommentHeadings 18)[-1] | Should -Be '🤖⏸ Needs your decision — 1 question(s) before this can be built:'
+
+        Add-FakeComment -Issue 18 -Body 'ok'
+        Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @([ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }))
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 18 -From comment
+
+        Get-FakeStateLabel 18 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 18)
+        $decided = @((Get-CarrierState 18).decided_questions | Where-Object { $_.text -eq $question.text })
+        $decided.Count | Should -Be 1
+        $decided[0].decision | Should -Be 'Greet by first name.'
+        (Get-FakeIssue 18).Body | Should -Match 'Greet by first name or full name\? → Greet by first name\.'
+        (Get-FakeCommentHeadings 18)[-1] | Should -BeLike '🤖✅ Ready — refined, architected and planned*'
+        @(Get-FakeCommentHeadings 18 | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty
+        # Every GraphQL call was refused — the board's too — and none of them was an issue or comment call.
+        $refused = @($global:FakeGitHub.Calls | Where-Object { $_ -match '^gh (issue|pr|project) |^gh api graphql' })
+        $refused | Should -Not -BeNullOrEmpty
+        @($refused | Where-Object { $_ -match '^gh (issue (view|edit|comment)|pr comment) ' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'asks nobody and changes no label when the decision request cannot be posted, and asks on the next run' {
+        Add-FakeIssue -Number 19 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        $question = [ordered]@{
+            text = 'Greet by first name or full name?'; raised_by = 'refine'
+            decision = 'First name — because it reads friendlier'
+            alternatives = @('Full name — formal', 'Whatever the visitor typed — no parsing')
+        }
+        Add-RefineEstimate
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($question))
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+        Set-FakeGhFailure -Match 'POST repos/.*/issues/19/comments' -Body '^🤖⏸' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
+
+        { Invoke-Orchestration -IssueNumber 19 -From refine } | Should -Throw '*Could not post a comment on #19 after 3 attempts:*HTTP 502*'
+
+        Get-FakeStateLabel 19 | Should -Be 'agent:refining' -Because (Get-JourneyStory 19)
+        $carrier = Get-CarrierState 19
+        @($carrier.open_questions).text | Should -Be @($question.text) -Because 'the question is kept for the next run'
+        $carrier.PSObject.Properties['questions_asked_at'] | Should -BeNullOrEmpty -Because 'nothing was asked'
+        @(Get-FakeCommentHeadings 19 | Where-Object { $_ -like '🤖⏸*' -or $_ -like '🤖❌*' }) | Should -BeNullOrEmpty
+
+        # The hourly check or the next event runs refine again: no reply yet, so it asks.
+        $null = Invoke-Orchestration -IssueNumber 19 -From refine
+
+        Get-FakeStateLabel 19 | Should -Be 'human:decision' -Because (Get-JourneyStory 19)
+        @(Get-FakeCommentHeadings 19 | Where-Object { $_ -like '🤖⏸*' }) | Should -Be @('🤖⏸ Needs your decision — 1 question(s) before this can be built:')
+        (Get-CarrierState 19).questions_asked_at | Should -Not -BeNullOrEmpty
         Assert-JourneyClean
     }
 
