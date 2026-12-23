@@ -541,6 +541,12 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
+      # test.ps1 scopes Pester by the merge-base with origin/HEAD, from local git only;
+      # a checkout leaves origin/HEAD unset, so without this every run is the full Pester run.
+      - name: Set origin/HEAD
+        shell: bash
+        run: git remote set-head origin "${{ github.event.repository.default_branch }}"
+
       # Only picks the issue: the named one, or, when none is named, the one the
       # orchestrator's queue takes next (Get-NextQueuedIssue — the lowest-numbered open
       # agent:backlog issue; a parent split into child issues rests at agent:split and is
@@ -644,6 +650,12 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
+
+      # test.ps1 scopes Pester by the merge-base with origin/HEAD, from local git only;
+      # a checkout leaves origin/HEAD unset, so without this every run is the full Pester run.
+      - name: Set origin/HEAD
+        shell: bash
+        run: git remote set-head origin "${{ github.event.repository.default_branch }}"
 
       - name: Ship
         shell: pwsh
