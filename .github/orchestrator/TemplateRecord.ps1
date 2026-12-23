@@ -1,9 +1,10 @@
 #Requires -Version 7.0
 <#
-    The template record and the Pester decision, dot-sourced by update.ps1 and test.ps1,
-    loaded by the module (Orchestrator.psm1) for setup's claim, and called by their decision
-    table (tests/decisions/PesterDecision.Tests.ps1). Pure: no git, no gh, no file, no
-    console — the callers read those at their edges and hand the lines in.
+    The template record and the Pester decision, dot-sourced by update.ps1 and test.ps1 (and,
+    for the owned-list parser, by .github/checks/check-label-set.ps1), loaded by the module
+    (Orchestrator.psm1) for setup's claim, and called by their decision table
+    (tests/decisions/PesterDecision.Tests.ps1). Pure: no git, no gh, no file, no console — the
+    callers read those at their edges and hand the lines in.
 
     The template record ($TemplateRecordPath) is a JSON document in a project:
     { "template": "<owner>/<name>", "commit": "<40-hex sha>", "files": { "<path>": "<blob id>" } },

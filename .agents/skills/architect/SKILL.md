@@ -109,7 +109,7 @@ Run before any code is committed to a PR. Steps:
 
 After generating the topology report, cross-reference findings with open GitHub Issues:
 ```bash
-gh issue list --label architecture --json number,title,body | jq '.[] | ...'
+gh issue list --search "<terms> in:title,body" --state open --json number,title,body | jq '.[] | ...'
 ```
 Flag any open issue that overlaps with the current blast-radius. Prevents duplicate work.
 

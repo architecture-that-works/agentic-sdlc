@@ -94,7 +94,8 @@ template's files. Clone it, then:
    lacks. It keeps every other option of that field, and creates any missing Estimate and
    Priority fields. It writes the IDs to `.env` and to repository variables, provisions the
    labels (the `agent:*` / `human:*` ones from `$StateLabels`, with their colour and
-   description), and sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the
+   description) and deletes every other label but Dependabot's own (`dependencies` and the
+   labels on Dependabot's pull requests), naming each one it deletes, and sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the
    template it also makes the copy the project's own, once, with the repository's name and
    description read from GitHub: the name and description in `pyproject.toml` and the lock file
    (so the page at `/` shows the project's name and version), an MIT `LICENSE` in
@@ -157,10 +158,13 @@ flowchart LR
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.
 - **Labels are the orchestrator's, not yours.** Write issues without labels. Refine sets
-  `agent:backlog`, `human:decision` or `agent:split`; ship sets `human:approval`. Setup
-  creates only these state labels. A project set up before may still have `planning`,
-  `enhancement` and `bug`: no stage reads them, so delete them by hand under **Issues →
-  Labels** if you like. The orchestrator never deletes a label.
+  `agent:backlog`, `human:decision` or `agent:split`; ship sets `human:approval`. The label
+  set is `$StateLabels` in `lib/Config.ps1`: a new label is a change to that table, held at
+  `human:approval`. Setup creates these state labels and deletes every other one — GitHub's
+  defaults, an old `planning` — except Dependabot's, which Dependabot keeps applying to its
+  own pull requests. The label-set check (`.github/checks/check-label-set.ps1`) fails a
+  skill, workflow or script that names any other label. A label you add by hand afterwards
+  is yours: nothing removes it, unless you run setup again.
 - **No agent opens an issue.** The implementing agent proposes each follow-up in its closing
   note: a title, why it is needed, and whether it waits on you. Once the pull request merges
   (by the workflow or by you), the orchestrator opens each one without labels, ending with

@@ -152,9 +152,9 @@ layers ripple back.
 ## GitHub Issue Research Loop — Full Procedure
 
 ```bash
-# 1. List open architecture-related issues
-gh issue list --label architecture --json number,title,body,labels \
-  | jq '.[] | {number, title, labels: [.labels[].name]}'
+# 1. List open issues that mention the blast radius (<terms>: the affected modules, files or concepts)
+gh issue list --search "<terms> in:title,body" --state open --json number,title,body \
+  | jq '.[] | {number, title}'
 
 # 2. Search for issues mentioning affected modules
 gh search issues --repo <owner>/<repo> "<module-name>" \
