@@ -57,9 +57,9 @@ jobs:
       # change touches a template-owned file that differs from .github/template-record.json,
       # and the summary says whether it ran and why; `-Full` forces it (tests/README.md
       # § When Pester runs).
-      # Budget: the default is about twice the template's own run time, as the command's
-      # summary prints it; a project that leaves template files alone runs only its pytest
-      # within it. A project sets the TEST_TIMEOUT_MINUTES repository variable as its own
+      # Budget: the template's own suite time, as the command's summary prints it, stays at
+      # or under half the default; a project that leaves template files alone runs only its
+      # pytest within it. A project sets the TEST_TIMEOUT_MINUTES repository variable as its own
       # tests grow (.github/orchestrator/README.md § Test time limit). The step-level
       # timeout guards the suite's own runtime, independent of install/cache cost.
       - run: pwsh -NoProfile -File .github/orchestrator/test.ps1

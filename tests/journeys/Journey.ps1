@@ -14,11 +14,16 @@
     at the same relative paths. The import also sets a
     recording-only breakpoint on every exported function, so the export-reach report
     (ExportReach.Tests.ps1, run last) knows which ones the journeys and tables reached.
+    Each breakpoint removes itself on its first hit, so the thousands of later calls run
+    without one; a fresh record ($global:OrchestratorExportReach reset to $null, as the
+    full test command does before its Pester run) sets them all again on the next load
+    of this file.
 
     Then loads the fakes (tests/fakes/): GitHub, the engine, the repo, and the stand-in
     CLI that the engine adapter's own tables run against.
-    Start-Journey gives one journey a fresh set of them, with `gh` and
-    Invoke-EngineTask mocked in the module's scope (and the stand-in full test command
+    Start-Journey gives one journey a fresh set of them, with the fake `gh` in front of the
+    CLI (a plain function, until Stop-Journey) and Invoke-EngineTask mocked in the
+    module's scope (and the stand-in full test command
     run in the test's own process, unless -RealTestProcess), points the run context at the
     fake's repository (GITHUB_REPOSITORY, GITHUB_DEFAULT_BRANCH), clears every setting
     of the machine it runs on (the KANBAN_* variables, the repository owner) and the board
@@ -44,12 +49,24 @@ if (-not (Get-Module Orchestrator)) {
     } finally {
         foreach ($n in $names) { [System.Environment]::SetEnvironmentVariable($n, $saved[$n]) }
     }
-    # Each call of an exported function is recorded by name, wherever it comes from — a
-    # journey, a table, a Command, or the module itself.
+}
+
+# Each exported function's first call is recorded by name, wherever it comes from — a
+# journey, a table, a Command, or the module itself — and its breakpoint then removes
+# itself. Set again for each fresh record: none yet, or the full test command reset it.
+if ($null -eq $global:OrchestratorExportReach) {
+    if ($global:OrchestratorExportReachBreakpoints) {
+        foreach ($id in @($global:OrchestratorExportReachBreakpoints.Values)) { Remove-PSBreakpoint -Id $id -ErrorAction SilentlyContinue }
+    }
+    $global:OrchestratorExportReach = @{}
+    $global:OrchestratorExportReachBreakpoints = @{}
     foreach ($name in @((Get-Module Orchestrator).ExportedFunctions.Keys)) {
         $record = [scriptblock]::Create(
-            "if (`$null -eq `$global:OrchestratorExportReach) { `$global:OrchestratorExportReach = @{} }; `$global:OrchestratorExportReach['$name'] = `$true")
-        $null = Set-PSBreakpoint -Command $name -Action $record
+            "`$global:OrchestratorExportReach['$name'] = `$true; " +
+            "if (`$global:OrchestratorExportReachBreakpoints.ContainsKey('$name')) { " +
+            "Remove-PSBreakpoint -Id `$global:OrchestratorExportReachBreakpoints['$name'] -ErrorAction SilentlyContinue; " +
+            "`$global:OrchestratorExportReachBreakpoints.Remove('$name') }")
+        $global:OrchestratorExportReachBreakpoints[$name] = (Set-PSBreakpoint -Command $name -Action $record).Id
     }
 }
 
@@ -103,8 +120,9 @@ function Start-Journey {
     if ($RealTestProcess) { $global:OrchestratorRealTestProcessJourneys = 1 + [int]$global:OrchestratorRealTestProcessJourneys }
     elseif (-not $NoRepo) { Install-FakeTestCommand }
     # The orchestrator's console log stays in its log file (in the repo's folder);
-    # the run's output is Pester's. $env:JOURNEY_LOG shows it.
-    if (-not $env:JOURNEY_LOG) { Mock Write-Host -ModuleName Orchestrator -MockWith { } }
+    # the run's output is Pester's. $env:JOURNEY_LOG shows it. A plain function in the
+    # module's own scope, not a Pester mock (far cheaper per call); Stop-Journey removes it.
+    if (-not $env:JOURNEY_LOG) { & (Get-Module Orchestrator) { function script:Write-Host { } } }
     # The board, local CI and the rest of the KANBAN_* settings are settings of the
     # machine that runs a journey, not of the journey, and so are the workflow run a
     # CI runner is in and its job summary, and the App a workflow run signs in as: cleared
@@ -129,6 +147,8 @@ function Start-Journey {
 function Stop-Journey {
     param($Repo)
     if (-not $Repo) { return }
+    Uninstall-FakeGitHub
+    & (Get-Module Orchestrator) { Remove-Item -LiteralPath 'function:script:Write-Host' -Force -ErrorAction SilentlyContinue }
     foreach ($n in @([System.Environment]::GetEnvironmentVariables('Process').Keys | Where-Object { "$_" -like 'KANBAN_*' })) {
         [System.Environment]::SetEnvironmentVariable($n, $null)
     }
