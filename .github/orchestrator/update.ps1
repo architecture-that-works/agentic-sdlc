@@ -16,15 +16,22 @@
     template — it says so and stops, with no git or gh write. Otherwise it:
 
       1. fetches the template's default branch from its clone_url and the project's
-         default branch from origin, and picks the commit to take: the newest on the
-         template's default branch whose push run of the template's CI workflow
-         (TemplateCiWorkflow in lib/Config.ps1) concluded success, read from the
-         workflow-runs API fields head_sha and conclusion. With none, the run stops
-         with a non-zero exit before any worktree, push or pull request;
+         default branch from origin, lists the template's tags from the same address
+         (never stored under the project's refs/tags), and picks the version to take
+         (TemplateVersion.ps1): the highest tag v<major>.<minor>.<patch>, at or above
+         v1.0.0, on the template's default branch whose commit has a push run of the
+         template's CI workflow (TemplateCiWorkflow in lib/Config.ps1) that concluded
+         success, read per commit from the workflow-runs API fields head_sha and
+         conclusion. A commit without such a tag is never taken; a person releases a
+         version by tagging a green commit (orchestrator guide § Take a newer
+         template). With no version, it says
+         so and exits 0, changing nothing. When the project's template record names that
+         commit or one after it, it says the project is already at or past the version
+         and exits 0, changing nothing: a project is never moved back;
       2. builds, in a temporary worktree at the tip of origin's default branch (never
          the caller's checkout), the default branch with the template-owned paths
          checked out from that commit, as one commit
-         `chore(template): take <template name> at <short sha>`. The same commit writes
+         `chore(template): take <template name> <version> at <short sha>`. The same commit writes
          the template record (.github/template-record.json, TemplateRecord.ps1): the
          commit taken and the blob id of every template-owned file there, which the
          full test run (test.ps1) compares a change with to decide whether to run
@@ -65,8 +72,8 @@
     With -RecordOnly it takes nothing and writes only the template record, for a project
     that has none: one set up before setup wrote the first record (#639), whose first
     template update was made by an older copy of this Command, which wrote no record. Run it on the template-update branch: it reads the template
-    commit that branch took from its newest `chore(template): take <name> at <short sha>`
-    commit, fetches the template, and writes .github/template-record.json for that commit
+    commit that branch took from its newest `chore(template): take <name> [<version>] at
+    <short sha>` commit, fetches the template, and writes .github/template-record.json for that commit
     — the template-owned paths its own copy of this Command lists, with the same
     ConvertTo-TemplateRecord — into the working tree. It commits and pushes nothing:
     commit the record on the branch and push, so it merges with the update pull request,
@@ -106,6 +113,9 @@ if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.
 # Test-TemplateOwnedPath, ConvertTo-TemplateRecord, Format-TemplateRecordText,
 # Get-TakenTemplateCommit.
 . "$PSScriptRoot/TemplateRecord.ps1"
+# The template's versions: $TemplateVersionPattern, $TemplateMinimumVersion,
+# ConvertFrom-TagLines, Select-TemplateVersion, Get-MoveBackVerdict.
+. "$PSScriptRoot/TemplateVersion.ps1"
 
 # The template-owned paths — the one list (TEMPLATE.md: "The template has one copy of each file").
 # A contract across template versions: every later version of this Command reads this
@@ -146,6 +156,30 @@ function Invoke-Git {
         throw "git $($GitArgs -join ' ') failed: $($out -join "`n")"
     }
     return $out
+}
+
+# Runs git in -Dir against the template, with no credential: the template is public
+# (SECURITY.md § GitHub App), and the empty credential.helper, given last, clears every
+# helper configured before it — gh's from `gh auth setup-git` included — so the App's
+# token, limited to this repository, is never offered to the template's address; with no
+# prompt, a private template fails here.
+function Invoke-TemplateGit {
+    param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string[]]$GitArgs)
+    $prompt = $env:GIT_TERMINAL_PROMPT
+    $env:GIT_TERMINAL_PROMPT = '0'
+    try {
+        return Invoke-Git $Dir (@('-c', 'credential.helper=') + $GitArgs)
+    } finally { $env:GIT_TERMINAL_PROMPT = $prompt }
+}
+
+# Whether commit -Ancestor is -Descendant or an ancestor of it, read from the exit code of
+# `git merge-base --is-ancestor`; a commit git does not hold gives $false.
+function Test-GitAncestor {
+    param([Parameter(Mandatory)][string]$Ancestor, [Parameter(Mandatory)][string]$Descendant)
+    $null = Invoke-Git $_Root @('merge-base', '--is-ancestor', $Ancestor, $Descendant) -AllowFail
+    $is = $LASTEXITCODE -eq 0
+    $global:LASTEXITCODE = 0
+    return $is
 }
 
 # The row keys of a context document, as "<heading>`t<key>": under each '## ' heading, a
@@ -198,16 +232,6 @@ function Get-RetiredLeftovers {
 function Select-RemoteBranchSha {
     param([string[]]$Lines = @())
     return @($Lines | Where-Object { $_ -match '^[0-9a-f]{40}\s' } | ForEach-Object { ($_ -split '\s+')[0] }) | Select-Object -First 1
-}
-
-# Pure: the template commit to take — the newest of -BranchCommits (`git rev-list` of the
-# template's default branch, newest first) that one of -Runs (the template CI workflow's
-# push runs: head_sha, conclusion) passed on, or $null when none did. The order comes
-# from git: the runs API promises none.
-function Select-GreenTemplateCommit {
-    param([object[]]$Runs = @(), [string[]]$BranchCommits = @())
-    $green = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Runs | Where-Object { $_ -and "$($_.conclusion)" -eq 'success' } | ForEach-Object { "$($_.head_sha)" }))
-    return @($BranchCommits | ForEach-Object { "$_".Trim() } | Where-Object { $_ -and $green.Contains($_) }) | Select-Object -First 1
 }
 
 # Writes the template record of the template -Template at -Sha — every file under -Paths
@@ -263,7 +287,7 @@ function Test-ContextOverBudget {
 # to remove (-Leftover) and whether the budget check fails until they go, and the retired
 # project files the project still has (-Retired).
 function Format-UpdateBody {
-    param([string]$TemplateName, [string]$TemplateSha, [string]$Branch, [string[]]$ChangedLines = @(),
+    param([string]$TemplateName, [string]$Version, [string]$TemplateSha, [string]$Branch, [string[]]$ChangedLines = @(),
         [string[]]$Leftover = @(), [bool]$OverBudget, [string[]]$Retired = @())
     $retiredLines = @($Retired | ForEach-Object { "- ``$_``" })
     $retiredPart = if ($retiredLines.Count -gt 0) {
@@ -289,7 +313,7 @@ function Format-UpdateBody {
         "``CONTEXT.md`` holds no template rows — none left to remove."
     }
     return @(
-        "Takes the template-owned paths from **$TemplateName** at ``$TemplateSha``."
+        "Takes the template-owned paths from **$TemplateName** $Version at ``$TemplateSha``."
         ''
         'Opened by the template-update Command (`.github/orchestrator/update.ps1`). It belongs to no issue; merge it once the required checks are green.'
         ''
@@ -310,11 +334,11 @@ function Format-UpdateBody {
 # Pure: the message when the template-owned paths already match the template — Text and
 # Color, naming the open pull request when there is one (-PrNumber 0: none).
 function Get-UnchangedNote {
-    param([int]$PrNumber, [string]$TemplateName, [string]$ShortSha)
+    param([int]$PrNumber, [string]$TemplateName, [string]$Version, [string]$ShortSha)
     if ($PrNumber) {
-        return [pscustomobject]@{ Text = "ℹ️  The template-owned paths match $TemplateName at $ShortSha; pull request #$PrNumber is left as it is."; Color = 'DarkGray' }
+        return [pscustomobject]@{ Text = "ℹ️  The template-owned paths match $TemplateName $Version at $ShortSha; pull request #$PrNumber is left as it is."; Color = 'DarkGray' }
     }
-    return [pscustomobject]@{ Text = "✅ Up to date with $TemplateName at $ShortSha — nothing to take."; Color = 'Green' }
+    return [pscustomobject]@{ Text = "✅ Up to date with $TemplateName $Version at $ShortSha — nothing to take."; Color = 'Green' }
 }
 
 # Pure: what to do with the open pull request. Its branch carries only this Command's
@@ -375,15 +399,9 @@ $TemplateRef = "refs/remotes/template/$TemplateBranch"
 $BranchRef   = "refs/remotes/origin/$UpdateBranch"
 
 $null = Invoke-Git $_Root @('fetch', '--quiet', 'origin', "+refs/heads/${DefaultBranch}:$OriginRef")
-# The template is public (SECURITY.md § GitHub App) and is fetched with no credential: the
-# empty credential.helper, given last, clears every helper configured before it — gh's
-# from `gh auth setup-git` included — so the App's token, limited to this repository, is
-# never offered to the template's address; with no prompt, a private template fails here.
-$prompt = $env:GIT_TERMINAL_PROMPT
-$env:GIT_TERMINAL_PROMPT = '0'
-try {
-    $null = Invoke-Git $_Root @('-c', 'credential.helper=', 'fetch', '--quiet', "$($Template.clone_url)", "+refs/heads/${TemplateBranch}:$TemplateRef")
-} finally { $env:GIT_TERMINAL_PROMPT = $prompt }
+# --no-tags: the template's tags are only listed (ls-remote below), never stored under the
+# project's refs/tags, where a project's own v-tags carry meaning.
+$null = Invoke-TemplateGit $_Root @('fetch', '--quiet', '--no-tags', "$($Template.clone_url)", "+refs/heads/${TemplateBranch}:$TemplateRef")
 
 # ── -RecordOnly: the record of the commit the checked-out branch took ─────────
 # Only the template record is written, into the caller's working tree; nothing is
@@ -391,15 +409,11 @@ try {
 if ($RecordOnly) {
     $short = Get-TakenTemplateCommit -Prefix $CommitPrefix -Subjects @(Invoke-Git $_Root @('log', '--first-parent', '--format=%s', 'HEAD'))
     if (-not $short) {
-        Write-Error "HEAD carries no `"$CommitPrefix<name> at <sha>`" commit — run -RecordOnly on the template-update branch."
+        Write-Error "HEAD carries no `"$CommitPrefix<name> [<version>] at <sha>`" commit — run -RecordOnly on the template-update branch."
         exit 1
     }
     $taken = @(Invoke-Git $_Root @('rev-parse', '--verify', '--quiet', "$short^{commit}") -AllowFail) | Select-Object -First 1
-    $onBranch = $false
-    if ($LASTEXITCODE -eq 0 -and $taken) {
-        $null = Invoke-Git $_Root @('merge-base', '--is-ancestor', $taken, $TemplateRef) -AllowFail
-        $onBranch = $LASTEXITCODE -eq 0
-    }
+    $onBranch = $LASTEXITCODE -eq 0 -and $taken -and (Test-GitAncestor "$taken".Trim() $TemplateRef)
     $global:LASTEXITCODE = 0
     if (-not $onBranch) {
         Write-Error "$TemplateName's $TemplateBranch holds no commit $short, the one HEAD took — nothing is written."
@@ -422,21 +436,44 @@ if ($RecordOnly) {
 $BranchSha = Select-RemoteBranchSha -Lines @(Invoke-Git $_Root @('ls-remote', '--heads', 'origin', "refs/heads/$UpdateBranch"))
 if ($BranchSha) { $null = Invoke-Git $_Root @('fetch', '--quiet', 'origin', "+refs/heads/${UpdateBranch}:$BranchRef") }
 
-# Only a commit the template's CI passed on is taken: the newest on its default branch with
-# a successful push run of its CI workflow, read from the runs' fields. None stops the run
-# here, before any worktree, push or pull request.
+# Only a version is taken: the highest version tag on the template's default branch whose
+# commit has a successful push run of its CI workflow, asked per commit and read from the
+# run's fields. No version ends the run here, changing nothing.
 $runsPath = "repos/$($Template.full_name)/actions/workflows/$((Get-OrchestratorContext).TemplateCiWorkflow)/runs" +
-    "?branch=$([uri]::EscapeDataString($TemplateBranch))&event=push&status=success&per_page=100"
-$Runs = @(((Invoke-Gh @('api', $runsPath)) | ConvertFrom-Json).workflow_runs | ForEach-Object {
-    [pscustomobject]@{ head_sha = "$($_.head_sha)"; conclusion = "$($_.conclusion)" }
-})
-$TemplateSha = Select-GreenTemplateCommit -Runs $Runs -BranchCommits @(Invoke-Git $_Root @('rev-list', $TemplateRef))
-if (-not $TemplateSha) {
-    Write-Error "No commit on $TemplateName's $TemplateBranch has a passing push run of its CI workflow — nothing is taken until one passes."
-    exit 1
+    "?branch=$([uri]::EscapeDataString($TemplateBranch))&event=push&head_sha="
+$Passed = {
+    param([string]$Sha)
+    $runs = @(((Invoke-Gh @('api', "$runsPath$Sha")) | ConvertFrom-Json).workflow_runs)
+    return [bool]@($runs | Where-Object { $_ -and "$($_.head_sha)" -eq $Sha -and "$($_.conclusion)" -eq 'success' }).Count
 }
+$Tags   = @(ConvertFrom-TagLines -Lines @(Invoke-TemplateGit $_Root @('ls-remote', '--tags', "$($Template.clone_url)")))
+$Chosen = Select-TemplateVersion -Tags $Tags -BranchCommits @(Invoke-Git $_Root @('rev-list', $TemplateRef)) -Passed $Passed
+if (-not $Chosen) {
+    Write-Host "ℹ️  No template version (v<major>.<minor>.<patch> at or above $TemplateMinimumVersion) on $TemplateName's $TemplateBranch has a passing CI push run — nothing is taken." -ForegroundColor DarkGray
+    exit 0
+}
+$TemplateSha = $Chosen.Sha
+$Version     = $Chosen.Version
 $ShortSha    = @(Invoke-Git $_Root @('rev-parse', '--short=7', $TemplateSha))[0].Trim()
-$Title       = "$CommitPrefix$TemplateName at $ShortSha"
+$Title       = "$CommitPrefix$TemplateName $Version at $ShortSha"
+
+# A project is never moved back: the template commit its record names (usable only when the
+# fetched template holds it) at or past the version leaves it as it is. With no usable
+# record the version is taken.
+$recordText = (Invoke-Git $_Root @('show', "${OriginRef}:$TemplateRecordPath") -AllowFail) -join "`n"
+$record     = if ($LASTEXITCODE -eq 0) { Read-TemplateRecord -Text $recordText } else { $null }
+$global:LASTEXITCODE = 0
+$Base = ''
+if ($record) {
+    $null = Invoke-Git $_Root @('rev-parse', '--verify', '--quiet', "$($record.Commit)^{commit}") -AllowFail
+    if ($LASTEXITCODE -eq 0 -and (Test-GitAncestor $record.Commit $TemplateRef)) { $Base = $record.Commit }
+    $global:LASTEXITCODE = 0
+}
+$BaseHasTag = [bool]$Base -and (Test-GitAncestor $TemplateSha $Base)
+if ((Get-MoveBackVerdict -TagSha $TemplateSha -BaseSha $Base -BaseHasTag $BaseHasTag) -eq 'at-or-past') {
+    Write-Host "✅ $Repo is already at or past $TemplateName $Version — nothing is taken." -ForegroundColor Green
+    exit 0
+}
 
 # The paths taken are the ones the template being taken owns: its own copy of this Command
 # declares them, read as data. A path it newly owns so arrives with the checks that need it.
@@ -481,7 +518,7 @@ try {
     $Changed = $LASTEXITCODE -ne 0
     if (-not $Changed) {
         $global:LASTEXITCODE = 0
-        $note = Get-UnchangedNote -PrNumber $(if ($OpenPr) { $OpenPr.number } else { 0 }) -TemplateName $TemplateName -ShortSha $ShortSha
+        $note = Get-UnchangedNote -PrNumber $(if ($OpenPr) { $OpenPr.number } else { 0 }) -TemplateName $TemplateName -Version $Version -ShortSha $ShortSha
         Write-Host $note.Text -ForegroundColor $note.Color
         exit 0
     }
@@ -514,7 +551,7 @@ try {
     }
     # A project-owned file the template retired is listed, never deleted.
     $Retired = @(Get-RetiredLeftovers -Retired $RetiredPaths -ProjectFiles $ProjectFiles)
-    $Body = Format-UpdateBody -TemplateName $TemplateName -TemplateSha $TemplateSha -Branch $UpdateBranch `
+    $Body = Format-UpdateBody -TemplateName $TemplateName -Version $Version -TemplateSha $TemplateSha -Branch $UpdateBranch `
         -ChangedLines $ChangedLines -Leftover $Leftover -OverBudget $OverBudget -Retired $Retired
     $BodyFile = [IO.Path]::GetTempFileName()
 
@@ -533,11 +570,11 @@ try {
     # A person's commit on the branch is never rewritten.
     $Subjects   = @(Invoke-Git $_Root @('log', '--format=%s', "$OriginRef..$BranchRef") | Where-Object { $_ })
     $BranchTree = @(Invoke-Git $_Root @('rev-parse', "$BranchRef^{tree}"))[0].Trim()
-    $Notice     = "$NewerNotice **$TemplateName** at ``$ShortSha``. This branch carries hand edits, so it was not rebuilt; merge or close this pull request and a later run takes the newer template."
+    $Notice     = "$NewerNotice **$TemplateName** $Version at ``$ShortSha``. This branch carries hand edits, so it was not rebuilt; merge or close this pull request and a later run takes the newer template."
     $OldBody    = "$($OpenPr.body)"
     switch (Get-OpenPrAction -Subjects $Subjects -Prefix $CommitPrefix -BranchTree $BranchTree -NewTree $NewTree -Body $OldBody -Notice $Notice) {
         'carried' {
-            Write-Host "ℹ️  Pull request #$($OpenPr.number) already carries $TemplateName at $ShortSha — nothing to push." -ForegroundColor DarkGray
+            Write-Host "ℹ️  Pull request #$($OpenPr.number) already carries $TemplateName $Version at $ShortSha — nothing to push." -ForegroundColor DarkGray
             exit 0
         }
         'rebuild' {
@@ -554,7 +591,7 @@ try {
         'add-notice' {
             Set-Content -LiteralPath $BodyFile -Value (Get-NoticedBody -Body $OldBody -Lead $NewerNotice -Notice $Notice) -Encoding utf8NoBOM -NoNewline
             $null = Invoke-Gh @('pr', 'edit', "$($OpenPr.number)", '--repo', $Repo, '--body-file', $BodyFile)
-            Write-Host "⚠️  Pull request #$($OpenPr.number) carries hand edits; it now says $TemplateName at $ShortSha exists." -ForegroundColor Yellow
+            Write-Host "⚠️  Pull request #$($OpenPr.number) carries hand edits; it now says $TemplateName $Version at $ShortSha exists." -ForegroundColor Yellow
             exit 0
         }
     }

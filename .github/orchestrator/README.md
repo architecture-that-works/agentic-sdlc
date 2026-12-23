@@ -332,9 +332,8 @@ Actions tab, signed in as the orchestrator's GitHub App with a token limited to 
 the template must be a public repository: it fetches the template with no credential. It reads the
 template's address from GitHub and builds the
 branch `template-update` from your default branch, with the template-owned paths checked out
-from the newest commit on the template's default branch whose CI workflow push run passed
-(read from the workflow-runs API); when no commit passed, it stops with no push. In the same
-commit it writes the template record, .github/template-record.json: the commit taken and the blob id of every
+from the template version it takes, in one commit titled
+`chore(template): take <name> <version> at <sha>`. In the same commit it writes the template record, .github/template-record.json: the commit taken and the blob id of every
 template-owned file there. The full test run compares a change with it, and runs the template's
 Pester tests only when the change touches a template file that differs from it
 ([`tests/README.md` § When Pester runs](../../tests/README.md#when-pester-runs)). Every
@@ -342,6 +341,19 @@ project holds a record from setup on: setup's claim writes the first one, naming
 template's default-branch head at setup time with the blob ids of the copy's own
 template-owned files. The Command renews it only when template-owned files change, so no
 pull request carries a record alone.
+
+**Versions.** A project takes only the template's versions, never its unfinished main. A
+version is released by a person tagging a green commit on the template's main
+`v<major>.<minor>.<patch>` (an annotated tag, no suffix such as `-rc1`). The Command lists the
+template's tags with no credential, never storing them in your project, and takes the highest
+version at or above `v1.0.0` on the template's main whose commit has a passing push run of its
+CI workflow (asked per commit from the workflow-runs API); a red version falls back to the next
+lower one, and the older `v0.1.x` tags are never taken. Versions compare part by part as
+numbers, so `v1.10.0` is newer than `v1.9.0`. A project is never moved back: when its template
+record names that version's commit or one after it — a project copied from a newer main — the
+Command changes nothing and says it is already at or past the version. A project without a
+usable record takes the version. When no version qualifies, it changes nothing, says so and
+exits 0.
 
 **The first record.** A project set up before setup wrote the record has none. Its first
 update after this rule arrived is made by its older copy of the Command, which writes no
@@ -356,7 +368,7 @@ git commit -m "chore(template): record the template commit taken"
 git push
 ```
 
-`-RecordOnly` reads the commit from the branch's `chore(template): take <name> at <sha>` commit,
+`-RecordOnly` reads the commit from the branch's `chore(template): take <name> [<version>] at <sha>` commit,
 fetches the template and writes the record of that commit, with nothing else changed; it stops
 without writing when the branch carries no such commit or the template's default branch does
 not hold it. Your commit on the branch means a later run leaves the branch alone; merge it.

@@ -215,7 +215,7 @@ function New-FakeGitHub {
         RepoSettings   = (New-FakeRepoSettings -Settings @{ default_branch = $facts.DefaultBranch })
         # The push runs of the template's CI workflow on its default branch, newest first
         # ({ head_sha; conclusion }), that `gh api repos/<template>/actions/workflows/ci.yml/runs`
-        # answers for the template_repository RepoSettings names.
+        # answers for the template_repository RepoSettings names, filtered by head_sha.
         TemplateRuns   = @()
         FailTemplateHead = $false     # the template default branch's head (repos/<template>/commits/<branch>) fails (HTTP 404)
         # Branch protection of the default branch, as PUT, its required checks kept as
@@ -1256,11 +1256,14 @@ function Invoke-FakeGhRoute {
             }
 
             # The template's CI push runs on its default branch, as the template-update
-            # Command lists them: status=success keeps only the runs that passed.
+            # Command lists them: head_sha keeps only the runs on that commit, and
+            # status=success only the runs that passed.
             $templateRepo = $fake.RepoSettings['template_repository']
             if ($templateRepo -and $slug -eq "$($templateRepo.full_name)" -and $rest -eq 'actions/workflows/ci.yml/runs' -and $method -eq 'GET' -and -not $jq) {
                 if ($query['event'] -ne 'push' -or $query['branch'] -ne "$($templateRepo.default_branch)") { throw 'unknown' }
-                $runs = @($fake.TemplateRuns | Where-Object { -not $query['status'] -or $_.conclusion -eq $query['status'] })
+                $runs = @($fake.TemplateRuns | Where-Object {
+                    (-not $query['status'] -or $_.conclusion -eq $query['status']) -and (-not $query['head_sha'] -or $_.head_sha -eq $query['head_sha'])
+                })
                 return ([ordered]@{ total_count = $runs.Count; workflow_runs = @($runs | ForEach-Object {
                     [ordered]@{ head_sha = $_.head_sha; event = 'push'; status = 'completed'; conclusion = $_.conclusion; head_branch = "$($templateRepo.default_branch)" }
                 }) } | ConvertTo-Json -Depth 5 -Compress)

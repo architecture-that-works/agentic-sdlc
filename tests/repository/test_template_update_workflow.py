@@ -73,22 +73,28 @@ def test_runs_the_template_update_command() -> None:
     assert "pull-requests: write" in permissions
 
 
-def test_fetches_the_template_with_no_credential() -> None:
+def test_reads_the_template_with_no_credential() -> None:
     """The App's token is limited to this repository and never offered to the template's
-    address: the one fetch of the template's clone_url clears every git credential
-    helper (gh's from `gh auth setup-git` included) and cannot prompt."""
+    address: every git call on the template's clone_url (its fetch and its tag listing)
+    goes through the one template call, which clears every git credential helper (gh's
+    from `gh auth setup-git` included) and cannot prompt."""
     code = "\n".join(
         line
         for line in COMMAND.read_text(encoding="utf-8").splitlines()
         if not line.lstrip().startswith("#")
     )
-    fetches = [
-        line
-        for line in code.splitlines()
-        if "clone_url" in line and "Invoke-Git" in line
+    calls = [
+        line for line in code.splitlines() if "clone_url" in line and "Git " in line
     ]
-    assert len(fetches) == 1, "one fetch reads the template's address"
+    assert len(calls) == 2, "the fetch and the tag listing read the template's address"
+    for line in calls:
+        assert "Invoke-TemplateGit $_Root @(" in line, line
     assert re.search(
-        r"Invoke-Git \$_Root @\('-c', 'credential\.helper=', 'fetch',", fetches[0]
+        r"Invoke-TemplateGit \$_Root @\('fetch', '--quiet', '--no-tags',", calls[0]
     )
-    assert "$env:GIT_TERMINAL_PROMPT = '0'" in code
+    assert re.search(r"Invoke-TemplateGit \$_Root @\('ls-remote', '--tags',", calls[1])
+    body = code[code.index("function Invoke-TemplateGit") :]
+    body = body[: body.index("\n}\n")]
+    assert "Invoke-Git $Dir (@('-c', 'credential.helper=') + $GitArgs)" in body
+    assert "$env:GIT_TERMINAL_PROMPT = '0'" in body
+    assert "finally { $env:GIT_TERMINAL_PROMPT = $prompt }" in body
