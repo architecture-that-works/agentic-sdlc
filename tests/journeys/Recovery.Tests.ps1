@@ -708,6 +708,22 @@ Describe 'Recovery journey' {
         Assert-JourneyClean
     }
 
+    It 'never sends a planned issue back to refine when its body cannot be read during a restart' {
+        Add-FakeIssue -Number 81 -Title 'Describe the decisions' -Body (New-PlannedIssueBody -Number 81) -Labels @('agent:failed')
+        Set-FakeGhFailure -Match 'issue view 81 .*--json body' -Times 3
+        $body = (Get-FakeIssue 81).Body
+
+        # orchestrator.ps1 retry calls Restart-Issue; GitHub fails the body read on every attempt.
+        { Restart-Issue -IssueNumber 81 -Reason 'retry requested' } | Should -Throw '*Could not read the body of issue #81*after 3 attempts:*HTTP 503*'
+
+        Get-FakeStateLabel 81 | Should -Be 'agent:failed' -Because (Get-JourneyStory 81)
+        (Get-FakeIssue 81).Body | Should -Be $body
+        Get-FakeComments 81 | Should -BeNullOrEmpty
+        Get-FakeDispatches | Should -BeNullOrEmpty
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'asks the questions a pause stopped refine from asking when the owner retries the issue by hand' {
         $past = @{ paused_until = (Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o') }
         Add-FakeIssue -Number 79 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 79 -State $past) -Labels @('agent:paused')

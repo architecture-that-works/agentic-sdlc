@@ -543,6 +543,9 @@ function Invoke-ImplementRound {
                 Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $ended.ResumeAt)
                 return
             }
+            # A GitHub read that failed after its retries (read_failed, #635): nothing more
+            # is read or written — the run ends red and the issue is re-entered later.
+            if ($ended.Follows -eq 'rethrow') { throw }
             # The issue shipped — its PR was merged by hand mid-round (#377). Not a
             # failure: say so once and stop. No label (agent:shipped is terminal and
             # no state allows a move from it), no attempt, no retry, nothing pushed.
@@ -723,6 +726,14 @@ function Invoke-Orchestration {
         Invoke-ImplementRound -IssueNumber $IssueNumber -Meta $meta -Force:$Force -Run $run
 
     } catch {
+        # A GitHub read that failed after its retries (read_failed, the owner's decision on
+        # #635) is not the issue's failure: logged and rethrown, so the run ends red with no
+        # 🤖❌ comment and no agent:failed; the hourly pass or the next event re-enters it.
+        $ended = Get-StageOutcome -ErrorRecord $_
+        if ($ended.Follows -eq 'rethrow') {
+            Write-Log "❌ A GitHub read failed for issue #$IssueNumber — the run ends with no label change:`n$(Format-ErrorBlock -Raw $ended.Reason)" -Color Red
+            throw
+        }
         # ── any error → failed ────────────────────────────────────────────────
         $failReason = $_.Exception.Message
         $errBlock = Format-ErrorBlock -Raw "$_"

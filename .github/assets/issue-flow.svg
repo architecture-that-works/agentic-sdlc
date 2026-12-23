@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1364 606" role="img" aria-labelledby="t d" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="19">
+  <title id="t">How an issue moves across the board</title>
+  <desc id="d">You open an issue from a laptop or a phone, in GitHub or Claude. In Backlog the agent refines it. If questions are open, the issue waits at human:decision until you answer. If not, the agent architects and plans it and queues it as agent:backlog. In Implementing it builds the change. A failed try, a rejected review or red CI starts another try. After three failed tries the issue waits at agent:failed until you comment. In Review it reviews and ships the change. If protected files are touched, the pull request waits at human:approval until you merge it. If not, it merges by itself and the issue ends as agent:shipped.</desc>
+  <defs>
+    <marker id="go" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="16" markerHeight="16" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#14B8A6"/></marker>
+    <marker id="step" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#AAB4C3"/></marker>
+    <marker id="you" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#d4c5f9"/></marker>
+    <marker id="back" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#eb9fa6"/></marker>
+  </defs>
+  <rect width="1364" height="606" rx="12" fill="#0B1F3A"/>
+
+  <!-- The board's lanes -->
+  <text x="80" y="50" font-size="21" font-weight="600" text-anchor="middle" fill="#F7F5F0">Start</text>
+  <rect x="156.5" y="12.5" width="551" height="581" rx="8" fill="#071529" stroke="#2A4A75"/>
+  <circle cx="178" cy="43" r="7" fill="none" stroke="#4493f8" stroke-width="2"/><text x="194" y="50" font-size="21" font-weight="600" fill="#F7F5F0">Backlog</text>
+  <rect x="716.5" y="12.5" width="223" height="581" rx="8" fill="#071529" stroke="#2A4A75"/>
+  <circle cx="738" cy="43" r="7" fill="none" stroke="#d29922" stroke-width="2"/><text x="754" y="50" font-size="21" font-weight="600" fill="#F7F5F0">Implementing</text>
+  <rect x="948.5" y="12.5" width="223" height="581" rx="8" fill="#071529" stroke="#2A4A75"/>
+  <circle cx="970" cy="43" r="7" fill="none" stroke="#9198a1" stroke-width="2"/><text x="986" y="50" font-size="21" font-weight="600" fill="#F7F5F0">Review</text>
+  <rect x="1180.5" y="12.5" width="173" height="581" rx="8" fill="#071529" stroke="#2A4A75"/>
+  <circle cx="1202" cy="43" r="7" fill="none" stroke="#3fb950" stroke-width="2"/><text x="1218" y="50" font-size="21" font-weight="600" fill="#F7F5F0">Shipped</text>
+
+  <!-- Agent states that hold steps -->
+  <rect x="180" y="106" width="324" height="318" rx="12" fill="#bfd4f2" fill-opacity=".1" stroke="#bfd4f2" stroke-opacity=".45"/>
+  <rect x="724" y="106" width="208" height="318" rx="12" fill="#e4e669" fill-opacity=".1" stroke="#e4e669" stroke-opacity=".45"/>
+  <rect x="956" y="106" width="208" height="318" rx="12" fill="#969696" fill-opacity=".1" stroke="#999999" stroke-opacity=".45"/>
+  <rect x="530" y="106" width="168" height="122" rx="12" fill="#0075ca" fill-opacity=".1" stroke="#38abff" stroke-opacity=".45"/>
+  <rect x="1188" y="106" width="158" height="122" rx="12" fill="#0e8a16" fill-opacity=".1" stroke="#17e424" stroke-opacity=".45"/>
+
+  <!-- The way forward, without you -->
+  <g fill="none" stroke="#14B8A6" stroke-width="4" marker-end="url(#go)">
+    <path d="M148 140H178"/>
+    <path d="M504 140H528"/>
+    <path d="M698 140H722"/>
+    <path d="M932 140H954"/>
+    <path d="M1164 140H1186"/>
+  </g>
+
+  <!-- From step to step inside a state -->
+  <g fill="none" stroke="#AAB4C3" stroke-width="2" marker-end="url(#step)">
+    <path d="M268 217V287"/>
+    <path d="M346 346H352a8 8 0 0 0 8 -8V208a8 8 0 0 1 8 -8H382"/>
+    <path d="M438 217V235"/>
+    <path d="M1060 217V235"/>
+    <path d="M1060 271V287"/>
+  </g>
+  <path d="M1138 346H1144a8 8 0 0 0 8 -8V148a8 8 0 0 1 8 -8H1164" fill="none" stroke="#AAB4C3" stroke-width="2"/>
+
+  <!-- Failed tries -->
+  <g fill="none" stroke="#eb9fa6" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#back)">
+    <path d="M1060 106V84a8 8 0 0 0 -8 -8H836a8 8 0 0 0 -8 8V104"/>
+    <path d="M828 217V287"/>
+    <path d="M750 346H746a8 8 0 0 1 -8 -8V256a8 8 0 0 1 8 -8H780a8 8 0 0 0 8 -8V219"/>
+    <path d="M828 403V445"/>
+  </g>
+
+  <!-- Where it waits for you -->
+  <g fill="none" stroke="#d4c5f9" stroke-width="2" stroke-dasharray="5 5" marker-end="url(#you)">
+    <path d="M268 403V500"/>
+    <path d="M176 538H174a8 8 0 0 1 -8 -8V262a8 8 0 0 1 8 -8H178"/>
+    <path d="M828 481V500"/>
+    <path d="M910 538H916a8 8 0 0 0 8 -8V426"/>
+    <path d="M1060 403V500"/>
+    <path d="M1152 538H1259a8 8 0 0 0 8 -8V230"/>
+  </g>
+
+  <!-- Labels the agent sets -->
+  <rect x="265" y="123" width="154" height="34" rx="17" fill="#071529"/><rect x="265" y="123" width="154" height="34" rx="17" fill="#bfd4f2" fill-opacity=".18" stroke="#bfd4f2" stroke-opacity=".5"/><text x="342" y="146.5" text-anchor="middle" font-weight="600" fill="#bfd4f2">agent:refining</text>
+  <rect x="538" y="123" width="152" height="34" rx="17" fill="#071529"/><rect x="538" y="123" width="152" height="34" rx="17" fill="#0075ca" fill-opacity=".18" stroke="#38abff" stroke-opacity=".5"/><text x="614" y="146.5" text-anchor="middle" font-weight="600" fill="#38abff">agent:backlog</text>
+  <rect x="730" y="123" width="196" height="34" rx="17" fill="#071529"/><rect x="730" y="123" width="196" height="34" rx="17" fill="#e4e669" fill-opacity=".18" stroke="#e4e669" stroke-opacity=".5"/><text x="828" y="146.5" text-anchor="middle" font-weight="600" fill="#e4e669">agent:implementing</text>
+  <rect x="760" y="447" width="136" height="34" rx="17" fill="#071529"/><rect x="760" y="447" width="136" height="34" rx="17" fill="#d73a4a" fill-opacity=".18" stroke="#eb9fa6" stroke-opacity=".5"/><text x="828" y="470.5" text-anchor="middle" font-weight="600" fill="#eb9fa6">agent:failed</text>
+  <rect x="976" y="123" width="168" height="34" rx="17" fill="#071529"/><rect x="976" y="123" width="168" height="34" rx="17" fill="#969696" fill-opacity=".18" stroke="#999999" stroke-opacity=".5"/><text x="1060" y="146.5" text-anchor="middle" font-weight="600" fill="#999999">agent:reviewing</text>
+  <rect x="1194" y="123" width="146" height="34" rx="17" fill="#071529"/><rect x="1194" y="123" width="146" height="34" rx="17" fill="#0e8a16" fill-opacity=".18" stroke="#17e424" stroke-opacity=".5"/><text x="1267" y="146.5" text-anchor="middle" font-weight="600" fill="#17e424">agent:shipped</text>
+
+  <!-- The six steps -->
+  <rect x="215" y="183" width="106" height="34" rx="6" fill="#12294A" stroke="#2A4A75"/><text x="268" y="206.5" text-anchor="middle" fill="#F7F5F0"><tspan fill="#AAB4C3">1</tspan> Refine</text>
+  <rect x="384" y="183" width="108" height="34" rx="6" fill="#12294A" stroke="#2A4A75"/><text x="438" y="206.5" text-anchor="middle" fill="#F7F5F0"><tspan fill="#AAB4C3">2</tspan> Architect</text>
+  <rect x="384" y="237" width="108" height="34" rx="6" fill="#12294A" stroke="#2A4A75"/><text x="438" y="260.5" text-anchor="middle" fill="#F7F5F0"><tspan fill="#AAB4C3">3</tspan> Plan</text>
+  <rect x="764" y="183" width="128" height="34" rx="6" fill="#12294A" stroke="#2A4A75"/><text x="828" y="206.5" text-anchor="middle" fill="#F7F5F0"><tspan fill="#AAB4C3">4</tspan> Implement</text>
+  <rect x="1006" y="183" width="108" height="34" rx="6" fill="#12294A" stroke="#2A4A75"/><text x="1060" y="206.5" text-anchor="middle" fill="#F7F5F0"><tspan fill="#AAB4C3">5</tspan> Review</text>
+  <rect x="1006" y="237" width="108" height="34" rx="6" fill="#12294A" stroke="#2A4A75"/><text x="1060" y="260.5" text-anchor="middle" fill="#F7F5F0"><tspan fill="#AAB4C3">6</tspan> Ship</text>
+
+  <!-- The conditions -->
+  <path d="M190 346L268 289L346 346L268 403z" fill="#0B1F3A" stroke="#F7F5F0" stroke-width="1.5" stroke-linejoin="round"/><text x="268" y="342" text-anchor="middle" font-size="18" fill="#F7F5F0">Open</text><text x="268" y="364" text-anchor="middle" font-size="18" fill="#F7F5F0">questions?</text>
+  <path d="M750 346L828 289L906 346L828 403z" fill="#0B1F3A" stroke="#F7F5F0" stroke-width="1.5" stroke-linejoin="round"/><text x="828" y="342" text-anchor="middle" font-size="18" fill="#F7F5F0">3 failed</text><text x="828" y="364" text-anchor="middle" font-size="18" fill="#F7F5F0">tries?</text>
+  <path d="M982 346L1060 289L1138 346L1060 403z" fill="#0B1F3A" stroke="#F7F5F0" stroke-width="1.5" stroke-linejoin="round"/><text x="1060" y="342" text-anchor="middle" font-size="18" fill="#F7F5F0">Protected</text><text x="1060" y="364" text-anchor="middle" font-size="18" fill="#F7F5F0">files?</text>
+  <text x="368" y="324" font-size="18" text-anchor="start" fill="#AAB4C3">no</text>
+  <text x="277" y="416" font-size="18" text-anchor="start" fill="#d4c5f9">yes</text>
+  <text x="748" y="306" font-size="18" text-anchor="start" fill="#eb9fa6">no</text>
+  <text x="837" y="258" font-size="18" text-anchor="start" fill="#eb9fa6">if it fails</text>
+  <text x="837" y="416" font-size="18" text-anchor="start" fill="#eb9fa6">yes</text>
+  <text x="1146" y="312" font-size="18" text-anchor="end" fill="#AAB4C3">no</text>
+  <text x="1069" y="416" font-size="18" text-anchor="start" fill="#d4c5f9">yes</text>
+  <rect x="864" y="63" width="160" height="26" fill="#071529"/>
+  <text x="944" y="82" font-size="18" text-anchor="middle" fill="#eb9fa6">rejected or red CI</text>
+  <text x="614" y="188" font-size="18" text-anchor="middle" fill="#F7F5F0">ready to be</text>
+  <text x="614" y="211" font-size="18" text-anchor="middle" fill="#F7F5F0">picked up</text>
+  <text x="1267" y="188" font-size="18" text-anchor="middle" fill="#F7F5F0">merged by itself</text>
+  <text x="1267" y="211" font-size="18" text-anchor="middle" fill="#F7F5F0">or by you</text>
+
+  <!-- What you do -->
+  <path d="M14 140L34 104H126L146 140L126 176H34z" fill="#d4c5f9" stroke="#d4c5f9" stroke-width="2" stroke-linejoin="round"/>
+  <text x="80" y="135" text-anchor="middle" font-weight="600" fill="#0B1F3A">You open</text><text x="80" y="159" text-anchor="middle" font-weight="600" fill="#0B1F3A">an issue</text>
+  <path d="M176 538L196 502H340L360 538L340 574H196z" fill="#d4c5f9" stroke="#d4c5f9" stroke-width="2" stroke-linejoin="round"/>
+  <text x="268" y="533" text-anchor="middle" font-weight="600" fill="#0B1F3A">human:decision</text><text x="268" y="557" text-anchor="middle" fill="#0B1F3A">You answer</text>
+  <path d="M746 538L766 502H890L910 538L890 574H766z" fill="#d4c5f9" stroke="#d4c5f9" stroke-width="2" stroke-linejoin="round"/>
+  <text x="828" y="544.5" text-anchor="middle" font-weight="600" fill="#0B1F3A">You comment</text>
+  <path d="M968 538L988 502H1132L1152 538L1132 574H988z" fill="#d4c5f9" stroke="#d4c5f9" stroke-width="2" stroke-linejoin="round"/>
+  <text x="1060" y="533" text-anchor="middle" font-weight="600" fill="#0B1F3A">human:approval</text><text x="1060" y="557" text-anchor="middle" fill="#0B1F3A">You merge</text>
+
+  <!-- Where you can start -->
+  <g fill="#071529" stroke="#d4c5f9" stroke-width="2" stroke-linejoin="round">
+    <rect x="28" y="222" width="104" height="70" rx="6"/><path d="M14 298H146L138 306H22z" fill="#d4c5f9"/>
+    <rect x="42" y="378" width="76" height="130" rx="12"/><path d="M71 390H89M67 497H93" stroke-linecap="round"/>
+  </g>
+  <text x="80" y="253" font-size="18" text-anchor="middle" fill="#F7F5F0">GitHub</text>
+  <text x="80" y="277" font-size="18" text-anchor="middle" fill="#F7F5F0">Claude</text>
+  <text x="80" y="437" font-size="18" text-anchor="middle" fill="#F7F5F0">GitHub</text>
+  <text x="80" y="461" font-size="18" text-anchor="middle" fill="#F7F5F0">Claude</text>
+  <text x="80" y="210" font-size="18" text-anchor="middle" fill="#AAB4C3">on a laptop</text>
+  <text x="80" y="365" font-size="18" text-anchor="middle" fill="#AAB4C3">or a phone</text>
+</svg>

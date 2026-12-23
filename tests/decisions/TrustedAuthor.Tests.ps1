@@ -5,8 +5,9 @@
     in TrustedAuthors (OWNER, MEMBER, COLLABORATOR), or the orchestrator's own GitHub App
     ('<slug>[bot]' of type Bot). Refused: an author GitHub reports as CONTRIBUTOR or NONE
     — someone without write access, or an organization member whose membership is private
-    and who is no direct collaborator — any other bot, whatever its association, and an
-    issue whose author cannot be read (fail closed). start.ps1 makes the creator a direct
+    and who is no direct collaborator — and any other bot, whatever its association. An
+    issue whose author cannot be read is neither: the read throws read_failed and the run
+    ends red, processing nothing (#635). start.ps1 makes the creator a direct
     collaborator so they read as COLLABORATOR (tests/journeys/Commands.Tests.ps1).
 
     Each row opens one issue and runs refine on it through Invoke-Orchestration, as the
@@ -53,10 +54,18 @@ Describe 'Decision: whose issue the orchestrator processes' {
         Assert-JourneyClean
     }
 
-    It 'an issue whose author cannot be read is not processed' {
-        $null = Invoke-Orchestration -IssueNumber 21 -From refine
+    It 'an issue whose author cannot be read ends the run red and is not processed' {
+        Add-FakeIssue -Number 21 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Set-FakeGhFailure -Match 'issues/21 --jq .*association' -Times 3
 
-        @($global:FakeGitHub.Calls | Where-Object { $_ -like '*issues/21 --jq*association*' }) | Should -Not -BeNullOrEmpty
+        $ended = try { $null = Invoke-Orchestration -IssueNumber 21 -From refine; $null } catch { & (Get-Module Orchestrator) { param($e) Get-StageOutcome -ErrorRecord $e } $_ }
+
+        $ended.Outcome | Should -Be 'read_failed'
+        $ended.Reason | Should -Match 'Could not read the author of issue #21 after 3 attempts:'
+        $ended.Reason | Should -Match ([regex]::Escape('gh: Service Unavailable (HTTP 503)'))
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like '*issues/21 --jq*association*' }).Count | Should -Be 3
+        Get-FakeComments 21 | Should -BeNullOrEmpty
+        Get-FakeStateLabel 21 | Should -BeNullOrEmpty
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
         Get-FakeEngineCalls | Should -BeNullOrEmpty
         Assert-JourneyClean

@@ -628,6 +628,9 @@ function Get-RunStartLabels {
 #                     🤖❌ comment (Suspend-ForUsageLimit)
 #              fail   the round ends on agent:failed at once, no retry
 #              retry  an attempt is counted; a retry within MaxRetries
+#              rethrow  the run ends red as it is: no label, no attempt, no 🤖❌ comment —
+#                     a GitHub read that failed after its retries (read_failed, #635);
+#                     the hourly pass or the next event re-enters the issue
 #   Advice   for 'fail': what the orchestrator's 🤖❌ comment tells the owner to do. None
 #            when the stage already told the owner (its own 🤖❌ comment), so the
 #            orchestrator posts nothing more.
@@ -655,6 +658,9 @@ $StageOutcomes = [ordered]@{
     turns_spent = @{ Follows = 'fail'
                      Advice  = 'To unblock: raise ``MaxTurns_Review_Cap`` in ``.github/orchestrator/lib/Config.ps1``, or split the PR into fewer changed files.' }
     blocked     = @{ Follows = 'fail' }
+    # A GitHub read (Invoke-GhRead) still failed after Invoke-GhRetry: nothing was read,
+    # so nothing is decided — no label changes and the run ends red (#635).
+    read_failed = @{ Follows = 'rethrow' }
     failed      = @{ Follows = 'retry' }
 }
 

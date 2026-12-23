@@ -1039,9 +1039,11 @@ function Invoke-Implement {
         if (Test-MergeInProgress) { git merge --abort 2>&1 | Out-Null }
         # The 🤖❌ comment is for a failure nobody announced yet. A recorded attempt
         # posted its own record; the shipped stop is the orchestrator's to announce (#377),
-        # once; and a spent allowance shows only as the orchestrator's 🤖⏳ Paused.
+        # once; a spent allowance shows only as the orchestrator's 🤖⏳ Paused; and a
+        # GitHub read that still failed after its retries (read_failed, #635) posts
+        # nothing — the run ends red and the next event re-enters the issue.
         $ended = Get-StageOutcome -ErrorRecord $_
-        if (-not $ended.AttemptRecorded -and $ended.Follows -notin 'stop', 'pause') {
+        if (-not $ended.AttemptRecorded -and $ended.Follows -notin 'stop', 'pause', 'rethrow') {
             $errBlock = Format-ErrorBlock -Raw "$_"
             Add-Comment -Number $IssueNumber -Body "🤖❌ Implement Failed`n`n$errBlock"
         }
