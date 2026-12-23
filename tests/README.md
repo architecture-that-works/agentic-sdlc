@@ -57,12 +57,14 @@ The Pester run tests only template-owned code, against the template's own fakes,
 project it repeats a run that already passed on the template's main unless the change alters
 a template file. The rule, decided by the command itself with local git only:
 
-- **The record.** The template-update Command writes `.github/template-record.json` in the
-  same commit as the template files it takes: the template commit it took — the newest whose
-  CI passed on the template's main — and the blob id of every template-owned file there. Only
-  that Command writes it, and only when template-owned files change; its `-RecordOnly` switch
-  writes the first record on an update branch an older copy made without one
-  (`.github/orchestrator/README.md` § Take a newer template).
+- **The record.** `.github/template-record.json` names a template commit and the blob id of
+  every template-owned file. Every project holds one from setup on: setup's claim writes the
+  first, for the template's default-branch head at setup time and the copy's own blob ids.
+  The template-update Command renews it in the same commit as the template files it takes —
+  the newest commit whose CI passed on the template's main — and only when template-owned
+  files change. Its `-RecordOnly` switch stays the step for a project set up before setup
+  wrote the record: it writes the first record on an update branch an older copy made
+  without one (`.github/orchestrator/README.md` § Take a newer template).
 - **The change.** The files that differ between the merge-base of `HEAD` and
   `origin/<default branch>` (read from `origin/HEAD`) and the working tree, plus untracked
   files. Pester runs when one of them is under a template-owned path (the list in
@@ -70,8 +72,8 @@ a template file. The rule, decided by the command itself with local git only:
   A change that touches no template file, or only template files equal to the record (the
   template-update pull request), runs pytest alone; its exit code is pytest's and the Pester
   coverage floor does not apply.
-- **The safe fallbacks.** No record — the template repository, or a project before its first
-  update — or a base that cannot be resolved runs the full Pester run.
+- **The safe fallbacks.** No record — the template repository, or a project set up before
+  setup wrote the record — or a base that cannot be resolved runs the full Pester run.
 - **On demand.** `-Full` runs it whatever the change touches.
 
 In the template repository, which never holds a record, every run is the full Pester run.

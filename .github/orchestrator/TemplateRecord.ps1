@@ -1,14 +1,18 @@
 #Requires -Version 7.0
 <#
     The template record and the Pester decision, dot-sourced by update.ps1 and test.ps1 (and,
-    for the owned-list parser, by .github/checks/check-label-set.ps1) and called by their decision table (tests/decisions/PesterDecision.Tests.ps1). Pure: no git,
-    no gh, no file, no console — the runnables read those at their edges and hand the lines
-    in.
+    for the owned-list parser, by .github/checks/check-label-set.ps1), loaded by the module
+    (Orchestrator.psm1) for setup's claim, and called by their decision table
+    (tests/decisions/PesterDecision.Tests.ps1). Pure: no git, no gh, no file, no console — the
+    callers read those at their edges and hand the lines in.
 
-    The template record ($TemplateRecordPath) is a JSON document in a project, written only
-    by the template-update Command, in the same commit as the template-owned files it takes:
+    The template record ($TemplateRecordPath) is a JSON document in a project:
     { "template": "<owner>/<name>", "commit": "<40-hex sha>", "files": { "<path>": "<blob id>" } },
-    every file under the template-owned paths at that commit. It sits outside every
+    every file under the template-owned paths. Setup's claim writes the first one — the
+    template default branch's head at setup time and the blob ids of the copy's own
+    template-owned files — so every project holds one from setup on (#639). The
+    template-update Command renews it, in the same commit as the template-owned files it
+    takes. Both write the one text form, Format-TemplateRecordText. It sits outside every
     template-owned folder and is not on the list, so the mirroring step never deletes it and
     no update replaces it with the template's copy. The template repository never holds one.
 
@@ -89,6 +93,14 @@ function ConvertTo-TemplateRecord {
     return [ordered]@{ template = $Template; commit = $Commit; files = $files }
 }
 
+# Pure: the template record's one text form — -Record (ConvertTo-TemplateRecord) as JSON,
+# with one trailing newline. The caller writes it as UTF-8 without BOM, with no newline of
+# its own.
+function Format-TemplateRecordText {
+    param([Parameter(Mandatory)][System.Collections.IDictionary]$Record)
+    return ($Record | ConvertTo-Json -Depth 4) + "`n"
+}
+
 # Pure: the short sha of the template commit a branch took, for the record the
 # template-update Command writes with -RecordOnly — read from the newest of -Subjects
 # (`git log --first-parent --format=%s`, newest first) that is the Command's own commit,
@@ -136,7 +148,7 @@ function Get-OriginBaseRef {
 # blob id of each touched template-owned file in the tree (-TreeBlobs; a file the change
 # removed has none). In this order:
 #   requested                                   — -Full: always Run
-#   no template record                          — the template itself, or a project before its first update: Run
+#   no template record                          — the template itself, or a project set up before #639: Run
 #   no base ref                                 — the change cannot be scoped: Run
 #   no template file touched                    — no Run
 #   template files differ from <short>: <paths> — a touched owned file changed, added or removed against the record: Run

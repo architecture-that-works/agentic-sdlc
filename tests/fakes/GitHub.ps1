@@ -121,6 +121,8 @@ $global:FakeGhSwitches = @('--paginate', '--draft', '--undo', '--name-only', '--
 $global:FakeGhJq = @{
     Author      = '{association: .author_association, login: .user.login, type: .user.type}'
     OwnerType   = '.type'
+    # A commit's sha: the template default branch's head, read by setup's claim (#639).
+    Sha         = '.sha'
     VariableNames = '.variables[].name'
     Number      = '.number'
     ChildState  = '{state, state_reason, title}'
@@ -215,6 +217,7 @@ function New-FakeGitHub {
         # ({ head_sha; conclusion }), that `gh api repos/<template>/actions/workflows/ci.yml/runs`
         # answers for the template_repository RepoSettings names.
         TemplateRuns   = @()
+        FailTemplateHead = $false     # the template default branch's head (repos/<template>/commits/<branch>) fails (HTTP 404)
         # Branch protection of the default branch, as PUT, its required checks kept as
         # required_status_checks.checks — { context; app_id } each, app_id $null for a check
         # open to any source. A journey may seed it so, to start from such a check.
@@ -1261,6 +1264,21 @@ function Invoke-FakeGhRoute {
                 return ([ordered]@{ total_count = $runs.Count; workflow_runs = @($runs | ForEach-Object {
                     [ordered]@{ head_sha = $_.head_sha; event = 'push'; status = 'completed'; conclusion = $_.conclusion; head_branch = "$($templateRepo.default_branch)" }
                 }) } | ConvertTo-Json -Depth 5 -Compress)
+            }
+
+            # The head of a template's default branch, as setup's claim reads it: the tip of
+            # that branch in the template's clone_url, for the template_repository the
+            # journey's repository or another one names.
+            if ($rest -match '^commits/([^/]+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Sha) {
+                $branch = $Matches[1]
+                $named = @(@($fake.RepoSettings) + @($fake.Repos.Values | ForEach-Object { $_.RepoSettings }) | ForEach-Object { $_['template_repository'] } |
+                    Where-Object { $_ -and "$($_.full_name)" -eq $slug -and "$($_.default_branch)" -eq $branch -and $_.clone_url }) | Select-Object -First 1
+                if (-not $named) { throw 'unknown' }
+                if ($fake.FailTemplateHead) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                $sha = "$(& git --git-dir "$($named.clone_url)" rev-parse --verify --quiet "refs/heads/$branch" 2>$null)".Trim()
+                $global:LASTEXITCODE = 0
+                if (-not $sha) { Stop-FakeGh 1 'gh: No commit found for SHA (HTTP 422)' }
+                return $sha
             }
 
             $record = Get-FakeRepoRecord -Slug $slug
