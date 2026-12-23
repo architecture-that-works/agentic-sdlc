@@ -741,7 +741,6 @@ function Update-DecidedBodyLines {
     $changes = if ($Answer -and $Answer.PSObject.Properties['body_changes']) { @($Answer.body_changes | Where-Object { $_ }) } else { @() }
     if ($changes.Count -eq 0) { return }
     $body = Read-IssueBody -IssueNumber $IssueNumber -What 'decided requirements'
-    if ($null -eq $body) { return }
     $answered = @(Get-AnswerCheckDecidedNumbers -Open $Open -Decided $Decided -Now $Now)
     $rewrite  = Get-BodyRewrite -Body $body.TrimEnd("`r", "`n") -Headings @(Get-IssueHeadings) -BodyChanges $changes -Answered $answered
     foreach ($skip in @($rewrite.unapplied)) {

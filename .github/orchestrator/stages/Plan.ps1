@@ -282,7 +282,6 @@ function Set-PRDSection {
     # rather than through Set-IssueBodySection — that helper would wrap a SECOND
     # marker pair around it.
     $body = Read-IssueBody -IssueNumber $IssueNumber -What 'PRD section'
-    if ($null -eq $body) { return }
     $newBody = Update-BodySection -Body $body -BeginMarker $KanbanPrdBeginMarker `
         -EndMarker $KanbanPrdEndMarker -Section (Format-PRDSection -Prd $Prd)
     $null = Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'Lean PRD'

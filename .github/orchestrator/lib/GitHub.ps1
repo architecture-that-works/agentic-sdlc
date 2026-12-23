@@ -213,7 +213,6 @@ function Set-PlanningState {
     param([int]$IssueNumber, [pscustomobject]$State)
 
     $body = Read-IssueBody -IssueNumber $IssueNumber -What 'state'
-    if ($null -eq $body) { return }
     $newBody = Update-BodySection -Body $body -BeginMarker $KanbanStateBeginMarker -EndMarker $KanbanStateEndMarker `
         -Section (Format-CarrierBlock -State $State)
     $null = Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'planning state'
@@ -402,7 +401,6 @@ function Set-AgentBrief {
     )
 
     $body = Read-IssueBody -IssueNumber $IssueNumber -What 'Agent Brief'
-    if ($null -eq $body) { return }
     $newBody = Update-BodySection -Body $body -BeginMarker $KanbanBriefBeginMarker -EndMarker $KanbanBriefEndMarker `
         -Section (Format-AgentBrief -Brief $Brief -PopulatedBy $PopulatedBy -Now (Get-Date))
     $null = Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'Agent Brief'
@@ -422,7 +420,6 @@ function Set-IssueBodySection {
     )
 
     $body = Read-IssueBody -IssueNumber $IssueNumber -What 'body-section'
-    if ($null -eq $body) { return $false }
     $newBody = Update-BodySection -Body $body -BeginMarker $BeginMarker -EndMarker $EndMarker `
         -Section "$BeginMarker`n$Markdown`n$EndMarker"
     return Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'body section'
