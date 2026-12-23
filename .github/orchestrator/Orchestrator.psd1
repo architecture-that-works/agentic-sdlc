@@ -71,6 +71,10 @@
         # (orchestrator.yml issue-closed job; reconciliation calls it too, #522)
         'Complete-ClosedIssue'
 
+        # A closed issue that freed an agent:backlog issue it blocked starts the implement
+        # queue once (orchestrator.yml issue-closed job, #652)
+        'Start-UnblockedQueue'
+
         # After every merge, start a round for each held PR that now conflicts (orchestrator.yml, #374)
         'Start-ConflictRounds'
 

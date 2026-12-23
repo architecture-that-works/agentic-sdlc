@@ -1439,6 +1439,16 @@ function Get-OpenBlockers {
     } | Sort-Object Number)
 }
 
+# The issues issue -IssueNumber blocks ("blocking" relationship), one page of 100, as gh's
+# JSON lines: {n: number, s: state, l: label names, b: open-blocker count} each. Returns
+# gh's output and leaves its exit code in $LASTEXITCODE, so the caller can wrap it in
+# Invoke-GhRetry (Start-UnblockedQueue, #652).
+$KanbanBlockingJq = '.[] | {n: .number, s: .state, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
+function Get-BlockedIssueLines {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    return gh api "repos/$KanbanRepo/issues/$IssueNumber/dependencies/blocking?per_page=100" --jq $KanbanBlockingJq 2>&1
+}
+
 # Decision: the issues whose feature/<n>-* branch (Get-BranchIssue) is among the head refs
 # in -Refs (one per line): the numbers, sorted, each once.
 function Select-FeatureIssues {

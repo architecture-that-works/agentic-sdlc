@@ -138,7 +138,8 @@ def test_a_closed_issue_is_cleared_without_the_model():
     the issue-closed job, named `closed #<n>`, one per issue at a time. It only reads
     the issue, removes labels, moves the board item and posts one note, so it stores no
     credentials, installs no engine and holds no model token; no other job reacts to
-    the closed event."""
+    the closed event. A second step, run whatever the clearing did, starts the
+    implement queue when the close freed a waiting agent:backlog issue (#652)."""
     text = WORKFLOW.read_text(encoding="utf-8")
     types = re.search(r"issues:\s*\n\s*types: \[([^\]]*)\]", text)
     assert types, "issues trigger not found"
@@ -160,6 +161,12 @@ def test_a_closed_issue_is_cleared_without_the_model():
     assert checkouts == 1
     assert job.count("persist-credentials: false") == checkouts
     assert "Complete-ClosedIssue -IssueNumber" in job
+    assert "Start-UnblockedQueue -IssueNumber" in job
+    start = job.index("- name: Start the queue an unblocked issue waits in")
+    assert job.index("- name: Clear the closed issue") < start
+    step = job[start:].split("\n      - ", 1)[0]
+    assert re.search(r"^\s+if: always\(\)$", step, re.MULTILINE)
+    assert "Start-UnblockedQueue -IssueNumber" in step
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in job
     assert "npm install" not in job
     for other in ("refine", "implement", "comment"):
