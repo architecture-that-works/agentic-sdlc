@@ -198,3 +198,45 @@ def test_a_change_to_the_engine_settings_fires_every_eval() -> None:
     """A model or tier edit in lib/EngineConfig.ps1 runs every eval target."""
     fired = _eval_targets_fired([GENERAL_CONFIG, ENGINE_CONFIG])
     assert fired == {"commit", "refine", "review", "implement"}
+
+
+def _orchestrator_jobs() -> dict[str, str]:
+    """Every job of orchestrator.yml by name, comment lines dropped."""
+    text = (ROOT / ".github" / "workflows" / "orchestrator.yml").read_text(
+        encoding="utf-8"
+    )
+    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    jobs = code.split("\njobs:\n", 1)[1]
+    parts = re.split(r"^  ([A-Za-z0-9_-]+):\s*$", jobs, flags=re.MULTILINE)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def test_orchestrator_jobs_that_run_tests_set_origin_head_after_checkout() -> None:
+    """implement and ship (and any job naming test.ps1) must set origin/HEAD (#638).
+
+    Without it test.ps1 falls back to the full Pester run in every project.
+    """
+    jobs = _orchestrator_jobs()
+    names = {"implement", "ship"} | {n for n, t in jobs.items() if "test.ps1" in t}
+    for name in sorted(names):
+        assert name in jobs, f"no job named {name!r} in orchestrator.yml"
+        steps = re.split(r"^      - ", jobs[name], flags=re.MULTILINE)[1:]
+        checkout = next(
+            i for i, s in enumerate(steps) if s.startswith("uses: actions/checkout@")
+        )
+        set_head = [
+            i
+            for i, s in enumerate(steps)
+            if "git remote set-head origin" in s
+            and "github.event.repository.default_branch" in s
+        ]
+        assert set_head, f"job {name} checks out without git remote set-head origin"
+        assert checkout < set_head[0], f"job {name} sets origin/HEAD before checkout"
+        later = [
+            i
+            for i, s in enumerate(steps)
+            if "Orchestrator.psd1" in s or "test.ps1" in s
+        ]
+        assert all(set_head[0] < i for i in later), (
+            f"job {name} runs the orchestrator before origin/HEAD is set"
+        )

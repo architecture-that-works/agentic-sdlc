@@ -75,7 +75,7 @@ a template file. The rule, decided by the command itself with local git only:
 - **On demand.** `-Full` runs it whatever the change touches.
 
 In the template repository, which never holds a record, every run is the full Pester run.
-CI's `test` job checks out the full history and sets `origin/HEAD` so the base resolves.
+CI's `test` job, implement's independent verification and ship's local CI (the orchestrator workflow's `implement` and `ship` jobs) each check out the full history and set `origin/HEAD` so the base resolves.
 
 **The application** (pytest):
 
