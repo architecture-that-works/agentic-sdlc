@@ -158,8 +158,9 @@ function Get-FailedJobLogs {
 # When GitHub Actions cannot run (observed: a spent Actions allowance on a private
 # repo), KANBAN_LOCAL_CI makes ship run CI here instead of reading the commit's jobs.
 # Mirrors ci.yml's lint / typecheck / test / audit jobs — keep the two in step.
-# The test job is the one full test command (.github/orchestrator/test.ps1), the same
-# command CI runs, with no argument: it decides itself whether Pester runs
+# The test job is the one full test command (.github/orchestrator/test.ps1) and the
+# audit job the one dependency audit command (.github/orchestrator/audit.ps1), the same
+# commands CI runs, with no argument: test.ps1 decides itself whether Pester runs
 # (tests/README.md § When Pester runs). The checks job is every .github/checks/check-*.ps1, the same rule
 # as CI. eval stays CI-only.
 $LocalCiJobs = [ordered]@{
@@ -167,7 +168,7 @@ $LocalCiJobs = [ordered]@{
     'format'    = @('uv', 'run', 'ruff', 'format', '--check', '.')
     'typecheck' = @('uv', 'run', 'pyright')
     'test'      = @('pwsh', '-NoProfile', '-File', '.github/orchestrator/test.ps1')
-    'audit'     = @('uv', 'run', 'pip-audit')
+    'audit'     = @('pwsh', '-NoProfile', '-File', '.github/orchestrator/audit.ps1')
 }
 
 function Test-LocalCI { return [bool]$env:KANBAN_LOCAL_CI }

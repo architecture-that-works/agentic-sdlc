@@ -132,3 +132,12 @@ def test_test_step_takes_its_limit_from_the_repository_variable() -> None:
     assert not re.search(r"^    timeout-minutes:", job, re.MULTILINE), (
         "the limit is the step's, not a job-level timeout"
     )
+
+
+def test_audit_job_runs_the_dependency_audit_command() -> None:
+    """One definition: the audit job and local CI run audit.ps1; nothing runs pip-audit."""
+    steps = re.split(r"^      - ", _job("audit"), flags=re.MULTILINE)[1:]
+    runs = [s for s in steps if ".github/orchestrator/audit.ps1" in s]
+    assert len(runs) == 1, "the audit job runs the dependency audit command in one step"
+    direct = [name for name in _job_names() if "pip-audit" in _job(name)]
+    assert not direct, f"jobs {direct} run pip-audit directly; run audit.ps1 instead"

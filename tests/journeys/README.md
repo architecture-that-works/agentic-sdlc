@@ -123,7 +123,9 @@ the fake engine, for the engine adapter's own tables only.
   the implement-ship group is in progress a newer queued run cancels the one waiting
   (Add-FakeRun, Start-FakeRun, Complete-FakeRun, Get-FakeRuns); the liveness check counts every
   run not completed. `RefuseRuns` and `RefuseSurvey` make the runs listing and the open-issues
-  listing fail. `RefuseRefineRead` makes refine's issue read (title, body and comments) fail,
+  listing fail. Set-FakeGhFailure makes the next N calls that match a pattern fail with an
+  exit code and gh's message (`HTTP 503` by default) before they answer as usual, and every
+  Start-Sleep is recorded in `Sleeps`, never waited, so a retry's back-off costs no time. `RefuseRefineRead` makes refine's issue read (title, body and comments) fail,
   while the body-only carrier read and the title and body reads still answer. A `gh` call it does not know fails the test and names the call.
 - **The fake engine** replaces `Invoke-EngineTask` and replays what each Task is scripted to
   return, in order: an outcome, a reply, a checked answer (a call with a schema that finishes
