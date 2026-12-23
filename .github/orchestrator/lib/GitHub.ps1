@@ -1782,9 +1782,9 @@ function New-FeatureBranch {
 # ── Project board helpers ─────────────────────────────────────────────────────
 
 $script:_CachedProjectId  = $null
-$script:_CachedItems      = $null
+$script:_CachedCards      = @{}        # issue number → its card (Read-BoardCard)
 $script:_ProjectIdFailed  = $false
-$script:_ItemsFailed      = $false
+$script:_BoardReadFailed  = $false
 $script:_AuthDiagPrinted  = $false
 
 # Trusts the configured owner. Setup resolves and validates it once; runtime
@@ -1881,80 +1881,143 @@ function Get-ProjectId {
     return $script:_CachedProjectId
 }
 
-# Fetches all project items once per process and caches the result — one fetch
-# serves every downstream lookup. $script:_CachedItems = $null means "not yet
-# fetched"; an empty array means "fetched but board is empty". On failure the
-# $script:_ItemsFailed flag short-circuits subsequent calls so one outage does
-# not retrigger the 3-attempt retry per issue.
-#
-# The first read asks for 200 items; when the listing's totalCount says the board
-# holds more, one second read asks for exactly totalCount, so every item comes back.
-function Get-AllProjectItems {
-    if ($null -ne $script:_CachedItems) { return $script:_CachedItems }
-    if ($script:_ItemsFailed) { return $null }
-
-    $owner = Get-ResolvedOwner
-    if (-not $owner) { $script:_ItemsFailed = $true; return $null }
-    $parsed = Read-ProjectItemPage -Owner $owner -Limit 200
-    if ($null -ne $parsed) {
-        $limit = Get-BoardReadLimit -TotalCount ([int]$parsed.totalCount) -Returned @($parsed.items).Count
-        if ($limit -gt 0) { $parsed = Read-ProjectItemPage -Owner $owner -Limit $limit }
+# The one read of an issue's card on the configured board (#650): GraphQL's
+# issue.projectItems, archived cards left out (GitHub's default includes them), at most
+# 100 — one page, about 1 point, whatever the board's size or the issue's age. REST cannot
+# find one issue's card without its item id, so this read alone stays on GraphQL.
+$script:BoardCardQuery = @'
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      projectItems(first: 100, includeArchived: false) {
+        nodes {
+          id
+          isArchived
+          project { number owner { ... on Organization { login } ... on User { login } } }
+          fieldValues(first: 50) {
+            nodes {
+              ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { id } } }
+              ... on ProjectV2ItemFieldNumberValue { number field { ... on ProjectV2FieldCommon { id } } }
+            }
+          }
+        }
+      }
     }
-    if ($null -eq $parsed) { $script:_ItemsFailed = $true; return $null }
-    $script:_CachedItems = @($parsed.items)
-    return $script:_CachedItems
+  }
+}
+'@
+
+# Decision: issue's card on the configured -Board (Get-BoardSettings) among the
+# projectItems -Nodes of one GraphQL answer. The one node that is not archived and whose
+# project's number and owner login are the board's gives { onBoard = $true; id; status;
+# estimate; priority }, each value read by the board's field ids ($null when unset); no
+# such node gives { onBoard = $false } — the issue is not on the board.
+function Select-BoardCard {
+    param([object[]]$Nodes = @(), [Parameter(Mandatory)][object]$Board)
+    $node = @($Nodes | Where-Object {
+        $_ -and -not $_.isArchived -and $_.project -and
+        "$($_.project.number)" -eq "$($Board.ProjectNumber)" -and "$($_.project.owner.login)" -eq "$($Board.ProjectOwner)"
+    }) | Select-Object -First 1
+    if (-not $node) { return [pscustomobject]@{ onBoard = $false } }
+    $values = @($node.fieldValues.nodes | Where-Object { $_ -and $_.field -and $_.field.id })
+    $pick = { param($FieldId) if ($FieldId) { $values | Where-Object { $_.field.id -eq $FieldId } | Select-Object -First 1 } }
+    $status   = & $pick $Board.StatusFieldId
+    $estimate = & $pick $Board.EstimateFieldId
+    $priority = & $pick $Board.PriorityFieldId
+    return [pscustomobject]@{
+        onBoard  = $true
+        id       = $node.id
+        status   = $(if ($status) { $status.name } else { $null })
+        estimate = $(if ($estimate -and $null -ne $estimate.number) { [int]$estimate.number } else { $null })
+        priority = $(if ($priority) { $priority.name } else { $null })
+    }
 }
 
-# One board listing of at most -Limit items: the parsed { items; totalCount } answer,
-# or $null (warned) when gh fails after its transient retries or answers malformed JSON.
-function Read-ProjectItemPage {
-    param([Parameter(Mandatory)][string]$Owner, [Parameter(Mandatory)][int]$Limit)
-    $out = Invoke-GhRetry -Description 'gh project item-list' -Block {
-        gh project item-list (Get-BoardSettings).ProjectNumber --owner $Owner --format json --limit $Limit 2>&1 | Out-String
+# Issue -IssueNumber's card on the configured board, read once per process and cached by
+# issue number: { onBoard = $true; id; status; estimate; priority }, { onBoard = $false }
+# when it is not on the board, or $null when there is no board or the read failed —
+# never "not on the board". A failed read warns and sets $script:_BoardReadFailed, so
+# one outage does not retrigger the 3-attempt retry for every later issue of the process.
+function Read-BoardCard {
+    param([int]$IssueNumber)
+    if ($script:_CachedCards.ContainsKey($IssueNumber)) { return $script:_CachedCards[$IssueNumber] }
+    if ($script:_BoardReadFailed) { return $null }
+    $board = Get-BoardSettings
+    if ($board.ProjectNumber -le 0) { return $null }
+    if (-not (Get-ResolvedOwner)) { $script:_BoardReadFailed = $true; return $null }
+
+    $repoOwner, $repoName = "$KanbanRepo" -split '/', 2
+    $request = @{ query = $script:BoardCardQuery; variables = @{ owner = $repoOwner; name = $repoName; number = $IssueNumber } }
+    $file = New-TemporaryFile
+    try {
+        $request | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8NoBOM -NoNewline
+        $out = Invoke-GhRetry -Description 'gh api graphql (board card)' -Block {
+            gh api graphql --input $file.FullName 2>&1 | Out-String
+        }
+        $exit = $LASTEXITCODE
+    } finally {
+        Remove-Item -LiteralPath $file.FullName -ErrorAction SilentlyContinue
+    }
+    $answer = $null
+    if ($exit -eq 0) { try { $answer = $out | ConvertFrom-Json } catch { $answer = $null } }
+    $issue = if ($answer -and -not $answer.PSObject.Properties['errors']) { $answer.data.repository.issue }
+    if (-not $issue -or -not $issue.projectItems) {
+        Write-Log "  ⚠️ Could not read the board card of issue #${IssueNumber} — skipping project-board ops this pass: $("$out".Trim())" -Color Yellow
+        $script:_BoardReadFailed = $true
+        return $null
+    }
+    $card = Select-BoardCard -Nodes @($issue.projectItems.nodes) -Board $board
+    $script:_CachedCards[$IssueNumber] = $card
+    return $card
+}
+
+# The closed issues of this repository whose card rests outside Shipped, over REST (its
+# own limit, not GraphQL's): one paginated listing of the board's items filtered by q.
+# Returns the items as REST gives them (archived ones and non-issues included — the
+# caller filters them, Select-ClosedStrayNumber), or $null (warned) when the listing fails.
+function Get-ClosedStrayBoardItems {
+    $board = Get-BoardSettings
+    $owner = Get-ResolvedOwner
+    if (-not $owner) { return $null }
+    $q   = "repo:$KanbanRepo is:issue is:closed -status:$(Get-StateLane -Label 'agent:shipped')"
+    $url = "orgs/$owner/projectsV2/$($board.ProjectNumber)/items?per_page=100&q=$([uri]::EscapeDataString($q))"
+    $out = Invoke-GhRetry -Description 'gh api projectsV2 items' -Block {
+        gh api --paginate $url --jq '.[] | @json' 2>&1 | Out-String
     }
     if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ gh project item-list failed: $($out.Trim())" -Color Yellow
+        Write-Log "  ⚠️ Could not list the board's closed issues outside Shipped — skipping the board half this pass: $($out.Trim())" -Color Yellow
         return $null
     }
-    try { return ($out | ConvertFrom-Json) } catch {
-        Write-Log "  ⚠️ gh project item-list returned malformed JSON — skipping project-board ops this pass." -Color Yellow
+    try {
+        $items = @("$out" -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+    } catch {
+        Write-Log "  ⚠️ The board's item listing returned malformed JSON — skipping the board half this pass." -Color Yellow
         return $null
     }
+    return , $items
 }
 
-# Decision: the limit to re-read the board with, from the listing's -TotalCount and the
-# number of items it -Returned; 0 when the read already holds the whole board.
-function Get-BoardReadLimit {
-    param([int]$TotalCount, [int]$Returned)
-    if ($TotalCount -le $Returned) { return 0 }
-    return $TotalCount
-}
-
-# Decision: issue -IssueNumber of repository -Repo among the board's -Items; $null when it
-# is not on the board. The one match behind every board read and the cache update.
-function Find-BoardItem {
-    param([object[]]$Items = @(), [int]$IssueNumber, [string]$Repo)
-    return $Items | Where-Object {
-        $_.content.number -eq $IssueNumber -and $_.content.repository -eq $Repo
-    } | Select-Object -First 1
+# Decision: the issue numbers among the REST board -Items — an item whose card is
+# archived (archived_at set) or that is not an issue (content_type) is dropped.
+function Select-ClosedStrayNumber {
+    param([object[]]$Items = @())
+    return @($Items | Where-Object {
+        $_ -and -not $_.archived_at -and "$($_.content_type)" -eq 'Issue' -and $_.content -and $_.content.number
+    } | ForEach-Object { [int]$_.content.number })
 }
 
 function Get-ProjectStatus {
     param([int]$IssueNumber)
-    $items = Get-AllProjectItems
-    if ($null -eq $items) { return $null }
-    $match = Find-BoardItem -Items @($items) -IssueNumber $IssueNumber -Repo $KanbanRepo
-    if (-not $match) { return $null }
-    return $match.status
+    $card = Read-BoardCard -IssueNumber $IssueNumber
+    if (-not $card -or -not $card.onBoard) { return $null }
+    return $card.status
 }
 
 function Get-ProjectItemId {
     param([int]$IssueNumber)
-    $items = Get-AllProjectItems
-    if ($null -eq $items) { return $null }
-    $match = Find-BoardItem -Items @($items) -IssueNumber $IssueNumber -Repo $KanbanRepo
-    if (-not $match) { return $null }
-    return $match.id
+    $card = Read-BoardCard -IssueNumber $IssueNumber
+    if (-not $card -or -not $card.onBoard) { return $null }
+    return $card.id
 }
 
 # The board option id for one of the four lanes. Separate from $StateLabels on
@@ -2009,29 +2072,26 @@ function Move-ToLane {
         Write-Log "  ⚠️ Lane move failed for issue #$IssueNumber → $LaneName : $($out.Trim())" -Color Yellow
     } else {
         Write-Log "  Issue #$IssueNumber → $LaneName" -Color DarkGray
-        # Reflect the new lane in the cache so a subsequent same-pass call sees it.
-        if ($null -ne $script:_CachedItems) {
-            $cached = Find-BoardItem -Items @($script:_CachedItems) -IssueNumber $IssueNumber -Repo $KanbanRepo
-            # gh leaves `status` out of an item that has no Status yet, so add the key when missing.
-            if ($cached) { $cached | Add-Member -NotePropertyName status -NotePropertyValue $LaneName -Force }
-        }
+        # Reflect the new lane in the card cache so a subsequent same-pass call sees it.
+        $cached = $script:_CachedCards[$IssueNumber]
+        if ($cached -and $cached.onBoard) { $cached.status = $LaneName }
     }
 }
 
 # An issue opened in the GitHub UI or through the API (intake, plan's child issues)
 # is not on the board: every lane move would skip it and refine could not set its
-# estimate. Add it once, and record it in the item cache so the
+# estimate. Add it once, and record it in the card cache so the
 # same pass sees it (with empty estimate/priority, which refine then fills in).
 # It lands in Backlog — not started: being refined, or waiting on the owner — so it
 # is never an item without a Status, which board views can hide.
 
-# Decision: the item cache's entry for an issue just added to the board as -ItemId — no
-# status, estimate or priority yet.
+# Decision: the card cache's entry for an issue just added to the board as -ItemId — the
+# shape of Select-BoardCard's card, with no status, estimate or priority yet.
 function New-BoardItem {
-    param($ItemId, [int]$IssueNumber, [string]$Repo)
+    param($ItemId)
     return [pscustomobject]@{
+        onBoard  = $true
         id       = $ItemId
-        content  = [pscustomobject]@{ number = $IssueNumber; repository = $Repo }
         status   = $null
         estimate = $null
         priority = $null
@@ -2040,10 +2100,12 @@ function New-BoardItem {
 
 function Add-IssueToBoard {
     param([int]$IssueNumber)
-    if (Get-ProjectItemId -IssueNumber $IssueNumber) { return $true }
-    # Board unreadable (not configured, or item-list failed) — nothing to add to.
+    $card = Read-BoardCard -IssueNumber $IssueNumber
+    if ($card -and $card.onBoard) { return $true }
+    # Board unreadable (not configured, or the card read failed) — never read as "not on
+    # the board", so nothing is added.
+    if (-not $card) { return $false }
     $number = (Get-BoardSettings).ProjectNumber
-    if ($number -le 0 -or $null -eq $script:_CachedItems) { return $false }
     $owner = Get-ResolvedOwner
     if (-not $owner) { return $false }
 
@@ -2057,7 +2119,7 @@ function Add-IssueToBoard {
         Write-Log "  ⚠️ Could not add issue #$IssueNumber to the project board: $($out.Trim())" -Color Yellow
         return $false
     }
-    $script:_CachedItems = @($script:_CachedItems) + (New-BoardItem -ItemId $itemId -IssueNumber $IssueNumber -Repo $KanbanRepo)
+    $script:_CachedCards[$IssueNumber] = New-BoardItem -ItemId $itemId
     Write-Log "  Issue #$IssueNumber added to the project board." -Color DarkGray
     Move-ToLane -IssueNumber $IssueNumber -OptionId (Get-LaneOptionId -LaneName 'Backlog') -LaneName 'Backlog'
     return $true
@@ -2067,11 +2129,9 @@ function Add-IssueToBoard {
 
 function Get-ProjectFieldValues {
     param([int]$IssueNumber)
-    $items = Get-AllProjectItems
-    if ($null -eq $items) { return $null }
-    $match = Find-BoardItem -Items @($items) -IssueNumber $IssueNumber -Repo $KanbanRepo
-    if (-not $match) { return $null }
-    return [pscustomobject]@{ estimate = $match.estimate; priority = $match.priority }
+    $card = Read-BoardCard -IssueNumber $IssueNumber
+    if (-not $card -or -not $card.onBoard) { return $null }
+    return [pscustomobject]@{ estimate = $card.estimate; priority = $card.priority }
 }
 
 # Decision: -Priority as it is written on -Scale (case aside); $null for any value off it

@@ -657,6 +657,48 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'takes an issue behind the 200th item of a 250-item board from refine to shipped, reading only its own card' {
+        Set-JourneyBoard
+        foreach ($i in 1..200) { Add-FakeBoardItem -Issue (1000 + $i) -Status 'Shipped' }
+        Add-FakeIssue -Number 21 -Title 'Describe the journeys in the docs' -Body (New-IssueBody)
+        Add-FakeBoardItem -Issue 21 -NoStatus
+        foreach ($i in 201..249) { Add-FakeBoardItem -Issue (1000 + $i) }
+        Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3 -Priority 'P2')
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 21 -From refine
+
+        Get-FakeStateLabel 21 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 21)
+        (Get-FakeBoardItem 21).status | Should -Be 'Backlog'
+
+        # The implement job is a process of its own: it reads the card again, once. Its
+        # estimate of 3 chooses the implement task (ImplementLargeFrom).
+        Reset-JourneyBoardCache
+        $task = if (3 -ge (Get-OrchestratorSetting -Name ImplementLargeFrom)) { 'ImplementLarge' } else { 'ImplementSmall' }
+        Add-ImplementRun -Task $task -Edits (Get-DocsEdit) -Message 'docs(#21): describe the journeys'
+        Add-ReviewVerdict
+        Set-FakeChecks -Conclusions @{ eval = 'skipped' }
+
+        Invoke-Orchestration -IssueNumber 21 -From implement
+
+        Get-FakeStateLabel 21 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 21)
+        (Get-PullRequests)[0].State | Should -Be 'MERGED'
+        $item = Get-FakeBoardItem 21
+        $item.status   | Should -Be 'Shipped'
+        $item.estimate | Should -Be 3
+        $item.priority | Should -Be 'P2'
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board item ITEM_21 Status = *' }) |
+            Should -Be @('board item ITEM_21 Status = Backlog', 'board item ITEM_21 Status = Implementing', 'board item ITEM_21 Status = Review', 'board item ITEM_21 Status = Shipped')
+        # Only its own card is read, once per process; no call lists the board, and it is never added.
+        @($global:FakeGitHub.CardReads) | Should -Be @(21, 21)
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-list*' -or $_ -match 'projectsV2/\d+/items' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+        $global:FakeGitHub.Board.Count | Should -Be 250
+        Assert-JourneyClean
+    }
+
     It 'keeps an already-implemented issue closed when the clean-up after its close fails, and leaves the repair to the closed event' {
         Add-FakeIssue -Number 34 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 34) -Labels @('agent:backlog')
         Set-JourneyBoard

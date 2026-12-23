@@ -118,7 +118,7 @@ the fake engine, for the engine adapter's own tables only.
   Close-FakeIssue is a person closing an issue by hand, with GitHub's close reason and the
   closer; Open-FakeIssue reopens it (a `reopened` event); Add-FakeMergedPullRequest states a
   pull request that merged before the journey began (#522).
-  `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields; `issue
+  `Add-FakeIssue -Estimate -Priority` puts the issue on the board with those fields and states that board, as Set-JourneyBoard does; `issue
   create` opens an issue (an epic's children); Get-FakeDispatches reads the workflow dispatches
   as { Stage; Issue }. It holds the orchestrator's workflow runs: a dispatch and an
   `agent:backlog` label event each queue one, named as the workflow names it, and while a run of
@@ -256,7 +256,7 @@ dropped. A journey or table that covers one removes its line.
 | A failing resume does not stop the run (`test_usage_limit.py`) | A Recovery journey once the fake GitHub can fail the resume's label change |
 | The answer check: an unusable model reply or a failed comment read posts `🤖⚠️ Could not check your reply`; no new reply calls no model; the `since` format (`test_refine.py`) | A Refine journey each; the `since` format is dropped — the fake reads it as GitHub does |
 | A held issue (planned, on `human:approval`) never re-enters refine; the attempt loop recovers on a second attempt (`test_refine.py`) | A Refine journey each |
-| An issue missing from the board is added and cached; an unreadable board adds nothing (`test_refine.py`) | A Refine journey on a board stated with Set-JourneyBoard |
+| An issue missing from the board is added and cached; an unreadable board adds nothing (`test_refine.py`) | A Refine journey on a board stated with Set-JourneyBoard; each issue's own card is read once per process (the fake records every read in `CardReads`), never the whole board, and an archived card (`Add-FakeBoardItem -Archived`) reads as not on the board — the `BoardCard` table and the Recovery journey's closed issues |
 | An unreadable author is untrusted (`test_trusted_author.py`) | A Refine journey once the fake GitHub can fail the association read |
 | The architect's file-count gate, the trivial impact, the section upsert, a failed analysis flagged and never reported as safe (`test_architect.py`) | A Refine journey with an analysis that fails; the gate and formatting are dropped as unit tests |
 | The epic's dedupe gate (shared key terms split, a covered requirement holds at `human:decision`, each owner choice), the planner note on a wide blast radius, zero children; key terms, out-of-scope overlap (`test_plan.py`) | A Refine journey each, and the `EpicSplit` table; the key-term and formatting helpers are dropped as unit tests — the epic journey shows the children's shape |
