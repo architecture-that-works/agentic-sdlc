@@ -34,6 +34,7 @@ Describe 'Decision: a changed path' {
         @{ Class = 'a path outside every list';                           Path = 'README.md';                               Outcome = 'held as a proposal' }
         @{ Class = 'a governance file by name outside the writable paths'; Path = 'TEMPLATE.md';                            Outcome = 'held as both' }
         @{ Class = 'a path nested under a governance folder outside the writable paths'; Path = '.github/orchestrator/lib/Config.ps1'; Outcome = 'held as both' }
+        @{ Class = 'the accepted-advisories list, a governance file outside the writable paths'; Path = '.github/audit-accepted.txt'; Outcome = 'held as both' }
         @{ Class = 'a denylisted name';                                   Path = '.env';                                    Outcome = 'never staged' }
         @{ Class = 'a key or certificate extension';                      Path = 'config/deploy.key';                       Outcome = 'never staged' }
         @{ Class = 'a name holding a denylist word, not markdown';        Path = 'config/secrets.json';                     Outcome = 'never staged' }

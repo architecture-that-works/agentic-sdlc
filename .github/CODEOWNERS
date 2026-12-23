@@ -7,6 +7,7 @@ SECURITY.md @ysuurme
 .out-of-scope.md @ysuurme
 .github/CODEOWNERS @ysuurme
 .github/allowed-web-domains.txt @ysuurme
+.github/audit-accepted.txt @ysuurme
 .github/workflows/ @ysuurme
 .github/orchestrator/ @ysuurme
 .github/checks/ @ysuurme
