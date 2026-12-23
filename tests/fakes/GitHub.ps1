@@ -49,8 +49,8 @@
     and deleted by name over REST (setup's clean-up), and a pull request's author and
     labels answer the listing of Dependabot's pull requests.
 
-    Install-FakeGitHub mocks `gh` in the Orchestrator module's scope and in the
-    caller's, so the orchestrator's own code and a Command run in-process with `&` both
+    Install-FakeGitHub puts a global `gh` function in front of the CLI (Uninstall-FakeGitHub
+    takes it away), so the orchestrator's own code and a Command run in-process with `&` both
     reach it unchanged, and the real CLI is never reached. A `gh`
     argument shape this file does not know throws `Unknown gh call: gh <args>` and is
     kept, so Assert-FakeGitHubClean fails the test and names it even when the
@@ -277,21 +277,30 @@ function Add-FakeRepository {
     return $record
 }
 
-# Mocks `gh` for the current Pester block: in the Orchestrator module's scope, and in
-# the caller's, which a Command run with `&` inherits.
+# Stands in for `gh` until Uninstall-FakeGitHub (Stop-Journey): a plain global function,
+# which the Orchestrator module and a Command run with `&` both find before the CLI. A
+# Pester mock would cost a call path many times longer on each of a run's thousands of gh
+# calls; no test asserts on the calls with Should -Invoke (the fake records them itself).
+# A test's own `Mock gh` still wins over it for that Pester block. A global gh that was
+# there before is put back by Uninstall-FakeGitHub.
 function Install-FakeGitHub {
-    # Pester mocks only a command that exists; a machine without the CLI gets a
-    # stand-in that the mock then replaces.
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-        function global:gh { throw 'gh is not installed — the fake GitHub replaces it in the journeys.' }
+    if ($null -eq $global:FakeGhInstalled) {
+        $global:FakeGhInstalled = @{ Saved = (Get-Item -LiteralPath 'function:global:gh' -ErrorAction SilentlyContinue)?.ScriptBlock }
     }
-    Mock gh -ModuleName Orchestrator -MockWith { Invoke-FakeGh -Arguments $args }
-    Mock gh -MockWith { Invoke-FakeGh -Arguments $args }
+    function global:gh { Invoke-FakeGh -Arguments $args }
     # A retry's back-off is recorded, never waited; the CLI stand-in's count holds too.
     Mock Start-Sleep -ModuleName Orchestrator -MockWith {
         if ($global:FakeGitHub) { $global:FakeGitHub.Sleeps.Add([int]$Seconds) }
         if ($global:FakeCli) { $global:FakeCli.Sleeps.Add([int]$Seconds) }
     }
+}
+
+# Removes the stand-in `gh` of Install-FakeGitHub, putting back the global gh that was there before.
+function Uninstall-FakeGitHub {
+    if ($null -eq $global:FakeGhInstalled) { return }
+    Remove-Item -LiteralPath 'function:global:gh' -Force -ErrorAction SilentlyContinue
+    if ($global:FakeGhInstalled.Saved) { Set-Item -LiteralPath 'function:global:gh' -Value $global:FakeGhInstalled.Saved }
+    $global:FakeGhInstalled = $null
 }
 
 # The next -Times gh calls whose command line matches the regex -Match fail the way gh

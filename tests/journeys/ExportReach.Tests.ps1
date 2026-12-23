@@ -5,7 +5,8 @@
     decision tables and journeys reached ($global:OrchestratorExportReach).
 
     tests/journeys/Journey.ps1 sets a recording-only breakpoint on every function in
-    Orchestrator.psd1 FunctionsToExport when it imports the module, so a call counts
+    Orchestrator.psd1 FunctionsToExport for each fresh record (the full test command resets
+    it before its run), removed again on its first hit, so a first call counts
     wherever it comes from: a journey, a table, a Command run in-process, or the module
     itself. This fails once for each export nothing reached, naming it — the public
     surface is what the workflows and Commands call, so each export is a path some test
