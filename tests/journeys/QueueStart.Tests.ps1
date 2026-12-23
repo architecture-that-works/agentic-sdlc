@@ -4,9 +4,12 @@
     starts building at once, with nobody starting it by hand (#652). Enters as the
     workflow's issue-closed job does: Complete-ClosedIssue, then Start-UnblockedQueue for
     the closed issue, whatever the first step did. The dispatched implement run names no
-    issue, so it resolves through the queue's pick (Get-NextQueuedIssue) and enters through
-    Invoke-Orchestration -From implement; the drain is Complete-ImplementRun. No recovery
-    pass runs. Asserts what the owner sees: which issues are built, and how often.
+    issue, so it resolves through the queue's pick (Get-NextQueuedIssue); the drain is
+    Complete-ImplementRun. No recovery pass runs. Asserts what the owner sees: which issues
+    are taken from the queue, and how often. These journeys are about the queue, not the
+    build: a run takes its issue as the implement stage does first (agent:backlog →
+    agent:implementing). The full build of an issue a close freed is the held-merge
+    journey in Held.Tests.ps1, so each journey here stays within its time budget.
 #>
 
 BeforeAll {
@@ -20,15 +23,19 @@ BeforeAll {
         return Start-UnblockedQueue -IssueNumber $Number
     }
 
+    # An implement run takes -Number from the queue, as the implement stage does first.
+    function Start-QueuedBuild {
+        param([int]$Number)
+        $null = Remove-FakeLabel -Number $Number -Label 'agent:backlog'
+        Add-FakeLabel -Number $Number -Label 'agent:implementing'
+    }
+
     # One implement run naming no issue, as the implement job runs it: resolve the queue's
-    # pick, build it (one implement → review round editing the glossary), then drain.
-    # Returns the issue it built, or 0 when the queue was empty.
+    # pick, take it, then drain. Returns the issue it took, or 0 when the queue was empty.
     function Invoke-QueueRun {
         $next = Get-NextQueuedIssue
         if (-not $next) { return 0 }
-        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows "| Term$next | Built by the queue |") } -Message "docs(#$next): name a term"
-        Add-ReviewVerdict
-        $null = Invoke-Orchestration -IssueNumber $next -From implement
+        Start-QueuedBuild -Number $next
         Complete-ImplementRun -ResolvedIssue $next
         return $next
     }
@@ -50,8 +57,7 @@ Describe 'Queue-start journey' {
 
         @(Get-FakeDispatches | ForEach-Object { "$($_.Stage) $($_.Issue)" }) | Should -Be @('implement 0')
         @(Get-FakeRuns | ForEach-Object Name) | Should -Be @('implement #0')
-        Invoke-QueueRun | Should -Be 10
-        Get-FakeStateLabel 10 | Should -Be 'human:approval' -Because (Get-JourneyStory 10)
+        Get-NextQueuedIssue | Should -Be 10 -Because 'the issue-0 run resolves to the freed issue'
         Assert-JourneyClean
     }
 
@@ -80,21 +86,19 @@ Describe 'Queue-start journey' {
         Assert-JourneyClean
     }
 
-    It 'builds each issue once and drops none when the blocker closes while another implement run is live' {
+    It 'takes each issue from the queue once and drops none when the blocker closes while another implement run is live' {
         Add-FakeIssue -Number 10 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 10) -Labels @('agent:backlog') -BlockedBy 30 -IdleMinutes 4
         Add-FakeIssue -Number 11 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 11) -Labels @('agent:backlog')
         Add-FakeIssue -Number 12 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 12) -Labels @('agent:backlog')
         $live = Start-FakeRun -Name 'implement #11 Name the fakes'
+        Start-QueuedBuild -Number 11
 
         # The blocker closes mid-build: the issue-0 run waits behind the live one.
         Close-FakeIssue -Number 30
         Invoke-ClosedIssueJob -Number 30 | Should -Be 'started'
         @(Get-FakeRuns | Where-Object Name -eq 'implement #0' | ForEach-Object Status) | Should -Be @('pending')
 
-        # The live run builds #11 and drains; its dispatch replaces the waiting issue-0 run.
-        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Term11 | Built by the live run |') } -Message 'docs(#11): name a term'
-        Add-ReviewVerdict
-        $null = Invoke-Orchestration -IssueNumber 11 -From implement
+        # The live run drains; its dispatch replaces the waiting issue-0 run.
         Complete-ImplementRun -ResolvedIssue 11
         Complete-FakeRun -Id $live.Id
 
@@ -111,7 +115,7 @@ Describe 'Queue-start journey' {
         }
 
         @($built | Sort-Object) | Should -Be @(10, 11, 12)
-        foreach ($n in 10, 11, 12) { Get-FakeStateLabel $n | Should -Be 'human:approval' -Because (Get-JourneyStory $n) }
+        foreach ($n in 10, 11, 12) { Get-FakeStateLabel $n | Should -Be 'agent:implementing' -Because (Get-JourneyStory $n) }
         Get-NextQueuedIssue | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
