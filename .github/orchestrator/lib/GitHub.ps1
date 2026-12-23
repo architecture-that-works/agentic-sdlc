@@ -2371,9 +2371,10 @@ function Write-CodeOwners {
 # template (the template itself has none), and the project name in pyproject.toml
 # still equals the template's name until the first claim (and the licence line does
 # not yet name the project, for a project that keeps the template's name). Then, in one pass, it
-# writes the code owners, the name and description in pyproject.toml, the lock file's
-# root package, the licence line and the project's README. Once claimed, a second run
-# writes nothing. Returns $true when it claimed the copy.
+# writes the code owners, the first template record (.github/template-record.json, #639),
+# the name and description in pyproject.toml, the lock file's root package, the licence
+# line and the project's README. Once claimed, a second run writes nothing — so a project
+# set up before #639 gets no record here. Returns $true when it claimed the copy.
 #
 # Every rewrite below is a decision on the file's text: literal replacements (a `$` in the
 # text is not a substitution) and patterns that stop before the line ending, so a CRLF
@@ -2461,6 +2462,9 @@ function Initialize-Project {
 
     # The code owners first: without a login nothing is claimed, so a re-run does it all.
     if (-not (Write-CodeOwners -Root $Root -Force)) { return $false }
+    # The template record next, before the files that mark the copy as claimed: without the
+    # template's head nothing is claimed either.
+    if (-not (Write-SetupTemplateRecord -Root $Root -Repo $repo)) { return $false }
 
     $description = Get-ProjectDescription -Repo $repo
     Set-ProjectFile -Path $pyprojectPath -Content (Update-PyprojectText -Text $pyproject -Name $name -Description $description)
@@ -2474,8 +2478,51 @@ function Initialize-Project {
     if ($null -ne $newLicence) { Set-ProjectFile -Path $licencePath -Content $newLicence }
 
     Set-ProjectFile -Path (Join-Path $Root 'README.md') -Content (Get-ProjectReadme -Name $name -Description $description)
-    Write-Log "  ✅ $name is its own: pyproject.toml, uv.lock, LICENSE, README.md and .github/CODEOWNERS written" -Color Green
+    Write-Log "  ✅ $name is its own: pyproject.toml, uv.lock, LICENSE, README.md, .github/CODEOWNERS and $TemplateRecordPath written" -Color Green
     return $true
+}
+
+# The claim's first template record (#639): the template default branch's head, read in one
+# REST call (owner decision: no fetch, no matching), with the blob id of every file in the
+# copy's committed tree under the template-owned paths its own template-update Command
+# lists — read as data, never run. The shape and text form are TemplateRecord.ps1's
+# (ConvertTo-TemplateRecord, Format-TemplateRecordText); only the reads and the write are
+# here. Every claim file lies outside the owned list, so HEAD's owned blobs are the copy's
+# as GitHub made it. Returns the path written, or $null when a read failed — named in a
+# warning — and nothing was written.
+function Write-SetupTemplateRecord {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Repo)
+    $template = "$($Repo.template_repository.full_name)"
+    $branch   = "$($Repo.template_repository.default_branch)"
+    $retry    = "  Re-run: pwsh -NoProfile -File .github/orchestrator/setup.ps1"
+    $head = Invoke-GhRetry -Description "read the head of $template's $branch" -Block { gh api "repos/$template/commits/$branch" --jq '.sha' 2>&1 }
+    $sha  = "$head".Trim()
+    if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') {
+        Write-Log "  ⚠️ Could not read the head of $template's $branch (repos/$template/commits/$branch) — nothing claimed, $TemplateRecordPath not written: $sha$retry" -Color Yellow
+        $global:LASTEXITCODE = 0
+        return $null
+    }
+    $source = @(git -C $Root show 'HEAD:.github/orchestrator/update.ps1' 2>&1 | ForEach-Object { "$_" })
+    try {
+        if ($LASTEXITCODE -ne 0) { throw "HEAD declares no readable `$TemplateOwnedPaths: .github/orchestrator/update.ps1 cannot be read there ($($source -join ' '))" }
+        $owned = @(Read-TemplateOwnedPaths -Text ($source -join "`n") -Ref 'HEAD')
+    } catch {
+        Write-Log "  ⚠️ $($_.Exception.Message) — nothing claimed, $TemplateRecordPath not written.$retry" -Color Yellow
+        $global:LASTEXITCODE = 0
+        return $null
+    }
+    $lines = @(git -C $Root -c core.quotePath=false ls-tree -r HEAD -- @owned 2>&1 | ForEach-Object { "$_" })
+    if ($LASTEXITCODE -ne 0) {
+        Write-Log "  ⚠️ Could not list the template-owned files at HEAD — nothing claimed, $TemplateRecordPath not written: $($lines -join ' ')$retry" -Color Yellow
+        $global:LASTEXITCODE = 0
+        return $null
+    }
+    $record = ConvertTo-TemplateRecord -Template $template -Commit $sha -TreeLines $lines
+    $path   = Join-Path $Root $TemplateRecordPath
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path $path)
+    Set-Content -LiteralPath $path -Value (Format-TemplateRecordText -Record $record) -Encoding utf8NoBOM -NoNewline
+    Write-Log "  ✅ Wrote $TemplateRecordPath ($template at $($sha.Substring(0, 7)), $($record.files.Count) files)" -Color Green
+    return $path
 }
 
 function Set-ProjectFile {

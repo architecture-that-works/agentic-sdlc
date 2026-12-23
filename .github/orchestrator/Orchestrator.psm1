@@ -17,6 +17,8 @@
         lib/Config     settings, run context (Get-OrchestratorContext), the
                        $StateLabels label table, model selection (Get-TaskModel)
         lib/Util       logging, runtime, lock, issue template reader, engine ping, usage limit
+        TemplateRecord the template record's shape, text form and owned-list parser —
+                       pure, shared with update.ps1 and test.ps1 — for setup's claim
         lib/GitHub     labels, lanes, comments, board, issue-body carrier sections
         lib/Reconcile  re-entry (Restart-Issue) and the hourly check over stuck states
         engines/       the adapter the Engine setting names (engines/Claude.ps1 for
@@ -35,6 +37,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\lib\EngineConfig.ps1"
 . "$PSScriptRoot\lib\Config.ps1"
 . "$PSScriptRoot\lib\Util.ps1"
+. "$PSScriptRoot\TemplateRecord.ps1"
 . "$PSScriptRoot\lib\GitHub.ps1"
 
 # engines — the adapter of the engine the Engine setting names. The setting is

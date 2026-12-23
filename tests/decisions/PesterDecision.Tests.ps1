@@ -24,7 +24,7 @@ Describe 'Decision: whether the full test run runs Pester' {
            Run = $true; Reason = 'requested' }
         @{ Case = 'the owner asks for it in the template itself'; Full = $true; UseRecord = $false; Base = $false; Touched = @(); Blobs = @{}
            Run = $true; Reason = 'requested' }
-        @{ Case = 'the template itself, or a project before its first update';Full = $false; UseRecord = $false; Base = $true; Touched = @('src/main.py'); Blobs = @{}
+        @{ Case = 'the template itself, or a project set up before #639';Full = $false; UseRecord = $false; Base = $true; Touched = @('src/main.py'); Blobs = @{}
            Run = $true; Reason = 'no template record' }
         @{ Case = 'the base cannot be resolved'; Full = $false; UseRecord = $true; Base = $false; Touched = @(); Blobs = @{}
            Run = $true; Reason = 'no base ref' }
