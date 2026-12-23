@@ -36,7 +36,9 @@
     parent split into child issues (agent:split) once its last child is closed (#523).
 
     The implement queue's pick, Get-NextQueuedIssue, lives here too: the drain and the
-    implement job ask it which issue is next.
+    implement job ask it which issue is next. When an issue closes, the issue-closed job
+    starts that queue once if the close freed an agent:backlog issue it blocked
+    (Start-UnblockedQueue, #652), so a freed issue does not wait for the recovery pass.
 
     A closed issue is never re-entered. One closed without a merged pull request ends
     with no state label, in the Shipped lane, with one close note (Complete-ClosedIssue,
@@ -974,6 +976,61 @@ function Select-LowestIssue {
     return [int]($numbers | Measure-Object -Minimum).Minimum
 }
 
+# The one dispatch of the implement queue: an implement run naming no issue (issue 0),
+# which the implement job resolves to the queue's pick (Get-NextQueuedIssue). Retried on
+# any failure (Invoke-GhRetry, logged as -Description); returns gh's output and leaves its
+# exit code in $LASTEXITCODE for the caller. The drain and the closed-issue queue start
+# (Start-UnblockedQueue) both call it.
+function Start-QueueRun {
+    param([string]$Description = 'dispatching the implement queue')
+    return Invoke-GhRetry -Description $Description -Block {
+        gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
+            --field stage=implement --field issue_number=0 2>&1 | Out-String
+    }
+}
+
+# ── A blocker closes ──────────────────────────────────────────────────────────
+
+# orchestrator.yml's issue-closed job, after clearing the closed issue and whatever that
+# step's outcome (#652): every blocker ends in a close — merged by hand or by the
+# orchestrator, closed by hand, or a split parent the recovery pass closed. When an open
+# agent:backlog issue that -IssueNumber blocked has no open blocker left, it starts the
+# implement queue once (Start-QueueRun, issue 0), however many issues came free: the
+# queue's pick takes the lowest-numbered one and the drain the rest. Returns 'started' or
+# 'nothing'. The read and the dispatch are each retried (Invoke-GhRetry); when one still
+# fails it throws with gh's last output verbatim, so the job ends red and the recovery
+# pass stays the fallback. It posts no comment, changes no label and spends none of any
+# issue's MaxReconcile budget.
+function Start-UnblockedQueue {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+
+    $raw = Invoke-GhRetry -Description "listing the issues #$IssueNumber blocks" -Block { Get-BlockedIssueLines -IssueNumber $IssueNumber }
+    if ($LASTEXITCODE -ne 0) { throw "Could not list the issues #$IssueNumber blocks: $(($raw | Out-String).Trim())" }
+    if (-not (Test-QueueStartDue -Lines $raw)) {
+        Write-Log "#$IssueNumber freed no agent:backlog issue — nothing to start." -Color DarkGray
+        return 'nothing'
+    }
+
+    $out = Start-QueueRun -Description 'dispatching the implement queue'
+    if ($LASTEXITCODE -ne 0) { throw "Could not start the implement queue: $(($out | Out-String).Trim())" }
+    Write-Log "#$IssueNumber closed and freed an agent:backlog issue — implement queue started." -Color Green
+    return 'started'
+}
+
+# Decision: whether the issues a closed issue blocked start the queue, from gh's JSON lines
+# -Lines ({n, s, l, b} each: number, state, label names, open-blocker count): $true when at
+# least one is open, at agent:backlog and has no open blocker (Test-IssueBlocked). One
+# answer however many came free — the queue is started once.
+function Test-QueueStartDue {
+    param([object]$Lines)
+    $rows = @(@($Lines) -split '\r?\n' | Where-Object { "$_".Trim().StartsWith('{') } | ForEach-Object { $_ | ConvertFrom-Json })
+    foreach ($row in $rows) {
+        if ("$($row.s)" -ne 'open' -or @($row.l) -notcontains 'agent:backlog') { continue }
+        if (-not (Test-IssueBlocked -Summary ([pscustomobject]@{ blocked_by = $row.b }))) { return $true }
+    }
+    return $false
+}
+
 # ── A split parent ────────────────────────────────────────────────────────────
 
 # A parent the plan split into child issues (agent:split, Recovery 'children') closes
@@ -1083,10 +1140,7 @@ function Complete-ImplementRun {
             return
         }
         Write-Log "#$next is next at agent:backlog — dispatching next drain run." -Color Cyan
-        $out = Invoke-GhRetry -Description 'dispatching the next implement run' -Block {
-            gh workflow run $OrchestratorConfig.OrchestratorWorkflow --repo $KanbanRepo `
-                --field stage=implement --field issue_number=0 2>&1 | Out-String
-        }
+        $out = Start-QueueRun -Description 'dispatching the next implement run'
         if ($LASTEXITCODE -ne 0) {
             $commented = Send-DrainFailure -IssueNumber $ResolvedIssue -Step dispatch -ErrorText ($out | Out-String)
             throw "Could not dispatch the next drain run: $(($out | Out-String).Trim())"

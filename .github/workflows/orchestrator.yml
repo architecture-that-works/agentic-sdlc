@@ -675,7 +675,9 @@ jobs:
   # feature-branch PR to pr-closed, and one that never entered the flow alone; any other
   # loses its state labels, moves to Shipped and gets one note naming why it closed. The
   # label removal emits `unlabeled` and the note is the App's comment on a closed issue:
-  # neither starts a run. No engine and no model token.
+  # neither starts a run. Then, whatever that step did, an agent:backlog issue the closed
+  # one blocked and that has no open blocker left starts the implement queue once
+  # (Start-UnblockedQueue, #652). No engine and no model token.
   issue-closed:
     name: Clear a closed issue
     if: github.event_name == 'issues' && github.event.action == 'closed'
@@ -706,7 +708,8 @@ jobs:
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
       # Credential-free checkout, for Import-Module: this job only reads the issue, removes
-      # labels, moves the board item and posts one comment through gh — it never pushes.
+      # labels, moves the board item, posts one comment and may dispatch the implement
+      # queue through gh — it never pushes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -721,6 +724,20 @@ jobs:
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           $row = Complete-ClosedIssue -IssueNumber ([int]$env:KANBAN_ISSUE)
           if ($row) { Write-Output "#$($row.Number): $($row.Action) (was $($row.Label))." } else { Write-Output "#$($env:KANBAN_ISSUE): nothing to clear." }
+
+      # Whatever the clearing step did (#652): an agent:backlog issue this one blocked and
+      # that now has no open blocker starts the implement queue once (issue 0). A failed
+      # read or dispatch ends the job red; the recovery pass stays the fallback.
+      - name: Start the queue an unblocked issue waits in
+        if: always()
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
+          $r = Start-UnblockedQueue -IssueNumber ([int]$env:KANBAN_ISSUE)
+          Write-Output "#$($env:KANBAN_ISSUE): queue $r."
 
   # ── Feature-branch PR closed — reconcile the issue no matter who merged it ───
   pr-closed:

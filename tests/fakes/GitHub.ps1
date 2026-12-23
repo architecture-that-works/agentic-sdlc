@@ -130,6 +130,8 @@ $global:FakeGhJq = @{
     Queue       = '.[] | select(.pull_request == null) | {n: .number, b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
     DependencySummary = '.issue_dependencies_summary'
     OpenBlockers = '.[] | select(.state == "open") | {number, title} | @json'
+    # The issues one issue blocks, each with its state, labels and open-blocker count (#652).
+    Blocking    = '.[] | {n: .number, s: .state, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
     SecretNames = '.secrets[].name'
     # The live orchestrator runs other than the asking run: a journey runs in no workflow run (id 0).
     LiveRuns    = '[.workflow_runs[] | select(.status != "completed" and .id != 0)] | length'
@@ -1394,6 +1396,14 @@ function Invoke-FakeGhRoute {
                 $issue = $fake.Issues[$Matches[1]]
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return @(Get-FakeOpenBlockers -Issue $issue | ForEach-Object { [ordered]@{ number = $_.Number; title = $_.Title } | ConvertTo-Json -Compress })
+            }
+            # The issues one issue blocks: every issue whose blocked-by list names it.
+            if ($rest -match '^issues/(\d+)/dependencies/blocking$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Blocking) {
+                $n = [int]$Matches[1]
+                if (-not $fake.Issues["$n"]) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return @($fake.Issues.Values | Where-Object { @($_.BlockedBy) -contains $n } | Sort-Object Number | ForEach-Object {
+                    [ordered]@{ n = $_.Number; s = $_.State.ToLower(); l = @($_.Labels); b = @(Get-FakeOpenBlockers -Issue $_).Count } | ConvertTo-Json -Compress
+                })
             }
             # How many orchestrator runs are live (not completed), other than the asking run.
             if ($rest -eq 'actions/workflows/orchestrator.yml/runs' -and $fake.RefuseRuns) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
