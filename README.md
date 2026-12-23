@@ -244,7 +244,8 @@ one.
 ### Then
 
 In the new clone, `uv sync` and `pwsh -NoProfile -File .github/orchestrator/test.ps1` run every
-test (pytest, then Pester). To check the hello-world server:
+test (pytest, then Pester — in a project only on a template change, `tests/README.md`
+§ When Pester runs). To check the hello-world server:
 `docker build -t app:dev . && docker run --rm -p 8000:8000 app:dev`, then open
 `http://localhost:8000` (project page) and `curl http://localhost:8000/healthz` (`ok`). Replace
 `HelloHandler` in `src/main.py` with your first feature.

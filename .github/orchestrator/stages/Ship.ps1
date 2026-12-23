@@ -160,7 +160,8 @@ function Get-FailedJobLogs {
 # Mirrors ci.yml's lint / typecheck / test / audit jobs — keep the two in step.
 # The test job is the one full test command (.github/orchestrator/test.ps1) and the
 # audit job the one dependency audit command (.github/orchestrator/audit.ps1), the same
-# commands CI runs. The checks job is every .github/checks/check-*.ps1, the same rule
+# commands CI runs, with no argument: test.ps1 decides itself whether Pester runs
+# (tests/README.md § When Pester runs). The checks job is every .github/checks/check-*.ps1, the same rule
 # as CI. eval stays CI-only.
 $LocalCiJobs = [ordered]@{
     'lint'      = @('uv', 'run', 'ruff', 'check', '.')

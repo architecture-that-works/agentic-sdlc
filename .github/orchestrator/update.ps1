@@ -16,11 +16,19 @@
     template — it says so and stops, with no git or gh write. Otherwise it:
 
       1. fetches the template's default branch from its clone_url and the project's
-         default branch from origin;
+         default branch from origin, and picks the commit to take: the newest on the
+         template's default branch whose push run of the template's CI workflow
+         (TemplateCiWorkflow in lib/Config.ps1) concluded success, read from the
+         workflow-runs API fields head_sha and conclusion. With none, the run stops
+         with a non-zero exit before any worktree, push or pull request;
       2. builds, in a temporary worktree at the tip of origin's default branch (never
          the caller's checkout), the default branch with the template-owned paths
-         checked out from the template, as one commit
-         `chore(template): take <template name> at <short sha>`. The paths are the ones
+         checked out from that commit, as one commit
+         `chore(template): take <template name> at <short sha>`. The same commit writes
+         the template record (.github/template-record.json, TemplateRecord.ps1): the
+         commit taken and the blob id of every template-owned file there, which the
+         full test run (test.ps1) compares a change with to decide whether to run
+         Pester. The record is written only when template-owned files change. The paths are the ones
          the fetched template's own copy of this Command lists in $TemplateOwnedPaths,
          read as data and never run, so a path the template newly owns arrives with the
          checks that need it; when that list cannot be read, the run stops with a
@@ -53,14 +61,36 @@
     Run by hand or by .github/workflows/template-update.yml (weekly, and by hand), the
     same way:  pwsh -NoProfile -File .github/orchestrator/update.ps1
 
+    With -RecordOnly it takes nothing and writes only the template record, for a project
+    that has none: its first template update was made by an older copy of this Command,
+    which wrote no record. Run it on the template-update branch: it reads the template
+    commit that branch took from its newest `chore(template): take <name> at <short sha>`
+    commit, fetches the template, and writes .github/template-record.json for that commit
+    — the template-owned paths its own copy of this Command lists, with the same
+    ConvertTo-TemplateRecord — into the working tree. It commits and pushes nothing:
+    commit the record on the branch and push, so it merges with the update pull request,
+    which then runs no Pester (tests/README.md § When Pester runs). It stops with a
+    non-zero exit, writing nothing, when no such commit is on HEAD or the template's
+    default branch does not hold it.
+
 .PARAMETER Root
     The repository root whose .env and git repository are used. Default: the repository
     this script is in.
 
+.PARAMETER RecordOnly
+    Write only the template record of the template commit the checked-out branch took.
+
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/update.ps1
+
+.EXAMPLE
+    git switch template-update
+    pwsh -NoProfile -File .github/orchestrator/update.ps1 -RecordOnly
+    git add .github/template-record.json
+    git commit -m "chore(template): record the template commit taken"
+    git push
 #>
-param([string]$Root = '')
+param([string]$Root = '', [switch]$RecordOnly)
 
 $ErrorActionPreference = 'Stop'
 
@@ -70,6 +100,10 @@ $_Root = if ($Root) { (Resolve-Path -LiteralPath $Root).ProviderPath } else { (R
 Import-Settings -Root $_Root
 
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
+
+# The template record and the owned-list parser: $TemplateRecordPath, Read-TemplateOwnedPaths,
+# Test-TemplateOwnedPath, ConvertTo-TemplateRecord, Get-TakenTemplateCommit.
+. "$PSScriptRoot/TemplateRecord.ps1"
 
 # The template-owned paths — the one list (TEMPLATE.md: "The template has one copy of each file").
 # A contract across template versions: every later version of this Command reads this
@@ -135,52 +169,6 @@ function Get-ContextKeys {
     }
 }
 
-# A path list a copy of this Command declares, read as data: -Text is parsed, never run,
-# and the literal array assigned to the variable -Name (default TemplateOwnedPaths) at the
-# top level is returned. Anything else — a parse error, no such assignment, an element
-# that is not a string literal, an empty list — throws, naming -Ref and the cause. With
-# -Optional, a copy with no such assignment, or an empty list, gives an empty list: an
-# older template that never declared the list.
-function Read-TemplateOwnedPaths {
-    param(
-        [Parameter(Mandatory)][AllowEmptyString()][string]$Text,
-        [Parameter(Mandatory)][string]$Ref,
-        [string]$Name = 'TemplateOwnedPaths',
-        [switch]$Optional
-    )
-    $where = "$Ref declares no readable `$$Name in .github/orchestrator/update.ps1"
-    $tokens = $null; $errors = $null
-    $ast = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$errors)
-    if ($errors.Count -gt 0) { throw "${where}: it does not parse ($($errors[0].Message))" }
-    $assign = @($ast.EndBlock.Statements | Where-Object {
-        $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-        $_.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and
-        $_.Left.VariablePath.UserPath -eq $Name
-    }) | Select-Object -First 1
-    if (-not $assign) {
-        if ($Optional) { return @() }
-        throw "${where}: no top-level assignment to it"
-    }
-    $right = $assign.Right
-    if ($right -is [System.Management.Automation.Language.PipelineAst] -and $right.PipelineElements.Count -eq 1) { $right = $right.PipelineElements[0] }
-    $array = if ($right -is [System.Management.Automation.Language.CommandExpressionAst]) { $right.Expression }
-    if ($array -isnot [System.Management.Automation.Language.ArrayExpressionAst]) { throw "${where}: it is not assigned an @( ... ) array" }
-    $paths = foreach ($statement in $array.SubExpression.Statements) {
-        $element = if ($statement -is [System.Management.Automation.Language.PipelineAst] -and $statement.PipelineElements.Count -eq 1) { $statement.PipelineElements[0] }
-        $expr = if ($element -is [System.Management.Automation.Language.CommandExpressionAst]) { $element.Expression }
-        $items = if ($expr -is [System.Management.Automation.Language.ArrayLiteralAst]) { @($expr.Elements) } else { @($expr) }
-        foreach ($item in $items) {
-            if ($item -isnot [System.Management.Automation.Language.StringConstantExpressionAst]) {
-                throw "${where}: an element is not a string literal ($($statement.Extent.Text))"
-            }
-            $item.Value
-        }
-    }
-    $paths = @($paths | Where-Object { $_ })
-    if ($paths.Count -eq 0 -and -not $Optional) { throw "${where}: the list is empty" }
-    return $paths
-}
-
 # Pure: the project files under a template-owned folder (an -Owned path ending in '/')
 # that the template's tree (-TemplateFiles) no longer has, in -ProjectFiles order. Template-
 # owned paths are never edited in a project, so mirroring the folder loses no project work.
@@ -189,8 +177,7 @@ function Get-RemovedOwnedFiles {
     $folders  = @($Owned | Where-Object { $_ -and $_.EndsWith('/') })
     $template = [System.Collections.Generic.HashSet[string]]::new([string[]]@($TemplateFiles | Where-Object { $_ }))
     return @($ProjectFiles | Where-Object {
-        $file = $_
-        $file -and -not $template.Contains($file) -and @($folders | Where-Object { $file.StartsWith($_) }).Count -gt 0
+        $_ -and -not $template.Contains($_) -and (Test-TemplateOwnedPath -Path $_ -Owned $folders)
     })
 }
 
@@ -201,7 +188,7 @@ function Get-RetiredLeftovers {
     $files = @($ProjectFiles | Where-Object { $_ })
     return @($Retired | Where-Object {
         $path = $_
-        $path -and $(if ($path.EndsWith('/')) { @($files | Where-Object { $_.StartsWith($path) }).Count -gt 0 } else { $files -contains $path })
+        $path -and @($files | Where-Object { Test-TemplateOwnedPath -Path $_ -Owned @($path) }).Count -gt 0
     })
 }
 
@@ -209,6 +196,27 @@ function Get-RetiredLeftovers {
 function Select-RemoteBranchSha {
     param([string[]]$Lines = @())
     return @($Lines | Where-Object { $_ -match '^[0-9a-f]{40}\s' } | ForEach-Object { ($_ -split '\s+')[0] }) | Select-Object -First 1
+}
+
+# Pure: the template commit to take — the newest of -BranchCommits (`git rev-list` of the
+# template's default branch, newest first) that one of -Runs (the template CI workflow's
+# push runs: head_sha, conclusion) passed on, or $null when none did. The order comes
+# from git: the runs API promises none.
+function Select-GreenTemplateCommit {
+    param([object[]]$Runs = @(), [string[]]$BranchCommits = @())
+    $green = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Runs | Where-Object { $_ -and "$($_.conclusion)" -eq 'success' } | ForEach-Object { "$($_.head_sha)" }))
+    return @($BranchCommits | ForEach-Object { "$_".Trim() } | Where-Object { $_ -and $green.Contains($_) }) | Select-Object -First 1
+}
+
+# Writes the template record of the template -Template at -Sha — every file under -Paths
+# there, with its blob id (ConvertTo-TemplateRecord) — into the tree at -Dir.
+function Write-TemplateRecord {
+    param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string]$Template, [Parameter(Mandatory)][string]$Sha, [string[]]$Paths)
+    $treeLines = @(Invoke-Git $_Root (@('-c', 'core.quotePath=false', 'ls-tree', '-r', $Sha, '--') + $Paths))
+    $record    = ConvertTo-TemplateRecord -Template $Template -Commit $Sha -TreeLines $treeLines
+    $file      = Join-Path $Dir $TemplateRecordPath
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path $file)
+    Set-Content -LiteralPath $file -Value (($record | ConvertTo-Json -Depth 4) + "`n") -Encoding utf8NoBOM -NoNewline
 }
 
 # Pure: the template-owned paths the template has — each -Listings record (Path, and the
@@ -373,17 +381,64 @@ $env:GIT_TERMINAL_PROMPT = '0'
 try {
     $null = Invoke-Git $_Root @('-c', 'credential.helper=', 'fetch', '--quiet', "$($Template.clone_url)", "+refs/heads/${TemplateBranch}:$TemplateRef")
 } finally { $env:GIT_TERMINAL_PROMPT = $prompt }
+
+# ── -RecordOnly: the record of the commit the checked-out branch took ─────────
+# Only the template record is written, into the caller's working tree; nothing is
+# committed, pushed or opened.
+if ($RecordOnly) {
+    $short = Get-TakenTemplateCommit -Prefix $CommitPrefix -Subjects @(Invoke-Git $_Root @('log', '--first-parent', '--format=%s', 'HEAD'))
+    if (-not $short) {
+        Write-Error "HEAD carries no `"$CommitPrefix<name> at <sha>`" commit — run -RecordOnly on the template-update branch."
+        exit 1
+    }
+    $taken = @(Invoke-Git $_Root @('rev-parse', '--verify', '--quiet', "$short^{commit}") -AllowFail) | Select-Object -First 1
+    $onBranch = $false
+    if ($LASTEXITCODE -eq 0 -and $taken) {
+        $null = Invoke-Git $_Root @('merge-base', '--is-ancestor', $taken, $TemplateRef) -AllowFail
+        $onBranch = $LASTEXITCODE -eq 0
+    }
+    $global:LASTEXITCODE = 0
+    if (-not $onBranch) {
+        Write-Error "$TemplateName's $TemplateBranch holds no commit $short, the one HEAD took — nothing is written."
+        exit 1
+    }
+    $taken = "$taken".Trim()
+    $source = Invoke-Git $_Root @('show', "${taken}:.github/orchestrator/update.ps1") -AllowFail
+    try {
+        if ($LASTEXITCODE -ne 0) { throw "$taken declares no readable `$TemplateOwnedPaths: .github/orchestrator/update.ps1 cannot be read there." }
+        $RecordPaths = @(Read-TemplateOwnedPaths -Text ($source -join "`n") -Ref $taken)
+    } catch {
+        Write-Error $_.Exception.Message
+        exit 1
+    }
+    Write-TemplateRecord -Dir $_Root -Template "$($Template.full_name)" -Sha $taken -Paths $RecordPaths
+    Write-Host "✅ Wrote $TemplateRecordPath for $TemplateName at $short — commit it on this branch and push." -ForegroundColor Green
+    exit 0
+}
+
 $BranchSha = Select-RemoteBranchSha -Lines @(Invoke-Git $_Root @('ls-remote', '--heads', 'origin', "refs/heads/$UpdateBranch"))
 if ($BranchSha) { $null = Invoke-Git $_Root @('fetch', '--quiet', 'origin', "+refs/heads/${UpdateBranch}:$BranchRef") }
 
-$TemplateSha = @(Invoke-Git $_Root @('rev-parse', $TemplateRef))[0].Trim()
-$ShortSha    = @(Invoke-Git $_Root @('rev-parse', '--short=7', $TemplateRef))[0].Trim()
+# Only a commit the template's CI passed on is taken: the newest on its default branch with
+# a successful push run of its CI workflow, read from the runs' fields. None stops the run
+# here, before any worktree, push or pull request.
+$runsPath = "repos/$($Template.full_name)/actions/workflows/$((Get-OrchestratorContext).TemplateCiWorkflow)/runs" +
+    "?branch=$([uri]::EscapeDataString($TemplateBranch))&event=push&status=success&per_page=100"
+$Runs = @(((Invoke-Gh @('api', $runsPath)) | ConvertFrom-Json).workflow_runs | ForEach-Object {
+    [pscustomobject]@{ head_sha = "$($_.head_sha)"; conclusion = "$($_.conclusion)" }
+})
+$TemplateSha = Select-GreenTemplateCommit -Runs $Runs -BranchCommits @(Invoke-Git $_Root @('rev-list', $TemplateRef))
+if (-not $TemplateSha) {
+    Write-Error "No commit on $TemplateName's $TemplateBranch has a passing push run of its CI workflow — nothing is taken until one passes."
+    exit 1
+}
+$ShortSha    = @(Invoke-Git $_Root @('rev-parse', '--short=7', $TemplateSha))[0].Trim()
 $Title       = "$CommitPrefix$TemplateName at $ShortSha"
 
 # The paths taken are the ones the template being taken owns: its own copy of this Command
 # declares them, read as data. A path it newly owns so arrives with the checks that need it.
 # An unreadable list stops the run here, before any worktree, push or pull request.
-$source = Invoke-Git $_Root @('show', "${TemplateRef}:.github/orchestrator/update.ps1") -AllowFail
+$source = Invoke-Git $_Root @('show', "${TemplateSha}:.github/orchestrator/update.ps1") -AllowFail
 if ($LASTEXITCODE -ne 0) {
     Write-Error "$TemplateRef declares no readable `$TemplateOwnedPaths: .github/orchestrator/update.ps1 cannot be read there ($($source -join ' '))."
     exit 1
@@ -408,14 +463,14 @@ try {
 
     # Only the template-owned paths the template has: a path it lacks is no change.
     $Listings = @(foreach ($path in $TakenPaths) {
-        [pscustomobject]@{ Path = $path; Lines = @(Invoke-Git $Work @('ls-tree', '--name-only', $TemplateRef, '--', $path)) }
+        [pscustomobject]@{ Path = $path; Lines = @(Invoke-Git $Work @('ls-tree', '--name-only', $TemplateSha, '--', $path)) }
     })
     $Present = @(Select-PresentPaths -Listings $Listings)
-    if ($Present.Count -gt 0) { $null = Invoke-Git $Work (@('checkout', $TemplateRef, '--') + $Present) }
+    if ($Present.Count -gt 0) { $null = Invoke-Git $Work (@('checkout', $TemplateSha, '--') + $Present) }
 
     # A template-owned folder is mirrored: what the template removed from it goes too.
     $ProjectFiles  = @(Invoke-Git $_Root @('-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', $OriginRef) | Where-Object { $_ })
-    $TemplateFiles = @(Invoke-Git $_Root @('-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', $TemplateRef) | Where-Object { $_ })
+    $TemplateFiles = @(Invoke-Git $_Root @('-c', 'core.quotePath=false', 'ls-tree', '-r', '--name-only', $TemplateSha) | Where-Object { $_ })
     $Removed = @(Get-RemovedOwnedFiles -Owned $TakenPaths -ProjectFiles $ProjectFiles -TemplateFiles $TemplateFiles)
     if ($Removed.Count -gt 0) { $null = Invoke-Git $Work (@('rm', '--quiet', '--') + $Removed) }
 
@@ -429,12 +484,17 @@ try {
     }
 
     $ChangedLines = @(Format-ChangedPathLines -NameStatus @(Invoke-Git $Work @('diff', '--cached', '--name-status', '--no-renames')))
+    # The template record, in the same commit as the files it names: the commit taken and
+    # the blob id of every file under the template-owned paths there. Written only when
+    # template-owned files change — a record alone never opens a pull request.
+    Write-TemplateRecord -Dir $Work -Template "$($Template.full_name)" -Sha $TemplateSha -Paths $TakenPaths
+    $null = Invoke-Git $Work @('add', '--', $TemplateRecordPath)
     $null = Invoke-Git $Work @('commit', '--quiet', '--no-verify', '-m', $Title)
     $NewTree = @(Invoke-Git $Work @('rev-parse', 'HEAD^{tree}'))[0].Trim()
 
     # CONTEXT.md is the project's own: never written here. Its rows that TEMPLATE.md now
     # carries are listed for a person to remove.
-    $TemplateText = (Invoke-Git $_Root @('show', "${TemplateRef}:TEMPLATE.md") -AllowFail) -join "`n"
+    $TemplateText = (Invoke-Git $_Root @('show', "${TemplateSha}:TEMPLATE.md") -AllowFail) -join "`n"
     $TemplateKeys = if ($LASTEXITCODE -eq 0) { @(Get-ContextKeys $TemplateText) } else { @() }
     $ProjectText  = (Invoke-Git $_Root @('show', "${OriginRef}:CONTEXT.md") -AllowFail) -join "`n"
     $ProjectKeys  = if ($LASTEXITCODE -eq 0) { @(Get-ContextKeys $ProjectText) } else { @() }

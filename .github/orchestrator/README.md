@@ -328,7 +328,34 @@ Actions tab, signed in as the orchestrator's GitHub App with a token limited to 
 the template must be a public repository: it fetches the template with no credential. It reads the
 template's address from GitHub and builds the
 branch `template-update` from your default branch, with the template-owned paths checked out
-from the template's default branch. When they changed it opens one pull request, or updates
+from the newest commit on the template's default branch whose CI workflow push run passed
+(read from the workflow-runs API); when no commit passed, it stops with no push. In the same
+commit it writes the template record, .github/template-record.json: the commit taken and the blob id of every
+template-owned file there. The full test run compares a change with it, and runs the template's
+Pester tests only when the change touches a template file that differs from it
+([`tests/README.md` § When Pester runs](../../tests/README.md#when-pester-runs)). The record is
+written only when template-owned files change: no pull request carries a record alone, so a
+project with no record yet runs the full Pester run until the template next changes a file.
+
+**The first record.** A project's first update after this rule arrived is made by its older
+copy of the Command, which writes no record, so that pull request and every one after it would
+still run the full Pester run. Write the record on that branch, for the template commit it took,
+and it merges with the update:
+
+```bash
+git switch template-update
+pwsh -NoProfile -File .github/orchestrator/update.ps1 -RecordOnly
+git add .github/template-record.json
+git commit -m "chore(template): record the template commit taken"
+git push
+```
+
+`-RecordOnly` reads the commit from the branch's `chore(template): take <name> at <sha>` commit,
+fetches the template and writes the record of that commit, with nothing else changed; it stops
+without writing when the branch carries no such commit or the template's default branch does
+not hold it. Your commit on the branch means a later run leaves the branch alone; merge it.
+
+When they changed it opens one pull request, or updates
 the open one: a branch that holds only its own commit is rebuilt; a branch you added a commit
 to is left alone, and the pull request gets one line saying a newer template exists. When
 nothing changed, and in a repository not created from a template (the template itself), it
@@ -351,7 +378,8 @@ until you do.
 
 `TEST_TIMEOUT_MINUTES` (a repository variable) sets the minutes the CI `test` step may run.
 When it is unset, the default written in `.github/workflows/ci.yml` applies; that default is
-sized for the template's own suite. A project whose tests outgrow it sets the variable by hand
+sized for the template's own suite. A project's pull request that leaves template files alone
+runs only its pytest within it (`tests/README.md` § When Pester runs). A project whose tests outgrow it sets the variable by hand
 with `gh variable set TEST_TIMEOUT_MINUTES --body <n>`. Setup and the template-update Command
 never write it.
 

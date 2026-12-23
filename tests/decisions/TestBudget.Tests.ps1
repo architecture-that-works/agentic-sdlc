@@ -71,4 +71,9 @@ Describe 'Decision: what a runner''s outlier report names' {
         $lines[0] | Should -BeExactly 'Outliers  Pester  12.3s'
         ($lines | Select-Object -Skip 1) -join '|' | Should -BeExactly $Expect
     }
+
+    It 'a runner that was skipped reports one line saying it did not run' {
+        $lines = @(Format-OutlierReport -Runner 'Pester' -Seconds 0 -Tests @() -NotRun)
+        $lines | Should -BeExactly @('Outliers  Pester  did not run')
+    }
 }

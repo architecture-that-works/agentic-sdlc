@@ -13,7 +13,8 @@
     only builds and ships:
 
     Phase 1 Develop -- the engine implements every requirement; verifies with
-                       the full test command (.github/orchestrator/test.ps1).
+                       the full test command (.github/orchestrator/test.ps1),
+                       which decides itself whether Pester runs.
     Phase 2 PR      -- commits (engine-generated message), pushes, opens the PR or
                        rewrites its description, from the pull request template.
 
@@ -469,9 +470,11 @@ function Invoke-Develop {
 
     Write-Log "  Implementation finished for issue #$Number." -Color Green
 
-    # Independent verification — the one full test command (pytest, then Pester), run
-    # in the working tree it verifies; its output is posted as signal so the reviewer
-    # can read exact results. The command ends with one summary line per runner.
+    # Independent verification — the one full test command, run with no argument in the
+    # working tree it verifies: pytest, then Pester only when the command's own rule says
+    # so (tests/README.md § When Pester runs — always in the template). Its output is
+    # posted as signal so the reviewer can read exact results. The command ends with one
+    # summary line per runner, saying whether Pester ran and why.
     Write-Log "  Running the full test command independently..." -Color DarkGray
     $testOutput = pwsh -NoProfile -File .github/orchestrator/test.ps1 2>&1 | Out-String
     $testExit   = $LASTEXITCODE

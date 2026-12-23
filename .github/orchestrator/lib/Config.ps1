@@ -194,6 +194,11 @@ $OrchestratorConfig = @{
     # check, Test-OrchestratorBusy, and the cancelled-run signal) take it from here.
     OrchestratorWorkflow = 'orchestrator.yml'
 
+    # The template's CI workflow, by file name: the template-update Command
+    # (.github/orchestrator/update.ps1) reads its push runs on the template's default
+    # branch and takes only a commit one of them passed on.
+    TemplateCiWorkflow = 'ci.yml'
+
     # Required checks: the ci.yml job names branch protection requires
     # (.github/orchestrator/protect.ps1) and ship waits for on the commit it pushed — every
     # one must pass (or be skipped while nothing else failed) on that exact commit
@@ -945,6 +950,7 @@ function Get-OrchestratorContext {
         Engine         = $OrchestratorConfig.Engine
         RequiredChecks = @($OrchestratorConfig.RequiredChecks)
         RequiredChecksAppId = $OrchestratorConfig.RequiredChecksAppId
+        TemplateCiWorkflow  = $OrchestratorConfig.TemplateCiWorkflow
     }
 }
 
