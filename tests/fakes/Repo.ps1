@@ -2,22 +2,35 @@
 <#
     Repo.ps1 — a temporary git repository with a remote, for one journey.
 
-    New-FakeRepo creates a working tree and a bare repository as its `origin`, commits
-    the files the journey starts from on the default branch and pushes it. git runs
-    for real, so a test reads what was pushed by asking the remote
+    New-FakeRepo gives a journey a working tree and a bare repository as its `origin`,
+    holding the files the journey starts from, committed on the default branch and
+    pushed. git runs for real, so a test reads what was pushed by asking the remote
     (Get-RemoteBranches, Get-RemoteCommits, Get-RemoteFiles). It then makes the
     working tree the orchestrator's: the current location, and the folder of its log
     and lock files, so nothing a journey does reaches this repository's own clone —
     the orchestrator resets the working tree to origin when it finishes.
 
+    Each distinct starting repository — the files, the branch, and whether this
+    repository's own files are in it (-Template) — is built once per process, as an
+    original; every call copies that original's working tree and bare remote into a
+    folder of its own and points the copy's `origin` at the copy's remote, so no test
+    sees another's commits, branches, logs or lock. The originals are removed when the
+    process that built them exits (an exit hook of this file); $global:FakeRepoBuilds
+    counts the builds per starting repository.
+
     The working tree holds a stand-in for the full test command
     (.github/orchestrator/test.ps1): the implement stage runs that command in the tree it
     verifies, and a journey decides what it reports (-TestExit, one exit code per run,
     the last one repeating: @(1, 0) fails the first verification and passes the next)
-    instead of running this repository's whole suite inside its own test.
+    instead of running this repository's whole suite inside its own test. The stand-in
+    reads the exit codes from the copy's root, beside the working tree, so its text is
+    the same in every original and copy. Install-FakeTestCommand runs it in the test's
+    own process; a journey that leaves it out runs it in a PowerShell process of its
+    own, as the implement stage starts it.
 
-    Copy-RepositoryFiles puts this repository's own files in the working tree, as GitHub
-    does for a repository created from the template; Save-FakeRepoWork commits the tree.
+    Copy-RepositoryFiles puts this repository's own files in a working tree, as GitHub
+    does for a repository created from the template (New-FakeRepo -Template does so in
+    the original); Save-FakeRepoWork commits the tree.
     New-GeneratedRemote makes the bare remote of a repository the fake GitHub generates
     from a template: the template's default branch as one commit.
 
@@ -37,60 +50,27 @@ function New-FakeRepo {
     param(
         [hashtable]$Files = @{ 'README.md' = "# Sandbox`n" },
         [int[]]$TestExit = @(0),
-        [string]$Branch = 'main'
+        [string]$Branch = 'main',
+        # This repository's own files committed over -Files, as in a repository created
+        # from the template (Copy-RepositoryFiles), pushed.
+        [switch]$Template
     )
     $module = Get-Module Orchestrator
     if (-not $module) { throw 'New-FakeRepo: import the Orchestrator module first.' }
     $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 
+    $original = Get-FakeRepoOriginal -Files $Files -Branch $Branch -Template:$Template
     $root   = Join-Path ([System.IO.Path]::GetTempPath()) "journey-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
     $work   = Join-Path $root 'work'
     $remote = Join-Path $root 'remote.git'
-    $null = New-Item -ItemType Directory -Force -Path $work, $remote
+    Copy-FakeRepoTree -From (Join-Path $original 'work') -To $work
+    Copy-FakeRepoTree -From (Join-Path $original 'remote.git') -To $remote
+    $out = & git -C $work remote set-url origin $remote 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "git remote set-url in the copy failed: $($out | Out-String)" }
 
-    # The exit codes, one per run, wait outside the working tree, so the stand-in that
-    # reads them is committed once and never changes; the last code repeats.
-    $exits = Join-Path $root 'test-exits.txt'
-    Set-Content -LiteralPath $exits -Value @($TestExit | ForEach-Object { "$_" }) -Encoding utf8NoBOM
-    $stub = @"
-#Requires -Version 7.0
-# Stand-in for the full test command in a journey's repository (tests/fakes/Repo.ps1).
-`$exits = '$($exits.Replace("'", "''"))'
-`$codes = @(Get-Content -LiteralPath `$exits | Where-Object { `$_.Trim() })
-`$code  = [int]`$codes[0]
-if (`$codes.Count -gt 1) { Set-Content -LiteralPath `$exits -Value `$codes[1..(`$codes.Count - 1)] }
-Write-Output "pytest  `$(if (`$code -eq 0) { 'passed' } else { 'failed' })  0.1s"
-if (`$code -ne 0) { Write-Output 'FAILED tests/app/test_main.py::test_greeting - AssertionError: the greeting names nobody' }
-Write-Output 'Pester  passed  0.1s  line coverage 0.0% of .github/orchestrator/'
-exit `$code
-"@
-    $all = @{} + $Files
-    $all['.github/orchestrator/test.ps1'] = $stub
-    foreach ($path in $all.Keys) {
-        $full = Join-Path $work $path
-        $null = New-Item -ItemType Directory -Force -Path (Split-Path $full)
-        Set-Content -LiteralPath $full -Value $all[$path] -Encoding utf8NoBOM -NoNewline
-    }
-
-    $git = {
-        param([string]$Dir, [string[]]$GitArgs)
-        $out = & git -C $Dir @GitArgs 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed in ${Dir}: $($out | Out-String)" }
-    }
-    & $git $remote @('init', '--quiet', '--bare', '-b', $Branch)
-    & $git $work @('init', '--quiet', '-b', $Branch)
-    # Both repositories get an identity: the fake GitHub's squash merge runs
-    # `git commit-tree` in the bare remote, and a runner may have no global identity.
-    foreach ($dir in @($work, $remote)) {
-        & $git $dir @('config', 'user.name', 'Journey')
-        & $git $dir @('config', 'user.email', 'journey@example.invalid')
-        & $git $dir @('config', 'commit.gpgsign', 'false')
-    }
-    & $git $work @('add', '-A')
-    & $git $work @('commit', '--quiet', '-m', 'chore: start')
-    & $git $work @('remote', 'add', 'origin', $remote)
-    & $git $work @('push', '--quiet', '-u', 'origin', $Branch)
-    & $git $work @('remote', 'set-head', 'origin', $Branch)
+    # The exit codes, one per run, wait outside the working tree, in the copy's root
+    # where the stand-in reads them; the last code repeats.
+    Set-Content -LiteralPath (Join-Path $root 'test-exits.txt') -Value @($TestExit | ForEach-Object { "$_" }) -Encoding utf8NoBOM
 
     $saved = & $module { @{ Log = $KanbanLogFile; Lock = $OrchestratorLockFile } }
     $logs  = Join-Path $root 'logs'
@@ -119,6 +99,146 @@ function Remove-FakeRepo {
         & $module { param($Log, $Lock) $script:KanbanLogFile = $Log; $script:OrchestratorLockFile = $Lock } $Repo.Saved.Log $Repo.Saved.Lock
     }
     Remove-Item -LiteralPath $Repo.Root -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# The stand-in for the full test command, committed at .github/orchestrator/test.ps1 in
+# every starting repository: it prints a pytest line, a failure line when its code is not
+# 0, a Pester line, and exits with the next code of test-exits.txt in the repository's
+# root (three folders up from its own), the last code repeating.
+function Get-FakeTestCommandText {
+    return @'
+#Requires -Version 7.0
+# Stand-in for the full test command in a journey's repository (tests/fakes/Repo.ps1).
+$exits = Join-Path $PSScriptRoot '../../../test-exits.txt'
+$codes = @(Get-Content -LiteralPath $exits | Where-Object { $_.Trim() })
+$code  = [int]$codes[0]
+if ($codes.Count -gt 1) { Set-Content -LiteralPath $exits -Value $codes[1..($codes.Count - 1)] }
+Write-Output "pytest  $(if ($code -eq 0) { 'passed' } else { 'failed' })  0.1s"
+if ($code -ne 0) { Write-Output 'FAILED tests/app/test_main.py::test_greeting - AssertionError: the greeting names nobody' }
+Write-Output 'Pester  passed  0.1s  line coverage 0.0% of .github/orchestrator/'
+exit $code
+'@
+}
+
+# The key of a starting repository: its files (paths and contents), its branch, and
+# whether this repository's own files are in it. The exit codes are not part of it.
+function Get-FakeRepoKey {
+    param([hashtable]$Files, [string]$Branch, [switch]$Template)
+    $text = [System.Text.StringBuilder]::new()
+    [string[]]$paths = @($Files.Keys)
+    [System.Array]::Sort($paths, [System.StringComparer]::Ordinal)
+    foreach ($path in $paths) {
+        $null = $text.Append("$path`0$($Files[$path])`0")
+    }
+    $null = $text.Append("branch=$Branch`0template=$([bool]$Template)")
+    $hash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($text.ToString()))
+    return [System.Convert]::ToHexString($hash).Substring(0, 16).ToLowerInvariant()
+}
+
+# The original of a starting repository, built on its first use in this process — a
+# working tree with the files (and the stand-in) committed on -Branch, pushed to a bare
+# remote beside it — and its folder on every later use. The first original of a process
+# registers the exit hook that removes them all.
+function Get-FakeRepoOriginal {
+    param([hashtable]$Files, [string]$Branch, [switch]$Template)
+    if ($null -eq $global:FakeRepoOriginals) {
+        $parent = Join-Path ([System.IO.Path]::GetTempPath()) "journey-originals-$PID"
+        # An earlier process with the same id may have died before its hook ran.
+        Remove-Item -LiteralPath $parent -Recurse -Force -ErrorAction SilentlyContinue
+        $global:FakeRepoOriginals = @{}
+        $global:FakeRepoOriginalsRoot = $parent
+        # The folder is written into the action's text: an exit action sees no $Event data.
+        # It may only use the Core and Utility cmdlets, so .NET deletes the folder.
+        $action = @'
+try {
+    $path = '__PARENT__'
+    if ([System.IO.Directory]::Exists($path)) {
+        foreach ($file in [System.IO.Directory]::GetFiles($path, '*', [System.IO.SearchOption]::AllDirectories)) {
+            [System.IO.File]::SetAttributes($file, [System.IO.FileAttributes]::Normal)   # git's read-only objects
+        }
+        [System.IO.Directory]::Delete($path, $true)
+    }
+} catch { }
+'@.Replace('__PARENT__', $parent.Replace("'", "''"))
+        $null = Register-EngineEvent -SourceIdentifier PowerShell.Exiting -SupportEvent -Action ([scriptblock]::Create($action))
+    }
+    if ($null -eq $global:FakeRepoBuilds) { $global:FakeRepoBuilds = @{} }
+    $key = Get-FakeRepoKey -Files $Files -Branch $Branch -Template:$Template
+    $known = $global:FakeRepoOriginals[$key]
+    if ($known -and (Test-Path -LiteralPath $known)) { return $known }
+
+    $root   = Join-Path $global:FakeRepoOriginalsRoot $key
+    $work   = Join-Path $root 'work'
+    $remote = Join-Path $root 'remote.git'
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+    $null = New-Item -ItemType Directory -Force -Path $work, $remote
+    $all = @{} + $Files
+    $all['.github/orchestrator/test.ps1'] = Get-FakeTestCommandText
+    foreach ($path in $all.Keys) {
+        $full = Join-Path $work $path
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $full)
+        Set-Content -LiteralPath $full -Value $all[$path] -Encoding utf8NoBOM -NoNewline
+    }
+
+    $git = {
+        param([string]$Dir, [string[]]$GitArgs)
+        $out = & git -C $Dir @GitArgs 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed in ${Dir}: $($out | Out-String)" }
+    }
+    & $git $remote @('init', '--quiet', '--bare', '-b', $Branch)
+    & $git $work @('init', '--quiet', '-b', $Branch)
+    # Both repositories get an identity: the fake GitHub's squash merge runs
+    # `git commit-tree` in the bare remote, and a runner may have no global identity.
+    foreach ($dir in @($work, $remote)) {
+        & $git $dir @('config', 'user.name', 'Journey')
+        & $git $dir @('config', 'user.email', 'journey@example.invalid')
+        & $git $dir @('config', 'commit.gpgsign', 'false')
+    }
+    & $git $work @('add', '-A')
+    & $git $work @('commit', '--quiet', '-m', 'chore: start')
+    & $git $work @('remote', 'add', 'origin', $remote)
+    & $git $work @('push', '--quiet', '-u', 'origin', $Branch)
+    & $git $work @('remote', 'set-head', 'origin', $Branch)
+    if ($Template) {
+        $null = Copy-RepositoryFiles -Repo ([pscustomobject]@{ Work = $work })
+        & $git $work @('push', '--quiet', 'origin', $Branch)
+    }
+
+    $global:FakeRepoOriginals[$key] = $root
+    $global:FakeRepoBuilds[$key] = 1 + [int]$global:FakeRepoBuilds[$key]
+    return $root
+}
+
+# Copies the folder -From, everything in it (git's own folder included), to -To.
+function Copy-FakeRepoTree {
+    param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To)
+    $null = [System.IO.Directory]::CreateDirectory($To)
+    $all = [System.IO.SearchOption]::AllDirectories
+    foreach ($dir in [System.IO.Directory]::GetDirectories($From, '*', $all)) {
+        $null = [System.IO.Directory]::CreateDirectory((Join-Path $To ([System.IO.Path]::GetRelativePath($From, $dir))))
+    }
+    foreach ($file in [System.IO.Directory]::GetFiles($From, '*', $all)) {
+        [System.IO.File]::Copy($file, (Join-Path $To ([System.IO.Path]::GetRelativePath($From, $file))))
+    }
+}
+
+# Runs the stand-in for the full test command inside the test's own process, for the
+# current Pester block: the implement stage's `pwsh -NoProfile -File
+# .github/orchestrator/test.ps1` runs the committed stand-in of the working tree it is
+# in with the call operator, its output returned and its exit code in $LASTEXITCODE.
+# Any other pwsh call starts the real process, and so does that one once
+# $global:FakeTestCommandInProcess is false (a later Start-Journey -RealTestProcess in the
+# same Pester block). $global:FakeTestCommandRuns counts the runs.
+function Install-FakeTestCommand {
+    $global:FakeTestCommandInProcess = $true
+    Mock pwsh -ModuleName Orchestrator -ParameterFilter {
+        $global:FakeTestCommandInProcess -and "$args" -eq '-NoProfile -File .github/orchestrator/test.ps1'
+    } -MockWith {
+        $global:FakeTestCommandRuns = 1 + [int]$global:FakeTestCommandRuns
+        $global:LASTEXITCODE = 0
+        & (Join-Path (Get-Location).ProviderPath '.github/orchestrator/test.ps1') 2>&1
+        $global:LASTEXITCODE = $LASTEXITCODE
+    }
 }
 
 # Pushes one commit to -Branch on the remote — someone else's work, made in a clone of

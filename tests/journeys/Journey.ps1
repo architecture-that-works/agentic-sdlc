@@ -18,7 +18,8 @@
     Then loads the fakes (tests/fakes/): GitHub, the engine, the repo, and the stand-in
     CLI that the engine adapter's own tables run against.
     Start-Journey gives one journey a fresh set of them, with `gh` and
-    Invoke-EngineTask mocked in the module's scope, points the run context at the
+    Invoke-EngineTask mocked in the module's scope (and the stand-in full test command
+    run in the test's own process, unless -RealTestProcess), points the run context at the
     fake's repository (GITHUB_REPOSITORY, GITHUB_DEFAULT_BRANCH), clears every setting
     of the machine it runs on (the KANBAN_* variables, the repository owner) and the board
     the module read in an earlier journey, and sets the few settings a journey may
@@ -65,11 +66,22 @@ if (-not (Get-Module Orchestrator)) {
 #                          checks once, so "not passed at the ceiling" ends at once
 #   -RealEngine            leave Invoke-EngineTask unmocked: the engine adapter runs,
 #                          against whatever `claude` the table stands in
+#   -Template              this repository's own files committed over -Files, as in a
+#                          repository created from the template (the project journeys)
+#   -RealTestProcess       the implement stage starts the stand-in full test command in a
+#                          PowerShell process of its own, on the command line it runs in
+#                          a real run; without it the stand-in runs in the test's own
+#                          process (Install-FakeTestCommand). One journey keeps the real
+#                          process, so that command line stays tested.
 #   -NoRepo                no git repository (-Files and -TestExit unused): the fakes and
 #                          the cleared settings only, for a decision table's row that
 #                          runs no round (the fake GitHub's comments in memory, the
 #                          engine at its seam); the orchestrator's log and lock still go
 #                          to a temporary folder
+# A test that calls Invoke-Orchestration always starts with a temporary repository, never
+# with -NoRepo: the orchestrator resets the working tree it runs in to origin, and with
+# -NoRepo that is the clone the tests run from. The starting repository is built once per
+# run and copied for each test (tests/fakes/Repo.ps1), so it costs little.
 function Start-Journey {
     param(
         [string]$Name = '',
@@ -77,14 +89,19 @@ function Start-Journey {
         [int[]]$TestExit = @(0),
         [int]$ChecksTimeoutSeconds = -1,
         [switch]$RealEngine,
+        [switch]$Template,
+        [switch]$RealTestProcess,
         [switch]$NoRepo
     )
     $global:OrchestratorJourneyStarts = 1 + [int]$global:OrchestratorJourneyStarts
-    $repo = if ($NoRepo) { New-JourneyLogFolder } else { New-FakeRepo -Files $Files -TestExit $TestExit }
+    $repo = if ($NoRepo) { New-JourneyLogFolder } else { New-FakeRepo -Files $Files -TestExit $TestExit -Template:$Template }
     $null = New-FakeGitHub -Remote "$($repo.Remote)" -Journey $Name
     $null = New-FakeEngine
     Install-FakeGitHub
     if (-not $RealEngine) { Install-FakeEngine }
+    $global:FakeTestCommandInProcess = $false
+    if ($RealTestProcess) { $global:OrchestratorRealTestProcessJourneys = 1 + [int]$global:OrchestratorRealTestProcessJourneys }
+    elseif (-not $NoRepo) { Install-FakeTestCommand }
     # The orchestrator's console log stays in its log file (in the repo's folder);
     # the run's output is Pester's. $env:JOURNEY_LOG shows it.
     if (-not $env:JOURNEY_LOG) { Mock Write-Host -ModuleName Orchestrator -MockWith { } }
@@ -450,4 +467,33 @@ function New-HeldIssue {
     $label = Get-FakeStateLabel $Number
     if ($label -ne 'human:approval') { throw "New-HeldIssue: #$Number ended at '$label', not human:approval.`n$(Get-JourneyStory $Number)" }
     return @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -like "feature/$Number-*" })[0]
+}
+
+# A queued issue held for the owner, written straight into the fake GitHub and the
+# journey's remote (-Repo) — no implement → review → ship round runs: the issue at
+# human:approval with the carrier a held issue has (its attempt and held_for_approval),
+# its branch feature/<n>-<slug> on the remote holding the glossary change -Row, and its
+# open pull request from that branch. What New-HeldIssue leaves, for a table row that
+# tests what a comment or a review does to a held pull request. Returns the pull request.
+function Add-HeldPullRequest {
+    param([Parameter(Mandatory)]$Repo, [Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Row)
+    $branch  = & (Get-Module Orchestrator) { param($n, $t) Get-BranchName -Number $n -Title $t } $Number $Title
+    $message = "docs(#$Number): $($Title.ToLower())"
+    $sha = Push-RemoteCommit -Repo $Repo -Branch $branch -Message $message -Files @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $Row) }
+    $prNumber = [math]::Max((Get-FakeNextNumber), $Number + 1)
+    $at = '2026-11-01T10:10:00Z'
+    $state = @{
+        attempts          = @([ordered]@{
+            attempt = 1; of = (Get-OrchestratorSetting -Name MaxRetries); stage = 'implement'; reason = ''; timestamp = $at
+            implemented = @('Changed CONTEXT.md'); left_undone = @(); issues_discovered = @(); follow_ups = @()
+        })
+        held_for_approval = [ordered]@{ pr = $prNumber; sha = $sha; at = $at }
+        attempt_count     = 0
+    }
+    Add-FakeIssue -Number $Number -Title $Title -Body (New-PlannedIssueBody -Number $Number -State $state) -Labels @('human:approval')
+    $pr = Add-FakePullRequest -Number $prNumber -Head $branch
+    $pr.Title   = $message
+    $pr.Body    = "## Summary`n`n- Changed CONTEXT.md`n`nCloses #$Number"
+    $pr.HeadSha = $sha
+    return $pr
 }

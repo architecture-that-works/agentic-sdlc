@@ -80,6 +80,9 @@ only what the owner sees.** The call is Pester's `InModuleScope Orchestrator -Pa
 table, and the row's data goes in through `-Parameters`, since the test file's variables are
 not seen inside the module. A row that reads the fake GitHub's in-memory state — an issue's
 comments, a comment it posts — starts the fakes with no repository, `Start-Journey -NoRepo`.
+A test that calls `Invoke-Orchestration` never starts with `-NoRepo`: it keeps a temporary
+repository, because the orchestrator resets the working tree it runs in to origin, and with
+`-NoRepo` that is the clone the tests run from.
 The engine call's table and the commit message's call the engine adapter the same way, at
 its seam against the stand-in CLI, because every journey replaces Invoke-EngineTask with the
 fake engine. Each outcome a table decides is also carried end to end by one journey case: the
@@ -142,10 +145,17 @@ the fake engine, for the engine adapter's own tables only.
   Prompt, Tools and turn budget (MaxTurns). A Task with nothing scripted fails the test and
   names it.
 - **The fake repository** is a temporary git repository with a bare remote; git runs for real,
-  so the test asks the remote what was pushed. The stand-in full test command reports one exit
-  code per run (`Start-Journey -TestExit 1, 0`); Push-RemoteCommit pushes someone else's
-  commit; Sync-FakeRepo fetches every branch, as a workflow's full checkout does. New-CheckRepo
-  and Invoke-CheckScript give a check's table a repository of its own.
+  so the test asks the remote what was pushed. Each distinct starting repository — its files,
+  its branch, and whether this repository's own files are in it (`Start-Journey -Template`, the
+  project journeys) — is built once per run as an original, and every test gets its own copy
+  of the working tree and the remote, its `origin` pointing at its own remote, so no test sees
+  another's changes; the originals are removed when the process that built them exits. The
+  stand-in full test command reports one exit code per run (`Start-Journey -TestExit 1, 0`). It
+  runs inside the test's own process; one journey, the implement → review → ship happy path in
+  `Build.Tests.ps1`, keeps the real PowerShell process (`Start-Journey -RealTestProcess`), so
+  the command line the implement stage starts stays tested. Push-RemoteCommit pushes someone
+  else's commit; Sync-FakeRepo fetches every branch, as a workflow's full checkout does.
+  New-CheckRepo and Invoke-CheckScript give a check's table a repository of its own.
 - **The stand-in CLI** replaces `claude` for the engine adapter's own tables: it records each
   start's arguments and piped prompt and replays the lines and exit code each attempt prints; a
   retry's back-off is recorded, not waited. Get-CliUsageLimitText is the CLI's spent-allowance
