@@ -61,7 +61,7 @@ a template file. The rule, decided by the command itself with local git only:
   every template-owned file. Every project holds one from setup on: setup's claim writes the
   first, for the template's default-branch head at setup time and the copy's own blob ids.
   The template-update Command renews it in the same commit as the template files it takes —
-  the newest commit whose CI passed on the template's main — and only when template-owned
+  the highest template version whose CI passed (orchestrator guide § Take a newer template) — and only when template-owned
   files change. Its `-RecordOnly` switch stays the step for a project set up before setup
   wrote the record: it writes the first record on an update branch an older copy made
   without one (`.github/orchestrator/README.md` § Take a newer template).

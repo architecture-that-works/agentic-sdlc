@@ -1,0 +1,103 @@
+#Requires -Version 7.0
+<#
+    Decision table — the template's versions (.github/orchestrator/TemplateVersion.ps1,
+    dot-sourced by update.ps1): reading `git ls-remote --tags`, choosing the version a
+    project takes, and whether taking it would move the project back. Each row hands the
+    pure functions in-memory input: the lines git printed, the branch's commits, which
+    commits passed CI. The decision is not in the module, so the table needs neither the
+    module nor the fakes.
+#>
+
+BeforeAll {
+    . (Join-Path $PSScriptRoot '../../.github/orchestrator/TemplateVersion.ps1')
+
+    function Get-Sha { param([string]$Digit) return $Digit * 40 }
+
+    # The version chosen from -Tags (name = sha digit) on a branch of -Branch digits, where
+    # the commits of -Green digits passed CI.
+    function Select-Case {
+        param([hashtable]$Tags, [string[]]$Branch, [string[]]$Green)
+        $tagList = @($Tags.Keys | ForEach-Object { [pscustomobject]@{ Name = $_; Sha = (Get-Sha $Tags[$_]) } })
+        $green = @($Green | ForEach-Object { Get-Sha $_ })
+        return Select-TemplateVersion -Tags $tagList -BranchCommits @($Branch | ForEach-Object { Get-Sha $_ }) -Passed { param($Sha) $green -contains $Sha }.GetNewClosure()
+    }
+}
+
+Describe 'Decision: a tag name as a version' {
+    It '<Name> gives <Expect>' -ForEach @(
+        @{ Name = 'v1.0.0'; Expect = '1.0.0' }
+        @{ Name = 'v1.10.0'; Expect = '1.10.0' }
+        @{ Name = 'v0.1.1'; Expect = '0.1.1' }
+        @{ Name = 'v1.0.0-rc1'; Expect = $null }
+        @{ Name = '1.0.0'; Expect = $null }
+        @{ Name = 'v1.0'; Expect = $null }
+        @{ Name = 'release'; Expect = $null }
+        @{ Name = ''; Expect = $null }
+    ) {
+        $version = ConvertTo-TemplateVersion $Name
+        if ($null -eq $Expect) { $version | Should -BeNullOrEmpty } else { "$version" | Should -Be $Expect }
+    }
+
+    It 'v1.10.0 is newer than v1.9.0' {
+        (ConvertTo-TemplateVersion 'v1.10.0') -gt (ConvertTo-TemplateVersion 'v1.9.0') | Should -BeTrue
+    }
+}
+
+Describe 'Decision: the version tags git ls-remote printed' {
+    It '<Case>' -ForEach @(
+        @{ Case = 'an annotated tag gives the commit it points at'
+           Lines = @("$('a' * 40)`trefs/tags/v1.0.0", "$('b' * 40)`trefs/tags/v1.0.0^{}"); Expect = @("v1.0.0=$('b' * 40)") }
+        @{ Case = 'a lightweight tag keeps its own sha'
+           Lines = @("$('c' * 40)`trefs/tags/v1.1.0"); Expect = @("v1.1.0=$('c' * 40)") }
+        @{ Case = 'a ref that is no version is dropped'
+           Lines = @("$('d' * 40)`trefs/tags/latest", "$('e' * 40)`trefs/tags/v2.0.0-rc1", "$('e' * 40)`trefs/tags/v2.0.0-rc1^{}", "$('f' * 40)`trefs/tags/v1.2.3"); Expect = @("v1.2.3=$('f' * 40)") }
+        @{ Case = 'no tag'; Lines = @(); Expect = @() }
+    ) {
+        @(ConvertFrom-TagLines -Lines $Lines | ForEach-Object { "$($_.Name)=$($_.Sha)" }) | Should -Be $Expect
+    }
+}
+
+Describe 'Decision: the template version a project takes' {
+    It '<Case> gives <Expect>' -ForEach @(
+        @{ Case = 'v1.10.0 above v1.9.0'; Tags = @{ 'v1.9.0' = '1'; 'v1.10.0' = '2' }; Branch = @('3', '2', '1'); Green = @('1', '2', '3'); Expect = 'v1.10.0=2' }
+        @{ Case = 'a suffixed tag ignored'; Tags = @{ 'v1.0.0' = '1'; 'v1.1.0-rc1' = '2' }; Branch = @('2', '1'); Green = @('1', '2'); Expect = 'v1.0.0=1' }
+        @{ Case = 'a tag off the branch ignored'; Tags = @{ 'v1.0.0' = '1'; 'v2.0.0' = '9' }; Branch = @('2', '1'); Green = @('1', '9'); Expect = 'v1.0.0=1' }
+        @{ Case = 'a red highest tag falls back to the next lower'; Tags = @{ 'v1.0.0' = '1'; 'v1.1.0' = '2' }; Branch = @('2', '1'); Green = @('1'); Expect = 'v1.0.0=1' }
+        @{ Case = 'an untagged green commit is never taken'; Tags = @{ 'v1.0.0' = '1' }; Branch = @('3', '2', '1'); Green = @('1', '2', '3'); Expect = 'v1.0.0=1' }
+        @{ Case = 'v0.1.x below the minimum, even when green'; Tags = @{ 'v0.1.0' = '1'; 'v0.1.1' = '2' }; Branch = @('2', '1'); Green = @('1', '2'); Expect = $null }
+        @{ Case = 'a red v1.0.0 never falls back to v0.1.1'; Tags = @{ 'v0.1.1' = '1'; 'v1.0.0' = '2' }; Branch = @('2', '1'); Green = @('1'); Expect = $null }
+        @{ Case = 'no tag passed CI'; Tags = @{ 'v1.0.0' = '1'; 'v1.1.0' = '2' }; Branch = @('2', '1'); Green = @(); Expect = $null }
+        @{ Case = 'no tag'; Tags = @{}; Branch = @('1'); Green = @('1'); Expect = $null }
+    ) {
+        $chosen = Select-Case -Tags $Tags -Branch $Branch -Green $Green
+        if ($null -eq $Expect) { $chosen | Should -BeNullOrEmpty; return }
+        $name, $digit = $Expect -split '='
+        $chosen.Version | Should -Be $name
+        $chosen.Sha | Should -Be (Get-Sha $digit)
+    }
+
+    It 'asks CI only for the tags it tries, highest first, and stops at the first green one' {
+        $asked = [System.Collections.Generic.List[string]]::new()
+        $tags = @(
+            [pscustomobject]@{ Name = 'v1.0.0'; Sha = (Get-Sha '1') }
+            [pscustomobject]@{ Name = 'v1.2.0'; Sha = (Get-Sha '3') }
+            [pscustomobject]@{ Name = 'v1.1.0'; Sha = (Get-Sha '2') }
+        )
+        $red = Get-Sha '3'
+        $chosen = Select-TemplateVersion -Tags $tags -BranchCommits @((Get-Sha '3'), (Get-Sha '2'), (Get-Sha '1')) -Passed { param($Sha) $asked.Add($Sha); $Sha -ne $red }.GetNewClosure()
+        $chosen.Version | Should -Be 'v1.1.0'
+        @($asked) | Should -Be @((Get-Sha '3'), (Get-Sha '2'))
+    }
+}
+
+Describe 'Decision: whether taking the version would move the project back' {
+    It '<Case> gives <Expect>' -ForEach @(
+        @{ Case = 'the record is past the tag'; Base = 'b'; HasTag = $true; Expect = 'at-or-past' }
+        @{ Case = 'the record names the tag commit'; Base = 'a'; HasTag = $true; Expect = 'at-or-past' }
+        @{ Case = 'the record is behind the tag'; Base = 'c'; HasTag = $false; Expect = 'take' }
+        @{ Case = 'no usable record'; Base = ''; HasTag = $false; Expect = 'take' }
+    ) {
+        $base = if ($Base) { Get-Sha $Base } else { '' }
+        Get-MoveBackVerdict -TagSha (Get-Sha 'a') -BaseSha $base -BaseHasTag $HasTag | Should -Be $Expect
+    }
+}
