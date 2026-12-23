@@ -102,11 +102,12 @@ jobs:
   # Evals call Claude, so they run only on a PR that changes a file an eval reads.
   # The skip is a job-level `if:` rather than a `paths:` filter: a job skipped by
   # `if:` reports success, so `eval` can be a required check without blocking
-  # unrelated PRs. One rule for every PATHS_<TARGET>: an eval fires when a file
-  # it reads changes — the component's entry file or prompt source, its eval test
-  # and its goldens. PATHS_SHARED (the harness and its pwsh call into the module,
-  # the orchestrator's settings, and the engine adapter that starts every eval's
-  # model) fires every target.
+  # unrelated PRs. One rule: an eval fires when a file it reads changes. Each
+  # PATHS_<TARGET> names the component's entry file or prompt source, its eval test
+  # and its goldens. PATHS_SHARED names the files every eval reads — the harness and
+  # its pwsh call into the module, the engine adapter that starts every eval's model,
+  # and the engine settings file (lib/EngineConfig.ps1) — and fires every target. The
+  # general settings file (lib/Config.ps1) is read by no eval and fires none.
   eval-scope:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
@@ -126,7 +127,7 @@ jobs:
         shell: bash
         env:
           BASE_REF: ${{ github.base_ref }}
-          PATHS_SHARED: '^(tests/evals/(eval_goldens\.py|orchestrator_call\.py)|\.github/orchestrator/lib/Config\.ps1|\.github/orchestrator/engines/Claude\.ps1)$'
+          PATHS_SHARED: '^(tests/evals/(eval_goldens\.py|orchestrator_call\.py)|\.github/orchestrator/lib/EngineConfig\.ps1|\.github/orchestrator/engines/Claude\.ps1)$'
           PATHS_COMMIT: '^(tests/evals/test_commit_eval\.py|tests/evals/goldens/commit\.jsonl)$'
           PATHS_REFINE: '^(\.agents/skills/refine/SKILL\.md|\.agents/skills/refine/answer-check\.schema\.json|\.github/orchestrator/stages/Refine\.ps1|tests/evals/test_refine_eval\.py|tests/evals/goldens/refine\.jsonl|tests/evals/goldens/refine_answer_check\.jsonl)$'
           PATHS_REVIEW: '^(\.agents/skills/review/SKILL\.md|\.agents/skills/review/answer\.schema\.json|tests/evals/test_review_eval\.py|tests/evals/goldens/review\.jsonl)$'

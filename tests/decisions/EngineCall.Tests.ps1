@@ -37,7 +37,7 @@ Describe 'Decision: the engine call' {
             $call.Argv[0] | Should -Be '-p'
             Get-FakeCliFlag $call '--model' | Should -Not -BeNullOrEmpty
             # The approved sites are the setting's (read from its list file), never copied here.
-            $sites = @(Get-OrchestratorSetting -Name AllowedWebDomains)
+            $sites = @(Get-EngineSetting -Name AllowedWebDomains)
             $sites | Should -Not -BeNullOrEmpty
             $rules = @($sites | ForEach-Object { "WebFetch(domain:$_)" })
             Get-FakeCliFlag $call '--tools' | Should -Be 'Read,Glob,Grep,WebFetch'

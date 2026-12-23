@@ -6,7 +6,7 @@
     another model. Each row starts the engine call for one task against the stand-in CLI
     (tests/fakes/Cli.ps1) and asserts the model it was started with, or the error.
 
-    The expected model is read from the settings table (lib/Config.ps1) — the one place
+    The expected model is read from the engine settings table (lib/EngineConfig.ps1) — the one place
     it is written — never copied here.
 
     Then: the estimate on the board chooses the implement task (ImplementLarge from
@@ -18,17 +18,17 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
 
-    # Runs -Body with the setting -Name changed by -Change (a scriptblock over a copy), then
-    # puts the setting back.
+    # Runs -Body with the engine setting -Name changed by -Change (a scriptblock over a
+    # copy), then puts the setting back.
     function Use-ChangedSetting {
         param([string]$Name, [scriptblock]$Change, [scriptblock]$Body)
-        $saved = Get-OrchestratorSetting -Name $Name
+        $saved = Get-EngineSetting -Name $Name
         $copy = if ($saved -is [hashtable]) { $saved.Clone() } else { $saved }
         try {
-            Set-OrchestratorSetting -Name $Name -Value (& $Change $copy)
+            Set-EngineSetting -Name $Name -Value (& $Change $copy)
             & $Body
         } finally {
-            Set-OrchestratorSetting -Name $Name -Value $saved
+            Set-EngineSetting -Name $Name -Value $saved
         }
     }
 }
@@ -44,15 +44,15 @@ Describe 'Decision: the model of a task' {
         Stop-Journey $script:repo
     }
 
-    # One row over every task of TaskTiers: the task list is read from the settings table.
+    # One row over every task of TaskTiers: the task list is read from the engine settings table.
     It 'every task runs on its tier''s model' {
-        $engine = Get-OrchestratorSetting -Name Engine
-        $tiers  = Get-OrchestratorSetting -Name TaskTiers
+        $engine = Get-EngineSetting -Name Engine
+        $tiers  = Get-EngineSetting -Name TaskTiers
         $tasks  = @($tiers.Keys | Sort-Object)
         $tasks | Should -Not -BeNullOrEmpty
         foreach ($task in $tasks) {
             $tier  = $tiers[$task]
-            $model = (Get-OrchestratorSetting -Name Engines)[$engine][$tier]
+            $model = (Get-EngineSetting -Name Engines)[$engine][$tier]
             $tier  | Should -BeIn @('routine', 'standard', 'complex') -Because $task
             $model | Should -Not -BeNullOrEmpty -Because $task
 
@@ -64,7 +64,7 @@ Describe 'Decision: the model of a task' {
     }
 
     It '<Task> is judgement on wide work: the complex tier' -ForEach @(@{ Task = 'Architect' }) {
-        (Get-OrchestratorSetting -Name TaskTiers)[$Task] | Should -Be 'complex'
+        (Get-EngineSetting -Name TaskTiers)[$Task] | Should -Be 'complex'
     }
 
     It 'a task with no tier stops the call, naming TaskTiers.<Task>' -ForEach @(@{ Task = 'Deploy' }) {
@@ -73,8 +73,8 @@ Describe 'Decision: the model of a task' {
     }
 
     It 'a tier the engine has no model for stops the call, naming the engine''s tier' {
-        $engine = Get-OrchestratorSetting -Name Engine
-        $tier   = (Get-OrchestratorSetting -Name TaskTiers)['CommitMessage']
+        $engine = Get-EngineSetting -Name Engine
+        $tier   = (Get-EngineSetting -Name TaskTiers)['CommitMessage']
         Use-ChangedSetting -Name Engines -Change { param($e) $row = $e[$engine].Clone(); $row.Remove($tier); $e[$engine] = $row; $e } -Body {
             { Invoke-EngineAtSeam @{ Task = 'CommitMessage'; Prompt = 'p'; Label = 'Commit' } } |
                 Should -Throw "*task 'CommitMessage' is tier '$tier', and engine '$engine' has no model for it — fill Engines.$engine.$tier*"
@@ -114,7 +114,7 @@ Describe 'Decision: the engine the Engine setting names' {
             $null = New-Item -ItemType Directory -Path $agents
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../.agents/skills') -Destination $agents -Recurse
             $module = Join-Path $github 'orchestrator'
-            $config = Join-Path $module 'lib/Config.ps1'
+            $config = Join-Path $module 'lib/EngineConfig.ps1'
             $text = Get-Content -LiteralPath $config -Raw
             $text | Should -Match "Engine = 'claude'"
             Set-Content -LiteralPath $config -Value ($text -replace "Engine = 'claude'", "Engine = 'other'") -Encoding utf8NoBOM -NoNewline
@@ -122,7 +122,7 @@ Describe 'Decision: the engine the Engine setting names' {
             $env:ENGINE_TABLE_MODULE = $manifest
             $out = & pwsh -NoProfile -Command '$env:GITHUB_REPOSITORY = "octo/sandbox"; $env:GITHUB_DEFAULT_BRANCH = "main"; Import-Module $env:ENGINE_TABLE_MODULE -DisableNameChecking' 2>&1 | Out-String
             $LASTEXITCODE | Should -Not -Be 0
-            $out | Should -Match "The Engine setting 'other' \(lib/Config\.ps1\) names no engine adapter"
+            $out | Should -Match "The Engine setting 'other' \(lib/EngineConfig\.ps1\) names no engine adapter"
         } finally {
             $env:ENGINE_TABLE_MODULE = $null
             Remove-Item -LiteralPath $copy -Recurse -Force -ErrorAction SilentlyContinue

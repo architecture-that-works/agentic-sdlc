@@ -48,7 +48,7 @@ function picks the model from the task on the engine the `Engine` setting names.
 commit eval calls the generator through the same helper, so it runs on the
 `CommitMessage` task's model. The refine eval calls the questioning through the same helper, with
 the engine-task time limit, so it runs on the `Refine` task's model and the
-`MaxTurns_Refine` budget, as the stage does. Every eval reaches the module this way.
+`MaxTurns_Refine` budget (in `.github/orchestrator/lib/EngineConfig.ps1`), as the stage does. Every eval reaches the module this way.
 Never write a model ID, the CLI's name or a CLI flag in `tests/evals/`. Without `pwsh`,
 an eval fails rather than skips: a skipped gate reports green.
 
@@ -70,12 +70,17 @@ wrong, not from an invented one.
 3. **Write the eval test** — mark it `@pytest.mark.eval`, run the stage on each stored
    case through the module (`engine_task` with the stage's task, or `run_in_orchestrator`
    for a function of the module), and assert the check.
-4. **Gate it in CI** — give the target a `PATHS_<TARGET>` regex in the `eval-scope` job of
-   `.github/workflows/ci.yml` naming exactly the files the eval reads: the stage's
-   entry file or prompt source, its eval test and its stored cases, plus a run step in the
-   `eval` job. `PATHS_SHARED` (`eval_goldens.py`, `orchestrator_call.py`,
-   `.github/orchestrator/lib/Config.ps1` and `.github/orchestrator/engines/Claude.ps1`)
-   fires every target.
+4. **Gate it in CI** — an eval fires when a file it reads changes. Give the target a
+   `PATHS_<TARGET>` regex in the `eval-scope` job of `.github/workflows/ci.yml` naming
+   exactly the files the eval reads: the stage's entry file or prompt source, its eval test
+   and its stored cases, plus a run step in the `eval` job. `PATHS_SHARED` names the files
+   every eval reads — `eval_goldens.py`, `orchestrator_call.py`, the engine adapter
+   (`.github/orchestrator/engines/Claude.ps1`) and the engine settings file
+   (`.github/orchestrator/lib/EngineConfig.ps1`: the engine, its models per tier, the task
+   tiers, the engine-call attempts, the approved sites and `MaxTurns_Refine`) — and fires
+   every target. The general settings file (`.github/orchestrator/lib/Config.ps1`) is read by
+   no eval, so a change to it alone fires none; a setting an eval reads belongs in the
+   engine settings file.
 
 **Running them**
 

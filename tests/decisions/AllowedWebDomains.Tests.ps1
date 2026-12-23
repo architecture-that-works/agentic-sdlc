@@ -2,7 +2,7 @@
 <#
     Decision table — the approved documentation sites: which hosts the project-owned
     list file (.github/allowed-web-domains.txt) approves, read by Read-AllowedWebDomains
-    (lib/Config.ps1) into the AllowedWebDomains setting. One row per shape of the file:
+    (lib/EngineConfig.ps1) into the AllowedWebDomains setting. One row per shape of the file:
     hosts in file order, blank lines, comments and whitespace ignored, a file with no host
     approving no site, and a missing file stopping the import with its path named.
 
@@ -46,7 +46,7 @@ Describe 'Decision: the approved documentation sites' {
     It 'the setting holds the hosts of the repository''s list file, in order' {
         $file = Join-Path $PSScriptRoot '../../.github/allowed-web-domains.txt'
 
-        $sites = @(Get-OrchestratorSetting -Name AllowedWebDomains)
+        $sites = @(Get-EngineSetting -Name AllowedWebDomains)
 
         $sites | Should -Not -BeNullOrEmpty
         $sites | Should -Be @(Read-SitesFile -Text (Get-Content -LiteralPath $file -Raw))

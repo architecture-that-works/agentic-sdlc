@@ -1257,7 +1257,7 @@ Describe 'Refine journey' {
 
     It 'writes the Docs read entries of the checked plan as a subsection of the Implementation Plan' {
         $docsHost = 'docs.pydantic.dev'
-        @(Get-OrchestratorSetting -Name AllowedWebDomains) | Should -Contain $docsHost -Because 'the journey needs an approved documentation site'
+        @(Get-EngineSetting -Name AllowedWebDomains) | Should -Contain $docsHost -Because 'the journey needs an approved documentation site'
         $url   = "https://$docsHost/2.16/concepts/pydantic_settings/"
         $entry = [pscustomobject]@{ package = 'pydantic-settings'; version = '2.16.4'; url = $url; practice = 'Declare the setting as a typed field.' }
         Add-FakeIssue -Number 26 -Title 'Greet the visitor by name' -Body (New-IssueBody)
@@ -1318,13 +1318,13 @@ Describe 'Refine journey' {
         $questioning = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Questioning')
         $questioning.Count | Should -Be 1 -Because (Get-JourneyStory 15)
         $questioning[0].Tools | Should -Be @('Read', 'Glob', 'Grep')
-        $questioning[0].MaxTurns | Should -Be (Get-OrchestratorSetting -Name MaxTurns_Refine)
+        $questioning[0].MaxTurns | Should -Be (Get-EngineSetting -Name MaxTurns_Refine)
         Assert-JourneyClean
     }
 
     It 'reports a questioning that ends on its turn budget, and hands the issue over after the attempts' {
         $retries = Get-OrchestratorSetting -Name MaxRetries
-        $turns   = Get-OrchestratorSetting -Name MaxTurns_Refine
+        $turns   = Get-EngineSetting -Name MaxTurns_Refine
         Add-FakeIssue -Number 16 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         Add-RefineEstimate
         foreach ($i in 1..$retries) { Add-EngineResult -Task Refine -Outcome max_turns -Reply 'Still reading the handlers…' }
