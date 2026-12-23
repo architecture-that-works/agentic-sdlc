@@ -2,16 +2,11 @@
 
 ![The agentic-sdlc board in motion: the orchestrator's bot, agent-that-works, carries issue #543 from Backlog (agent:refining) through Implementing and Review to Shipped, changing its label in each lane.](.github/assets/board.gif)
 
-**[Purpose](#purpose) · [How it works](#how-it-works) · [What's in the box](#whats-in-the-box) · [Set it up](#set-it-up) · [Documents](#documents)**
+**[Use this template](../../generate) · [How it works](#how-it-works) · [What's in the box](#whats-in-the-box) · [How it's built](#how-its-built) · [Set it up](#set-it-up) · [Documents](#documents)**
 
-## Purpose
+A GitHub template repository and a working template: a Python 3.14 + UV project scaffold with typed config, structured logging, test parity, GitHub Actions CI, and an agentic orchestrator that takes a GitHub issue from idea to merged pull request.
 
-Python template for a fully agentic software development life cycle. Your idea's in, merged Pull Requests out. AI Engineering project scaffold.
-
-A GitHub template repository: a Python 3.14 + UV project scaffold with typed config, structured logging, test
-parity, GitHub Actions CI, and an agentic orchestrator that takes a GitHub issue from idea to merged
-PR. This page explains the six stages an issue goes through, then walks you from the template to a
-first issue the orchestrator has picked up.
+It is built with itself: its own orchestrator takes its issues to merged pull requests, as [the closed issues labelled `agent:shipped`](../../issues?q=is%3Aissue+is%3Aclosed+label%3Aagent%3Ashipped) show.
 
 ## How it works
 
@@ -24,6 +19,33 @@ Labels, the board lanes and the label chart are in
 is a skill in `.agents/skills/` and a stage file in `.github/orchestrator/stages/`.
 
 ![An issue moves left to right across the board. You open it on a laptop or a phone, in GitHub or Claude. The agent refines, builds, reviews and ships it by itself. It stops for you when questions are open, after three failed tries, or when protected files are touched.](.github/assets/issue-flow.svg)
+
+## What's in the box
+
+| Capability | What it does | Where |
+|------------|--------------|-------|
+| Issue-driven pipeline | An unlabelled issue goes through six stages to a merged PR with no keystrokes on the happy path | [`.github/workflows/orchestrator.yml`](.github/workflows/orchestrator.yml) |
+| You act only where needed | `human:decision` for questions, `human:approval` for governance paths, and a build waits for the issues it is blocked by; one state table | [`.github/orchestrator/lib/Config.ps1`](.github/orchestrator/lib/Config.ps1) |
+| Self-recovery | Retries with every earlier failure in view, the red CI log fed back, a failed CI job re-run once, usage-limit pause and hourly resume, stuck-state repair | [`.github/orchestrator/lib/Reconcile.ps1`](.github/orchestrator/lib/Reconcile.ps1) |
+| Governance by path | Writable paths, a merge hold for governance files, code owners, App-only sign-in, secrets masked in comments | [`SECURITY.md`](SECURITY.md) |
+| Blocking gates | ruff, pyright, pip-audit, coverage floors for pytest and Pester, the repository checks, secret scanning with push protection, SHA-pinned actions, Dependabot | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
+| Agent context | A routing `AGENTS.md`, constraints and a Module Map in `TEMPLATE.md`, a read-the-map-first protocol | [`AGENTS.md`](AGENTS.md) |
+| Skills | A skill per stage, plus intake and diagnosis, each with SKILL, REFERENCE and EXAMPLES, stage answers checked against a schema | [`.agents/skills/`](.agents/skills/) |
+| Stage evals | Each stage's instructions run on a real model against stored cases, only when a file they read changes | [`tests/evals/`](tests/evals/) |
+| Ideas from your phone | Intake challenges, researches and opens the issue on your go | [`.agents/skills/intake/SKILL.md`](.agents/skills/intake/SKILL.md) |
+| Reproducible setup | uv lock, Python 3.14 pin, Dev Container, two-stage Docker image | [`pyproject.toml`](pyproject.toml) |
+
+Not in yet: a generated codebase map. Left out on purpose: see `.out-of-scope.md`.
+
+## How it's built
+
+- Decisions are pure functions; I/O stays at thin edges: [`.agents/skills/implement/REFERENCE.md`](.agents/skills/implement/REFERENCE.md#coding-principles) § Coding Principles.
+- Tests follow behaviour: a journey per path an issue takes, a table per decision: [`tests/README.md`](tests/README.md).
+- One definition, fix at the root, standard library first: [`TEMPLATE.md`](TEMPLATE.md#architectural-constraints) § Architectural Constraints.
+- One state table drives every label, lane and run: [`.github/orchestrator/lib/Config.ps1`](.github/orchestrator/lib/Config.ps1).
+- What is left out on purpose, and why: [`.out-of-scope.md`](.out-of-scope.md).
+
+## The six stages
 
 ### 1. Refine
 
@@ -72,24 +94,6 @@ and posts a 🤖⏸ comment naming the files. You then do one of three things: m
 and the issue ships; comment on the issue, and a revision round changes that same pull request;
 or close the pull request to reject it, and the issue goes to `agent:failed`, where your next
 comment starts a new round.
-
-## What's in the box
-
-| Capability | What it does | Where |
-|------------|--------------|-------|
-| Issue-driven pipeline | An unlabelled issue goes through six stages to a merged PR with no keystrokes on the happy path | [`.github/workflows/orchestrator.yml`](.github/workflows/orchestrator.yml) |
-| You act only where needed | `human:decision` for questions, `human:approval` for governance paths, and a build waits for the issues it is blocked by; one state table | [`.github/orchestrator/lib/Config.ps1`](.github/orchestrator/lib/Config.ps1) |
-| Self-recovery | Retries with every earlier failure in view, the red CI log fed back, a failed CI job re-run once, usage-limit pause and hourly resume, stuck-state repair | [`.github/orchestrator/lib/Reconcile.ps1`](.github/orchestrator/lib/Reconcile.ps1) |
-| Governance by path | Writable paths, a merge hold for governance files, code owners, App-only sign-in, secrets masked in comments | [`SECURITY.md`](SECURITY.md) |
-| Blocking gates | ruff, pyright, pip-audit, coverage floors for pytest and Pester, the repository checks, secret scanning with push protection, SHA-pinned actions, Dependabot | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
-| Agent context | A routing `AGENTS.md`, constraints and a Module Map in `TEMPLATE.md`, a read-the-map-first protocol | [`AGENTS.md`](AGENTS.md) |
-| Skills | A skill per stage, plus intake and diagnosis, each with SKILL, REFERENCE and EXAMPLES, stage answers checked against a schema | [`.agents/skills/`](.agents/skills/) |
-| Stage evals | Each stage's instructions run on a real model against stored cases, only when a file they read changes | [`tests/evals/`](tests/evals/) |
-| Ideas from your phone | Intake challenges, researches and opens the issue on your go | [`.agents/skills/intake/SKILL.md`](.agents/skills/intake/SKILL.md) |
-| Reproducible setup | uv lock, Python 3.14 pin, Dev Container, two-stage Docker image | [`pyproject.toml`](pyproject.toml) |
-
-Not in yet: a generated codebase map. Left out on purpose: see `.out-of-scope.md`.
-
 ## Set it up
 
 Six steps take you from the template to a first issue. The orchestrator signs in as a GitHub App
@@ -253,7 +257,3 @@ project's own files, in [`CONTEXT.md`](CONTEXT.md).
 | [`tests/README.md`](tests/README.md) | Tests follow behaviour, not files; the map of what is tested where and how |
 | [`.agents/skills/README.md`](.agents/skills/README.md) | What a skill is and how one is loaded; the full skill index is in [`AGENTS.md`](AGENTS.md) |
 | `src/` | Application code: `src/main.py`, `src/config.py`, `src/utils/` (generic `m_*.py` modules) |
-
-## Status
-
-A working template, used to build itself: each change is an issue taken from idea to merged PR by its own orchestrator.
