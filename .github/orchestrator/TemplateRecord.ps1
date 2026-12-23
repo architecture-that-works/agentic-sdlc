@@ -89,6 +89,19 @@ function ConvertTo-TemplateRecord {
     return [ordered]@{ template = $Template; commit = $Commit; files = $files }
 }
 
+# Pure: the short sha of the template commit a branch took, for the record the
+# template-update Command writes with -RecordOnly — read from the newest of -Subjects
+# (`git log --first-parent --format=%s`, newest first) that is the Command's own commit,
+# `<-Prefix><name> at <sha>`, or its squash merge with ` (#<n>)` after it — or $null when
+# none is.
+function Get-TakenTemplateCommit {
+    param([string[]]$Subjects = @(), [Parameter(Mandatory)][string]$Prefix)
+    foreach ($subject in @($Subjects | Where-Object { $_ })) {
+        if ($subject.StartsWith($Prefix, [StringComparison]::Ordinal) -and $subject -match ' at ([0-9a-f]{7,40})(?: \(#\d+\))?$') { return $Matches[1] }
+    }
+    return $null
+}
+
 # Pure: the template record in -Text (the record file's content; empty when there is
 # none), as { Template; Commit; Files (path → blob id) }. No text, text that is not JSON,
 # or a record without a 40-hex commit or a files object gives $null: no record, which

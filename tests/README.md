@@ -60,7 +60,9 @@ a template file. The rule, decided by the command itself with local git only:
 - **The record.** The template-update Command writes `.github/template-record.json` in the
   same commit as the template files it takes: the template commit it took — the newest whose
   CI passed on the template's main — and the blob id of every template-owned file there. Only
-  that Command writes it, and only when template-owned files change.
+  that Command writes it, and only when template-owned files change; its `-RecordOnly` switch
+  writes the first record on an update branch an older copy made without one
+  (`.github/orchestrator/README.md` § Take a newer template).
 - **The change.** The files that differ between the merge-base of `HEAD` and
   `origin/<default branch>` (read from `origin/HEAD`) and the working tree, plus untracked
   files. Pester runs when one of them is under a template-owned path (the list in

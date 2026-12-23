@@ -22,7 +22,9 @@ Describe 'Decision: whether the full test run runs Pester' {
     It '<Case>: Run <Run>, <Reason>' -ForEach @(
         @{ Case = 'the owner asks for it'; Full = $true; UseRecord = $true; Base = $true; Touched = @('src/main.py'); Blobs = @{}
            Run = $true; Reason = 'requested' }
-        @{ Case = 'the template itself, or a project before its first update'; Full = $false; UseRecord = $false; Base = $true; Touched = @('src/main.py'); Blobs = @{}
+        @{ Case = 'the owner asks for it in the template itself'; Full = $true; UseRecord = $false; Base = $false; Touched = @(); Blobs = @{}
+           Run = $true; Reason = 'requested' }
+        @{ Case = 'the template itself, or a project before its first update';Full = $false; UseRecord = $false; Base = $true; Touched = @('src/main.py'); Blobs = @{}
            Run = $true; Reason = 'no template record' }
         @{ Case = 'the base cannot be resolved'; Full = $false; UseRecord = $true; Base = $false; Touched = @(); Blobs = @{}
            Run = $true; Reason = 'no base ref' }
@@ -96,6 +98,19 @@ Describe 'Decision: the template record' {
         @{ Case = 'without files'; Text = '{ "template": "octo/t", "commit": "' + ('a' * 40) + '" }' }
     ) {
         Read-TemplateRecord -Text $Text | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Decision: the template commit a branch took, for -RecordOnly' {
+    It '<Case> gives <Expect>' -ForEach @(
+        @{ Case = 'the update commit on the branch'; Subjects = @('chore(template): take agentic-sdlc at abc1234'); Expect = 'abc1234' }
+        @{ Case = 'the newest update commit, under a person''s commit'; Subjects = @('chore(template): record the template commit taken', 'chore(template): take agentic-sdlc at abc1234', 'chore(template): take agentic-sdlc at 1111111'); Expect = 'abc1234' }
+        @{ Case = 'a squash-merged update commit'; Subjects = @('feat(#3): a change (#4)', 'chore(template): take agentic-sdlc at abc1234 (#2)'); Expect = 'abc1234' }
+        @{ Case = 'no update commit'; Subjects = @('feat(#3): a change', 'chore: the project is its own'); Expect = $null }
+        @{ Case = 'an update subject without a sha'; Subjects = @('chore(template): take agentic-sdlc at main'); Expect = $null }
+        @{ Case = 'no commit'; Subjects = @(); Expect = $null }
+    ) {
+        Get-TakenTemplateCommit -Subjects $Subjects -Prefix 'chore(template): take ' | Should -Be $Expect
     }
 }
 

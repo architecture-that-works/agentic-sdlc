@@ -61,14 +61,36 @@
     Run by hand or by .github/workflows/template-update.yml (weekly, and by hand), the
     same way:  pwsh -NoProfile -File .github/orchestrator/update.ps1
 
+    With -RecordOnly it takes nothing and writes only the template record, for a project
+    that has none: its first template update was made by an older copy of this Command,
+    which wrote no record. Run it on the template-update branch: it reads the template
+    commit that branch took from its newest `chore(template): take <name> at <short sha>`
+    commit, fetches the template, and writes .github/template-record.json for that commit
+    — the template-owned paths its own copy of this Command lists, with the same
+    ConvertTo-TemplateRecord — into the working tree. It commits and pushes nothing:
+    commit the record on the branch and push, so it merges with the update pull request,
+    which then runs no Pester (tests/README.md § When Pester runs). It stops with a
+    non-zero exit, writing nothing, when no such commit is on HEAD or the template's
+    default branch does not hold it.
+
 .PARAMETER Root
     The repository root whose .env and git repository are used. Default: the repository
     this script is in.
 
+.PARAMETER RecordOnly
+    Write only the template record of the template commit the checked-out branch took.
+
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/update.ps1
+
+.EXAMPLE
+    git switch template-update
+    pwsh -NoProfile -File .github/orchestrator/update.ps1 -RecordOnly
+    git add .github/template-record.json
+    git commit -m "chore(template): record the template commit taken"
+    git push
 #>
-param([string]$Root = '')
+param([string]$Root = '', [switch]$RecordOnly)
 
 $ErrorActionPreference = 'Stop'
 
@@ -80,7 +102,7 @@ Import-Settings -Root $_Root
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
 # The template record and the owned-list parser: $TemplateRecordPath, Read-TemplateOwnedPaths,
-# Test-TemplateOwnedPath, ConvertTo-TemplateRecord.
+# Test-TemplateOwnedPath, ConvertTo-TemplateRecord, Get-TakenTemplateCommit.
 . "$PSScriptRoot/TemplateRecord.ps1"
 
 # The template-owned paths — the one list (TEMPLATE.md: "The template has one copy of each file").
@@ -184,6 +206,17 @@ function Select-GreenTemplateCommit {
     param([object[]]$Runs = @(), [string[]]$BranchCommits = @())
     $green = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Runs | Where-Object { $_ -and "$($_.conclusion)" -eq 'success' } | ForEach-Object { "$($_.head_sha)" }))
     return @($BranchCommits | ForEach-Object { "$_".Trim() } | Where-Object { $_ -and $green.Contains($_) }) | Select-Object -First 1
+}
+
+# Writes the template record of the template -Template at -Sha — every file under -Paths
+# there, with its blob id (ConvertTo-TemplateRecord) — into the tree at -Dir.
+function Write-TemplateRecord {
+    param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string]$Template, [Parameter(Mandatory)][string]$Sha, [string[]]$Paths)
+    $treeLines = @(Invoke-Git $_Root (@('-c', 'core.quotePath=false', 'ls-tree', '-r', $Sha, '--') + $Paths))
+    $record    = ConvertTo-TemplateRecord -Template $Template -Commit $Sha -TreeLines $treeLines
+    $file      = Join-Path $Dir $TemplateRecordPath
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path $file)
+    Set-Content -LiteralPath $file -Value (($record | ConvertTo-Json -Depth 4) + "`n") -Encoding utf8NoBOM -NoNewline
 }
 
 # Pure: the template-owned paths the template has — each -Listings record (Path, and the
@@ -348,6 +381,41 @@ $env:GIT_TERMINAL_PROMPT = '0'
 try {
     $null = Invoke-Git $_Root @('-c', 'credential.helper=', 'fetch', '--quiet', "$($Template.clone_url)", "+refs/heads/${TemplateBranch}:$TemplateRef")
 } finally { $env:GIT_TERMINAL_PROMPT = $prompt }
+
+# ── -RecordOnly: the record of the commit the checked-out branch took ─────────
+# Only the template record is written, into the caller's working tree; nothing is
+# committed, pushed or opened.
+if ($RecordOnly) {
+    $short = Get-TakenTemplateCommit -Prefix $CommitPrefix -Subjects @(Invoke-Git $_Root @('log', '--first-parent', '--format=%s', 'HEAD'))
+    if (-not $short) {
+        Write-Error "HEAD carries no `"$CommitPrefix<name> at <sha>`" commit — run -RecordOnly on the template-update branch."
+        exit 1
+    }
+    $taken = @(Invoke-Git $_Root @('rev-parse', '--verify', '--quiet', "$short^{commit}") -AllowFail) | Select-Object -First 1
+    $onBranch = $false
+    if ($LASTEXITCODE -eq 0 -and $taken) {
+        $null = Invoke-Git $_Root @('merge-base', '--is-ancestor', $taken, $TemplateRef) -AllowFail
+        $onBranch = $LASTEXITCODE -eq 0
+    }
+    $global:LASTEXITCODE = 0
+    if (-not $onBranch) {
+        Write-Error "$TemplateName's $TemplateBranch holds no commit $short, the one HEAD took — nothing is written."
+        exit 1
+    }
+    $taken = "$taken".Trim()
+    $source = Invoke-Git $_Root @('show', "${taken}:.github/orchestrator/update.ps1") -AllowFail
+    try {
+        if ($LASTEXITCODE -ne 0) { throw "$taken declares no readable `$TemplateOwnedPaths: .github/orchestrator/update.ps1 cannot be read there." }
+        $RecordPaths = @(Read-TemplateOwnedPaths -Text ($source -join "`n") -Ref $taken)
+    } catch {
+        Write-Error $_.Exception.Message
+        exit 1
+    }
+    Write-TemplateRecord -Dir $_Root -Template "$($Template.full_name)" -Sha $taken -Paths $RecordPaths
+    Write-Host "✅ Wrote $TemplateRecordPath for $TemplateName at $short — commit it on this branch and push." -ForegroundColor Green
+    exit 0
+}
+
 $BranchSha = Select-RemoteBranchSha -Lines @(Invoke-Git $_Root @('ls-remote', '--heads', 'origin', "refs/heads/$UpdateBranch"))
 if ($BranchSha) { $null = Invoke-Git $_Root @('fetch', '--quiet', 'origin', "+refs/heads/${UpdateBranch}:$BranchRef") }
 
@@ -419,9 +487,7 @@ try {
     # The template record, in the same commit as the files it names: the commit taken and
     # the blob id of every file under the template-owned paths there. Written only when
     # template-owned files change — a record alone never opens a pull request.
-    $TreeLines = @(Invoke-Git $_Root (@('-c', 'core.quotePath=false', 'ls-tree', '-r', $TemplateSha, '--') + $TakenPaths))
-    $Record    = ConvertTo-TemplateRecord -Template "$($Template.full_name)" -Commit $TemplateSha -TreeLines $TreeLines
-    Set-Content -LiteralPath (Join-Path $Work $TemplateRecordPath) -Value (($Record | ConvertTo-Json -Depth 4) + "`n") -Encoding utf8NoBOM -NoNewline
+    Write-TemplateRecord -Dir $Work -Template "$($Template.full_name)" -Sha $TemplateSha -Paths $TakenPaths
     $null = Invoke-Git $Work @('add', '--', $TemplateRecordPath)
     $null = Invoke-Git $Work @('commit', '--quiet', '--no-verify', '-m', $Title)
     $NewTree = @(Invoke-Git $Work @('rev-parse', 'HEAD^{tree}'))[0].Trim()

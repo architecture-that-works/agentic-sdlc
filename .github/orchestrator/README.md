@@ -336,6 +336,25 @@ Pester tests only when the change touches a template file that differs from it
 ([`tests/README.md` § When Pester runs](../../tests/README.md#when-pester-runs)). The record is
 written only when template-owned files change: no pull request carries a record alone, so a
 project with no record yet runs the full Pester run until the template next changes a file.
+
+**The first record.** A project's first update after this rule arrived is made by its older
+copy of the Command, which writes no record, so that pull request and every one after it would
+still run the full Pester run. Write the record on that branch, for the template commit it took,
+and it merges with the update:
+
+```bash
+git switch template-update
+pwsh -NoProfile -File .github/orchestrator/update.ps1 -RecordOnly
+git add .github/template-record.json
+git commit -m "chore(template): record the template commit taken"
+git push
+```
+
+`-RecordOnly` reads the commit from the branch's `chore(template): take <name> at <sha>` commit,
+fetches the template and writes the record of that commit, with nothing else changed; it stops
+without writing when the branch carries no such commit or the template's default branch does
+not hold it. Your commit on the branch means a later run leaves the branch alone; merge it.
+
 When they changed it opens one pull request, or updates
 the open one: a branch that holds only its own commit is rebuilt; a branch you added a commit
 to is left alone, and the pull request gets one line saying a newer template exists. When
