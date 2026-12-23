@@ -898,7 +898,8 @@ jobs:
   # Actions timeout or a failed drain re-dispatch leaves an issue holding a label
   # that claims work nobody is doing. This pass re-enters those, and resumes
   # anything paused on the Claude usage limit. A state a human holds —
-  # human:decision, human:approval, agent:failed — is never touched (#278).
+  # human:decision, human:approval, agent:failed — is never touched while it waits
+  # on the owner (#278); only an owner reply nothing answered is taken up (#655).
   reconcile:
     name: Reconcile stuck issues
     if: github.event_name == 'schedule'

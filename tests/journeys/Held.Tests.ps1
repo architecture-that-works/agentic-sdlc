@@ -116,12 +116,13 @@ Describe 'Held journey' {
 
             # The owner runs stage=ship, as the workflow's ship job does. The PR is still
             # held (the carrier's approval_required), and a queued issue is not held again
-            # in place: the state machine refuses agent:backlog → human:approval.
+            # in place: the state machine refuses agent:backlog → human:approval. The hold
+            # comment goes out before the label (#655), so this refused hold posts it once more.
             { Invoke-Ship -IssueNumber 50 -PRNumber (Resolve-PR -IssueNumber 50) } | Should -Throw '*not allowed*'
 
             Get-FakeStateLabel 50 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 50)
             (Get-CarrierState 50).approval_required | Should -BeTrue
-            @(Get-FakeCommentHeadings 50 | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 1
+            @(Get-FakeCommentHeadings 50 | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 2
             $pr.State   | Should -Be 'OPEN'
             Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText).TrimEnd("`n")
 
@@ -132,7 +133,7 @@ Describe 'Held journey' {
             $null = Invoke-Ship -IssueNumber 50 -PRNumber (Resolve-PR -IssueNumber 50)
 
             Get-FakeStateLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
-            @(Get-FakeCommentHeadings 50 | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 2
+            @(Get-FakeCommentHeadings 50 | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 3
             $pr.State   | Should -Be 'OPEN'
             $pr.IsDraft | Should -BeFalse
             Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText).TrimEnd("`n")

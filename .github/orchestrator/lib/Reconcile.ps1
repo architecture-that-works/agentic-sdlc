@@ -13,8 +13,10 @@
     What counts as stuck is read from $StateLabels (lib/Config.ps1), not decided
     here: a label whose Holder is 'agent' means the orchestrator owes progress, so an
     issue sitting on one with nothing happening is stale. A label held by a human
-    — human:decision, human:approval, agent:failed — is never touched, however long
-    it waits. That is the whole point of those states.
+    — human:decision, human:approval, agent:failed — is never touched while it really
+    waits on the owner, however long it waits. That is the whole point of those states.
+    Only an owner reply that nothing answered, quiet past the grace period, is taken up
+    again, with the route that reply would have started (Invoke-PickUpRow, #655).
 
     Liveness is judged from the issue, not from the Actions API. A live run posts
     `·` progress comments as it works (branch checked out, exploring, writing,
@@ -210,8 +212,7 @@ function Restart-FailedIssue {
     $notesBlock = $plan.NotesBlock
 
     if ($plan.Route -eq 'decide') {
-        Set-AgentState -IssueNumber $IssueNumber -Label 'human:decision'
-        Add-Comment -Number $IssueNumber -Body ("🤖⏸ Needs your decision — this issue failed again after refine was already triggered from agent:failed, so it is not restarted.`n`n" +
+        Submit-OwnerHandover -IssueNumber $IssueNumber -Label 'human:decision' -Body ("🤖⏸ Needs your decision — this issue failed again after refine was already triggered from agent:failed, so it is not restarted.`n`n" +
             "Error notes:`n`n$notesBlock`n`nComment on this issue with what should change; your comment starts refine again.")
         Write-Log "⏸ Issue #$IssueNumber failed again after a re-entry from agent:failed — waiting on the owner." -Color Yellow
         return ''
@@ -241,6 +242,26 @@ function Start-ImplementRun {
     }
     Add-Comment -Number $IssueNumber -Body "· re-dispatching implement$(Format-ReasonSuffix -Reason $Reason)"
     return 'implement'
+}
+
+# The revise route: the owner's change request on a pull request held at human:approval.
+# The comment router calls it for an owner comment, and the recovery pass for a reply
+# nothing answered. The pull request is found by the branch rule (Get-IssuePR), not the
+# title: a renamed issue still finds the PR that pr-resolve routed its feedback from.
+# Queued at agent:backlog: its label event starts the implement run, and the hold moves
+# into the carrier (approval_required), so ship holds the PR again. A pending run the
+# queue replaces leaves the issue at agent:backlog, where the drain picks it up (#518).
+# Returns $true when the revision was queued, $false when the issue has no open PR.
+function Start-Revision {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+
+    if ((Get-IssuePR -IssueNumber $IssueNumber) -eq 0) {
+        Add-Comment -Number $IssueNumber -Body "· no open PR found for this issue — comment noted, but no revision started"
+        return $false
+    }
+    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'
+    Add-Comment -Number $IssueNumber -Body "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
+    return $true
 }
 
 # ── A closed issue (#522) ─────────────────────────────────────────────────────
@@ -609,7 +630,10 @@ function Send-CancelledRunSignal {
 # Verdicts:
 #   split   a parent tracked by its child issues (Recovery 'children') — never re-entered
 #           or counted; Close-SplitParent closes it once every child is closed
-#   held    a human owes the next move — never touched, however long it waits
+#   held    a human owes the next move, touched inside the grace period — not read
+#   pickup  a human-held label quiet past the grace period: its comments are read, and
+#           only an owner reply nothing answered is taken up again (Invoke-PickUpRow);
+#           an issue that really waits on the owner is never touched, however long it waits
 #   done    terminal (agent:shipped) — nothing is owed
 #   paused  the usage-limit path owns it; Resume-PausedIssues decides when it is due
 #   blocked an agent:backlog issue with an open "blocked by" issue — its build waits; never
@@ -660,7 +684,7 @@ function Get-StuckVerdict {
     $recovery = if ($label) { $StateLabels[$label].Recovery } else { 'restart' }
 
     $verdict = if     ($recovery -eq 'children')  { 'split'  }
-               elseif ($holder -eq 'human')       { 'held'   }
+               elseif ($holder -eq 'human')       { if ($idle -lt $StuckAfterMinutes) { 'held' } else { 'pickup' } }
                elseif ($holder -eq 'none')        { 'done'   }
                elseif ($recovery -eq 'resume')    { 'paused' }
                elseif ($label -eq 'agent:backlog' -and (Test-IssueBlocked -Summary ([pscustomobject]@{ blocked_by = $BlockedBy }))) { 'blocked' }
@@ -681,22 +705,34 @@ function Get-StuckVerdict {
 
 # Decision: how many times this issue has been reconciled at its current state. The count
 # lives in the carrier beside the attempt history, and resets whenever the issue
-# reaches a different state — progress, however small, earns a fresh budget.
+# reaches a different state — progress, however small, earns a fresh budget. A pick-up
+# counts per owner reply (-Reply, its time): the count starts again for a different
+# reply, since an answered reply is progress. A carrier without reconciled_reply (from
+# before #655) reads as 0 for any reply.
 function Get-ReconcileCount {
-    param([pscustomobject]$State, [string]$Label)
+    param([pscustomobject]$State, [string]$Label, [object]$Reply = $null)
     if (-not $State) { return 0 }
-    $at = if ($State.PSObject.Properties['reconciled_from']) { "$($State.reconciled_from)" } else { '' }
-    if ($at -ne $Label) { return 0 }
+    if ($Reply) {
+        $was = if ($State.PSObject.Properties['reconciled_reply']) { $State.reconciled_reply } else { $null }
+        if (-not $was -or (ConvertTo-UtcTime -Value $was) -ne (ConvertTo-UtcTime -Value $Reply)) { return 0 }
+    } else {
+        $at = if ($State.PSObject.Properties['reconciled_from']) { "$($State.reconciled_from)" } else { '' }
+        if ($at -ne $Label) { return 0 }
+    }
     if ($State.PSObject.Properties['reconcile_count']) { return [int]$State.reconcile_count }
     return 0
 }
 
+# Records the count in the carrier: the state it was counted at, and the reply it was
+# counted for ('' for a stuck state).
 function Set-ReconcileCount {
-    param([int]$IssueNumber, [pscustomobject]$State, [string]$Label, [int]$Count)
+    param([int]$IssueNumber, [pscustomobject]$State, [string]$Label, [int]$Count, [object]$Reply = $null)
     if (-not $State) { return }
-    $State | Add-Member -NotePropertyName reconcile_count -NotePropertyValue $Count -Force
-    $State | Add-Member -NotePropertyName reconciled_from -NotePropertyValue $Label -Force
-    $State | Add-Member -NotePropertyName reconciled_at   -NotePropertyValue ((Get-Date).ToUniversalTime().ToString('o')) -Force
+    $replyAt = if ($Reply) { (ConvertTo-UtcTime -Value $Reply).ToString('o') } else { '' }
+    $State | Add-Member -NotePropertyName reconcile_count  -NotePropertyValue $Count -Force
+    $State | Add-Member -NotePropertyName reconciled_from  -NotePropertyValue $Label -Force
+    $State | Add-Member -NotePropertyName reconciled_reply -NotePropertyValue $replyAt -Force
+    $State | Add-Member -NotePropertyName reconciled_at    -NotePropertyValue ((Get-Date).ToUniversalTime().ToString('o')) -Force
     Set-PlanningState -IssueNumber $IssueNumber -State $State
 }
 
@@ -764,8 +800,18 @@ function Invoke-ReconcilePass {
     $stuck = @($rows | Where-Object { $_.Verdict -eq 'stuck' })
     $busy  = Get-PassBusy -Stuck $stuck
 
-    foreach ($row in $stuck) {
-        foreach ($done in @(Invoke-StuckRow -Row $row -Busy $busy -MaxReconcile $MaxReconcile -WhatIf:$WhatIf)) { $acted.Add($done) }
+    # The stuck rows, then the held rows quiet past the grace period. Each in its own
+    # catch: one issue that fails is logged, recorded on its row, and does not stop the others.
+    foreach ($row in @($stuck) + @($rows | Where-Object { $_.Verdict -eq 'pickup' })) {
+        $done = try {
+            if ($row.Verdict -eq 'stuck') { Invoke-StuckRow -Row $row -Busy $busy -MaxReconcile $MaxReconcile -WhatIf:$WhatIf }
+            else { Invoke-PickUpRow -Row $row -MaxReconcile $MaxReconcile -StuckAfterMinutes $StuckAfterMinutes -WhatIf:$WhatIf }
+        } catch {
+            Write-Log "  ⚠️ #$($row.Number) $($row.Label) — not handled this pass: $($_.Exception.Message)" -Color Yellow
+            $row | Add-Member -NotePropertyName Action -NotePropertyValue 'failed' -Force
+            $row
+        }
+        foreach ($d in @($done | Where-Object { $_ })) { $acted.Add($d) }
     }
 
     # Closed issues still carrying a state label or resting outside Shipped (#522). A
@@ -863,14 +909,16 @@ function Invoke-StuckRow {
 # under -WhatIf (Action 'would-give-up' past -MaxReconcile, else 'would-<recovery>'),
 # else 'give-up' past the cap (Action 'gave-up') or 're-enter'. The -WhatIf report is
 # decided before the cap is applied, so it names the decision the real pass would take —
-# including giving up — rather than always predicting a re-entry.
+# including giving up — rather than always predicting a re-entry. -Reply is the time of
+# the unanswered owner reply a pick-up row takes up: counted per reply, reported as
+# 'would-pick-up'.
 function Get-StuckRowAction {
-    param([object]$Row, [object]$State, $MaxReconcile, [bool]$WhatIf)
+    param([object]$Row, [object]$State, $MaxReconcile, [bool]$WhatIf, [object]$Reply = $null)
 
-    $count  = (Get-ReconcileCount -State $State -Label $Row.Label) + 1
-    $reason = "no activity for $($Row.IdleMinutes) min at $($Row.Label)"
+    $count  = (Get-ReconcileCount -State $State -Label $Row.Label -Reply $Reply) + 1
+    $reason = if ($Reply) { "owner reply" } else { "no activity for $($Row.IdleMinutes) min at $($Row.Label)" }
     if ($WhatIf) {
-        $would = if ($count -gt $MaxReconcile) { 'would-give-up' } else { "would-$($Row.Recovery)" }
+        $would = if ($count -gt $MaxReconcile) { 'would-give-up' } elseif ($Reply) { 'would-pick-up' } else { "would-$($Row.Recovery)" }
         return [pscustomobject]@{ Count = $count; Kind = 'report'; Action = $would; Reason = $reason }
     }
     if ($count -gt $MaxReconcile) {
@@ -899,8 +947,8 @@ function Invoke-StuckRowReEntry {
         # the orchestrator cannot move is the owner's call, not something to re-queue
         # on the hour forever.
         Set-AgentFailedState -IssueNumber $Row.Number -FailedAt $Row.Label `
-            -Reason "Reconciliation gave up after $MaxReconcile attempts at $($Row.Label)."
-        Add-Comment -Number $Row.Number -Body ("🤖❌ Stuck at **$($Row.Label)** and re-entry is not working — needs you`n`n" +
+            -Reason "Reconciliation gave up after $MaxReconcile attempts at $($Row.Label)." `
+            -Body ("🤖❌ Stuck at **$($Row.Label)** and re-entry is not working — needs you`n`n" +
             "The orchestrator found this issue idle at ``$($Row.Label)`` and restarted it $MaxReconcile time(s); " +
             "each time it stalled there again. It has stopped retrying rather than re-queue every hour.`n`n" +
             "The **Attempts** section lists every attempt. Fix what you can hands-on, or comment with what " +
@@ -925,6 +973,96 @@ function Invoke-StuckRowReEntry {
         $Row | Add-Member -NotePropertyName Action -NotePropertyValue "re-entered:$entered" -Force
     } else {
         Write-Log "  ⚠️ #$($Row.Number) $($Row.Label) — could not re-enter; retrying next pass." -Color Yellow
+        $Row | Add-Member -NotePropertyName Action -NotePropertyValue 'dispatch-failed' -Force
+    }
+    return $Row
+}
+
+# ── An owner reply nothing answered (#655) ────────────────────────────────────
+# A run that fails on a GitHub call, or a runner that dies, between the owner's reply
+# and the orchestrator reading it leaves the issue at a label a person holds. The pass
+# reads such an issue once it is quiet past the grace period, and takes the reply up
+# with the route that reply would have started — never an issue that waits on the owner.
+
+# Decision: whether the owner's newest reply got no response — { Unanswered; ReplyAt }.
+# The newest owner entry is the latest of the owner's issue comments among -Comments
+# (Select-OwnerComments) and -Feedback, their feedback on the issue's pull request as
+# Select-PRFeedback gives it (an Approve is not feedback). It is unanswered when it is
+# older than -StuckAfterMinutes at -Now and no comment by the orchestrator
+# (Test-OrchestratorAuthor, with -AppSlug) follows it. An outsider's comment is neither
+# a reply nor a response. Read from the REST fields, never from the text. ReplyAt is the
+# reply's time, as UTC ISO text; $null with no reply.
+function Test-UnansweredReply {
+    param([object[]]$Comments = @(), [object[]]$Feedback = @(), [datetime]$Now, $StuckAfterMinutes, [string]$AppSlug = '')
+    $none  = [pscustomobject]@{ Unanswered = $false; ReplyAt = $null }
+    $owner = @(Join-OwnerFeedback -Owner @(Select-OwnerComments -Comments $Comments -AppSlug $AppSlug) -Feedback @($Feedback))
+    if ($owner.Count -eq 0) { return $none }
+    $replyAt = @($owner | ForEach-Object { ConvertTo-UtcTime -Value $_.created_at } | Sort-Object)[-1]
+    if (($Now.ToUniversalTime() - $replyAt).TotalMinutes -lt $StuckAfterMinutes) { return $none }
+    $answered = @($Comments | Where-Object {
+        (Test-OrchestratorAuthor -Login "$($_.login)" -Type "$($_.type)" -Association "$($_.association)" -Body "$($_.body)" -AppSlug $AppSlug) -and
+            (ConvertTo-UtcTime -Value $_.created_at) -ge $replyAt
+    })
+    if ($answered.Count -gt 0) { return $none }
+    return [pscustomobject]@{ Unanswered = $true; ReplyAt = $replyAt.ToString('o') }
+}
+
+# Decision: the route an owner's reply at -Label starts, as the comment router would —
+# 'revise' at human:approval (Start-Revision), else 'restart' (Restart-Issue).
+function Get-PickUpRoute {
+    param([string]$Label)
+    if ($Label -eq 'human:approval') { return 'revise' }
+    return 'restart'
+}
+
+# One held row of the pass, quiet past the grace period: its comments are read (and at
+# human:approval the feedback on its pull request). With no unanswered owner reply it is
+# left as it is and returns nothing. Otherwise it is reported (-WhatIf), handed to the
+# owner on agent:failed past -MaxReconcile tries at that reply, or counted and taken up
+# through the reply's route. Returns the row with its Action.
+function Invoke-PickUpRow {
+    param([object]$Row, $MaxReconcile, $StuckAfterMinutes, [switch]$WhatIf)
+
+    $route    = Get-PickUpRoute -Label $Row.Label
+    $comments = @(Read-IssueComments -IssueNumber $Row.Number)
+    $feedback = if ($route -eq 'revise') { @(Get-PRFeedback -IssueNumber $Row.Number) } else { @() }
+    $reply    = Test-UnansweredReply -Comments $comments -Feedback $feedback -Now ((Get-Date).ToUniversalTime()) `
+        -StuckAfterMinutes $StuckAfterMinutes -AppSlug (Get-AppSlug)
+    if (-not $reply.Unanswered) { return }
+
+    $state = Get-IssueState -IssueNumber $Row.Number
+    $plan  = Get-StuckRowAction -Row $Row -State $state -MaxReconcile $MaxReconcile -WhatIf $WhatIf.IsPresent -Reply $reply.ReplyAt
+    $count = $plan.Count
+
+    if ($plan.Kind -eq 'report') {
+        Write-Log "  [WhatIf] #$($Row.Number) $($Row.Label) — $($plan.Action): the owner's reply of $($reply.ReplyAt) is unanswered (attempt $count/$MaxReconcile)." -Color DarkGray
+        $Row | Add-Member -NotePropertyName Action -NotePropertyValue $plan.Action -Force
+        return $Row
+    }
+
+    if ($plan.Kind -eq 'give-up') {
+        Set-AgentFailedState -IssueNumber $Row.Number -FailedAt $Row.Label `
+            -Reason "Reconciliation gave up after $MaxReconcile attempts at the owner's reply at $($Row.Label)." `
+            -Body ("🤖❌ Your reply at **$($Row.Label)** could not be taken up — needs you`n`n" +
+                "The orchestrator found your comment of $($reply.ReplyAt) unanswered and started its route $MaxReconcile time(s); " +
+                "each time nothing came of it. It has stopped retrying rather than re-queue every hour.`n`n" +
+                "Fix what you can hands-on, or comment again — your comment starts a fresh round.")
+        Write-Log "  ⛔ #$($Row.Number) gave up on the owner's reply at $($Row.Label) after $MaxReconcile pick-up(s)." -Color Red
+        $Row | Add-Member -NotePropertyName Action -NotePropertyValue 'gave-up' -Force
+        return $Row
+    }
+
+    # Counted before acting, as a stuck row is: the route may fail the way the run did.
+    Set-ReconcileCount -IssueNumber $Row.Number -State $state -Label $Row.Label -Reply $reply.ReplyAt -Count $count
+    $entered = switch ($route) {
+        'revise'  { $null = Start-Revision -IssueNumber $Row.Number; $true }
+        'restart' { [bool](Restart-Issue -IssueNumber $Row.Number -Reason $plan.Reason) }
+    }
+    if ($entered) {
+        Write-Log "  ▶ #$($Row.Number) $($Row.Label) → the owner's unanswered reply taken up ($route, attempt $count/$MaxReconcile)." -Color Green
+        $Row | Add-Member -NotePropertyName Action -NotePropertyValue "picked-up:$route" -Force
+    } else {
+        Write-Log "  ⚠️ #$($Row.Number) $($Row.Label) — could not take the owner's reply up; retrying next pass." -Color Yellow
         $Row | Add-Member -NotePropertyName Action -NotePropertyValue 'dispatch-failed' -Force
     }
     return $Row

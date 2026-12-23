@@ -3,8 +3,10 @@
     Recovery journeys — how the workflow gets a stalled issue moving again: an issue
     whose label claims work nobody is doing, a spent usage allowance (at the start of a
     run, or while refine, architect, implement, review or the answer check runs) and the resume that follows,
-    an owner's comment on a failed issue or on one the agent holds, and a parent split
-    into child issues, which the queue never takes and the pass closes with its last child.
+    an owner's comment on a failed issue or on one the agent holds, an owner reply nothing
+    answered that the pass takes up at a label a person holds (#655), one failing issue that
+    does not stop the pass, and a parent split into child issues, which the queue never
+    takes and the pass closes with its last child.
 
     Each journey enters through a public entry point the workflow itself calls: the
     hourly check (Invoke-Reconciliation), the same pass at the end of another run with
@@ -551,6 +553,77 @@ Describe 'Recovery journey' {
         Assert-JourneyClean
     }
 
+    It 'takes up an owner reply at <Label> whose run failed before it was read: <Ends>' -ForEach @(
+        @{ Label = 'human:decision'; Ends = 'refine restarts'; Asked = '🤖⏸ Needs your decision — 2 question(s) before this can be built:'
+           Reply = '1A'; Route = 'restart'; After = $null; Last = '· restarting refine (owner reply)' }
+        @{ Label = 'agent:failed'; Ends = 'implement restarts'; Asked = '🤖❌ Failed — needs you'
+           Reply = 'I fixed the fixture — try again.'; Route = 'restart'; After = 'agent:backlog'; Last = '· restarting from implement (owner reply)' }
+        @{ Label = 'human:approval'; Ends = 'a revision is queued'; Asked = '🤖⏸ Held for your approval'
+           Reply = 'Rename the row.'; Route = 'revise'; After = 'agent:backlog'; Last = '· revision queued at agent:backlog — the implement run will pick up the owner''s change request' }
+    ) {
+        $stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
+        $n  = 70
+        $pr = 0
+        switch ($Label) {
+            'human:decision' { Add-FakeIssue -Number $n -Body (New-WaitingIssueBody -Number $n -State @{ questions_asked_at = (Get-Date).ToUniversalTime().AddHours(-3).ToString('o') }) -Labels @($Label) }
+            'agent:failed'   { Add-FakeIssue -Number $n -Body (New-PlannedIssueBody -Number $n) -Labels @($Label) }
+            'human:approval' { $pr = (Add-HeldPullRequest -Repo $script:repo -Number $n -Title 'Name the journeys' -Row '| Journey | A test that follows an issue |').Number }
+        }
+        Add-FakeComment -Issue $n -Body $Asked
+        # The owner replies — on the pull request at human:approval — and GitHub fails that run before the reply is read.
+        if ($pr) { Add-FakePrComment -PR $pr -Body $Reply } else { Add-FakeComment -Issue $n -Body $Reply }
+        Set-FakeGhFailure -Match "issues/$n --jq .*association" -Times 3
+        { Invoke-Orchestration -IssueNumber $n -From comment -PRNumber $pr } | Should -Throw '*Could not read the author*'
+        Get-FakeStateLabel $n | Should -Be $Label
+
+        # Nothing answered it: once quiet past the stuck time, the pass starts the route the reply would have started.
+        Set-FakeCommentsIdle -Number $n -Minutes ($stuckAfter + 5)
+        if ($pr) { Set-FakeCommentsIdle -Number $pr -Minutes ($stuckAfter + 1) }
+        $acted = @(Invoke-Reconciliation)
+
+        @($acted | Where-Object Number -eq $n).Action | Should -Be "picked-up:$Route" -Because (Get-JourneyStory $n)
+        if ($After) { Get-FakeStateLabel $n | Should -Be $After } else { Get-FakeStateLabel $n | Should -BeNullOrEmpty }
+        @(Get-FakeCommentHeadings $n)[-1] | Should -Be $Last
+        @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq $n }).Count | Should -Be $(if ($Label -eq 'human:decision') { 1 } else { 0 })
+        Assert-JourneyClean
+    }
+
+    It 'hands an owner reply it took up the allowed number of times to the owner on agent:failed, with a message' {
+        $stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
+        $cap        = Get-OrchestratorSetting -Name MaxReconcile
+        Add-FakeIssue -Number 73 -Body (New-WaitingIssueBody -Number 73) -Labels @('human:decision')
+        Add-FakeComment -Issue 73 -Body '🤖⏸ Needs your decision — 2 question(s) before this can be built:'
+        Add-FakeComment -Issue 73 -Body '1A'
+        Set-FakeCommentsIdle -Number 73 -Minutes ($stuckAfter + 1)
+        $replyAt = (Get-FakeComments 73)[-1].CreatedAt
+        (Get-FakeIssue 73).Body = New-WaitingIssueBody -Number 73 -State @{ reconcile_count = $cap; reconciled_from = 'human:decision'; reconciled_reply = $replyAt }
+
+        $acted = @(Invoke-Reconciliation)
+
+        $acted.Action | Should -Be @('gave-up') -Because (Get-JourneyStory 73)
+        Get-FakeStateLabel 73 | Should -Be 'agent:failed'
+        @(Get-FakeCommentHeadings 73)[-1] | Should -Be '🤖❌ Your reply at **human:decision** could not be taken up — needs you'
+        (Get-FakeComments 73)[-1].Body | Should -Match "started its route $cap time\(s\)"
+        Get-FakeDispatches | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'goes on to the next issue when one issue of the pass fails' {
+        $stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
+        foreach ($n in 41, 42) {
+            Add-FakeIssue -Number $n -Body (New-PlannedIssueBody -Number $n -Unplanned) -Labels @('agent:refining') -IdleMinutes ($stuckAfter + 1)
+        }
+        Set-FakeGhFailure -Match 'PATCH repos/.*/issues/41 ' -Times 3
+
+        $acted = @(Invoke-Reconciliation)
+
+        @($acted | Where-Object Number -eq 41).Action | Should -Be 'failed' -Because (Get-JourneyStory 41)
+        Get-FakeStateLabel 41 | Should -Be 'agent:refining'
+        @($acted | Where-Object Number -eq 42).Action | Should -Be 're-entered:refine' -Because (Get-JourneyStory 42)
+        @(Get-FakeDispatches | ForEach-Object { "$($_.Stage) $($_.Issue)" }) | Should -Be @('refine 42')
+        Assert-JourneyClean
+    }
+
     It 'pauses an issue on a spent usage allowance until the time the engine names, never longer than the longest pause' {
         $longest = Get-OrchestratorSetting -Name MaxPauseHours
         $before  = (Get-Date).ToUniversalTime()
@@ -627,20 +700,22 @@ Describe 'Recovery journey' {
         Assert-JourneyClean
     }
 
-    It 'pauses an issue the owner holds, or one that failed, when a comment comes in while the allowance is spent' {
+    It 'pauses an issue the owner holds, one that waits on decisions, or one that failed, when a comment comes in while the allowance is spent' {
         Add-FakeIssue -Number 70 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 70) -Labels @('human:approval')
         Add-FakeComment -Issue 70 -Body 'Please also greet by title.'
         Add-FakeIssue -Number 71 -Title 'Greet the visitor by title' -Body (New-PlannedIssueBody -Number 71) -Labels @('agent:failed')
         Add-FakeComment -Issue 71 -Body 'Try again.'
+        Add-FakeIssue -Number 72 -Title 'Greet the visitor in Dutch' -Body (New-WaitingIssueBody -Number 72) -Labels @('human:decision')
+        Add-FakeComment -Issue 72 -Body 'ok'
 
-        foreach ($n in 70, 71) {
+        foreach ($n in 70, 71, 72) {
             Add-EngineResult -Task EngineCheck -Outcome usage_limit
             $null = Invoke-Orchestration -IssueNumber $n -From comment
             Assert-Paused $n -LastCall EngineCheck
         }
         # The owner's hold is kept for ship.
         (Get-CarrierState 70).approval_required | Should -BeTrue
-        @(Get-FakeEngineCalls).Task | Should -Be @('EngineCheck', 'EngineCheck')
+        @(Get-FakeEngineCalls).Task | Should -Be @('EngineCheck', 'EngineCheck', 'EngineCheck')
         Get-FakeDispatches | Should -BeNullOrEmpty
         Assert-JourneyClean
     }

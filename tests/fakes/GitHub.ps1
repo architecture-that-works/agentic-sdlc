@@ -8,7 +8,8 @@
     Add-FakeComment, Set-FakeChecks / Set-FakeCheckRuns for CI and its job logs), acts
     as the owner on a pull request (Complete-FakePullRequest: merge or close it) or an
     issue (Close-FakeIssue: close it as completed or not planned), lets
-    time pass on an issue (Set-FakeIssueIdle, or Add-FakeIssue -IdleMinutes), runs a
+    time pass on an issue (Set-FakeIssueIdle, or Add-FakeIssue -IdleMinutes) and on its
+    comments (Set-FakeCommentsIdle), runs a
     journey, and reads the end state (Get-FakeIssue, Get-FakeComments,
     Get-FakePullRequest, Get-FakePrTimeline, Get-FakeStateLabel, Get-FakeDispatches). A
     person closes an issue by hand with Close-FakeIssue (GitHub's state_reason and the
@@ -543,6 +544,21 @@ function Set-FakeIssueIdle {
     param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][int]$Minutes)
     $issue = Get-FakeIssueRecord -Number $Number
     $issue.UpdatedAt = (Get-Date).ToUniversalTime().AddMinutes(-$Minutes).ToString('yyyy-MM-ddTHH:mm:ssZ')
+}
+
+# Time passing on a conversation: every comment on issue or pull request -Number moves
+# back by the same amount, in order, so its newest is -Minutes ago; the issue then goes
+# idle for as long (Set-FakeIssueIdle) when it is one.
+function Set-FakeCommentsIdle {
+    param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][int]$Minutes)
+    $comments = @($global:FakeGitHub.Comments | Where-Object { $_.Issue -eq $Number })
+    if ($comments.Count -eq 0) { return }
+    $newest = @($comments | ForEach-Object { [datetimeoffset]::Parse($_.CreatedAt).UtcDateTime } | Sort-Object)[-1]
+    $shift  = (Get-Date).ToUniversalTime().AddMinutes(-$Minutes) - $newest
+    foreach ($c in $comments) {
+        $c.CreatedAt = [datetimeoffset]::Parse($c.CreatedAt).UtcDateTime.Add($shift).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    }
+    if ($global:FakeGitHub.Issues.Contains("$Number")) { Set-FakeIssueIdle -Number $Number -Minutes $Minutes }
 }
 
 # A comment as the owner writes it (or anyone, with -AuthorAssociation, -Login and

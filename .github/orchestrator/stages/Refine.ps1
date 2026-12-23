@@ -430,27 +430,30 @@ function Get-DecisionRequestComment {
 }
 
 # Puts the open questions to the owner IN the issue, in this order (#645): renders the
-# "## Decisions" body section, posts one 🤖⏸ comment listing what is needed (required:
-# a failed post throws write_failed), stamps questions_asked_at with the moment taken
-# before the post (only later comments count as answers), and labels the issue
-# human:decision last. A failure at any step leaves the stamp and the label unset, so a
-# re-entry asks again (Test-QuestionsAsked). With no open question there is nothing to
+# "## Decisions" body section, then hands over to the owner (Submit-OwnerHandover): one
+# 🤖⏸ comment listing what is needed (required: a failed post throws write_failed), the
+# carrier with questions_asked_at, and human:decision last. A failure at any step leaves
+# the carrier and the label as they were, so a re-entry asks again (Test-QuestionsAsked).
+# -State is the carrier to ask from — the answer check's merged questions, saved only
+# once the follow-up is posted — else the issue's own. The one writer of
+# questions_asked_at (#655): -ReadAt, the moment the answer check read the owner's
+# comments, so a comment posted during the check is read by its own run; for a first
+# request the moment taken before the post. With no open question there is nothing to
 # ask: it refuses with a plain error — the orchestrator's 🤖❌ — never a "0 question(s)"
 # comment (#642).
 function Request-Decisions {
-    param([int]$IssueNumber, [int]$Answered = 0)
+    param([int]$IssueNumber, [int]$Answered = 0, [string]$ReadAt = '', [pscustomobject]$State = $null)
 
-    $state = Get-IssueState -IssueNumber $IssueNumber
+    $state = if ($State) { $State } else { Get-IssueState -IssueNumber $IssueNumber }
     $open  = if ($state) { @($state.open_questions | Where-Object { $_ }) } else { @() }
     if ($open.Count -eq 0) {
         throw "Issue #$IssueNumber is not ready to build, but no question is open — there is nothing to ask the owner."
     }
-    $askedAt = (Get-Date).ToUniversalTime().ToString('o')
+    $askedAt = if ($ReadAt) { $ReadAt } else { (Get-Date).ToUniversalTime().ToString('o') }
     Set-DecisionSection -IssueNumber $IssueNumber -State $state
-    Add-Comment -Number $IssueNumber -Required -Body (Get-DecisionRequestComment -Open $open -Answered $Answered -ReplyGuide $KanbanReplyGuide)
     $state | Add-Member -NotePropertyName questions_asked_at -NotePropertyValue $askedAt -Force
-    Set-PlanningState -IssueNumber $IssueNumber -State $state
-    Set-AgentState    -IssueNumber $IssueNumber -Label 'human:decision'
+    Submit-OwnerHandover -IssueNumber $IssueNumber -Label 'human:decision' -State $state `
+        -Body (Get-DecisionRequestComment -Open $open -Answered $Answered -ReplyGuide $KanbanReplyGuide)
 }
 
 # ── Answer check: the owner's reply, read back from the issue ────────────────
@@ -463,8 +466,10 @@ function Request-Decisions {
 
 # One answer-check result record.
 function Get-AnswerCheckResult {
-    param([string]$Outcome, [int]$Open = 0, $ErrorText = $null, $ResumeAt = $null, [bool]$Evaluated = $false, [int]$Answered = 0)
-    [pscustomobject]@{ Evaluated = $Evaluated; Answered = $Answered; Open = $Open; Error = $ErrorText; Outcome = $Outcome; ResumeAt = $ResumeAt }
+    param([string]$Outcome, [int]$Open = 0, $ErrorText = $null, $ResumeAt = $null, [bool]$Evaluated = $false, [int]$Answered = 0,
+          [string]$ReadAt = '', $State = $null)
+    [pscustomobject]@{ Evaluated = $Evaluated; Answered = $Answered; Open = $Open; Error = $ErrorText; Outcome = $Outcome; ResumeAt = $ResumeAt
+                       ReadAt = $ReadAt; State = $State }
 }
 
 # The state's open questions and when they were last asked: { open; since; result }.
@@ -490,11 +495,11 @@ function Get-AnswerCheckEarlyResult {
     if ($Run.Outcome -eq 'usage_limit') {
         return Get-AnswerCheckResult -Outcome 'usage_limit' -Open $OpenCount -ErrorText "$($Run.Cause)" -ResumeAt $Run.ResumeAt
     }
-    # No checked answer (no_answer, failed, …) is a check that could not run: the caller
-    # posts "Could not check your reply" and the questions stay open.
+    # No checked answer (no_answer, failed, …) is a check that could not run: nothing is
+    # judged and the questions stay open; the run ends red at agent:refining (unchecked_reply).
     if ($Run.Outcome -ne 'finished' -or $null -eq $Run.Answer) {
         $why = if ($Run.Cause) { $Run.Cause } else { "the run ended on $($Run.Outcome) without a checked answer" }
-        return Get-AnswerCheckResult -Outcome 'failed' -Open $OpenCount -ErrorText "answer check returned no usable result: $why"
+        return Get-AnswerCheckResult -Outcome 'unchecked_reply' -Open $OpenCount -ErrorText "answer check returned no usable result: $why"
     }
     return $null
 }
@@ -692,23 +697,33 @@ function Get-BodyRewriteComment {
     "🤖✏️ Requirements updated to match your decision:`n`n$($items -join "`n")"
 }
 
-# Returns [pscustomobject]@{ Evaluated; Answered; Open; Error; Outcome; ResumeAt }.
-# Outcome is a stage outcome ($StageOutcomes, lib/Config.ps1): 'done' when the check
-# ran or had nothing to check, 'usage_limit' (with the engine's ResumeAt) when its
-# model call met a spent allowance, 'failed' when it could not check (Error says why).
+# Returns [pscustomobject]@{ Evaluated; Answered; Open; Error; Outcome; ResumeAt; ReadAt;
+# State }. Outcome is a stage outcome ($StageOutcomes, lib/Config.ps1): 'done' when the
+# check ran or had nothing to check, 'usage_limit' (with the engine's ResumeAt) when its
+# model call met a spent allowance, 'unchecked_reply' when the engine gave no checked
+# answer (Error says why). ReadAt is the moment taken just before the owner's comments
+# were read. A failed read throws read_failed — never "no reply", which would drop the
+# owner's answer: the run ends red and the recovery pass picks the reply up. Once there is
+# a reply to judge the issue is at agent:refining, before the model call. Every question
+# answered: the carrier is saved here. Questions still open: the merged carrier comes back
+# unsaved in State, for the decision request to save once its follow-up is posted — so a
+# follow-up that fails judges the same reply against the same questions next time.
 function Invoke-AnswerCheck {
     param([int]$IssueNumber)
 
     $state   = Get-IssueState -IssueNumber $IssueNumber
     $pending = Get-AnswerCheckOpen -State $state
     if ($pending.result) { return $pending.result }
-    $open = $pending.open
-    # A failed read is an error, never "no reply" — otherwise the owner's answer is
-    # dropped silently and the issue waits forever.
-    try   { $comments = @(Get-OwnerComments -IssueNumber $IssueNumber -Since $pending.since -Strict) }
-    catch { return Get-AnswerCheckResult -Outcome 'failed' -Open $open.Count -ErrorText $_.Exception.Message }
+    $open     = $pending.open
+    $readAt   = (Get-Date).ToUniversalTime().ToString('o')
+    $comments = @(Get-OwnerComments -IssueNumber $IssueNumber -Since $pending.since -Strict)
     $noComments = Get-AnswerCheckCommentsResult -OpenCount $open.Count -CommentCount $comments.Count
     if ($noComments) { return $noComments }
+
+    # A reply to judge: the turn is the agent's while it is judged. Read again after the
+    # move, so whatever it wrote to the carrier (an owner's hold) is kept.
+    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:refining'
+    $state = Get-IssueState -IssueNumber $IssueNumber
 
     # Everything up to the engine call fails before the agent runs (#565). The schema is
     # the copy read when the module was imported, never the branch's.
@@ -724,12 +739,12 @@ function Invoke-AnswerCheck {
     $now   = (Get-Date).ToUniversalTime().ToString('o')
     $merge = Get-AnswerCheckMerge -State $state -Open $open -Answer $run.Answer -Author $comments[-1].login -Now $now
 
-    $state | Add-Member -NotePropertyName open_questions     -NotePropertyValue @($merge.stillOpen) -Force
-    $state | Add-Member -NotePropertyName decided_questions  -NotePropertyValue @($merge.decided)   -Force
-    $state | Add-Member -NotePropertyName questions_asked_at -NotePropertyValue $now                -Force
-    Set-PlanningState -IssueNumber $IssueNumber -State $state
+    $state | Add-Member -NotePropertyName open_questions    -NotePropertyValue @($merge.stillOpen) -Force
+    $state | Add-Member -NotePropertyName decided_questions -NotePropertyValue @($merge.decided)   -Force
+    if ($merge.stillOpen.Count -eq 0) { Set-PlanningState -IssueNumber $IssueNumber -State $state }
     Update-DecidedBodyLines -IssueNumber $IssueNumber -Open $open -Answer $run.Answer -Decided @($merge.decided) -Now $now
-    return Get-AnswerCheckResult -Outcome 'done' -Evaluated $true -Answered $merge.answered -Open $merge.stillOpen.Count
+    return Get-AnswerCheckResult -Outcome 'done' -Evaluated $true -Answered $merge.answered -Open $merge.stillOpen.Count `
+        -ReadAt $readAt -State $state
 }
 
 # Rewrites the Requirements and Acceptance Criteria lines this round's decisions change
