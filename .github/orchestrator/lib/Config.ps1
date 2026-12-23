@@ -572,11 +572,12 @@ function Test-RunMayStart {
     $labels = @(Get-IssueLabel -IssueNumber $IssueNumber)
     # A closed issue is never refined, and never re-entered from agent:failed: the
     # re-entry would set agent:backlog on it and start the implement job (#430). The
-    # state is read over REST, like the labels, and only for a refine run.
+    # state is read over REST, like the labels, and only for a refine run — through the
+    # shared reader (Read-Issue), so a read that still fails after its retries throws
+    # read_failed and never reads as an open issue (#645).
     $state = ''
     if ($Run -eq 'refine') {
-        $state = "$(gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq '.state' 2>$null)"
-        $global:LASTEXITCODE = 0
+        $state = (Read-Issue -IssueNumber $IssueNumber -What 'start rule').state
     }
     return Get-RunStartAnswer -Labels $labels -Run $Run -State $state
 }

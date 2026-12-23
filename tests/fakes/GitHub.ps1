@@ -120,7 +120,6 @@ $global:FakeGhJq = @{
     Author      = '{association: .author_association, login: .user.login, type: .user.type}'
     OwnerType   = '.type'
     VariableNames = '.variables[].name'
-    State       = '.state'
     Number      = '.number'
     ChildState  = '{state, state_reason, title}'
     Labels      = 'map(.name) | .[]'
@@ -1381,12 +1380,6 @@ function Invoke-FakeGhRoute {
             if ($rest -eq 'pulls' -and $method -eq 'GET' -and $query['state'] -eq 'closed' -and $jq -eq $global:FakeGhJq.MergedHeads) {
                 if ($fake.RefuseMergedList) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
                 return @($fake.PullRequests | Where-Object State -eq 'MERGED' | ForEach-Object { $_.Head })
-            }
-            # The issue's state as REST words it: open or closed.
-            if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.State) {
-                $issue = $fake.Issues[$Matches[1]]
-                if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
-                return "$($issue.State)".ToLowerInvariant()
             }
             # A child issue's state, close reason and title, as REST words them.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.ChildState) {

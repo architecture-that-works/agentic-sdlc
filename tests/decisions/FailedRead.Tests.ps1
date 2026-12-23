@@ -3,8 +3,8 @@
     Decision table — a GitHub read that fails is never taken for an answer (#635), and a
     write that fails never passes as saved (#645). The author read (Test-TrustedAuthor),
     the one issue reader every stage shares (Read-Issue, over REST), the body reader on top
-    of it (Read-IssueBody), the carrier read on top of that (Get-IssueState), the
-    comment-list read (Read-IssueComments) and the label read (Get-IssueLabel) each go
+    of it (Read-IssueBody), the carrier read on top of that (Get-IssueState), the start
+    rule's state read (Test-RunMayStart), the comment-list read (Read-IssueComments) and the label read (Get-IssueLabel) each go
     through Invoke-GhRead: Invoke-GhRetry's attempts and back-off, then read_failed when the
     last attempt still exits non-zero — the step in plain words, the attempts made and
     gh's last output verbatim. A read that succeeds decides as before: an untrusted author
@@ -26,6 +26,7 @@ BeforeAll {
         issue    = 'issues/30 --jq .*title'
         body     = 'issues/30 --jq .*title'
         state    = 'issues/30 --jq .*title'
+        start    = 'issues/30 --jq .*title'
         comments = 'issues/30/comments'
         labels   = 'issues/30/labels'
     }
@@ -42,6 +43,7 @@ BeforeAll {
                     'body'   { Read-IssueBody -IssueNumber 30 -What 'test' }
                     'comments' { , @(Read-IssueComments -IssueNumber 30) }
                     'state'  { Get-IssueState -IssueNumber 30 }
+                    'start'  { Test-RunMayStart -IssueNumber 30 -Run refine }
                     'labels' { , @(Get-IssueLabel -IssueNumber 30) }
                 }
                 [pscustomobject]@{ Value = $value; Ended = $null }
@@ -65,6 +67,7 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'issue' }
         @{ Read = 'body' }
         @{ Read = 'state' }
+        @{ Read = 'start' }
         @{ Read = 'comments' }
         @{ Read = 'labels' }
     ) {
@@ -85,6 +88,10 @@ Describe 'Decision: a GitHub read that fails' {
             'body'   { $result.Value | Should -Match 'AGENT-STATE:BEGIN' }
             'comments' { @($result.Value).body | Should -Be @('First name, please.') }
             'state'  { $result.Value.readiness.planned.done | Should -BeTrue }
+            'start'  {
+                $result.Value.Label  | Should -Be 'agent:backlog'
+                $result.Value.Closed | Should -BeFalse
+            }
             'labels' { @($result.Value) | Should -Be @('agent:backlog') }
         }
         @($global:FakeGitHub.Sleeps) | Should -Be @(10)
@@ -96,6 +103,8 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'issue';  Step = 'read issue #30' }
         @{ Read = 'body';   Step = 'read issue #30 (body: test)' }
         @{ Read = 'state';  Step = 'read issue #30 (body: state)' }
+        # The start rule's state read: a failed read never passes a closed issue as open (#645).
+        @{ Read = 'start';  Step = 'read issue #30 (start rule)' }
         @{ Read = 'comments'; Step = 'read the comments on issue #30' }
         @{ Read = 'labels'; Step = 'read the labels of issue #30' }
     ) {
@@ -180,6 +189,7 @@ Describe 'Decision: a GitHub read that fails' {
         $open = InModuleScope Orchestrator { Test-IssueOpen -State (Read-Issue -IssueNumber 30).state }
 
         $open | Should -BeFalse
+        (Invoke-Read -Read 'start').Value.Closed | Should -BeTrue -Because 'the start rule reads the state through the same reader'
         Assert-JourneyClean
     }
 
