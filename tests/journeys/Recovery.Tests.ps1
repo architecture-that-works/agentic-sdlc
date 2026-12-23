@@ -174,7 +174,77 @@ Describe 'Recovery journey' {
 
             { $script:acted = @(Invoke-Reconciliation -AfterRun) } | Should -Not -Throw
 
-            $script:acted | Should -BeNullOrEmpty
+            $script:acted.Count | Should -Be 1
+            $script:acted[0].Failed | Should -BeTrue
+            $script:acted[0].Error | Should -BeLike '*Could not list open issues*HTTP 502*'
+            Get-FakeStateLabel 40 | Should -Be 'agent:implementing'
+            Get-FakeComments 40 | Should -BeNullOrEmpty -Because 'the pass itself never comments'
+            Assert-JourneyClean
+        }
+
+        It 'retries the queue''s list when GitHub fails once, and still dispatches the next build' {
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @('human:approval')
+            Add-FakeIssue -Number 42 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 42) -Labels @('agent:backlog')
+            Set-FakeGhFailure -Match 'labels=agent:backlog' -Times 1
+
+            { Complete-ImplementRun -ResolvedIssue 41 } | Should -Not -Throw
+
+            @(Get-FakeDispatches | ForEach-Object { "$($_.Stage) $($_.Issue)" }) | Should -Be @('implement 0')
+            @(Get-FakeCommentHeadings 41 | Where-Object { $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty
+            @($global:FakeGitHub.Sleeps) | Should -Be @(10)
+            Assert-JourneyClean
+        }
+
+        It 'comments once on the built issue when every attempt at the queue''s list fails, and ends the run red' {
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @('human:approval')
+            Add-FakeIssue -Number 42 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 42) -Labels @('agent:backlog')
+            Set-FakeGhFailure -Match 'labels=agent:backlog' -Times 3
+
+            { Complete-ImplementRun -ResolvedIssue 41 } | Should -Throw '*Could not list the agent:backlog issues*HTTP 503*'
+
+            Get-FakeDispatches | Should -BeNullOrEmpty
+            $warnings = @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⚠️') })
+            $warnings.Count | Should -Be 1
+            $warnings[0].Body | Should -BeLike '*listing the agent:backlog queue*3 attempts*'
+            $warnings[0].Body.Contains('gh: Service Unavailable (HTTP 503)') | Should -BeTrue
+            # The recovery pass still ran its survey and re-entered the stalled issue.
+            Get-FakeStateLabel 40 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 40)
+            Assert-JourneyClean
+        }
+
+        It 'comments once on the built issue when every attempt at the dispatch fails, and ends the run red' {
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @('human:approval')
+            Add-FakeIssue -Number 42 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 42) -Labels @('agent:backlog')
+            Set-FakeGhFailure -Match '^gh workflow run .*issue_number=0' -Times 3
+
+            { Complete-ImplementRun -ResolvedIssue 41 } | Should -Throw '*Could not dispatch the next drain run*HTTP 503*'
+
+            $warnings = @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⚠️') })
+            $warnings.Count | Should -Be 1
+            $warnings[0].Body | Should -BeLike '*dispatching the next implement run*3 attempts*HTTP 503*'
+            Assert-JourneyClean
+        }
+
+        It 'retries the recovery pass''s list of open issues when GitHub fails once, and still acts' {
+            Set-FakeGhFailure -Match 'issues\?state=open' -Times 1
+
+            $acted = @(Invoke-Reconciliation -AfterRun)
+
+            "$($acted.Number) $($acted.Action)" | Should -Be '40 re-entered:implement'
+            Assert-JourneyClean
+        }
+
+        It 'comments once and keeps the run green when only the recovery pass''s list runs out of attempts' {
+            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @('human:approval')
+            Add-FakeIssue -Number 42 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 42) -Labels @('agent:backlog')
+            Set-FakeGhFailure -Match 'issues\?state=open' -Times 3
+
+            { Complete-ImplementRun -ResolvedIssue 41 } | Should -Not -Throw
+
+            @(Get-FakeDispatches | ForEach-Object { "$($_.Stage) $($_.Issue)" }) | Should -Be @('implement 0')
+            $warnings = @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⚠️') })
+            $warnings.Count | Should -Be 1
+            $warnings[0].Body | Should -BeLike '*listing open issues for the recovery pass*3 attempts*Could not list open issues*HTTP 503*'
             Get-FakeStateLabel 40 | Should -Be 'agent:implementing'
             Assert-JourneyClean
         }
