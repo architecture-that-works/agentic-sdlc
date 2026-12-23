@@ -19,10 +19,19 @@
     review start nothing and post nothing. On the other labels the outcome is the issue
     comment's. Every row's record stays on the issue, and the PR gets at most one line.
     Last, which pull request's feedback belongs to an issue at all (Resolve-PRIssue).
+
+    A held pull request is starting material, written straight into the fake GitHub and
+    the remote (Add-HeldPullRequest): no row runs an implement, review or ship round. The
+    rows still keep a temporary repository, since Invoke-Orchestration resets the working
+    tree it runs in. A whole revision after an owner's comment or review is the Held journey's.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
+    # The engine calls of an implement → review → ship round, which no row makes.
+    function Get-BuildRoundCalls {
+        return @(Get-FakeEngineCalls | Where-Object { $_.Task -in @('ImplementSmall', 'ImplementLarge', 'CommitMessage', 'Review') })
+    }
 }
 
 Describe 'Decision: an owner comment' {
@@ -78,7 +87,7 @@ Describe 'Decision: an owner comment' {
     It 'on human:approval with an open pull request queues a revision, keeping the hold' {
         Stop-Journey $script:repo
         $script:repo = Start-Journey -Name 'Decision: a revision of a held pull request' -Files (Get-JourneyFiles)
-        $null = New-HeldIssue -Number 33 -Title 'Name the decisions' -Row '| Decision | A table of outcomes |'
+        $null = Add-HeldPullRequest -Repo $script:repo -Number 33 -Title 'Name the decisions' -Row '| Decision | A table of outcomes |'
         Add-FakeComment -Issue 33 -Body 'Call it a decision table.'
         $runs = @(Get-FakeRuns).Count
 
@@ -90,6 +99,7 @@ Describe 'Decision: an owner comment' {
         # The label event is the implement run; no dispatch is made beside it.
         Get-FakeDispatches | Should -BeNullOrEmpty
         @(Get-FakeRuns | Select-Object -Skip $runs | ForEach-Object Name) | Should -Be @('implement #33 Name the decisions')
+        Get-BuildRoundCalls | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 }
@@ -107,7 +117,9 @@ Describe 'Decision: owner feedback on a pull request' {
     AfterEach { Stop-Journey $script:repo }
 
     Context 'on a held pull request' {
-        BeforeEach { $script:pr = New-HeldIssue -Number 33 -Title 'Name the decisions' -Row '| Decision | A table of outcomes |' }
+        BeforeEach { $script:pr = Add-HeldPullRequest -Repo $script:repo -Number 33 -Title 'Name the decisions' -Row '| Decision | A table of outcomes |' }
+        # The held pull request is seeded: no row runs an implement, review or ship round.
+        AfterEach { Get-BuildRoundCalls | Should -BeNullOrEmpty }
 
         It 'a <Kind> queues a revision, keeping the hold, and links the issue on the PR' -ForEach @(
             @{ Kind = 'conversation comment' }
