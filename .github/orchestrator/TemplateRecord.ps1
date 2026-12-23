@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
-    The template record and the Pester decision, dot-sourced by update.ps1 and test.ps1 and
-    called by their decision table (tests/decisions/PesterDecision.Tests.ps1). Pure: no git,
+    The template record and the Pester decision, dot-sourced by update.ps1 and test.ps1 (and,
+    for the owned-list parser, by .github/checks/check-label-set.ps1) and called by their decision table (tests/decisions/PesterDecision.Tests.ps1). Pure: no git,
     no gh, no file, no console — the runnables read those at their edges and hand the lines
     in.
 

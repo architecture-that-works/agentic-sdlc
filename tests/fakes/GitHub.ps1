@@ -45,7 +45,9 @@
     carry a colour and description that only the GraphQL read of the field returns,
     and the GraphQL update of the field replaces them (setup adding a lane). The
     repository's settings, branch protection, Actions variables and labels — what the
-    Commands a person runs (setup, protect) read and write.
+    Commands a person runs (setup, protect) read and write. Its labels are listed by name
+    and deleted by name over REST (setup's clean-up), and a pull request's author and
+    labels answer the listing of Dependabot's pull requests.
 
     Install-FakeGitHub mocks `gh` in the Orchestrator module's scope and in the
     caller's, so the orchestrator's own code and a Command run in-process with `&` both
@@ -140,6 +142,9 @@ $global:FakeGhJq = @{
     # The issues one issue blocks, each with its state, labels and open-blocker count (#652).
     Blocking    = '.[] | {n: .number, s: .state, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
     SecretNames = '.secrets[].name'
+    # The repository's label names, and the labels Dependabot's pull requests carry (setup).
+    RepoLabelNames   = '.[].name'
+    DependabotLabels = '.[] | select(.user.login == "dependabot[bot]") | .labels[].name'
     # The live orchestrator runs other than the asking run: a journey runs in no workflow run (id 0).
     LiveRuns    = '[.workflow_runs[] | select(.status != "completed" and .id != 0)] | length'
     CancelledRuns = '.workflow_runs[] | select(.conclusion == "cancelled") | {id, display_title} | @json'
@@ -462,16 +467,18 @@ function Add-FakeMergedPullRequest {
 
 # A pull request as someone opened it, from -Head: only its record (no branch on the
 # remote). -HeadRepo is the repository its head lives in (default this one; a fork's
-# slug for a fork). Returns it.
+# slug for a fork). -Author opens it (default the login; 'dependabot[bot]' for Dependabot's)
+# and -Labels are the labels it carries. Returns it.
 function Add-FakePullRequest {
     param(
         [Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Head,
-        [ValidateSet('OPEN', 'CLOSED', 'MERGED')][string]$State = 'OPEN', [string]$HeadRepo = $global:FakeGitHub.Repo
+        [ValidateSet('OPEN', 'CLOSED', 'MERGED')][string]$State = 'OPEN', [string]$HeadRepo = $global:FakeGitHub.Repo,
+        [string]$Author = $global:FakeGitHub.Login, [string[]]$Labels = @()
     )
     $pr = [pscustomobject]@{
         Number = $Number; Title = "From $Head"; Body = ''; Head = $Head; HeadSha = ''; Base = $global:FakeGitHub.DefaultBranch
-        State = $State; IsDraft = $false; Reviews = [System.Collections.Generic.List[string]]::new(); Author = $global:FakeGitHub.Login
-        MergedBy = $(if ($State -eq 'MERGED') { $global:FakeGitHub.Login } else { '' }); HeadRepo = $HeadRepo
+        State = $State; IsDraft = $false; Reviews = [System.Collections.Generic.List[string]]::new(); Author = $Author
+        MergedBy = $(if ($State -eq 'MERGED') { $global:FakeGitHub.Login } else { '' }); HeadRepo = $HeadRepo; Labels = @($Labels)
     }
     $global:FakeGitHub.PullRequests.Add($pr)
     return $pr
@@ -1382,6 +1389,25 @@ function Invoke-FakeGhRoute {
             if ($rest -eq 'pulls' -and $method -eq 'GET' -and $query['state'] -eq 'closed' -and $jq -eq $global:FakeGhJq.MergedHeads) {
                 if ($fake.RefuseMergedList) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
                 return @($fake.PullRequests | Where-Object State -eq 'MERGED' | ForEach-Object { $_.Head })
+            }
+            # The repository's labels by name (setup), kept apart from an issue's labels.
+            if ($rest -eq 'labels' -and $method -eq 'GET' -and $Flags['--paginate'] -and $jq -eq $global:FakeGhJq.RepoLabelNames) {
+                if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                return @($record.RepoLabels.Keys)
+            }
+            # A repository label deleted by its URL-encoded name: 404 for one it does not hold.
+            if ($rest -match '^labels/([^/]+)$' -and $method -eq 'DELETE' -and -not $jq) {
+                $name = [uri]::UnescapeDataString($Matches[1])
+                if (-not $record -or -not $record.RepoLabels.Contains($name)) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                $record.RepoLabels.Remove($name)
+                $fake.Changes.Add("label $name deleted")
+                return ''
+            }
+            # The labels on the pull requests Dependabot opened, in every state (setup).
+            if ($rest -eq 'pulls' -and $method -eq 'GET' -and $query['state'] -eq 'all' -and $Flags['--paginate'] -and $jq -eq $global:FakeGhJq.DependabotLabels) {
+                if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                $prs = if ($record -eq $fake) { @($fake.PullRequests) } else { @() }
+                return @($prs | Where-Object { $_.Author -eq 'dependabot[bot]' } | ForEach-Object { @($_.Labels) })
             }
             # A child issue's state, close reason and title, as REST words them.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.ChildState) {

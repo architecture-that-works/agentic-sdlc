@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
     Decision tables — the labels setup creates from $StateLabels, each with its colour and
-    description; and where an issue goes from each state label: when it is re-entered
+    description, and the other labels it deletes or keeps (Dependabot's); and where an issue goes from each state label: when it is re-entered
     (Restart-Issue: orchestrator.ps1 retry, an owner's comment on agent:failed, the hourly check), and what
     the hourly check does with an issue that has gone quiet at it (Invoke-Reconciliation).
     One row per class of input and per boundary, named in the row; a row that is the
@@ -180,11 +180,13 @@ Describe 'Decision: the hourly check' {
     }
 }
 
-# The labels setup creates: every state label, with the colour and description its row
-# of $StateLabels holds, and no other — setup.ps1 writes no label of its own.
+# The labels setup leaves: every state label, with the colour and description its row
+# of $StateLabels holds, and no other but Dependabot's — setup.ps1 writes no label of its
+# own and deletes each label outside the table that Dependabot does not use.
 Describe 'Decision: the state labels setup creates' {
     BeforeAll {
         $script:repo = Start-Journey -Name 'Decision: the state labels setup creates' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        foreach ($name in 'planning', 'enhancement', 'bug') { $global:FakeGitHub.RepoLabels[$name] = @{ Color = 'ededed'; Description = '' } }
         $script:setup = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/orchestrator/setup.ps1')).ProviderPath
         $null = & $script:setup -Root $script:repo.Work *>&1
         $script:table = @(Get-StateLabelTable)
@@ -203,7 +205,7 @@ Describe 'Decision: the state labels setup creates' {
         }
     }
 
-    It 'setup creates only the state labels, none of <Name>' -ForEach @(
+    It 'setup leaves only the state labels, deleting <Name>' -ForEach @(
         @{ Name = 'planning' }, @{ Name = 'enhancement' }, @{ Name = 'bug' }
     ) {
         @($global:FakeGitHub.RepoLabels.Keys) | Sort-Object | Should -Be (@($script:table.Name) | Sort-Object)
@@ -214,5 +216,28 @@ Describe 'Decision: the state labels setup creates' {
         $source = Get-Content -LiteralPath $script:setup -Raw
         @($script:table.Name | Where-Object { $source.Contains($_) }) | Should -BeNullOrEmpty
         $source | Should -Not -Match '\b(agent|human):\w'
+    }
+}
+
+# The labels setup keeps beside the state labels: Dependabot's own, and no other.
+Describe 'Decision: the labels setup keeps for Dependabot' {
+    BeforeEach {
+        $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:setup = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/orchestrator/setup.ps1')).ProviderPath
+    }
+    AfterEach { Stop-Journey $script:repo }
+
+    It 'setup keeps <Name> (<Why>) and deletes planning' -ForEach @(
+        @{ Name = 'dependencies';   Why = 'Dependabot''s own label, on no pull request' }
+        @{ Name = 'github_actions'; Why = 'a label a Dependabot pull request carries' }
+    ) {
+        foreach ($label in 'dependencies', 'github_actions', 'planning') { $global:FakeGitHub.RepoLabels[$label] = @{ Color = 'ededed'; Description = '' } }
+        $null = Add-FakePullRequest -Number 80 -Head 'dependabot/github_actions/checkout-5' -Author 'dependabot[bot]' -Labels @('github_actions')
+
+        $null = & $script:setup -Root $script:repo.Work *>&1
+
+        $global:FakeGitHub.RepoLabels.Contains($Name) | Should -BeTrue
+        $global:FakeGitHub.RepoLabels.Contains('planning') | Should -BeFalse
+        foreach ($row in Get-StateLabelTable) { $global:FakeGitHub.RepoLabels.Contains($row.Name) | Should -BeTrue -Because "$($row.Name) is a state label" }
     }
 }

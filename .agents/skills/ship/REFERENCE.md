@@ -171,10 +171,12 @@ gh issue comment <issue-number> --body \
   "Reverted by <revert-commit-hash> — <reason>. Reopening for investigation."
 ```
 
-### Step 3 — Label the reverted PR
+### Step 3 — Comment on the reverted PR
+
+The comment is the record of the revert — no label marks it: the only labels are the state
+labels in `$StateLabels`, and no state label means "reverted".
 
 ```bash
-gh pr edit <pr-number> --add-label "reverted"
 gh pr comment <pr-number> --body \
   "Reverted in <revert-commit-hash>. Root cause: <description>."
 ```
