@@ -279,14 +279,16 @@ function Invoke-Refine {
 
     # Reading the issue and its template fails before any engine call (#565).
     try {
-        $issue    = gh issue view $Number --repo $KanbanRepo --json title,body,comments | ConvertFrom-Json
+        # Over REST (Read-Issue, Read-IssueComments): a failed read throws read_failed.
+        $issue    = Read-Issue -IssueNumber $Number -What 'refine'
+        $comments = @(Read-IssueComments -IssueNumber $Number)
         # The issue template is the one source of an issue's headings (#369). A missing or
         # empty template throws here, out of Invoke-Refine, before anything is written.
         $template = Get-IssueTemplate
 
         $headings = @(Get-IssueHeadings)
         $missing  = @(Get-MissingIssueHeadings -Body "$($issue.body)" -HeadingNames $headings.Name)
-        $shortCircuit = Get-RefineShortCircuit -Missing $missing -CommentBodies @($issue.comments | ForEach-Object { $_.body }) `
+        $shortCircuit = Get-RefineShortCircuit -Missing $missing -CommentBodies @($comments | ForEach-Object { $_.body }) `
             -Body $issue.body -BriefBeginMarker $KanbanBriefBeginMarker
 
         if ($shortCircuit -ne 'skip') {
@@ -348,15 +350,7 @@ function Invoke-Refine {
     # The body is written once, before the questioning reads it.
     $newBody = Get-RefineNewBody -NeedsBody $needs.needsBody -BodyStructured $bodyStructured `
         -EngineBody $engineBody -CurrentBody $issue.body -Headings $headings
-    if ($null -ne $newBody) {
-        $tmp = New-TemporaryFile
-        try {
-            $newBody | Out-File $tmp.FullName -Encoding utf8
-            gh issue edit $Number --repo $KanbanRepo --body-file $tmp.FullName 2>&1 | Out-Null
-        } finally {
-            Remove-Item $tmp.FullName -ErrorAction SilentlyContinue
-        }
-    }
+    if ($null -ne $newBody) { Write-IssueBody -IssueNumber $Number -Body $newBody -What 'structured body' }
 
     # After the body write, which rewrites the body read above: the carrier's estimate.
     $record = Get-RefineCarrierEstimate -NewEstimate $newEstimate -BoardEstimate $needs.boardEstimate -CarrierEstimate $carrierEstimate
@@ -368,7 +362,7 @@ function Invoke-Refine {
     # the owner must decide, so a failure fails this refine attempt (the orchestrator
     # retries it, then marks the issue agent:failed) — it never marks the issue refined.
     Write-Log "  ▶ Questioning issue #$Number" -Color DarkGray
-    $refreshed         = gh issue view $Number --repo $KanbanRepo --json title,body | ConvertFrom-Json
+    $refreshed         = Read-Issue -IssueNumber $Number -What 'questioning'
     $questioningResult = Invoke-Questioning -Title $refreshed.title `
         -Body ($refreshed.body + (Format-OwnerComments -IssueNumber $Number))
     if (-not $questioningResult.agent_brief) { throw 'The questioning returned no Agent Brief.' }
@@ -435,22 +429,28 @@ function Get-DecisionRequestComment {
     "$head`n`n$(Format-DecisionQuestions -Questions $Open)`n`n$ReplyGuide"
 }
 
-# Puts the open questions to the owner IN the issue: stamps questions_asked_at (only
-# later comments count as answers), renders the "## Decisions" body section, labels
-# the issue human:decision and posts one 🤖⏸ comment listing what is needed.
+# Puts the open questions to the owner IN the issue, in this order (#645): renders the
+# "## Decisions" body section, posts one 🤖⏸ comment listing what is needed (required:
+# a failed post throws write_failed), stamps questions_asked_at with the moment taken
+# before the post (only later comments count as answers), and labels the issue
+# human:decision last. A failure at any step leaves the stamp and the label unset, so a
+# re-entry asks again (Test-QuestionsAsked). With no open question there is nothing to
+# ask: it refuses with a plain error — the orchestrator's 🤖❌ — never a "0 question(s)"
+# comment (#642).
 function Request-Decisions {
     param([int]$IssueNumber, [int]$Answered = 0)
 
     $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($null -eq $state) { return }
-    $open = @($state.open_questions | Where-Object { $_ })
-    $state | Add-Member -NotePropertyName questions_asked_at `
-        -NotePropertyValue (Get-Date).ToUniversalTime().ToString('o') -Force
-    Set-PlanningState   -IssueNumber $IssueNumber -State $state
+    $open  = if ($state) { @($state.open_questions | Where-Object { $_ }) } else { @() }
+    if ($open.Count -eq 0) {
+        throw "Issue #$IssueNumber is not ready to build, but no question is open — there is nothing to ask the owner."
+    }
+    $askedAt = (Get-Date).ToUniversalTime().ToString('o')
     Set-DecisionSection -IssueNumber $IssueNumber -State $state
-    Set-AgentState -IssueNumber $IssueNumber -Label 'human:decision'
-
-    Add-Comment -Number $IssueNumber -Body (Get-DecisionRequestComment -Open $open -Answered $Answered -ReplyGuide $KanbanReplyGuide)
+    Add-Comment -Number $IssueNumber -Required -Body (Get-DecisionRequestComment -Open $open -Answered $Answered -ReplyGuide $KanbanReplyGuide)
+    $state | Add-Member -NotePropertyName questions_asked_at -NotePropertyValue $askedAt -Force
+    Set-PlanningState -IssueNumber $IssueNumber -State $state
+    Set-AgentState    -IssueNumber $IssueNumber -Label 'human:decision'
 }
 
 # ── Answer check: the owner's reply, read back from the issue ────────────────
@@ -713,7 +713,7 @@ function Invoke-AnswerCheck {
     # Everything up to the engine call fails before the agent runs (#565). The schema is
     # the copy read when the module was imported, never the branch's.
     try {
-        $issue  = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $issue  = Read-Issue -IssueNumber $IssueNumber -What 'answer check'
         $prompt = Get-AnswerCheckPrompt -Title $issue.title -Body $issue.body -Open $open -Comments $comments
         $schema = Get-StageSchema -Stage refine -Name AnswerCheck
     } catch { Set-BeforeAgent -ErrorRecord $_; throw }
@@ -747,7 +747,7 @@ function Update-DecidedBodyLines {
         Write-Log "  · #${IssueNumber}: body change for Q$($skip.question) not applied — its line is not one decided Requirements or Acceptance Criteria line: $($skip.old)" -Color DarkGray
     }
     if (@($rewrite.applied).Count -eq 0) { return }
-    if (-not (Write-IssueBody -IssueNumber $IssueNumber -Body $rewrite.body -What 'decided requirements')) { return }
+    Write-IssueBody -IssueNumber $IssueNumber -Body $rewrite.body -What 'decided requirements'
     Add-Comment -Number $IssueNumber -Body (Get-BodyRewriteComment -Applied $rewrite.applied -Open $Open -Decided $Decided)
 }
 

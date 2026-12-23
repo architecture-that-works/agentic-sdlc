@@ -188,7 +188,10 @@ the old one keeps working until it is deleted.
 - **One GraphQL budget per organization:** in GitHub's words, an installation's primary limit is
   "5,000 points per hour per installation" — the App's own, no longer shared with a person's
   login, but shared by every project the App is installed on. The orchestrator's GraphQL use is
-  kept low for that reason.
+  kept low for that reason: every issue read, body write and comment goes over REST, which has a
+  limit of its own, and `check-no-graphql.ps1` keeps it there (#645). GraphQL is left to the
+  board, the pull request calls, plan's search for overlapping issues, the linked branch and
+  closing an issue: none of them can drop an owner's answer.
 - **The private key** is the one long-lived credential of the route: see the accepted risk in
   § Secrets › Where they live.
 

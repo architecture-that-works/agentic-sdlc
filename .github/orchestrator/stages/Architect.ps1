@@ -265,7 +265,7 @@ function Invoke-PlacementCall {
     # Everything up to the engine call fails before the agent runs (#565). The schema is
     # the copy read when the module was imported, never the branch's.
     try {
-        $issue  = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+        $issue  = Read-Issue -IssueNumber $IssueNumber -What 'architect'
         $owner  = Format-OwnerComments -IssueNumber $IssueNumber
         $prompt = Get-PlacementPrompt -Title $issue.title -Body $issue.body -OwnerComments $owner -FanIn $FanIn
         $schema = Get-StageSchema -Stage architect -Name Answer
@@ -352,11 +352,9 @@ function Invoke-Architect {
 
     # ── Write the impact INTO the issue body (no .planning/) ───────────────────
     $section = "## Architecture Impact`n`n$impact"
-    $ok = Set-IssueBodySection -IssueNumber $IssueNumber `
+    Set-IssueBodySection -IssueNumber $IssueNumber `
         -BeginMarker $KanbanArchBeginMarker -EndMarker $KanbanArchEndMarker -Markdown $section
-    if ($ok) {
-        Write-Log "  Architecture Impact written to issue #$IssueNumber body." -Color DarkGray
-    }
+    Write-Log "  Architecture Impact written to issue #$IssueNumber body." -Color DarkGray
 
     # ── One carrier write: readiness.architected and the blast_radius record ────
     $state = Get-IssueState -IssueNumber $IssueNumber

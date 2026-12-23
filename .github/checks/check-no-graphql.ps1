@@ -5,18 +5,26 @@
     or the run context serves.
 
 .DESCRIPTION
-    `gh repo view`, `gh issue view` and `gh issue edit` go through GitHub's GraphQL API,
-    which throttles apart from REST (5000 points an hour each); when it ran out, an empty
-    repository slug once broke every later `gh ... --repo ''` call. Three rules:
+    `gh repo view`, `gh issue view`, `gh issue edit`, `gh issue comment` and `gh pr comment`
+    go through GitHub's GraphQL API, which throttles apart from REST (5000 points an hour
+    each, shared by every project the App is installed on); when it ran out, an empty
+    repository slug once broke every later `gh ... --repo ''` call, and an owner's answer
+    was taken for no reply (#645). Six rules:
 
-    repo view   the repository slug and default branch come from the run context
-                (Get-OrchestratorContext: GITHUB_REPOSITORY, the git remote), never
-                `gh repo view`. The one exception is the documented last-resort fallback
-                in .github/orchestrator/lib/Config.ps1, in its guarded form (`2>$null`).
-    label write labels change through `gh api .../labels` (REST), never
-                `gh issue edit --add-label/--remove-label`.
-    label read  labels alone are read through `gh api .../labels` (REST), never
-                `gh issue view --json labels`.
+    repo view     the repository slug and default branch come from the run context
+                  (Get-OrchestratorContext: GITHUB_REPOSITORY, the git remote), never
+                  `gh repo view`. The one exception is the documented last-resort fallback
+                  in .github/orchestrator/lib/Config.ps1, in its guarded form (`2>$null`).
+    label write   labels change through `gh api .../labels` (REST), never
+                  `gh issue edit` or `gh pr edit` with --add-label/--remove-label.
+    issue view    an issue is read through `gh api repos/<owner>/<repo>/issues/<n>` (REST,
+                  Read-Issue), its labels through `.../labels`, never `gh issue view`.
+    issue edit    an issue's body is written through PATCH `gh api repos/<owner>/<repo>/issues/<n>`
+                  (REST, Write-IssueBody), never `gh issue edit`.
+    issue comment a comment is posted through POST `gh api repos/<owner>/<repo>/issues/<n>/comments`
+                  (REST, Add-Comment), never `gh issue comment`.
+    pr comment    a pull request's conversation comment is an issue comment on its number:
+                  the same REST POST, never `gh pr comment`.
 
     Projects v2 calls are not checked. The board's list of closed strays is read over REST
     (`gh api orgs/<owner>/projectsV2/<n>/items` with a `q` filter); one issue's card is read
@@ -54,8 +62,14 @@ $rules = @(
        Fix  = 'take the slug or default branch from Get-OrchestratorContext (.Repo, .DefaultBranch), or read the repository through gh api repos/<owner>/<repo>' }
     @{ Name = 'label write'; Pattern = '--(add|remove)-label\b'
        Fix  = 'change the label through gh api repos/<owner>/<repo>/issues/<n>/labels' }
-    @{ Name = 'label read';  Pattern = 'gh\s+issue\s+view\b.*--json\s+labels(\s|$)'
-       Fix  = 'read the labels through gh api repos/<owner>/<repo>/issues/<n>/labels' }
+    @{ Name = 'issue view';  Pattern = 'gh\s+issue\s+view\b'
+       Fix  = 'read the issue through gh api repos/<owner>/<repo>/issues/<n> (Read-Issue), or its labels through .../labels' }
+    @{ Name = 'issue edit';  Pattern = 'gh\s+issue\s+edit\b'
+       Fix  = 'write the body through gh api --method PATCH repos/<owner>/<repo>/issues/<n> (Write-IssueBody)' }
+    @{ Name = 'issue comment'; Pattern = 'gh\s+issue\s+comment\b'
+       Fix  = 'post through gh api --method POST repos/<owner>/<repo>/issues/<n>/comments (Add-Comment)' }
+    @{ Name = 'pr comment';  Pattern = 'gh\s+pr\s+comment\b'
+       Fix  = 'post through gh api --method POST repos/<owner>/<repo>/issues/<pr>/comments (Add-Comment)' }
 )
 
 $failures = [System.Collections.Generic.List[string]]::new()

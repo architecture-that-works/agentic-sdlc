@@ -572,11 +572,12 @@ function Test-RunMayStart {
     $labels = @(Get-IssueLabel -IssueNumber $IssueNumber)
     # A closed issue is never refined, and never re-entered from agent:failed: the
     # re-entry would set agent:backlog on it and start the implement job (#430). The
-    # state is read over REST, like the labels, and only for a refine run.
+    # state is read over REST, like the labels, and only for a refine run — through the
+    # shared reader (Read-Issue), so a read that still fails after its retries throws
+    # read_failed and never reads as an open issue (#645).
     $state = ''
     if ($Run -eq 'refine') {
-        $state = "$(gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq '.state' 2>$null)"
-        $global:LASTEXITCODE = 0
+        $state = (Read-Issue -IssueNumber $IssueNumber -What 'start rule').state
     }
     return Get-RunStartAnswer -Labels $labels -Run $Run -State $state
 }
@@ -629,7 +630,8 @@ function Get-RunStartLabels {
 #              fail   the round ends on agent:failed at once, no retry
 #              retry  an attempt is counted; a retry within MaxRetries
 #              rethrow  the run ends red as it is: no label, no attempt, no 🤖❌ comment —
-#                     a GitHub read that failed after its retries (read_failed, #635);
+#                     a GitHub read that failed after its retries (read_failed, #635), or
+#                     a body write or required comment that did (write_failed, #645);
 #                     the hourly pass or the next event re-enters the issue
 #   Advice   for 'fail': what the orchestrator's 🤖❌ comment tells the owner to do. None
 #            when the stage already told the owner (its own 🤖❌ comment), so the
@@ -661,6 +663,9 @@ $StageOutcomes = [ordered]@{
     # A GitHub read (Invoke-GhRead) still failed after Invoke-GhRetry: nothing was read,
     # so nothing is decided — no label changes and the run ends red (#635).
     read_failed = @{ Follows = 'rethrow' }
+    # A body write or a comment that asks the owner something (Invoke-GhWrite) still failed
+    # after Invoke-GhRetry: nothing was saved or asked, so it ends exactly as read_failed (#645).
+    write_failed = @{ Follows = 'rethrow' }
     failed      = @{ Follows = 'retry' }
 }
 
