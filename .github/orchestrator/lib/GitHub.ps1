@@ -135,12 +135,13 @@ function ConvertFrom-CarrierBody {
     }
 }
 
+# The issue's carrier, read from its body (Read-IssueBody — a failed read throws
+# read_failed). A body with no AGENT-STATE block gives the default backlog carrier;
+# a block that is not JSON gives $null, its warning logged.
 function Get-IssueState {
     param([int]$IssueNumber)
 
-    $body = gh issue view $IssueNumber --repo $KanbanRepo --json body --jq '.body' 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0 -or -not $body) { return $null }
-
+    $body    = Read-IssueBody -IssueNumber $IssueNumber -What 'state'
     $carrier = ConvertFrom-CarrierBody -Body $body -IssueNumber $IssueNumber
     if ($carrier.Kind -eq 'failed') {
         Write-Log "  ⚠️ Could not parse AGENT-STATE block on #${IssueNumber}: $($carrier.Error)" -Color Yellow
@@ -174,16 +175,14 @@ function Update-BodySection {
     return "$Body`n`n$Section"
 }
 
-# The issue body, for a writer that upserts a section into it; $null (logged, naming the
-# -What write it skips) when it cannot be read.
+# The one reader of an issue body: for Get-IssueState and for every writer that upserts a
+# section into it (-What names the section, for the log). Read through Invoke-GhRead, so a
+# read that still fails after its retries throws read_failed — never $null (#635).
 function Read-IssueBody {
     param([int]$IssueNumber, [string]$What)
-    $body = gh issue view $IssueNumber --repo $KanbanRepo --json body --jq '.body' 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not read issue body for #${IssueNumber} — skipping $What write." -Color Yellow
-        return $null
-    }
-    return $body
+    return (Invoke-GhRead -Step "read the body of issue #$IssueNumber ($What)" -Block {
+        gh issue view $IssueNumber --repo $KanbanRepo --json body --jq '.body' 2>&1 | Out-String
+    })
 }
 
 # Writes the whole issue body. $false (logged, naming -What) when gh refuses it.
@@ -1269,12 +1268,20 @@ function Set-AgentState {
 # whatever association GitHub reports for the App (#312). An outsider's issue on a public
 # repo, and any other bot's, is never processed: the workflow's refine gate admits every
 # bot, so this door is what turns a foreign one away. One REST call — never GraphQL: it
-# runs on every Invoke-Orchestration. Fail-closed: an unreadable author is untrusted.
+# runs on every Invoke-Orchestration. An unreadable author ends the run red (#635): a read
+# that still fails after its retries (Invoke-GhRead), or an answer that is empty or not
+# JSON, throws read_failed — it is never taken for an untrusted author.
 function Test-TrustedAuthor {
     param([Parameter(Mandatory)][int]$IssueNumber)
-    $raw = "$(gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq '{association: .author_association, login: .user.login, type: .user.type}' 2>$null)".Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $raw) { return $false }
-    try { $author = $raw | ConvertFrom-Json } catch { return $false }
+    $step = "read the author of issue #$IssueNumber"
+    $raw  = "$(Invoke-GhRead -Step $step -Block {
+        gh api "repos/$KanbanRepo/issues/$IssueNumber" --jq '{association: .author_association, login: .user.login, type: .user.type}' 2>&1 | Out-String
+    })".Trim()
+    $author = $null
+    if ($raw) { try { $author = $raw | ConvertFrom-Json -ErrorAction Stop } catch { $author = $null } }
+    if ($null -eq $author) {
+        Stop-Stage -Outcome read_failed -Message "Could not ${step}: gh's answer names no author:`n$raw"
+    }
     return (Test-OrchestratorAuthor -Login "$($author.login)" -Type "$($author.type)" -AppSlug (Get-AppSlug)) -or
         (Test-TrustedPerson -Type "$($author.type)" -Association "$($author.association)")
 }
@@ -1290,10 +1297,9 @@ function Get-IssueLabel {
     #>
     param([int]$IssueNumber)
 
-    $out = gh api "repos/$KanbanRepo/issues/$IssueNumber/labels" --jq 'map(.name) | .[]' 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not read labels on #${IssueNumber}: $($out.Trim())" -Color Yellow
-        return @()
+    # A read that still fails after its retries throws read_failed (#635) — never @().
+    $out = Invoke-GhRead -Step "read the labels of issue #$IssueNumber" -Block {
+        gh api "repos/$KanbanRepo/issues/$IssueNumber/labels" --jq 'map(.name) | .[]' 2>&1 | Out-String
     }
     return @($out.Trim() -split '
 ?
@@ -1838,6 +1844,20 @@ function Invoke-GhRetry {
         Write-Log "  ⚠️ $Description failed (attempt $attempt/$MaxAttempts) — retrying in ${delay}s" -Color DarkYellow
         Start-Sleep -Seconds $delay
     }
+}
+
+# The one GitHub read that never answers with a value it did not read (#635): runs -Block, a
+# `gh` read, through Invoke-GhRetry with its attempts and back-off, and returns its output.
+# When the last attempt still exits non-zero it throws read_failed (Stop-Stage) naming
+# -Step in plain words, the attempts made and gh's last output verbatim (#467). Whether
+# the read failed is read from the exit code alone.
+function Invoke-GhRead {
+    param([Parameter(Mandatory)][string]$Step, [Parameter(Mandatory)][scriptblock]$Block)
+    $out = Invoke-GhRetry -Description $Step -Block $Block
+    if ($LASTEXITCODE -ne 0) {
+        Stop-Stage -Outcome read_failed -Message "Could not $Step after $script:GhRetryMaxAttempts attempts:`n$("$out".Trim())"
+    }
+    return $out
 }
 
 function Get-ProjectId {
