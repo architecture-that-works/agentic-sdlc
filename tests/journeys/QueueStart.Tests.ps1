@@ -64,11 +64,12 @@ Describe 'Queue-start journey' {
     It 'still starts the queue when clearing the closed issue failed' {
         Add-FakeIssue -Number 10 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 10) -Labels @('agent:backlog') -BlockedBy 30 -IdleMinutes 4
         Close-FakeIssue -Number 30
-        Set-FakeGhFailure -Match 'issues/30 ' -Times 1
+        # The close read fails on every attempt (#656: one failure is retried and clears).
+        Set-FakeGhFailure -Match 'issues/30 ' -Times 3
 
         Invoke-ClosedIssueJob -Number 30 | Should -Be 'started'
 
-        $script:clearError | Should -BeLike '*Could not read issue #30*'
+        $script:clearError | Should -BeLike '*Could not read issue #30 (close) after 3 attempts*'
         @(Get-FakeDispatches).Count | Should -Be 1
         Assert-JourneyClean
     }
