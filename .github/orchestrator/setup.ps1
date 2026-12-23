@@ -24,9 +24,12 @@
       5. Makes a repository created from the template the project's own, once: reads
          its name and description from GitHub (REST) and writes them into
          pyproject.toml, the lock file's root package, the licence line and the
-         project's README, and replaces the template's .github/CODEOWNERS. In the
-         template repository itself, and once the project is its own, it writes none
-         of these.
+         project's README, and replaces the template's .github/CODEOWNERS. It also
+         writes the first template record, .github/template-record.json: the template
+         default branch's head at setup time and the blob id of every template-owned
+         file in the copy, so the full test run skips the template's Pester tests on a
+         change that touches no template file. In the template repository itself, and
+         once the project is its own, it writes none of these.
       6. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
 
     Run once after creating the repository from the template on GitHub; it needs a .env
@@ -399,7 +402,8 @@ if (-not $_LabelRepo) {
 }
 
 # ── The project's own files ───────────────────────────────────────────────────
-# Only in a repository created from the template and not yet claimed (Initialize-Project).
+# Only in a repository created from the template and not yet claimed (Initialize-Project),
+# the template record among them.
 
 Write-Host ""
 Write-Host "📦 Making the repository the project's own..." -ForegroundColor Cyan

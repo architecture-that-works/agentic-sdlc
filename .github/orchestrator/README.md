@@ -333,13 +333,15 @@ from the newest commit on the template's default branch whose CI workflow push r
 commit it writes the template record, .github/template-record.json: the commit taken and the blob id of every
 template-owned file there. The full test run compares a change with it, and runs the template's
 Pester tests only when the change touches a template file that differs from it
-([`tests/README.md` § When Pester runs](../../tests/README.md#when-pester-runs)). The record is
-written only when template-owned files change: no pull request carries a record alone, so a
-project with no record yet runs the full Pester run until the template next changes a file.
+([`tests/README.md` § When Pester runs](../../tests/README.md#when-pester-runs)). Every
+project holds a record from setup on: setup's claim writes the first one, naming the
+template's default-branch head at setup time with the blob ids of the copy's own
+template-owned files. The Command renews it only when template-owned files change, so no
+pull request carries a record alone.
 
-**The first record.** A project's first update after this rule arrived is made by its older
-copy of the Command, which writes no record, so that pull request and every one after it would
-still run the full Pester run. Write the record on that branch, for the template commit it took,
+**The first record.** A project set up before setup wrote the record has none. Its first
+update after this rule arrived is made by its older copy of the Command, which writes no
+record, so that pull request and every one after it would still run the full Pester run. Write the record on that branch, for the template commit it took,
 and it merges with the update:
 
 ```bash

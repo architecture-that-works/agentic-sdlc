@@ -15,8 +15,9 @@
          no settings. Pester runs:
            - with -Full ('requested');
            - when the repository holds no template record (.github/template-record.json,
-             written only by the template-update Command) — the template itself, or a
-             project before its first update ('no template record');
+             written first by setup's claim and renewed by the template-update Command)
+             — the template itself, or a project set up before #639 that has not run
+             update.ps1 -RecordOnly ('no template record');
            - when the base cannot be resolved — origin/HEAD names no branch, or HEAD
              shares no history with it ('no base ref');
            - when the change — the files that differ between the merge-base of HEAD and

@@ -28,7 +28,8 @@
          the template record (.github/template-record.json, TemplateRecord.ps1): the
          commit taken and the blob id of every template-owned file there, which the
          full test run (test.ps1) compares a change with to decide whether to run
-         Pester. The record is written only when template-owned files change. The paths are the ones
+         Pester. Setup's claim wrote the first record; this Command renews it only when
+         template-owned files change. The paths are the ones
          the fetched template's own copy of this Command lists in $TemplateOwnedPaths,
          read as data and never run, so a path the template newly owns arrives with the
          checks that need it; when that list cannot be read, the run stops with a
@@ -62,8 +63,8 @@
     same way:  pwsh -NoProfile -File .github/orchestrator/update.ps1
 
     With -RecordOnly it takes nothing and writes only the template record, for a project
-    that has none: its first template update was made by an older copy of this Command,
-    which wrote no record. Run it on the template-update branch: it reads the template
+    that has none: one set up before setup wrote the first record (#639), whose first
+    template update was made by an older copy of this Command, which wrote no record. Run it on the template-update branch: it reads the template
     commit that branch took from its newest `chore(template): take <name> at <short sha>`
     commit, fetches the template, and writes .github/template-record.json for that commit
     — the template-owned paths its own copy of this Command lists, with the same
@@ -102,7 +103,8 @@ Import-Settings -Root $_Root
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
 # The template record and the owned-list parser: $TemplateRecordPath, Read-TemplateOwnedPaths,
-# Test-TemplateOwnedPath, ConvertTo-TemplateRecord, Get-TakenTemplateCommit.
+# Test-TemplateOwnedPath, ConvertTo-TemplateRecord, Format-TemplateRecordText,
+# Get-TakenTemplateCommit.
 . "$PSScriptRoot/TemplateRecord.ps1"
 
 # The template-owned paths — the one list (TEMPLATE.md: "The template has one copy of each file").
@@ -209,14 +211,15 @@ function Select-GreenTemplateCommit {
 }
 
 # Writes the template record of the template -Template at -Sha — every file under -Paths
-# there, with its blob id (ConvertTo-TemplateRecord) — into the tree at -Dir.
+# there, with its blob id (ConvertTo-TemplateRecord) — into the tree at -Dir, in the
+# record's one text form (Format-TemplateRecordText).
 function Write-TemplateRecord {
     param([Parameter(Mandatory)][string]$Dir, [Parameter(Mandatory)][string]$Template, [Parameter(Mandatory)][string]$Sha, [string[]]$Paths)
     $treeLines = @(Invoke-Git $_Root (@('-c', 'core.quotePath=false', 'ls-tree', '-r', $Sha, '--') + $Paths))
     $record    = ConvertTo-TemplateRecord -Template $Template -Commit $Sha -TreeLines $treeLines
     $file      = Join-Path $Dir $TemplateRecordPath
     $null = New-Item -ItemType Directory -Force -Path (Split-Path $file)
-    Set-Content -LiteralPath $file -Value (($record | ConvertTo-Json -Depth 4) + "`n") -Encoding utf8NoBOM -NoNewline
+    Set-Content -LiteralPath $file -Value (Format-TemplateRecordText -Record $record) -Encoding utf8NoBOM -NoNewline
 }
 
 # Pure: the template-owned paths the template has — each -Listings record (Path, and the
