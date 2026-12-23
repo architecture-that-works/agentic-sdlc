@@ -22,6 +22,8 @@ Pester run over every decision table and every journey with the line coverage Pe
 measures for `.github/orchestrator/`, the state-machine report last.
 The project journey's copy runs pytest, every check and its page but no Pester, so the run
 tests the orchestrator once.
+The copy takes the template's shape (a licence line naming no project, and no template record), so the
+template-update journeys start from the template's own state in any project.
 It prints the Pester version it runs on, before the run and on Pester's summary line, so a
 difference between a machine and the runner shows in the output. It needs Pester 5; without it,
 it stops and prints the line that installs it:

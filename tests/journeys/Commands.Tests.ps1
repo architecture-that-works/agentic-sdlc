@@ -368,10 +368,13 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             $null = Copy-RepositoryFiles -Repo $repo
             # The template's licence line names a person. The files copied here may be a
             # project's already (this suite runs in every project), so give the copy the
-            # template's shape: a licence line that names no project.
+            # template's shape: a licence line that names no project and no template record.
             $licence = Join-Path $repo.Work 'LICENSE'
             [IO.File]::WriteAllText($licence, ([IO.File]::ReadAllText($licence) -replace '(?m)^Copyright \(c\) [^\r\n]*', 'Copyright (c) 2026 Template Owner'))
-            $null = Save-FakeRepoWork -Repo $repo -Message 'chore: the template''s licence line'
+            . (Join-Path $script:Commands 'TemplateRecord.ps1')
+            $record = Join-Path $repo.Work $TemplateRecordPath
+            if (Test-Path -LiteralPath $record) { Remove-Item -LiteralPath $record -Force }
+            $null = Save-FakeRepoWork -Repo $repo -Message 'chore: the template''s shape'
             $null = & git -C $repo.Work push --quiet origin HEAD 2>&1
             Set-Content -LiteralPath (Join-Path $repo.Work '.env') -Value "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n"
             $template = Get-ProjectName -Root $repo.Work
@@ -405,7 +408,8 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         # The template record on -Branch of the project's remote, read as JSON ($null when none).
         function Get-RemoteRecord {
             param([string]$Branch = 'template-update')
-            $text = Get-RemoteFileContent -Repo $script:repo -Branch $Branch -Path '.github/template-record.json'
+            . (Join-Path $script:Commands 'TemplateRecord.ps1')
+            $text = Get-RemoteFileContent -Repo $script:repo -Branch $Branch -Path $TemplateRecordPath
             if (-not $text) { return $null }
             return $text | ConvertFrom-Json -AsHashtable
         }
