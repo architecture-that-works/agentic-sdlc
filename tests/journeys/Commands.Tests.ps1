@@ -360,12 +360,12 @@ Describe 'Command journey: setup' {
 Describe 'Project journey: setup makes a copy of the template the project''s own' {
     BeforeAll {
         # A repository created from the template: this repository's files, committed and
-        # pushed, with the .env setup needs. -Repository is what GitHub answers for it:
-        # name, description and template_repository (none in the template itself).
+        # pushed (the template's starting repository, built once per run and copied for
+        # each journey), with the .env setup needs. -Repository is what GitHub answers for
+        # it: name, description and template_repository (none in the template itself).
         function Start-ProjectCopy {
             param([string]$Name, [hashtable]$Repository = @{})
-            $repo = Start-Journey -Name $Name
-            $null = Copy-RepositoryFiles -Repo $repo
+            $repo = Start-Journey -Name $Name -Template
             # The template's licence line names a person. The files copied here may be a
             # project's already (this suite runs in every project), so give the copy the
             # template's shape: a licence line that names no project, and no template record.

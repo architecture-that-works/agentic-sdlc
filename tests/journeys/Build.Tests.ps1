@@ -88,6 +88,10 @@ Describe 'Build journey' {
     }
 
     It 'implements, reviews and merges a change inside the writable paths once its required checks pass' {
+        # The one journey whose implement stage starts the stand-in full test command in a
+        # PowerShell process of its own, on the command line a real run uses.
+        Stop-Journey $script:repo
+        $script:repo = Start-Journey -Name "Build: $($____Pester.CurrentTest.Name)" -Files (Get-JourneyFiles) -RealTestProcess
         # The carrier's estimate chooses the implement task: ImplementLargeFrom points runs
         # ImplementLarge. The board item holds none, and is never read for it (#564).
         $large = Get-OrchestratorSetting -Name ImplementLargeFrom
