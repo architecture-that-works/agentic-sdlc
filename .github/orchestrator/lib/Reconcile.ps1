@@ -1040,7 +1040,8 @@ function Test-QueueStartDue {
 # (#522): no pull request of its own merged, so it ends with no state label, in the Shipped
 # lane, with one close note whose reason names every child and how it closed. The note goes
 # out before the close and a retry posts no second one. Returns 'closed', 'waiting' (a child
-# is open), or under -WhatIf 'would-close' / 'waiting'. Throws when a child cannot be read.
+# is open), or under -WhatIf 'would-close' / 'waiting'. A child read that still fails after
+# its retries throws read_failed (Get-SplitChild, #656).
 function Close-SplitParent {
     param([Parameter(Mandatory)][int]$IssueNumber, [switch]$WhatIf)
 
@@ -1073,17 +1074,13 @@ function Get-SplitClose {
     return [pscustomobject]@{ Action = 'close'; Reason = ("split into child issues, and every child is now closed:`n" + ($lines -join "`n")) }
 }
 
-# A split parent with children: each child is read over REST, and the parent closed
-# through Close-WithoutMerge once every one is closed. Throws when a child cannot be read.
+# A split parent with children: each child is read over REST (Get-SplitChild), and the
+# parent closed through Close-WithoutMerge once every one is closed. A child read that
+# still fails after its retries throws read_failed.
 function Close-SplitWhenDone {
     param([int]$IssueNumber, [int[]]$Children, [switch]$WhatIf)
 
-    $read = foreach ($n in $Children) {
-        $raw = gh api "repos/$KanbanRepo/issues/$n" --jq '{state, state_reason, title}' 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) { throw "Could not read child issue #$n of #${IssueNumber}: $($raw.Trim())" }
-        $child = $raw | ConvertFrom-Json
-        [pscustomobject]@{ Number = $n; State = "$($child.state)"; Reason = "$($child.state_reason)"; Title = "$($child.title)" }
-    }
+    $read = foreach ($n in $Children) { Get-SplitChild -IssueNumber $n -ParentNumber $IssueNumber }
     $plan = Get-SplitClose -Children @($read) -WhatIf $WhatIf.IsPresent
     if ($plan.Action -eq 'waiting') { return 'waiting' }
     if ($plan.Action -eq 'would-close') { return 'would-close' }

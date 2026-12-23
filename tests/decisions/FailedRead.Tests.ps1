@@ -4,12 +4,14 @@
     write that fails never passes as saved (#645). The author read (Test-TrustedAuthor),
     the one issue reader every stage shares (Read-Issue, over REST), the body reader on top
     of it (Read-IssueBody), the carrier read on top of that (Get-IssueState), the start
-    rule's state read (Test-RunMayStart), the comment-list read (Read-IssueComments) and the label read (Get-IssueLabel) each go
+    rule's state read (Test-RunMayStart), the comment-list read (Read-IssueComments), the label read (Get-IssueLabel),
+    the close read (Get-IssueClose), the dependency-summary read (Get-IssueDependencySummary)
+    and a split parent's child read (Get-SplitChild, through Close-SplitParent, #656) each go
     through Invoke-GhRead: Invoke-GhRetry's attempts and back-off, then read_failed when the
     last attempt still exits non-zero — the step in plain words, the attempts made and
     gh's last output verbatim. A read that succeeds decides as before: an untrusted author
     is $false, a body with no AGENT-STATE block the default (unrefined) carrier, a block
-    that is not JSON $null, an issue with no labels @(). The body write (Write-IssueBody)
+    that is not JSON $null, an issue with no labels @(), an issue that serves no dependency summary $null. The body write (Write-IssueBody)
     and a required comment (Add-Comment -Required) go through Invoke-GhWrite: the same
     retries, then write_failed; any other comment is retried and then only logged.
 
@@ -29,6 +31,15 @@ BeforeAll {
         start    = 'issues/30 --jq .*title'
         comments = 'issues/30/comments'
         labels   = 'issues/30/labels'
+        close    = 'issues/30 --jq .*closed_by'
+        dependencies = 'issues/30 --jq \.issue_dependencies_summary'
+        child    = 'issues/31 --jq \{state, state_reason, title\}'
+    }
+
+    # Split issue 30 into child 31, still open: the carrier records the child (#523).
+    function Add-SplitChild {
+        (Get-FakeIssue 30).Body = New-PlannedIssueBody -Number 30 -State @{ children = @(31) }
+        Add-FakeIssue -Number 31 -Title 'Greet in Welsh' -Body (New-PlannedIssueBody -Number 31)
     }
 
     # Runs read -Read on issue 30 in the module's scope: what it returned, or the error it raised.
@@ -45,6 +56,9 @@ BeforeAll {
                     'state'  { Get-IssueState -IssueNumber 30 }
                     'start'  { Test-RunMayStart -IssueNumber 30 -Run refine }
                     'labels' { , @(Get-IssueLabel -IssueNumber 30) }
+                    'close'  { Get-IssueClose -IssueNumber 30 }
+                    'dependencies' { Get-IssueDependencySummary -IssueNumber 30 }
+                    'child'  { Close-SplitParent -IssueNumber 30 }
                 }
                 [pscustomobject]@{ Value = $value; Ended = $null }
             } catch {
@@ -70,8 +84,12 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'start' }
         @{ Read = 'comments' }
         @{ Read = 'labels' }
+        @{ Read = 'close' }
+        @{ Read = 'dependencies' }
+        @{ Read = 'child' }
     ) {
         Add-FakeComment -Issue 30 -Body 'First name, please.'
+        if ($Read -eq 'child') { Add-SplitChild }
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 1
 
         $result = Invoke-Read -Read $Read
@@ -93,6 +111,13 @@ Describe 'Decision: a GitHub read that fails' {
                 $result.Value.Closed | Should -BeFalse
             }
             'labels' { @($result.Value) | Should -Be @('agent:backlog') }
+            'close'  {
+                $result.Value.state | Should -Be 'open'
+                $result.Value.pull_request | Should -BeFalse
+                @($result.Value.labels) | Should -Be @('agent:backlog')
+            }
+            'dependencies' { $result.Value.blocked_by | Should -Be 0 }
+            'child'  { $result.Value | Should -Be 'waiting' -Because 'child #31 is still open' }
         }
         @($global:FakeGitHub.Sleeps) | Should -Be @(10)
         Assert-JourneyClean
@@ -107,7 +132,11 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'start';  Step = 'read issue #30 (start rule)' }
         @{ Read = 'comments'; Step = 'read the comments on issue #30' }
         @{ Read = 'labels'; Step = 'read the labels of issue #30' }
+        @{ Read = 'close';  Step = 'read issue #30 (close)' }
+        @{ Read = 'dependencies'; Step = 'read issue #30 (dependencies)' }
+        @{ Read = 'child';  Step = 'read child issue #31 of #30' }
     ) {
+        if ($Read -eq 'child') { Add-SplitChild }
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 3 -Message 'gh: Service Unavailable (HTTP 503) — try again later'
 
         $result = Invoke-Read -Read $Read
@@ -149,6 +178,21 @@ Describe 'Decision: a GitHub read that fails' {
             'none'      { @($result.Value).Count | Should -Be 0 }
         }
         Assert-JourneyClean
+    }
+
+    It 'a dependency-summary read that exits 0 with <Case> is no summary — $null, nothing thrown' -ForEach @(
+        @{ Case = 'no output'; Output = '' }
+        @{ Case = 'null';      Output = 'null' }
+    ) {
+        $result = InModuleScope Orchestrator -Parameters @{ Output = $Output } {
+            param($Output)
+            Mock gh { $global:LASTEXITCODE = 0; $Output }
+            try { [pscustomobject]@{ Value = (Get-IssueDependencySummary -IssueNumber 30); Ended = $null } }
+            catch { [pscustomobject]@{ Value = $null; Ended = (Get-StageOutcome -ErrorRecord $_) } }
+        }
+
+        $result.Ended | Should -BeNullOrEmpty
+        $result.Value | Should -BeNullOrEmpty
     }
 
     It 'an author read that exits 0 with <Case> throws read_failed' -ForEach @(
