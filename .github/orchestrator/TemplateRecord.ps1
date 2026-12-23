@@ -110,10 +110,10 @@ function Read-TemplateRecord {
 # `git symbolic-ref -q refs/remotes/origin/HEAD` printed — or $null when it printed none.
 function Get-OriginBaseRef {
     param([string[]]$SymrefLines = @())
-    $line = @($SymrefLines | Where-Object { "$_".Trim() -match '^refs/remotes/origin/(.+)$' }) | Select-Object -First 1
-    if (-not $line) { return $null }
-    $null = "$line".Trim() -match '^refs/remotes/origin/(.+)$'
-    return "origin/$($Matches[1])"
+    foreach ($line in $SymrefLines) {
+        if ("$line".Trim() -match '^refs/remotes/origin/(.+)$') { return "origin/$($Matches[1])" }
+    }
+    return $null
 }
 
 # Pure: whether the full test run runs Pester, and why — { Run; Reason }. Inputs: -Full (the
