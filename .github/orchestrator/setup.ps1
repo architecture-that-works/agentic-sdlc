@@ -19,8 +19,10 @@
       3. Writes the discovered IDs back to .env for local use, and sets the matching
          GitHub Actions repository variables for orchestrator.yml (the Orchestrator
          library's Move-ToLane reads them via env to move board lanes).
-      4. Provisions the labels: the state labels from $StateLabels (their colour and
-         description), and nothing else.
+      4. Provisions the labels: creates the state labels from $StateLabels (their colour
+         and description), then deletes every other label on the repository except
+         Dependabot's own ('dependencies' and each label a Dependabot pull request
+         carries), naming each one it deletes.
       5. Makes a repository created from the template the project's own, once: reads
          its name and description from GitHub (REST) and writes them into
          pyproject.toml, the lock file's root package, the licence line and the
@@ -108,6 +110,15 @@ function Find-ProjectNodeId {
 function Get-MissingLanes {
     param([System.Collections.IDictionary]$Lanes, [object[]]$Options = @())
     return @($Lanes.Keys | Where-Object { $_ -notin @($Options.name) })
+}
+
+# Pure: the repository's labels (-Names) to delete — every one that is not a state label,
+# except Dependabot's own: 'dependencies' and each label a Dependabot pull request carries
+# (-DependabotLabels). Names compare exactly, as GitHub keeps them.
+function Get-StrayLabels {
+    param([string[]]$Names = @(), [string[]]$DependabotLabels = @())
+    $keep = @(Get-StateLabelTable | ForEach-Object { $_.Name }) + @('dependencies') + @($DependabotLabels)
+    return @($Names | Where-Object { $_ -and $_ -cnotin $keep } | Select-Object -Unique)
 }
 
 # Pure: the Status options to send back — every current one as it is, with its id, colour
@@ -383,9 +394,9 @@ $_LabelRepo = (Get-OrchestratorContext).Repo
 if (-not $_LabelRepo) {
     Write-Host "  ⚠️  Could not resolve repo — skipping label provisioning." -ForegroundColor Yellow
 } else {
-    # The only labels the orchestrator uses are the state labels, from $StateLabels
-    # (lib/Config.ps1) with their colour and description. Issues are written without
-    # labels (#536), so setup creates no other.
+    # The label set is the state labels, from $StateLabels (lib/Config.ps1) with their
+    # colour and description: setup creates them, then deletes every other label but
+    # Dependabot's own. Issues are written without labels (#536).
     $BaseLabels = @(Get-StateLabelTable | ForEach-Object { @{ Name = $_.Name; Color = $_.Color; Description = $_.Description } })
     foreach ($lbl in $BaseLabels) {
         $out = gh label create $lbl.Name `
@@ -397,6 +408,29 @@ if (-not $_LabelRepo) {
             Write-Host "  ⚠️  Failed to create label '$($lbl.Name)': $($out.Trim())" -ForegroundColor Yellow
         } else {
             Write-Host "  ✅ Label '$($lbl.Name)'" -ForegroundColor DarkGray
+        }
+    }
+
+    # Every other label goes, read over REST by name. Dependabot's are kept: a failed read
+    # of its pull requests deletes nothing, so none of its labels is removed by mistake.
+    $_names = @(gh api "repos/$_LabelRepo/labels" --paginate --jq '.[].name' 2>&1)
+    $_namesOk = $LASTEXITCODE -eq 0
+    $_dependabot = @(gh api "repos/$_LabelRepo/pulls?state=all&per_page=100" --paginate --jq '.[] | select(.user.login == "dependabot[bot]") | .labels[].name' 2>&1)
+    $_dependabotOk = $LASTEXITCODE -eq 0
+    if (-not $_namesOk) {
+        Write-Host "  ⚠️  Could not read the repository's labels — deleting none: $(($_names -join ' ').Trim())" -ForegroundColor Yellow
+    } elseif (-not $_dependabotOk) {
+        Write-Host "  ⚠️  Could not read Dependabot's pull requests — deleting no label: $(($_dependabot -join ' ').Trim())" -ForegroundColor Yellow
+    } else {
+        $_stray = @(Get-StrayLabels -Names @($_names | Where-Object { $_ -is [string] }) -DependabotLabels @($_dependabot | Where-Object { $_ -is [string] }))
+        if (-not $_stray) { Write-Host "  No label outside the set — nothing deleted." -ForegroundColor DarkGray }
+        foreach ($name in $_stray) {
+            $out = gh api --method DELETE "repos/$_LabelRepo/labels/$([uri]::EscapeDataString($name))" 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "  ⚠️  Failed to delete label '$name': $($out.Trim())" -ForegroundColor Yellow
+            } else {
+                Write-Host "  🗑️  Deleted label '$name'" -ForegroundColor DarkGray
+            }
         }
     }
 }

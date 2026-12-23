@@ -132,10 +132,9 @@ gh issue comment 52 --body "Reverted by e9f1234 — DEFAULT_TIMEOUT conflicts wi
 pydantic-settings validation. Reopening for investigation. See PR #55."
 ```
 
-### Step 4 — Label the reverted PR
+### Step 4 — Comment on the reverted PR
 
 ```bash
-gh pr edit 55 --add-label "reverted"
 gh pr comment 55 --body "Reverted in e9f1234. Root cause: DEFAULT_TIMEOUT field name
 conflicts with a pydantic-settings environment variable prefix. Investigation tracked
 in issue #52."

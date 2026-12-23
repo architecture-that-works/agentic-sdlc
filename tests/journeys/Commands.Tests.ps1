@@ -274,6 +274,77 @@ Describe 'Command journey: setup' {
         Assert-FakeGitHubClean
     }
 
+    It 'deletes every label outside the state labels but Dependabot''s, names each, and deletes nothing on a second run' {
+        $script:repo = Start-Journey -Name 'Commands: setup deletes stray labels' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $github = @('bug', 'documentation', 'duplicate', 'enhancement', 'good first issue', 'help wanted', 'invalid', 'question', 'wontfix')
+        $dependabot = @('dependencies', 'docker', 'python:uv')
+        foreach ($name in @($github) + @($dependabot) + @('planning') + @((Get-StateLabelTable).Name)) {
+            $global:FakeGitHub.RepoLabels[$name] = @{ Color = 'ededed'; Description = '' }
+        }
+        $null = Add-FakePullRequest -Number 70 -Head 'dependabot/docker/python-3.13' -Author 'dependabot[bot]' -Labels @('dependencies', 'docker')
+        $null = Add-FakePullRequest -Number 71 -Head 'dependabot/uv/ruff-0.9' -State MERGED -Author 'dependabot[bot]' -Labels @('dependencies', 'python:uv')
+        Mock Read-Host { throw 'setup waited for input' }
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        @($global:FakeGitHub.RepoLabels.Keys) | Sort-Object | Should -Be (@((Get-StateLabelTable).Name) + $dependabot | Sort-Object)
+        foreach ($name in @($github) + @('planning')) { $run.Output | Should -Match ([regex]::Escape("Deleted label '$name'")) }
+        $run.Output | Should -Not -Match 'nothing deleted'
+        Should -Invoke Read-Host -Times 0 -Exactly
+        Assert-FakeGitHubClean
+
+        $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+        $again.Exit | Should -Be 0 -Because $again.Output
+        $again.Output | Should -Match 'No label outside the set — nothing deleted\.'
+        $again.Output | Should -Not -Match 'Deleted label'
+    }
+
+    It 'keeps dependencies with no Dependabot pull request, and deletes a Dependabot-like label no Dependabot pull request carries' {
+        $script:repo = Start-Journey -Name 'Commands: setup keeps dependencies' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        foreach ($name in 'dependencies', 'docker') { $global:FakeGitHub.RepoLabels[$name] = @{ Color = 'ededed'; Description = '' } }
+        $null = Add-FakePullRequest -Number 72 -Head 'feature/9-docker' -Labels @('docker')
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $global:FakeGitHub.RepoLabels.Contains('dependencies') | Should -BeTrue
+        $global:FakeGitHub.RepoLabels.Contains('docker') | Should -BeFalse -Because 'only a pull request Dependabot opened keeps its labels'
+        $run.Output | Should -Match "Deleted label 'docker'"
+        Assert-FakeGitHubClean
+    }
+
+    It 'warns naming a label it fails to delete, deletes the rest, and finishes' {
+        $script:repo = Start-Journey -Name 'Commands: setup fails a delete' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        foreach ($name in 'bug', 'good first issue') { $global:FakeGitHub.RepoLabels[$name] = @{ Color = 'ededed'; Description = '' } }
+        Set-FakeGhFailure -Match '--method DELETE repos/[^ ]+/labels/bug$' -Message 'gh: Server Error (HTTP 502)'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $run.Output | Should -Match "Failed to delete label 'bug': gh: Server Error \(HTTP 502\)"
+        $run.Output | Should -Match "Deleted label 'good first issue'"
+        $global:FakeGitHub.RepoLabels.Contains('bug') | Should -BeTrue
+        $global:FakeGitHub.RepoLabels.Contains('good first issue') | Should -BeFalse
+    }
+
+    It 'deletes no label when it cannot read <What>, warns, and finishes' -ForEach @(
+        @{ What = 'the repository''s labels'; Match = 'api repos/[^ ]+/labels --paginate' }
+        @{ What = 'Dependabot''s pull requests'; Match = 'api repos/[^ ]+/pulls\?state=all' }
+    ) {
+        $script:repo = Start-Journey -Name "Commands: setup cannot read $What" -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        foreach ($name in 'bug', 'docker') { $global:FakeGitHub.RepoLabels[$name] = @{ Color = 'ededed'; Description = '' } }
+        Set-FakeGhFailure -Match $Match -Message 'gh: Server Error (HTTP 502)'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $run.Output | Should -Match ([regex]::Escape("Could not read $What"))
+        $global:FakeGitHub.RepoLabels.Contains('bug') | Should -BeTrue
+        $global:FakeGitHub.RepoLabels.Contains('docker') | Should -BeTrue
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like '*--method DELETE*' }) | Should -BeNullOrEmpty
+    }
+
     It 'writes no code-owners file when it cannot read the GitHub login' {
         $script:repo = Start-Journey -Name 'Commands: setup without a login' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
         $global:FakeGitHub.Login = ''
