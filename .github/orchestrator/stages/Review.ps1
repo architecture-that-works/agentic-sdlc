@@ -41,7 +41,7 @@ function Resolve-PR {
     if ($branchPR -gt 0) { return $branchPR }
 
     if ($IssueNumber -gt 0) {
-        $title       = gh issue view $IssueNumber --repo $KanbanRepo --json title --jq '.title' 2>&1
+        $title       = (Read-Issue -IssueNumber $IssueNumber -What 'branch name').title
         $issueBranch = Get-BranchName -Number $IssueNumber -Title $title
         $branchPR    = Get-BranchPRNumber -Branch $issueBranch
         if ($branchPR -gt 0) { return $branchPR }
@@ -182,7 +182,7 @@ function Invoke-Review {
     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:reviewing'
     Add-Comment -Number $IssueNumber -Body "· reviewing PR #$PRNumber"
 
-    $issue         = gh issue view $IssueNumber --repo $KanbanRepo --json title,body | ConvertFrom-Json
+    $issue         = Read-Issue -IssueNumber $IssueNumber -What 'review'
     $diff          = gh pr diff $PRNumber 2>&1 | Out-String
     $prDescription = gh pr view $PRNumber --json body --jq '.body' 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { $prDescription = '(the pull request description could not be read)' }

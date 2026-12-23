@@ -191,7 +191,7 @@ function Get-CommentRoute {
 function Invoke-CommentRoute {
     param([int]$IssueNumber, [int]$PRNumber, [hashtable]$Run)
     # The one line the pull request gets: the record and acknowledgement stay on the issue.
-    $linkPR = { if ($PRNumber) { Add-Comment -Number $PRNumber -PullRequest -Body "· Feedback routed to #$IssueNumber, see the issue." } }
+    $linkPR = { if ($PRNumber) { Add-Comment -Number $PRNumber -Body "· Feedback routed to #$IssueNumber, see the issue." } }
 
     $route = Get-CommentRoute -Labels @(Get-IssueLabel -IssueNumber $IssueNumber)
     Write-Log "  Comment router: label='$($route.Label)' → OnComment='$($route.OnComment)'" -Color DarkGray
@@ -242,10 +242,10 @@ function Invoke-CommentRoute {
 
 # ── refine path — refine -> architect -> plan ─────────────────────────────────
 
-# Decision: the issue is open.
+# Decision: the issue is open — its REST state (Read-Issue), lowercase 'open' or 'closed'.
 function Test-IssueOpen {
     param([string]$State)
-    return $State -eq 'OPEN'
+    return $State -ceq 'open'
 }
 
 # Decision: the issue carries the owner's human:approval label.
@@ -299,7 +299,7 @@ function Invoke-RefinePath {
     $MaxRetries = $OrchestratorConfig.MaxRetries # attempts per round — the settings table, lib/Config.ps1
 
     Write-Log "━━━ Orchestrator (Refine): issue #$IssueNumber — $($Meta.title)" -Color Cyan
-    $labels = @($Meta.labels.name)
+    $labels = @($Meta.labels)
     if (-not (Test-IssueOpen -State $Meta.state)) {
         Write-Log "  Issue #$IssueNumber is $($Meta.state) — skipping alignment." -Color DarkGray
         return $false
@@ -335,7 +335,8 @@ function Invoke-RefinePath {
                 return $false
             }
             'error' {
-                Add-Comment -Number $IssueNumber -Body "🤖⚠️ Could not check your reply — comment again to retry.`n``````text`n$($check.Error)`n``````"
+                # Required: the issue stays at human:decision, where nothing looks again (#645).
+                Add-Comment -Number $IssueNumber -Required -Body "🤖⚠️ Could not check your reply — comment again to retry.`n``````text`n$($check.Error)`n``````"
                 return $false
             }
             'no-reply' {
@@ -543,8 +544,9 @@ function Invoke-ImplementRound {
                 Suspend-ForUsageLimit -IssueNumber $IssueNumber -Until (Get-PauseUntil -ResumeAt $ended.ResumeAt)
                 return
             }
-            # A GitHub read that failed after its retries (read_failed, #635): nothing more
-            # is read or written — the run ends red and the issue is re-entered later.
+            # A GitHub read or write that failed after its retries (read_failed, #635;
+            # write_failed, #645): nothing more is read or written — the run ends red and
+            # the issue is re-entered later.
             if ($ended.Follows -eq 'rethrow') { throw }
             # The issue shipped — its PR was merged by hand mid-round (#377). Not a
             # failure: say so once and stop. No label (agent:shipped is terminal and
@@ -711,7 +713,9 @@ function Invoke-Orchestration {
     $run = @{ Path = $From; Stage = $From; Stashed = $false }
 
     try {
-        $meta = gh issue view $IssueNumber --repo $ctx.Repo --json title,labels,state | ConvertFrom-Json
+        # Over REST (Read-Issue): a failed read ends the run red, never with an empty title,
+        # label list or state (#645).
+        $meta = Read-Issue -IssueNumber $IssueNumber -What 'run start'
 
         # Each path's output is the run's output; a path that ends the run ends it here.
         # The comment router runs first, so the comment job in orchestrator.yml has one entry point.
@@ -726,12 +730,14 @@ function Invoke-Orchestration {
         Invoke-ImplementRound -IssueNumber $IssueNumber -Meta $meta -Force:$Force -Run $run
 
     } catch {
-        # A GitHub read that failed after its retries (read_failed, the owner's decision on
-        # #635) is not the issue's failure: logged and rethrown, so the run ends red with no
-        # 🤖❌ comment and no agent:failed; the hourly pass or the next event re-enters it.
+        # A GitHub read or write that failed after its retries (read_failed, the owner's
+        # decision on #635; write_failed, #645) is not the issue's failure: logged and
+        # rethrown, so the run ends red with no 🤖❌ comment and no agent:failed; the hourly
+        # pass or the next event re-enters it.
         $ended = Get-StageOutcome -ErrorRecord $_
         if ($ended.Follows -eq 'rethrow') {
-            Write-Log "❌ A GitHub read failed for issue #$IssueNumber — the run ends with no label change:`n$(Format-ErrorBlock -Raw $ended.Reason)" -Color Red
+            $call = if ($ended.Outcome -eq 'write_failed') { 'write' } else { 'read' }
+            Write-Log "❌ A GitHub $call failed for issue #$IssueNumber — the run ends with no label change:`n$(Format-ErrorBlock -Raw $ended.Reason)" -Color Red
             throw
         }
         # ── any error → failed ────────────────────────────────────────────────

@@ -1,7 +1,8 @@
 #Requires -Version 7.0
 <#
     Decision table — check-no-graphql.ps1: no GraphQL call where REST or the run context
-    serves. Each row writes one line into a script or workflow, runs the check,
+    serves — repo view, label write, and every issue read, body write and comment (#645).
+    Each row writes one line into a script or workflow, runs the check,
     and asserts the exit code and the line naming the file, the line number and the rule.
 #>
 
@@ -31,9 +32,19 @@ Describe 'Decision: check-no-graphql' {
            Files = @{ '.github/orchestrator/lib/Config.ps1' = "#Requires -Version 7.0`n`$KanbanRepo = gh repo view --json nameWithOwner --jq '.nameWithOwner'`n" } }
         @{ Case = 'a label added with gh issue edit'; Exit = 1; Line = '.github/orchestrator/stages/Ship.ps1:2: label write is a GraphQL call'
            Files = @{ '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`ngh issue edit 5 --add-label agent:shipped`n" } }
-        @{ Case = 'labels read with gh issue view'; Exit = 1; Line = '.github/orchestrator/stages/Ship.ps1:2: label read is a GraphQL call'
+        @{ Case = 'labels read with gh issue view'; Exit = 1; Line = '.github/orchestrator/stages/Ship.ps1:2: issue view is a GraphQL call'
            Files = @{ '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`n`$l = gh issue view 5 --json labels`n" } }
-        @{ Case = 'labels read with gh issue view split by a backtick'; Exit = 1; Line = '.github/workflows/orchestrator.yml:4: label read is a GraphQL call'
+        @{ Case = 'an issue read with gh issue view'; Exit = 1; Line = '.github/orchestrator/stages/Ship.ps1:2: issue view is a GraphQL call — read the issue through gh api repos/<owner>/<repo>/issues/<n>'
+           Files = @{ '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`n`$i = gh issue view 5 --repo x/y --json title,body | ConvertFrom-Json`n" } }
+        @{ Case = 'a body written with gh issue edit'; Exit = 1; Line = '.github/orchestrator/stages/Ship.ps1:2: issue edit is a GraphQL call'
+           Files = @{ '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`ngh issue edit 5 --repo x/y --body-file b.md`n" } }
+        @{ Case = 'a comment posted with gh issue comment'; Exit = 1; Line = '.github/orchestrator/stages/Ship.ps1:2: issue comment is a GraphQL call'
+           Files = @{ '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`ngh issue comment 5 --repo x/y --body-file c.md`n" } }
+        @{ Case = 'a pull request comment posted with gh pr comment'; Exit = 1; Line = '.github/workflows/orchestrator.yml:4: pr comment is a GraphQL call'
+           Files = @{ '.github/workflows/orchestrator.yml' = "jobs:`n  run:`n    steps:`n      - run: gh pr comment 7 --body hi`n" } }
+        @{ Case = 'an issue read, a body write and a comment over REST'; Exit = 0
+           Files = @{ '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`ngh api repos/x/y/issues/5`ngh api --method PATCH repos/x/y/issues/5 --input b.json`ngh api --method POST repos/x/y/issues/5/comments --input c.json`n" } }
+        @{ Case = 'labels read with gh issue view split by a backtick'; Exit = 1; Line = '.github/workflows/orchestrator.yml:4: issue view is a GraphQL call'
            Files = @{ '.github/workflows/orchestrator.yml' = "jobs:`n  run:`n    steps:`n      - run: `$l = gh issue view 5 --repo x/y ```n          --json labels --jq '.labels[].name'`n" } }
         @{ Case = 'labels read through REST, split by a backtick'; Exit = 0
            Files = @{ '.github/workflows/orchestrator.yml' = "jobs:`n  run:`n    steps:`n      - run: `$l = gh api repos/x/y/issues/5/labels ```n          --jq '[.[].name]'`n" } }

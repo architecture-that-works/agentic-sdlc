@@ -46,6 +46,27 @@ Describe 'Run-start journey' {
     BeforeEach { $script:repo = Start-Journey -Name "RunStart: $($____Pester.CurrentTest.Name)" -Files (Get-JourneyFiles) }
     AfterEach { Stop-Journey $script:repo }
 
+    It 'ends a comment run red with the labels as they were, and no error comment, when the issue cannot be read on any attempt' {
+        $open = @([ordered]@{ id = 1; text = 'Greet by first name or full name?'; raised_by = 'refine'
+                decision = 'First name — because it reads friendlier'; alternatives = @('Full name — formal') })
+        Add-FakeIssue -Number 83 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 83 -Unplanned -State @{ open_questions = $open }) -Labels @('human:decision')
+        Add-FakeComment -Issue 83 -Body '1A'
+        $before = Get-IssueSnapshot 83
+        # The owner's reply reaches the comment router; GitHub fails the issue read every time.
+        Set-FakeGhFailure -Match 'issues/83 --jq .*title' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
+
+        { Invoke-Orchestration -IssueNumber 83 -From comment } | Should -Throw '*Could not read issue #83 (run start) after 3 attempts:*HTTP 502*'
+
+        $after = Get-IssueSnapshot 83
+        $after.Label | Should -Be 'human:decision' -Because (Get-JourneyStory 83)
+        $after.Body | Should -Be $before.Body
+        $after.Comments | Should -Be $before.Comments
+        $after.Transitions | Should -Be $before.Transitions
+        @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty -Because 'nothing is judged from an issue that was not read'
+        @(Get-FakeCommentHeadings 83 | Where-Object { $_ -like '🤖❌*' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'stops an implement run on a shipped issue with the stopped line, and without an error' {
         $pr = Invoke-BuildRound -Number 80 -Edits @{ 'docs/decisions.md' = "# Decisions`n" }
         Get-FakeStateLabel 80 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 80)

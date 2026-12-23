@@ -1,13 +1,17 @@
 #Requires -Version 7.0
 <#
-    Decision table — a GitHub read that fails is never taken for an answer (#635). The
-    author read (Test-TrustedAuthor), the one issue-body reader (Read-IssueBody), the
-    carrier read on top of it (Get-IssueState) and the label read (Get-IssueLabel) each go
+    Decision table — a GitHub read that fails is never taken for an answer (#635), and a
+    write that fails never passes as saved (#645). The author read (Test-TrustedAuthor),
+    the one issue reader every stage shares (Read-Issue, over REST), the body reader on top
+    of it (Read-IssueBody), the carrier read on top of that (Get-IssueState), the
+    comment-list read (Read-IssueComments) and the label read (Get-IssueLabel) each go
     through Invoke-GhRead: Invoke-GhRetry's attempts and back-off, then read_failed when the
     last attempt still exits non-zero — the step in plain words, the attempts made and
     gh's last output verbatim. A read that succeeds decides as before: an untrusted author
     is $false, a body with no AGENT-STATE block the default (unrefined) carrier, a block
-    that is not JSON $null, an issue with no labels @().
+    that is not JSON $null, an issue with no labels @(). The body write (Write-IssueBody)
+    and a required comment (Add-Comment -Required) go through Invoke-GhWrite: the same
+    retries, then write_failed; any other comment is retried and then only logged.
 
     Each row runs the read in the module's scope on the one fake gh, its failures scripted
     with Set-FakeGhFailure; the back-off is recorded in Sleeps, never waited.
@@ -18,10 +22,12 @@ BeforeAll {
 
     # The command line of each read, as the fake gh records it, for Set-FakeGhFailure.
     $script:ReadMatch = @{
-        author = 'issues/30 --jq .*association'
-        body   = 'issue view 30 .*--json body'
-        state  = 'issue view 30 .*--json body'
-        labels = 'issues/30/labels'
+        author   = 'issues/30 --jq .*association'
+        issue    = 'issues/30 --jq .*title'
+        body     = 'issues/30 --jq .*title'
+        state    = 'issues/30 --jq .*title'
+        comments = 'issues/30/comments'
+        labels   = 'issues/30/labels'
     }
 
     # Runs read -Read on issue 30 in the module's scope: what it returned, or the error it raised.
@@ -32,7 +38,9 @@ BeforeAll {
             try {
                 $value = switch ($Read) {
                     'author' { Test-TrustedAuthor -IssueNumber 30 }
+                    'issue'  { Read-Issue -IssueNumber 30 }
                     'body'   { Read-IssueBody -IssueNumber 30 -What 'test' }
+                    'comments' { , @(Read-IssueComments -IssueNumber 30) }
                     'state'  { Get-IssueState -IssueNumber 30 }
                     'labels' { , @(Get-IssueLabel -IssueNumber 30) }
                 }
@@ -54,10 +62,13 @@ Describe 'Decision: a GitHub read that fails' {
 
     It 'the <Read> read that fails once, then succeeds, returns the real value' -ForEach @(
         @{ Read = 'author' }
+        @{ Read = 'issue' }
         @{ Read = 'body' }
         @{ Read = 'state' }
+        @{ Read = 'comments' }
         @{ Read = 'labels' }
     ) {
+        Add-FakeComment -Issue 30 -Body 'First name, please.'
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 1
 
         $result = Invoke-Read -Read $Read
@@ -65,7 +76,14 @@ Describe 'Decision: a GitHub read that fails' {
         $result.Ended | Should -BeNullOrEmpty
         switch ($Read) {
             'author' { $result.Value | Should -BeTrue }
+            'issue'  {
+                $result.Value.title | Should -Be 'Greet the visitor by name'
+                $result.Value.state | Should -Be 'open'
+                @($result.Value.labels) | Should -Be @('agent:backlog')
+                $result.Value.body | Should -Match 'AGENT-STATE:BEGIN'
+            }
             'body'   { $result.Value | Should -Match 'AGENT-STATE:BEGIN' }
+            'comments' { @($result.Value).body | Should -Be @('First name, please.') }
             'state'  { $result.Value.readiness.planned.done | Should -BeTrue }
             'labels' { @($result.Value) | Should -Be @('agent:backlog') }
         }
@@ -75,8 +93,10 @@ Describe 'Decision: a GitHub read that fails' {
 
     It 'the <Read> read that fails every attempt throws read_failed, naming "<Step>" with gh''s words verbatim' -ForEach @(
         @{ Read = 'author'; Step = 'read the author of issue #30' }
-        @{ Read = 'body';   Step = 'read the body of issue #30' }
-        @{ Read = 'state';  Step = 'read the body of issue #30' }
+        @{ Read = 'issue';  Step = 'read issue #30' }
+        @{ Read = 'body';   Step = 'read issue #30 (body: test)' }
+        @{ Read = 'state';  Step = 'read issue #30 (body: state)' }
+        @{ Read = 'comments'; Step = 'read the comments on issue #30' }
         @{ Read = 'labels'; Step = 'read the labels of issue #30' }
     ) {
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 3 -Message 'gh: Service Unavailable (HTTP 503) — try again later'
@@ -135,5 +155,104 @@ Describe 'Decision: a GitHub read that fails' {
         $result.Outcome | Should -Be 'read_failed'
         $result.Reason | Should -BeLike 'Could not read the author of issue #30*'
         if ($Output) { $result.Reason | Should -Match ([regex]::Escape($Output)) }
+    }
+
+    It 'an issue read that exits 0 with <Case> throws read_failed — never an empty issue' -ForEach @(
+        @{ Case = 'no output';       Output = '' }
+        @{ Case = 'output not JSON'; Output = '<html>Unicorn!</html>' }
+        @{ Case = 'no title';        Output = '{"title":null,"body":"","state":"open","labels":[]}' }
+        @{ Case = 'no state';        Output = '{"title":"Greet","body":"","state":"","labels":[]}' }
+    ) {
+        $result = InModuleScope Orchestrator -Parameters @{ Output = $Output } {
+            param($Output)
+            Mock gh { $global:LASTEXITCODE = 0; $Output }
+            try { Read-Issue -IssueNumber 30; $null } catch { Get-StageOutcome -ErrorRecord $_ }
+        }
+
+        $result.Outcome | Should -Be 'read_failed'
+        $result.Follows | Should -Be 'rethrow'
+        $result.Reason | Should -BeLike 'Could not read issue #30*no title or state*'
+    }
+
+    It 'a closed issue reads as REST words it — state closed, so the open test is false' {
+        Close-FakeIssue -Number 30
+
+        $open = InModuleScope Orchestrator { Test-IssueOpen -State (Read-Issue -IssueNumber 30).state }
+
+        $open | Should -BeFalse
+        Assert-JourneyClean
+    }
+
+    It 'the <Write> that fails once, then succeeds, is saved' -ForEach @(
+        @{ Write = 'body write';       Match = 'PATCH repos/.*/issues/30 ' }
+        @{ Write = 'required comment'; Match = 'POST repos/.*/issues/30/comments' }
+        @{ Write = 'plain comment';    Match = 'POST repos/.*/issues/30/comments' }
+    ) {
+        Set-FakeGhFailure -Match $Match -Times 1
+
+        $ended = InModuleScope Orchestrator -Parameters @{ Write = $Write } {
+            param($Write)
+            try {
+                switch ($Write) {
+                    'body write'       { Write-IssueBody -IssueNumber 30 -Body 'New body' -What 'test' }
+                    'required comment' { Add-Comment -Number 30 -Required -Body '🤖⏸ Needs your decision' }
+                    'plain comment'    { Add-Comment -Number 30 -Body '· noted' }
+                }
+                $null
+            } catch { Get-StageOutcome -ErrorRecord $_ }
+        }
+
+        $ended | Should -BeNullOrEmpty
+        if ($Write -eq 'body write') { (Get-FakeIssue 30).Body | Should -Be 'New body' }
+        else { @(Get-FakeComments -Issue 30).Count | Should -Be 1 }
+        @($global:FakeGitHub.Sleeps) | Should -Be @(10)
+        Assert-JourneyClean
+    }
+
+    It 'the <Write> that fails every attempt <Ends>' -ForEach @(
+        @{ Write = 'body write';       Match = 'PATCH repos/.*/issues/30 ';           Ends = 'throws write_failed'; Step = 'write the test of issue #30' }
+        @{ Write = 'required comment'; Match = 'POST repos/.*/issues/30/comments';    Ends = 'throws write_failed'; Step = 'post a comment on #30' }
+        @{ Write = 'plain comment';    Match = 'POST repos/.*/issues/30/comments';    Ends = 'is logged only';      Step = '' }
+    ) {
+        Set-FakeGhFailure -Match $Match -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
+        $before = (Get-FakeIssue 30).Body
+
+        $ended = InModuleScope Orchestrator -Parameters @{ Write = $Write } {
+            param($Write)
+            try {
+                switch ($Write) {
+                    'body write'       { Write-IssueBody -IssueNumber 30 -Body 'New body' -What 'test' }
+                    'required comment' { Add-Comment -Number 30 -Required -Body '🤖⏸ Needs your decision' }
+                    'plain comment'    { Add-Comment -Number 30 -Body '· noted' }
+                }
+                $null
+            } catch { Get-StageOutcome -ErrorRecord $_ }
+        }
+
+        if ($Step) {
+            $ended.Outcome | Should -Be 'write_failed'
+            $ended.Follows | Should -Be 'rethrow'
+            $ended.Reason | Should -BeLike "Could not $Step after 3 attempts:*"
+            $ended.Reason | Should -Match ([regex]::Escape('gh: Bad Gateway (HTTP 502)'))
+        } else {
+            $ended | Should -BeNullOrEmpty
+        }
+        (Get-FakeIssue 30).Body | Should -Be $before
+        Get-FakeComments -Issue 30 | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Sleeps) | Should -Be @(10, 30)
+        Assert-JourneyClean
+    }
+
+    It 'read_failed and write_failed both end the run as it is — <Outcome>' -ForEach @(
+        @{ Outcome = 'read_failed' }
+        @{ Outcome = 'write_failed' }
+    ) {
+        $ended = InModuleScope Orchestrator -Parameters @{ Outcome = $Outcome } {
+            param($Outcome)
+            Get-StageOutcome -Outcome $Outcome
+        }
+
+        $ended.Follows | Should -Be 'rethrow'
+        $ended.Advice | Should -BeNullOrEmpty
     }
 }
