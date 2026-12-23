@@ -274,8 +274,12 @@ try {
         $config.Output.Verbosity         = 'Normal'
         $config.CodeCoverage.Enabled     = $true
         # Pester's profiler-based coverage, not a breakpoint on every command of the module:
-        # the same lines counted, at a fraction of the cost per executed command.
-        $config.CodeCoverage.UseBreakpoints = $false
+        # the same lines counted, at a fraction of the cost per executed command. The setting
+        # exists from Pester 5.4; an older 5.x, which this command still accepts, keeps the
+        # breakpoint coverage: slower, but the same result.
+        if ($config.CodeCoverage.PSObject.Properties['UseBreakpoints']) {
+            $config.CodeCoverage.UseBreakpoints = $false
+        }
         # The module only: Orchestrator.psm1 and its lib/, stages/ and engines/. The
         # runnables beside it (this file, orchestrator.ps1, setup.ps1, …) and the
         # Settings Library are not the module and are not counted.
