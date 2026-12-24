@@ -160,8 +160,16 @@ the old one keeps working until it is deleted.
   step takes the token as `GH_TOKEN`; no step reads a stored token, and a workflow never falls
   back to another sign-in.
 - **Its lifetime:** in GitHub's words, "The installation access token will expire after 1
-  hour." It is never renewed: a run that outlasts it fails on its next GitHub call (HTTP 401),
-  as on a revoked token, and takes the usual failure path (the hourly check re-enters it).
+  hour." No step renews it: a step that outlasts it fails on its next GitHub call (HTTP 401),
+  as on a revoked token. The `implement` job alone signs in a second time, after its build step,
+  with the same pinned action, and its last step takes that new token. A build that outlasted
+  the first sign-in and left work on the runner is saved by that last step. It commits and
+  pushes the work to the issue's feature branch, through the same commit code and secrets
+  denylist, and starts the issue again from there, counted against the recovery pass's
+  re-entry cap. The first token reaches that step only as a value to test: GitHub's HTTP 401
+  for it tells an expired sign-in from any other failure. Every other job signs in once, and a
+  run that outlasts its token takes the usual failure path (the hourly check re-enters it). The
+  private key is held by the token steps only; the agent's build step never holds it.
 - **Its identity:** everything a workflow writes — comments, issues, pull requests, merges — is
   the App's bot account, `<slug>[bot]`, whatever author association GitHub reports for it. The
   token step passes the slug to the orchestrator, which recognises its own comments by that

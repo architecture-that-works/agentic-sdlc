@@ -2,10 +2,10 @@
 <#
     Decision table — check-token-scope.ps1: no secret sits in orchestrator.yml's workflow-level
     env, and no installer step runs after a checkout that stored credentials in the same
-    job, or with a secret in its own env; the App's private key is named only in the step
-    that makes the token; GH_TOKEN is never read from the secrets — in orchestrator.yml and
-    in template-update.yml. Each row writes one workflow, runs the check, and asserts the
-    exit code and the violation it names.
+    job, or with a secret in its own env; the App's private key is named only in a step
+    that makes the token, however many such steps a job has; GH_TOKEN is never read from
+    the secrets — in orchestrator.yml and in template-update.yml. Each row writes one
+    workflow, runs the check, and asserts the exit code and the violation it names.
 #>
 
 BeforeAll {
@@ -38,6 +38,10 @@ Describe 'Decision: check-token-scope' {
         @{ Case = 'an installer step with a secret in its env'; Exit = 1; Shape = 'secret-install,checkout'
            Line = "installer step (index 0) has secret 'GH_TOKEN' in its env" }
         @{ Case = 'the private key only in the step that makes the token, its token passed on'; Exit = 0; Shape = 'token,install,clean,use-token' }
+        # The implement job signs in a second time after its build step (#665).
+        @{ Case = 'two token steps in one job, a build between them, each token passed on'; Exit = 0; Shape = 'token,install,clean,use-token,token-again,use-token-again' }
+        @{ Case = 'two token steps in one job and the private key in the build between them'; Exit = 1; Shape = 'token,key-elsewhere,token-again'
+           Line = "'GH_APP_PRIVATE_KEY' at line 16 is outside the actions/create-github-app-token step" }
         @{ Case = 'the private key in another step''s env'; Exit = 1; Shape = 'token,key-elsewhere'
            Line = "'GH_APP_PRIVATE_KEY' at line 16 is outside the actions/create-github-app-token step" }
         @{ Case = 'the private key in the workflow-level env'; Exit = 1; Shape = 'token'; Env = "  GH_APP_PRIVATE_KEY: x`n"
@@ -59,6 +63,8 @@ Describe 'Decision: check-token-scope' {
                 'secret-install' { "      - name: Install`n        env:`n          GH_TOKEN: x`n        run: uv sync`n" }
                 'token'          { $script:Token }
                 'use-token'      { $script:UseToken }
+                'token-again'    { $script:Token.Replace('id: app-token', 'id: app-token-save') }
+                'use-token-again' { $script:UseToken.Replace('steps.app-token.', 'steps.app-token-save.') }
                 'key-elsewhere'  { "      - name: Sign`n        env:`n          KEY: `${{ secrets.GH_APP_PRIVATE_KEY }}`n        run: echo signed`n" }
                 'stored-token'   { "      - name: Comment`n        env:`n          GH_TOKEN: `${{ secrets.GH_TOKEN }}`n        run: gh issue comment 1 --body hi`n" }
             }

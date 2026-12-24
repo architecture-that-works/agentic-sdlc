@@ -614,8 +614,17 @@ function Test-WorktreeDirty {
     return [bool]$Status
 }
 
+# Decision: the message of the stash the return to the default branch makes for issue
+# -IssueNumber's work left on its feature branch — the one copy: the save of a build that
+# outlasted its sign-in finds that stash by it (Select-BranchSwitchStash, #665).
+function Format-BranchSwitchStashMessage {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    return "auto: pre-branch-switch from issue #$IssueNumber orchestrator"
+}
+
 # Always return to a clean, origin-synced default branch so the next issue starts fresh.
-# The stash the implement round saved comes back first.
+# The stash the implement round saved comes back first. Work left on the feature branch is
+# stashed (Format-BranchSwitchStashMessage); the branch and its local commits are kept.
 function Invoke-ReturnToDefaultBranch {
     param([int]$IssueNumber, $DefaultBranch, [bool]$Stashed)
     if ($Stashed) { git stash pop 2>&1 | Out-Null }
@@ -624,7 +633,7 @@ function Invoke-ReturnToDefaultBranch {
     if (Test-MustLeaveBranch -Current $curr -Default $DefaultBranch) {
         if (Test-WorktreeDirty -Status (git status --porcelain 2>$null)) {
             git stash push --include-untracked --quiet `
-                -m "auto: pre-branch-switch from issue #$IssueNumber orchestrator" 2>$null
+                -m (Format-BranchSwitchStashMessage -IssueNumber $IssueNumber) 2>$null
         }
         Write-Log "  ↩ Returning to $DefaultBranch (feature branch '$curr' preserved for human review)." -Color DarkGray
         git checkout --quiet $DefaultBranch 2>$null
