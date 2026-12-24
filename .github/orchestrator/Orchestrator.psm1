@@ -215,21 +215,9 @@ function Invoke-CommentRoute {
             return $stage
         }
         'revise' {
-            # Found by the branch rule (Get-IssuePR), not the title: a renamed issue
-            # still finds the PR that pr-resolve routed its feedback from.
-            if ((Get-IssuePR -IssueNumber $IssueNumber) -eq 0) {
-                Add-Comment -Number $IssueNumber -Body "· no open PR found for this issue — comment noted, but no revision started"
-                & $linkPR
-                return $false
-            }
-            # Queued at agent:backlog: its label event starts the implement run, and
-            # the hold moves into the carrier (approval_required), so ship holds the
-            # PR again. A pending run the queue replaces leaves the issue at
-            # agent:backlog, where the drain picks it up (#518).
-            Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'
-            Add-Comment -Number $IssueNumber -Body "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
+            $queued = Start-Revision -IssueNumber $IssueNumber
             & $linkPR
-            return $true
+            return $queued
         }
         'ack' {
             Add-Comment -Number $IssueNumber -Body "· comment noted"
@@ -270,15 +258,9 @@ function Test-WaitsOnDecisions {
                   @($State.open_questions | Where-Object { $_ }).Count -gt 0)
 }
 
-# Decision: the open questions were already asked (the carrier's questions_asked_at).
-function Test-QuestionsAsked {
-    param($State = $null)
-    return [bool]($State.PSObject.Properties['questions_asked_at'] -and $State.questions_asked_at)
-}
-
 # Decision: what the answer check found — 'pause' (its outcome's Follows), 'error' (the
-# check failed), 'no-reply' (no new owner comment to judge), 'open' (questions remain)
-# or 'answered'.
+# engine gave no checked answer on the reply), 'no-reply' (no new owner comment to
+# judge), 'open' (questions remain) or 'answered'.
 function Get-AnswerCheckVerdict {
     param($Check, [string]$Follows)
     if ($Follows -eq 'pause')     { return 'pause' }
@@ -327,7 +309,7 @@ function Invoke-RefinePath {
     # a pause or a retry may have cleared the label, or stopped the run between
     # recording the questions and asking them. Whether they were asked is read
     # from the carrier's questions_asked_at — never asked: the first ask posts
-    # them; already asked: the label only, so no second copy is posted.
+    # them; already asked: the hand-over without a message, so no second copy is posted.
     $state = Get-IssueState -IssueNumber $IssueNumber
     if (Test-WaitsOnDecisions -State $state) {
         $check   = Invoke-AnswerCheck -IssueNumber $IssueNumber
@@ -338,21 +320,21 @@ function Invoke-RefinePath {
                 return $false
             }
             'error' {
-                # Required: the issue stays at human:decision, where nothing looks again (#645).
-                Add-Comment -Number $IssueNumber -Required -Body "🤖⚠️ Could not check your reply — comment again to retry.`n``````text`n$($check.Error)`n``````"
-                return $false
+                # Nothing judged: the run ends red at agent:refining, and the recovery pass
+                # restarts it — the owner never has to comment twice (#655).
+                Stop-Stage -Outcome $check.Outcome -Message $check.Error
             }
             'no-reply' {
                 Write-Log "⏸ Issue #$IssueNumber waits on $($check.Open) decision(s); no new reply from the owner." -Color Yellow
                 if (Test-QuestionsAsked -State $state) {
-                    Set-AgentState -IssueNumber $IssueNumber -Label 'human:decision'
+                    Submit-OwnerHandover -IssueNumber $IssueNumber -Label 'human:decision'
                 } else {
                     Request-Decisions -IssueNumber $IssueNumber -Answered 0
                 }
                 return $false
             }
             'open' {
-                Request-Decisions -IssueNumber $IssueNumber -Answered $check.Answered
+                Request-Decisions -IssueNumber $IssueNumber -Answered $check.Answered -ReadAt $check.ReadAt -State $check.State
                 return $false
             }
         }
@@ -405,8 +387,8 @@ function Invoke-RefinePath {
                 return $false
             }
             if ((Get-AttemptVerdict -Attempt $attempt -MaxRetries $MaxRetries) -eq 'exhausted') {
-                Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Run.Stage -Reason $reason
-                Add-Comment -Number $IssueNumber -Body "🤖❌ Refine failed after $attempt attempts at $($Run.Stage) — needs you. Every attempt is listed in the issue's **Attempts** section; comment on this issue to retry.`n``````text`n$reason`n``````"
+                Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Run.Stage -Reason $reason `
+                    -Body "🤖❌ Refine failed after $attempt attempts at $($Run.Stage) — needs you. Every attempt is listed in the issue's **Attempts** section; comment on this issue to retry.`n``````text`n$reason`n``````"
                 Write-Log "❌ Alignment error for issue #$IssueNumber : $reason" -Color Red
                 return $false
             }
@@ -467,6 +449,17 @@ function Test-StashSaved {
 function Get-FirstReasonLine {
     param([string]$Reason)
     return ($Reason -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 1)
+}
+
+# Decision: the owner's message for a round that ends on 'fail' — the stage's own
+# (-OwnerMessage) when it wrote one, else the 🤖❌ comment with the error block of
+# -Reason and the outcome's -Advice when it has one.
+function Format-FailComment {
+    param([string]$Reason = '', [string]$Advice = '', [string]$OwnerMessage = '')
+    if ($OwnerMessage) { return $OwnerMessage }
+    $body = "🤖❌ Failed — needs you`n`n$(Format-ErrorBlock -Raw $Reason)"
+    if ($Advice) { $body += "`n`n$Advice" }
+    return $body
 }
 
 # Decision: what ship did — 'held' when it held the issue at human:approval rather than
@@ -565,13 +558,10 @@ function Invoke-ImplementRound {
             # same way on the same budget; an edit the engine refuses (#346) or conflict
             # markers left in a merged file (#367) are not changed by a retry either —
             # the owner's comment starts a new round that carries their guidance. A
-            # stage that already told the owner posted its own comment (no Advice).
+            # stage that wrote its own message to the owner passes it on the stop.
             if ($ended.Follows -eq 'fail') {
-                Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Run.Stage -Reason $reason
-                if ($ended.Advice) {
-                    $errBlock = Format-ErrorBlock -Raw $reason
-                    Add-Comment -Number $IssueNumber -Body "🤖❌ Failed — needs you`n`n$errBlock`n`n$($ended.Advice)"
-                }
+                Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Run.Stage -Reason $reason `
+                    -Body (Format-FailComment -Reason $reason -Advice "$($ended.Advice)" -OwnerMessage $ended.OwnerMessage)
                 Write-Log "⛔ Issue #$IssueNumber — $reason" -Color Red
                 return
             }
@@ -592,9 +582,8 @@ function Invoke-ImplementRound {
                 return
             }
             if ((Get-AttemptVerdict -Attempt $attempt -MaxRetries $MaxRetries) -eq 'exhausted') {
-                Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Run.Stage -Reason $reason
                 $errBlock = Format-ErrorBlock -Raw $reason
-                Add-Comment -Number $IssueNumber -Body ("🤖❌ Failed after $attempt attempts — needs you`n`n" +
+                Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Run.Stage -Reason $reason -Body ("🤖❌ Failed after $attempt attempts — needs you`n`n" +
                     "The last attempt failed at **$($Run.Stage)**:`n`n$errBlock`n`n" +
                     "Every attempt is listed in the issue's **Attempts** section. Fix it hands-on, or explain what " +
                     "should change, then comment on this issue (for example ""retry"", or your guidance) — that " +
@@ -734,26 +723,21 @@ function Invoke-Orchestration {
 
     } catch {
         # A GitHub read or write that failed after its retries (read_failed, the owner's
-        # decision on #635; write_failed, #645) is not the issue's failure: logged and
+        # decision on #635; write_failed, #645), or a reply the engine gave no checked
+        # answer on (unchecked_reply, #655), is not the issue's failure: logged and
         # rethrown, so the run ends red with no 🤖❌ comment and no agent:failed; the hourly
         # pass or the next event re-enters it.
         $ended = Get-StageOutcome -ErrorRecord $_
         if ($ended.Follows -eq 'rethrow') {
-            $call = if ($ended.Outcome -eq 'write_failed') { 'write' } else { 'read' }
-            Write-Log "❌ A GitHub $call failed for issue #$IssueNumber — the run ends with no label change:`n$(Format-ErrorBlock -Raw $ended.Reason)" -Color Red
+            Write-Log "❌ Issue #$IssueNumber ended on $($ended.Outcome) — the run ends red, its label left as it is:`n$(Format-ErrorBlock -Raw $ended.Reason)" -Color Red
             throw
         }
         # ── any error → failed ────────────────────────────────────────────────
-        $failReason = $_.Exception.Message
-        $errBlock = Format-ErrorBlock -Raw "$_"
-        Add-Comment -Number $IssueNumber -Body "🤖❌ Orchestrator Error`n`n$errBlock"
+        # Through the agent:failed hand-over: the error comment is posted first, so it is
+        # there even when the label cannot move (#480); a label that cannot move ends the run red.
         Write-Log "❌ Orchestrator error for issue #$IssueNumber : $_" -Color Red
-        # The single owner-approved try/catch (decision on #480): the error comment above is always posted.
-        try {
-            Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $run.Stage -Reason $failReason
-        } catch {
-            Write-Log "  ⚠️ Could not set agent:failed for issue #$IssueNumber : $_" -Color Yellow
-        }
+        Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $run.Stage -Reason $_.Exception.Message `
+            -Body "🤖❌ Orchestrator Error`n`n$(Format-ErrorBlock -Raw "$_")"
     } finally {
         Release-OrchestratorLock
         Invoke-ReturnToDefaultBranch -IssueNumber $IssueNumber -DefaultBranch $ctx.DefaultBranch -Stashed $run.Stashed

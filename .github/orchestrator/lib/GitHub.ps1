@@ -34,21 +34,23 @@ function Set-IssueLabel {
     # frequent gh call in a drain — so moving it onto the near-idle REST budget is
     # the biggest GraphQL lever. A swap is two REST calls (DELETE then POST) rather
     # than one GraphQL edit; REST capacity is plentiful, so that trade is worth it.
+    # Each is retried like every other write (Invoke-GhWrite): one that still fails
+    # throws write_failed, so no run goes on as if the label had moved (#655).
     if ($Remove) {
         # URL-encode the label name — it is a path segment. agent:* labels work
         # unencoded, but a future label with a space or slash would not; gh api
         # passes the path through without re-encoding (%3A stays %3A).
         $removeEnc = [uri]::EscapeDataString($Remove)
-        $out = gh api --method DELETE "repos/$KanbanRepo/issues/$Number/labels/$removeEnc" 2>&1 | Out-String
-        # 404 just means the label was already absent — not worth surfacing.
-        if ($LASTEXITCODE -ne 0 -and -not (Test-LabelAbsent -Output $out)) {
-            Write-Log "  ⚠️ Failed to remove label '$Remove' on #${Number}: $($out.Trim())" -Color Yellow
+        $null = Invoke-GhWrite -Step "remove the label $Remove from #$Number" -Block {
+            $out = gh api --method DELETE "repos/$KanbanRepo/issues/$Number/labels/$removeEnc" 2>&1 | Out-String
+            # 404 just means the label was already absent: the removal is done.
+            if ($LASTEXITCODE -ne 0 -and (Test-LabelAbsent -Output $out)) { $global:LASTEXITCODE = 0 }
+            $out
         }
     }
     if ($Add) {
-        $out = gh api --method POST "repos/$KanbanRepo/issues/$Number/labels" -f "labels[]=$Add" 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) {
-            Write-Log "  ⚠️ Failed to add label '$Add' on #${Number}: $($out.Trim())" -Color Yellow
+        $null = Invoke-GhWrite -Step "add the label $Add to #$Number" -Block {
+            gh api --method POST "repos/$KanbanRepo/issues/$Number/labels" -f "labels[]=$Add" 2>&1 | Out-String
         }
     }
 }
@@ -1130,12 +1132,15 @@ function Resume-PausedIssues {
         return
     }
 
+    # Each due issue in its own catch: one whose write fails is logged and does not stop the others.
     foreach ($d in $due) {
         # Clear the pause first: Restart-Issue re-reads the carrier, so writing this
         # older state object after it would undo its attempt reset.
-        $cleared = Get-PauseClear -State $d.State
-        if ($cleared) { Set-PlanningState -IssueNumber $d.Number -State $cleared }
-        $went = Restart-Issue -IssueNumber $d.Number -Reason 'usage limit lifted'
+        $went = try {
+            $cleared = Get-PauseClear -State $d.State
+            if ($cleared) { Set-PlanningState -IssueNumber $d.Number -State $cleared }
+            Restart-Issue -IssueNumber $d.Number -Reason 'usage limit lifted'
+        } catch { Write-Log "  ⚠️ Issue #$($d.Number): $($_.Exception.Message)" -Color Yellow; $null }
         if ($went) {
             Write-Log "▶ Issue #$($d.Number) resumed ($went)." -Color Green
         } else {
@@ -1163,15 +1168,54 @@ function Update-FailedState {
     return $state
 }
 
+# The agent:failed hand-over: -Body tells the owner why, then failed_at and failed_reason
+# go into the carrier, then the label (Submit-OwnerHandover). Every agent:failed with a
+# message goes through here; a pull request closed unmerged alone sets it label first.
 function Set-AgentFailedState {
-    param([int]$IssueNumber, [string]$FailedAt, [string]$Reason)
+    param([int]$IssueNumber, [string]$FailedAt, [string]$Reason, [Parameter(Mandatory)][string]$Body)
 
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($state) {
-        Set-PlanningState -IssueNumber $IssueNumber -State (Update-FailedState -State $state -FailedAt $FailedAt -Reason $Reason)
+    $state  = Get-IssueState -IssueNumber $IssueNumber
+    $failed = if ($state) { Update-FailedState -State $state -FailedAt $FailedAt -Reason $Reason } else { $null }
+    Submit-OwnerHandover -IssueNumber $IssueNumber -Label 'agent:failed' -Body $Body -State $failed
+}
+
+# Decision: the open questions were already asked (the carrier's questions_asked_at).
+function Test-QuestionsAsked {
+    param($State = $null)
+    return [bool]($State -and $State.PSObject.Properties['questions_asked_at'] -and $State.questions_asked_at)
+}
+
+# Decision: a hand-over to -Label may go without a message — only back to human:decision,
+# and only when the carrier -State records that the questions were already asked.
+function Test-HandoverMessageOptional {
+    param([string]$Label, $State = $null)
+    return $Label -eq 'human:decision' -and (Test-QuestionsAsked -State $State)
+}
+
+# The one hand-over of the turn to the owner (#655): human:decision, human:approval or
+# agent:failed. In a fixed order — -Body as a required comment, then -State into the
+# carrier when given, then the label, always last. A post or a write that still fails
+# throws write_failed and the label has not moved, so the issue is still the agent's and
+# the recovery pass retries it: an issue never waits on the owner without a message that
+# says so. -Body may be left out only when the carrier shows the questions were asked
+# (Test-HandoverMessageOptional); otherwise it throws before anything is written.
+function Submit-OwnerHandover {
+    param(
+        [Parameter(Mandatory)][int]$IssueNumber,
+        [Parameter(Mandatory)][ValidateSet('human:decision', 'human:approval', 'agent:failed')][string]$Label,
+        [string]$Body = '',
+        [pscustomobject]$State = $null
+    )
+    if ($Body) {
+        Add-Comment -Number $IssueNumber -Required -Body $Body
+    } else {
+        $carrier = if ($State) { $State } else { Get-IssueState -IssueNumber $IssueNumber }
+        if (-not (Test-HandoverMessageOptional -Label $Label -State $carrier)) {
+            throw "Submit-OwnerHandover: issue #$IssueNumber cannot go to $Label without a message — no message has told the owner."
+        }
     }
-
-    Set-AgentState -IssueNumber $IssueNumber -Label 'agent:failed'
+    if ($State) { Set-PlanningState -IssueNumber $IssueNumber -State $State }
+    Set-AgentState -IssueNumber $IssueNumber -Label $Label
 }
 
 # Decision: the board lane of state label -Label, from $StateLabels (lib/Config.ps1) — the
@@ -1376,13 +1420,12 @@ function Add-ShippedStopComment {
 
 # Ends a round whose attempt failed before the agent ran with the same reason as the
 # attempt before it (Get-RepeatDecision 'stop', #565): agent:failed at -Stage with
-# -Reason, and one 🤖❌ comment naming the repeated reason. The attempt is recorded
-# by the caller, as every failed attempt is.
+# -Reason, through the agent:failed hand-over with one 🤖❌ comment naming the repeated
+# reason. The attempt is recorded by the caller, as every failed attempt is.
 function Stop-RepeatedRound {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][string]$Stage, [string]$Reason = '')
-    Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Stage -Reason $Reason
     $errBlock = Format-ErrorBlock -Raw $Reason
-    Add-Comment -Number $IssueNumber -Body ("🤖❌ Stopped — the same failure happened twice before the agent ran at **$Stage**`n`n" +
+    Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt $Stage -Reason $Reason -Body ("🤖❌ Stopped — the same failure happened twice before the agent ran at **$Stage**`n`n" +
         "$errBlock`n`nAnother attempt would fail the same way, so none was started. Every attempt is listed in the " +
         "issue's **Attempts** section. Fix the cause, then comment on this issue — that starts a new round.")
     Write-Log "⛔ Issue #$IssueNumber — the same failure twice before the agent ran at $Stage; round stopped." -Color Red

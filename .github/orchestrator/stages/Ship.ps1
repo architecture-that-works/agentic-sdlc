@@ -688,10 +688,13 @@ function Invoke-ShipRequiredChecks {
 # The human-approval hold, decided from the actual diff once CI is green
 # (Get-HoldDecision). A held PR is released to the owner (#377): ready is the PR to
 # merge. It never merges it and never enables auto-merge — only the owner merges a
-# held PR. The issue is labelled human:approval, a state the orchestrator sets like
-# human:decision; the owner can also add the label by hand to hold any issue. The
-# diffstat is read only on the hold path, and only when files are held — the owner
-# is about to read that list and decide on it. Returns $true when it held.
+# held PR. The issue goes to human:approval through the owner hand-over
+# (Submit-OwnerHandover): the hold comment, then the hold record, then the label last
+# — Test-ShipAlreadyHeld needs both, so a label that cannot move leaves the hold
+# unrecognised and the next ship announces it again. The owner can also add the label
+# by hand to hold any issue. The diffstat is read only on the hold path, and only when
+# files are held — the owner is about to read that list and decide on it. Returns
+# $true when it held.
 function Invoke-ShipHold {
     param([int]$IssueNumber, [int]$PRNumber, [string]$Sha, [bool]$LocalCi)
     $governance = @(Get-GovernanceFiles -PRNumber $PRNumber)
@@ -702,17 +705,13 @@ function Invoke-ShipHold {
     if (-not $decision.Hold) { return $false }
 
     $null = Set-PRReady -PRNumber $PRNumber
-    Set-AgentState -IssueNumber $IssueNumber -Label 'human:approval'
     $stat = if ($decision.HeldFiles.Count -gt 0) { Get-PRDiffstat -PRNumber $PRNumber } else { @{} }
-    Add-Comment -Number $IssueNumber -Body (Format-HoldComment -PRNumber $PRNumber -Sha $Sha -Reason $decision.Reason `
-        -HeldFiles $decision.HeldFiles -Diffstat $stat -LocalCi $LocalCi)
-    # Re-read after the label move, so whatever it wrote to the carrier is kept.
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($state) {
-        Set-PlanningState -IssueNumber $IssueNumber -State (New-HoldRecordState -State $state -PRNumber $PRNumber -Sha $Sha -Now (Get-Date))
-    } else {
+    $hold = if ($state) { New-HoldRecordState -State $state -PRNumber $PRNumber -Sha $Sha -Now (Get-Date) } else { $null }
+    if (-not $hold) {
         Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — the hold is not recorded, so a repeated ship announces it again." -Color Yellow
     }
+    Submit-OwnerHandover -IssueNumber $IssueNumber -Label 'human:approval' -State $hold `
+        -Body (Format-HoldComment -PRNumber $PRNumber -Sha $Sha -Reason $decision.Reason -HeldFiles $decision.HeldFiles -Diffstat $stat -LocalCi $LocalCi)
     Write-Log "⏸ Issue #$IssueNumber held for human approval — $($governance.Count) governance, $($proposed.Count) proposed file(s)." -Color Yellow
     return $true
 }
@@ -837,7 +836,13 @@ function Complete-HeldPR {
             Write-Log "PR #$PRNumber closed unmerged; issue #$issue is closed — left without a state label." -Color DarkGray
         }
         default {
-            Set-AgentFailedState -IssueNumber $issue -FailedAt 'review' -Reason "PR #$PRNumber was closed without merging."
+            # Label first, the one agent:failed outside the owner hand-over (#655): the
+            # owner closed the PR, so they know, and their next comment must restart it.
+            $state = Get-IssueState -IssueNumber $issue
+            if ($state) {
+                Set-PlanningState -IssueNumber $issue -State (Update-FailedState -State $state -FailedAt 'review' -Reason "PR #$PRNumber was closed without merging.")
+            }
+            Set-AgentState -IssueNumber $issue -Label 'agent:failed'
             Add-Comment -Number $issue -Body ("🤖⏸ PR #$PRNumber closed without merging`n`n" +
                 'Comment on this issue with what should change; the next attempt starts from your comment.')
             Write-Log "⏸ Issue #$issue — PR #$PRNumber closed unmerged; waiting on the owner's comment." -Color Yellow

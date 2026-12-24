@@ -12,8 +12,10 @@
     gh's last output verbatim. A read that succeeds decides as before: an untrusted author
     is $false, a body with no AGENT-STATE block the default (unrefined) carrier, a block
     that is not JSON $null, an issue with no labels @(), an issue that serves no dependency summary $null. The body write (Write-IssueBody)
-    and a required comment (Add-Comment -Required) go through Invoke-GhWrite: the same
-    retries, then write_failed; any other comment is retried and then only logged.
+    a required comment (Add-Comment -Required) and a label added or removed (Set-IssueLabel)
+    go through Invoke-GhWrite: the same retries, then write_failed — a removal answered 404
+    is done; any other comment is retried and then only logged. A hand-over to the owner
+    (Submit-OwnerHandover, #655) whose message cannot be posted leaves the label where it was.
 
     Each row runs the read in the module's scope on the one fake gh, its failures scripted
     with Set-FakeGhFailure; the back-off is recorded in Sleeps, never waited.
@@ -267,6 +269,8 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Write = 'body write';       Match = 'PATCH repos/.*/issues/30 ';           Ends = 'throws write_failed'; Step = 'write the test of issue #30' }
         @{ Write = 'required comment'; Match = 'POST repos/.*/issues/30/comments';    Ends = 'throws write_failed'; Step = 'post a comment on #30' }
         @{ Write = 'plain comment';    Match = 'POST repos/.*/issues/30/comments';    Ends = 'is logged only';      Step = '' }
+        @{ Write = 'label add';        Match = 'POST repos/.*/issues/30/labels';      Ends = 'throws write_failed'; Step = 'add the label agent:refining to #30' }
+        @{ Write = 'label remove';     Match = 'DELETE repos/.*/issues/30/labels';    Ends = 'throws write_failed'; Step = 'remove the label agent:backlog from #30' }
     ) {
         Set-FakeGhFailure -Match $Match -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
         $before = (Get-FakeIssue 30).Body
@@ -278,6 +282,8 @@ Describe 'Decision: a GitHub read that fails' {
                     'body write'       { Write-IssueBody -IssueNumber 30 -Body 'New body' -What 'test' }
                     'required comment' { Add-Comment -Number 30 -Required -Body '🤖⏸ Needs your decision' }
                     'plain comment'    { Add-Comment -Number 30 -Body '· noted' }
+                    'label add'        { Set-IssueLabel -Number 30 -Add 'agent:refining' }
+                    'label remove'     { Set-IssueLabel -Number 30 -Remove 'agent:backlog' }
                 }
                 $null
             } catch { Get-StageOutcome -ErrorRecord $_ }
@@ -294,6 +300,38 @@ Describe 'Decision: a GitHub read that fails' {
         (Get-FakeIssue 30).Body | Should -Be $before
         Get-FakeComments -Issue 30 | Should -BeNullOrEmpty
         @($global:FakeGitHub.Sleeps) | Should -Be @(10, 30)
+        Assert-JourneyClean
+    }
+
+    It 'a label removal answered 404 — the label already absent — is done, not retried' {
+        $ended = InModuleScope Orchestrator {
+            try { Set-IssueLabel -Number 30 -Remove 'human:decision'; $null } catch { Get-StageOutcome -ErrorRecord $_ }
+        }
+
+        $ended | Should -BeNullOrEmpty
+        Get-FakeStateLabel 30 | Should -Be 'agent:backlog'
+        $global:FakeGitHub.Sleeps | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'the hand-over to <Label> whose message fails every attempt throws write_failed, the label not moved to the owner' -ForEach @(
+        @{ Label = 'human:decision' }
+        @{ Label = 'human:approval' }
+        @{ Label = 'agent:failed' }
+    ) {
+        Set-FakeGhFailure -Match 'POST repos/.*/issues/30/comments' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
+        $before = (Get-FakeIssue 30).Body
+
+        $ended = InModuleScope Orchestrator -Parameters @{ Label = $Label } {
+            param($Label)
+            try { Submit-OwnerHandover -IssueNumber 30 -Label $Label -Body '🤖⏸ Your turn' -State (Get-IssueState -IssueNumber 30); $null }
+            catch { Get-StageOutcome -ErrorRecord $_ }
+        }
+
+        $ended.Outcome | Should -Be 'write_failed'
+        Get-FakeStateLabel 30 | Should -Be 'agent:backlog'
+        (Get-FakeIssue 30).Body | Should -Be $before
+        @($global:FakeGitHub.Calls | Where-Object { $_ -match '--method (POST|DELETE) \S+/issues/30/labels' }) | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 

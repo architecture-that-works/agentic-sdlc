@@ -154,6 +154,13 @@ flowchart LR
   comment counts; run by hand on your login, its comments start with 🤖 or ·. No @-mention or
   keyword is needed. Edits to
   the issue body do not trigger anything — add a short comment after editing.
+- **You never comment twice.** A label moves to you only after the message that says so is
+  posted: when GitHub fails that post, the run ends red and the issue keeps its `agent:*`
+  label until the recovery pass posts it. And a reply that nothing answered — GitHub failed,
+  or the run died, before it was read — is taken up by the recovery pass once the issue has
+  been quiet for `StuckAfterMinutes`, at `human:decision`, `human:approval` or `agent:failed`
+  alike, up to `MaxReconcile` times, then `agent:failed` with a message. In a rare case a
+  message arrives twice; it never stays away.
 - **Failures retry themselves.** Test failures, review rejections, red CI (with its log) and
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.

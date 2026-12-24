@@ -939,9 +939,8 @@ function Invoke-Implement {
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
                 -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
 
-            Add-Comment -Number $IssueNumber -Body (Format-MarkersLeftComment -MarkerFiles $markerFiles -Branch $branch -DefaultBranch $KanbanDefaultBranch)
-
-            Stop-Stage -Outcome blocked -AttemptRecorded -Message $reason
+            Stop-Stage -Outcome blocked -AttemptRecorded -Message $reason `
+                -OwnerMessage (Format-MarkersLeftComment -MarkerFiles $markerFiles -Branch $branch -DefaultBranch $KanbanDefaultBranch)
         }
 
         if ($ending.Name -eq 'refused') {
@@ -971,9 +970,8 @@ function Invoke-Implement {
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
                 -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
 
-            Add-Comment -Number $IssueNumber -Body (Format-RefusalComment -RefusedFiles $refused -Branch $branch -PushNote $pushNote -Repo $KanbanRepo -DefaultBranch $KanbanDefaultBranch)
-
-            Stop-Stage -Outcome blocked -AttemptRecorded -Message $reason
+            Stop-Stage -Outcome blocked -AttemptRecorded -Message $reason `
+                -OwnerMessage (Format-RefusalComment -RefusedFiles $refused -Branch $branch -PushNote $pushNote -Repo $KanbanRepo -DefaultBranch $KanbanDefaultBranch)
         }
 
         if ($ending.Name -eq 'tests-failed') {
@@ -1022,8 +1020,8 @@ function Invoke-Implement {
                 -Attempt $runAttempt -Max $maxR `
                 -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
                 -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
-            Add-Comment -Number $IssueNumber -Body (Format-NothingBuiltComment -LeftUndone $ending.Items)
-            Stop-Stage -Outcome blocked -AttemptRecorded -Message "Nothing was built for issue #$IssueNumber — the issue stays open."
+            Stop-Stage -Outcome blocked -AttemptRecorded -Message "Nothing was built for issue #$IssueNumber — the issue stays open." `
+                -OwnerMessage (Format-NothingBuiltComment -LeftUndone $ending.Items)
         }
 
         Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason '' `
