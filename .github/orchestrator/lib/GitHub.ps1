@@ -90,6 +90,13 @@ $KanbanPrdEndMarker   = '<!-- AGENT-PRD:END -->'
 $KanbanDecisionsBeginMarker = '<!-- DECISIONS:BEGIN -->'
 $KanbanDecisionsEndMarker   = '<!-- DECISIONS:END -->'
 
+# INHERITED-DECISIONS bounds the parent's owner decisions that plan copies into each child
+# of a split (Format-InheritedDecisions, Plan.ps1, #667). Apart from DECISIONS, which
+# Set-DecisionSection rewrites from the child's own carrier; the BEGIN line also ends the
+# list section above it, so Get-IssueSectionLines never reads the block as criteria.
+$KanbanInheritedBeginMarker = '<!-- INHERITED-DECISIONS:BEGIN -->'
+$KanbanInheritedEndMarker   = '<!-- INHERITED-DECISIONS:END -->'
+
 # ATTEMPTS is the failure history: every failed attempt (stage, what failed, when)
 # and the current status, so the next attempt — agent or human — sees what was tried.
 $KanbanAttemptsBeginMarker = '<!-- ATTEMPTS:BEGIN -->'

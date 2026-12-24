@@ -141,18 +141,18 @@ Standalone invocation:
 
 ```pwsh
 # For an epic (the carrier's estimate ≥ DecomposeThreshold): dedupe → PRD synthesis →
-# child emission. Returns how the plan ended: split, held (on the dedupe question) or
+# child emission. Returns how the plan ended: split, held (on an open question) or
 # closed (the owner chose fold or drop) — never done for an epic.
 Import-Module .github/orchestrator/Orchestrator.psd1
 Invoke-Plan -IssueNumber 42
 ```
 
-The orchestrator (`Invoke-Orchestration -From refine`) calls the same function directly. On success the function marks `readiness.planned` in the issue-carried AGENT-STATE block. Sharing key terms with an open issue or an `.out-of-scope.md` heading aborts nothing: one checked call (`dedupe.schema.json` beside this skill) judges whether a candidate covers one of the epic's requirements. A covered requirement holds the epic at `human:decision` through one open question — fold into #N (A), split anyway, or drop — without flipping readiness; the owner's chosen option is carried out on the next run and never asked again. A PRD with zero children fails the attempt.
+The orchestrator (`Invoke-Orchestration -From refine`) calls the same function directly. On success the function marks `readiness.planned` in the issue-carried AGENT-STATE block. Sharing key terms with an open issue or an `.out-of-scope.md` heading aborts nothing: one checked call (`dedupe.schema.json` beside this skill) judges whether a candidate covers one of the epic's requirements. A covered requirement holds the epic at `human:decision` through one open question — fold into #N (A), split anyway, or drop — without flipping readiness; the owner's chosen option is carried out on the next run and never asked again. An epic whose carrier still holds an open question is held the same way: the owner is asked first, and the epic is split only once every question is answered, so each child gets the owner's decisions. A PRD with zero children fails the attempt.
 
 ## Planner note — when a child needs a human
 
-The orchestrator reads two signals from the issue carrier — blast radius (`## Architecture
-Impact`) and `open_questions[]`. When the blast radius is wide or questions are open, the child
+The orchestrator reads the blast radius from the issue carrier (`## Architecture Impact`'s
+record). No question is open at a split. When the blast radius is wide, the child
 gets a *Planner note* in its body asking refine to confirm the decisions with the owner. It is a
 note, not a label: refine decides whether a question is genuinely open.
 

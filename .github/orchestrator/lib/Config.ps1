@@ -651,8 +651,9 @@ function Get-RunStartLabels {
 # before it; a repeat ends the round at once on agent:failed (Stop-RepeatedRound).
 $StageOutcomes = [ordered]@{
     done        = @{ Follows = 'next' }
-    # Plan held an epic on its dedupe question: the refine run's readiness gate fails on
-    # the open question and asks the owner (human:decision) — never a build.
+    # Plan held an epic on its dedupe question, or on a question still open before the
+    # split (#667): the refine run's readiness gate fails on the open question and asks
+    # the owner (human:decision) — never a build.
     held        = @{ Follows = 'next' }
     no_change   = @{ Follows = 'close' }
     closed      = @{ Follows = 'close' }
