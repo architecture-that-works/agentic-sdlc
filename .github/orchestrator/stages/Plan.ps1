@@ -211,18 +211,48 @@ function Format-ChildIssue {
     return $body.TrimEnd()
 }
 
-# The body of one child issue from the planner's child object: its sections, and the
-# advisory planner note when it needs the owner. New-AgentIssue
-# adds the `Parent: #<n>` line.
+# The body of one child issue from the planner's child object: its sections, then the
+# parent's owner decisions (-Inherited: Format-InheritedDecisions) and the advisory planner
+# note when it needs the owner. New-AgentIssue adds the `Parent: #<n>` line. An empty
+# -Inherited gives today's body, byte for byte.
 function Format-PlanChildBody {
     param(
         [Parameter(Mandatory)][pscustomobject]$Child,
         [Parameter(Mandatory)][object[]]$Headings,
-        [bool]$NeedsOwner = $false
+        [bool]$NeedsOwner = $false,
+        [string]$Inherited = ''
     )
     $sections = if ($Child.PSObject.Properties['sections'] -and $Child.sections) { $Child.sections } else { @{} }
     $note = if ($NeedsOwner) { '_Planner note: wide blast radius or open questions — refine should confirm the decisions with the owner._' } else { '' }
-    return Format-ChildIssue -Headings $Headings -Sections $sections -Footer $note
+    $footer = @($Inherited, $note | Where-Object { $_ }) -join "`n`n"
+    return Format-ChildIssue -Headings $Headings -Sections $sections -Footer $footer
+}
+
+# Decision: a decided record is the owner's when its decided_by is neither refine nor empty
+# (#667). Only two writers set it: the questioning ('refine') and the answer check (the
+# commenter's login). The one copy of that test.
+function Test-OwnerDecision {
+    param($Record)
+    if (-not $Record -or -not $Record.PSObject.Properties['decided_by']) { return $false }
+    $by = "$($Record.decided_by)".Trim()
+    return [bool]$by -and $by -ne 'refine'
+}
+
+# Decision: the parent's owner decisions as the section plan writes into every child of a
+# split (#667) — '' when the owner decided nothing, else the INHERITED-DECISIONS block: one
+# intro line, then `- <text> → <decision> (#<parent>)` per owner decision in carrier order,
+# copied word for word from the carrier, never written by a model.
+function Format-InheritedDecisions {
+    param([object[]]$Decided = @(), [Parameter(Mandatory)][int]$ParentNumber)
+    $owner = @($Decided | Where-Object { Test-OwnerDecision -Record $_ })
+    if ($owner.Count -eq 0) { return '' }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add($KanbanInheritedBeginMarker)
+    $lines.Add("Decided by the owner on parent #${ParentNumber}; they apply where they concern this issue:")
+    $lines.Add('')
+    foreach ($q in $owner) { $lines.Add("- $($q.text) → $($q.decision) (#$ParentNumber)") }
+    $lines.Add($KanbanInheritedEndMarker)
+    return $lines -join "`n"
 }
 
 # ── Lean PRD body section ───────────────────────────────────────────────────
@@ -597,6 +627,8 @@ function Invoke-PlanDecomposition {
     $openCount = Measure-OpenQuestions -State $state
     $allNeedOwner = Test-PlanNeedsOwner -NarrowBlast $narrow -OpenQuestionCount $openCount
     Write-Log "  Heuristic: narrowBlast=$narrow openQuestions=$openCount → every child needs the owner = $allNeedOwner" -Color DarkGray
+    # The owner's decisions on this issue go into every child, from the carrier just read (#667).
+    $inherited = Format-InheritedDecisions -Decided @($state.decided_questions) -ParentNumber $IssueNumber
 
     # ── 5. Child-issue emission ─────────────────────────────────────────────
     $children = @(Select-PrdChildren -Prd $prd)
@@ -611,7 +643,7 @@ function Invoke-PlanDecomposition {
     foreach ($c in $children) {
         $needsOwner = Test-ChildNeedsOwner -Child $c -AllNeedOwner $allNeedOwner
         $number = New-AgentIssue -ParentNumber $IssueNumber -Title "$($c.title)" `
-            -Body (Format-PlanChildBody -Child $c -Headings $headings -NeedsOwner $needsOwner)
+            -Body (Format-PlanChildBody -Child $c -Headings $headings -NeedsOwner $needsOwner -Inherited $inherited)
         if ($number) {
             $created.Add($number)
             $emitted.Add([pscustomobject]@{ Number = $number; Title = "$($c.title)"; NeedsOwner = $needsOwner })

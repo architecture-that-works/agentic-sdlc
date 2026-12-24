@@ -545,6 +545,12 @@ RULES:
 - If a reply is ambiguous, defers the choice, contradicts itself, or opens a trade-off the owner
   has not settled, the question stays "open": write a short follow_up saying exactly what is
   still needed, offering the concrete options.
+- A reply that only points to another issue, comment, PR or document ("as decided on #122",
+  "see the thread above") without saying what was decided leaves the question "open": no
+  later stage can follow the pointer. Its follow_up asks the owner to write the decision
+  itself in this issue, offering the question's options. A reply that points elsewhere and
+  also states the decision is "answered" with that stated decision. Never guess what a
+  pointer holds.
 - If the replies raise a new decision, add it to new_questions with your recommendation and
   two genuine alternatives.
 - Never invent an answer the owner did not give.

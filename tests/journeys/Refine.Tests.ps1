@@ -6,7 +6,8 @@
     start, an engine that breaks while it reads a reply or gives no checked answer on it, a follow-up that cannot be
     posted and is asked once by the recovery pass, a reply posted while another is checked, a body reshaped to the issue template, a bare issue given every template heading
     when the engine's rewrite leaves one out or cannot be read, an epic split into child issues
-    that ends at agent:split and closes with its last child, a split run again or that creates no child, a
+    that ends at agent:split and closes with its last child (each child holding the owner's
+    decisions on it, never refine's), a split run again or that creates no child, a
     plan read from its checked answer and proposing paths outside the writable ones, the
     architect's placement call (placement written; unknown when it ends without an answer), its Docs
     read subsection (entries, "none", an off-site link), a plan
@@ -797,6 +798,43 @@ Describe 'Refine journey' {
         $done.Count | Should -Be 1
         $done[0].Body | Should -Match 'every child is now closed'
         foreach ($child in $created) { $done[0].Body | Should -Match ([regex]::Escape("#$($child.Number) — $($child.Title) (completed)")) }
+        # The owner decided nothing: no child carries inherited decisions.
+        foreach ($child in $created) { $child.Body | Should -Not -Match 'INHERITED-DECISIONS' }
+        Assert-JourneyClean
+    }
+
+    It 'splits an epic the owner decided on into children that each hold the owner''s decision and the parent''s number, never refine''s' {
+        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
+        # The owner decided the time limit on the parent before it was split (an answer the
+        # answer check recorded under their login); the questioning adds refine's own.
+        $owner = [ordered]@{ text = 'Time limit per test?'; raised_by = 'refine'; decided_by = 'owner-login'
+            decision = '5 seconds'; timestamp = '2026-12-20T10:00:00Z' }
+        Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Estimate $threshold -Priority 'P2' `
+            -Body (New-PlannedIssueBody -Number 13 -Unplanned -State @{ decided_questions = @($owner) })
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        $children = @('Greet by name on the home page', 'Greet by name on the about page', 'Greet by name on the contact page')
+        Add-EngineResult -Task Plan -Answer (New-PrdAnswer -Titles $children)
+
+        $null = Invoke-Orchestration -IssueNumber 13 -From refine
+
+        # Both decisions are in the parent's carrier: the owner's and refine's.
+        @((Get-CarrierState 13).decided_questions.decided_by) | Should -Contain 'owner-login'
+        @((Get-CarrierState 13).decided_questions.decided_by) | Should -Contain 'refine'
+
+        Get-FakeStateLabel 13 | Should -Be 'agent:split' -Because (Get-JourneyStory 13)
+        $created = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 13 })
+        @($created.Title) | Should -Be $children
+        foreach ($child in $created) {
+            $body = $child.Body
+            $begin = $body.IndexOf('<!-- INHERITED-DECISIONS:BEGIN -->')
+            $begin | Should -BeGreaterThan $body.IndexOf("**$($script:Headings[-1].Name)**:") -Because 'the decisions follow the template sections'
+            $body.IndexOf('<!-- INHERITED-DECISIONS:END -->') | Should -BeLessThan $body.IndexOf('Parent: #13')
+            $body | Should -Match ([regex]::Escape('Decided by the owner on parent #13; they apply where they concern this issue:'))
+            $body | Should -Match ([regex]::Escape('- Time limit per test? → 5 seconds (#13)'))
+            $body | Should -Not -Match ([regex]::Escape('Where is the name read from?')) -Because 'refine''s own decision is not copied'
+            $body.TrimEnd() | Should -Match 'Parent: #13\z'
+        }
         Assert-JourneyClean
     }
 
