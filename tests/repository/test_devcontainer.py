@@ -33,5 +33,6 @@ def test_installs_the_tools_the_orchestrator_runs_on() -> None:
     ):
         assert f'"{feature}:' in content, f"devcontainer.json lacks {feature}"
     assert "uv sync" in content, "the post-create step must run uv sync"
+    assert "source " not in content, "the post-create step runs in sh, not bash"
     assert "npm install" not in content, "the Claude Code Feature installs the CLI"
     assert "GitHub.Copilot" not in content
