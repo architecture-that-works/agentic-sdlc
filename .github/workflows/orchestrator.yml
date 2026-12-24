@@ -7,10 +7,13 @@ name: Orchestrator
 # secrets GH_APP_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN (SECURITY.md § Secrets).
 # Every job starts with the same two steps: app-route stops a repository on a user account,
 # naming the cause; app-token makes the job's installation token,
-# limited to this repository, and is the one step that holds the private key. Every later
+# limited to this repository; only a token step holds the private key. Every later
 # step that calls GitHub takes that token as GH_TOKEN, and nothing reads a stored token. A
-# token lasts an hour and is never renewed: a run that outlasts it fails on its next GitHub
-# call and takes the usual failure path.
+# token lasts an hour and no step renews it. The implement job alone signs in a second time
+# after its build step (app-token-save, the same action and key): its last step takes that
+# token, and saves a build that outlasted the first sign-in — commit and push to the feature
+# branch, then a restart from it (#665). Every other job signs in once: a run that outlasts
+# its token fails on its next GitHub call and takes the usual failure path.
 #
 # The issue is the interface. Every trigger is an issue event — or a feature-branch PR
 # closing, or the owner's feedback on one; the dispatch inputs are for backfill, manual
@@ -575,6 +578,7 @@ jobs:
           }
 
       - name: Run implement → review loop → ship
+        id: build
         if: steps.resolve.outputs.issue_number != ''
         shell: pwsh
         env:
@@ -590,18 +594,33 @@ jobs:
           }
           Invoke-Orchestration -IssueNumber $ctx.IssueNumber
 
+      # The second sign-in (#665): the build may have outlasted the first token's hour.
+      # Made whatever the build's outcome, by the same pinned action with the same key —
+      # a token step is the one step that may hold it, so the build itself never does.
+      - name: Make the App's token again for the last step
+        id: app-token-save
+        if: always() && steps.resolve.outputs.issue_number != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+
       - name: Drain remaining backlog
         if: always() && steps.resolve.outputs.issue_number != ''
         shell: pwsh
         env:
           RESOLVED_ISSUE: ${{ steps.resolve.outputs.issue_number }}
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          # The first token, only to ask GitHub whether it still accepts it (HTTP 401).
+          FIRST_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.app-token-save.outputs.token }}
+          GH_APP_SLUG: ${{ steps.app-token-save.outputs.app-slug }}
         run: |
-          # Dispatches the next run while agent:backlog issues remain, then runs the
-          # recovery pass; no model token and no engine — neither needs one (#518).
+          # Saves a build that outlasted its sign-in (commit, push, restart), dispatches the
+          # next run while agent:backlog issues remain, then runs the recovery pass; no
+          # model token and no engine — none of them needs one (#518, #665).
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
-          Complete-ImplementRun -ResolvedIssue ([int]$env:RESOLVED_ISSUE)
+          Complete-ImplementRun -ResolvedIssue ([int]$env:RESOLVED_ISSUE) -BuildOutcome $env:BUILD_OUTCOME
 
   # ── Ship (manual) — merge one issue's PR ─────────────────────────────────────
   # The orchestrator ships in-process after review approves; this is the owner's manual

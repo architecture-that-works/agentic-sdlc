@@ -125,10 +125,11 @@ function Start-Journey {
     if (-not $env:JOURNEY_LOG) { & (Get-Module Orchestrator) { function script:Write-Host { } } }
     # The board, local CI and the rest of the KANBAN_* settings are settings of the
     # machine that runs a journey, not of the journey, and so are the workflow run a
-    # CI runner is in and its job summary, and the App a workflow run signs in as: cleared
-    # here, put back by Stop-Journey. So is what the module read from an earlier journey's board.
+    # CI runner is in and its job summary, and the App a workflow run signs in as and the
+    # tokens it signs in with (GH_TOKEN, and the drain's FIRST_TOKEN): cleared here, put back
+    # by Stop-Journey. So is what the module read from an earlier journey's board.
     $machine = @{}
-    $names = @('GITHUB_REPOSITORY', 'GITHUB_DEFAULT_BRANCH', 'GITHUB_REPOSITORY_OWNER', 'GITHUB_RUN_ID', 'GITHUB_STEP_SUMMARY', 'GH_APP_SLUG') +
+    $names = @('GITHUB_REPOSITORY', 'GITHUB_DEFAULT_BRANCH', 'GITHUB_REPOSITORY_OWNER', 'GITHUB_RUN_ID', 'GITHUB_STEP_SUMMARY', 'GH_APP_SLUG', 'GH_TOKEN', 'FIRST_TOKEN') +
              @([System.Environment]::GetEnvironmentVariables('Process').Keys | Where-Object { "$_" -like 'KANBAN_*' })
     foreach ($n in $names) {
         $machine[$n] = [System.Environment]::GetEnvironmentVariable($n)

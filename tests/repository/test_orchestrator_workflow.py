@@ -280,7 +280,9 @@ def test_recovery_runs_after_every_drain_and_closed_pr_without_the_model():
     for step in (drain, after):
         assert "CLAUDE_CODE_OAUTH_TOKEN" not in step
         assert "npm install" not in step
-        assert "GH_TOKEN: ${{ steps.app-token.outputs.token }}" in step
+    # The drain takes the implement job's second sign-in (#665); pr-closed signs in once.
+    assert "GH_TOKEN: ${{ steps.app-token-save.outputs.token }}" in drain
+    assert "GH_TOKEN: ${{ steps.app-token.outputs.token }}" in after
     # pr-closed's gate still guards only Complete-HeldPR.
     assert "steps.reconcile" not in after
 
@@ -451,32 +453,80 @@ def test_every_job_signs_in_as_the_app_first():
         assert "owner:" not in steps[1] and "repositories:" not in steps[1], name
 
 
-def test_the_private_key_is_named_in_the_token_step_only():
-    """The App's private key reaches one step per job, the one that makes the token."""
+def _token_steps(job: str) -> list[str]:
+    """The steps of one job that make an App token, in order."""
+    return [step for step in _steps(job) if TOKEN_ACTION.search(step)]
+
+
+def test_the_private_key_is_named_in_the_token_steps_only():
+    """The App's private key reaches only the steps that make a token: one per job, and
+    in the implement job a second after its build step (#665)."""
     for name in JOBS:
         for step in _steps(_job(name)):
             if "GH_APP_PRIVATE_KEY" in step:
                 assert TOKEN_ACTION.search(step), f"{name}: {step.splitlines()[0]}"
     code = _code(WORKFLOW.read_text(encoding="utf-8"))
-    assert code.count("GH_APP_PRIVATE_KEY") == len(JOBS)
+    tokens = sum(len(_token_steps(_job(name))) for name in JOBS)
+    assert code.count("GH_APP_PRIVATE_KEY") == tokens
+    for name in JOBS:
+        expected = 2 if name == "implement" else 1
+        assert len(_token_steps(_job(name))) == expected, name
+
+
+def test_the_implement_job_signs_in_again_after_its_build():
+    """A build may outlast the first token's hour: after the build step, whatever its
+    outcome, the implement job makes a second token with the same action, client id and
+    key, and its last step takes it. The first token reaches that step only as the value
+    it tests, and the build's outcome tells it whether to save (#665)."""
+    job = _job("implement")
+    steps = _steps(job)
+    names = [step.splitlines()[0] for step in steps]
+    build = next(i for i, n in enumerate(names) if "Run implement" in n)
+    again = next(i for i, step in enumerate(steps) if "id: app-token-save" in step)
+    drain = next(i for i, n in enumerate(names) if "Drain remaining backlog" in n)
+    assert build < again < drain
+    assert "id: build" in steps[build]
+    first, second = _token_steps(job)
+    assert first == steps[1]
+    assert second == steps[again]
+    assert "always()" in steps[again]
+    assert "steps.resolve.outputs.issue_number != ''" in steps[again]
+    for line in ("client-id:", "private-key:"):
+        value = [ln for ln in first.splitlines() if line in ln]
+        assert value and value == [ln for ln in second.splitlines() if line in ln], line
+    assert "owner:" not in second and "repositories:" not in second
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in steps[again]
+    assert "secrets." not in steps[build].replace("secrets.CLAUDE_CODE_OAUTH_TOKEN", "")
+    last = steps[drain]
+    assert "GH_TOKEN: ${{ steps.app-token-save.outputs.token }}" in last
+    assert "GH_APP_SLUG: ${{ steps.app-token-save.outputs.app-slug }}" in last
+    assert "FIRST_TOKEN: ${{ steps.app-token.outputs.token }}" in last
+    assert "BUILD_OUTCOME: ${{ steps.build.outcome }}" in last
+    assert "-BuildOutcome $env:BUILD_OUTCOME" in last
 
 
 def test_no_step_reads_a_stored_github_token():
     """Every call to GitHub takes the job's App token: no step reads GH_TOKEN from the
-    secrets, and every GH_TOKEN and credentialed checkout reads the token step's output."""
+    secrets, and every GH_TOKEN and credentialed checkout reads a token step's output,
+    with the slug of the same token step."""
     code = _code(WORKFLOW.read_text(encoding="utf-8"))
     assert "secrets.GH_TOKEN" not in code
     # The relay's run token may only dispatch a workflow (its own test, below).
     code = code.replace(_code(_job(RELAY)), "")
     tokens = re.findall(r"^\s+(?:GH_TOKEN|token): (.+)$", code, re.MULTILINE)
     assert tokens
-    assert set(tokens) == {"${{ steps.app-token.outputs.token }}"}
+    made = {"app-token", "app-token-save"}
+    assert set(tokens) <= {f"${{{{ steps.{i}.outputs.token }}}}" for i in made}
     for name in JOBS:
         for step in _steps(_job(name)):
             if "Orchestrator.psd1" in step or "orchestrator.ps1" in step:
-                assert "GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}" in step, (
-                    f"{name}: {step.splitlines()[0]}"
+                slug = re.search(
+                    r"GH_APP_SLUG: \$\{\{ steps\.([\w-]+)\.outputs\.app-slug \}\}",
+                    step,
                 )
+                assert slug and slug.group(1) in made, f"{name}: {step.splitlines()[0]}"
+                token = re.search(r"GH_TOKEN: \$\{\{ steps\.([\w-]+)\.", step)
+                assert token and token.group(1) == slug.group(1), name
 
 
 def test_feedback_on_a_feature_pr_is_routed_as_an_owner_comment():
