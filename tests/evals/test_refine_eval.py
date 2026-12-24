@@ -16,7 +16,8 @@ replaces the overridden requirement's exact line with text stating the chosen op
 no item touches a line written on its heading (Goal, Description). A case with
 `expected_status` checks the answer itself instead (#667): a reply that only points
 elsewhere ("as decided on #122") stays open with a follow-up asking for the decision, and
-one that points elsewhere and states the decision is answered with it.
+one that points elsewhere and states the decision is answered with it, its decision
+matching `expected_decision_pattern` (a pattern, since the model words the value itself).
 """
 
 import json
@@ -226,13 +227,15 @@ def answer_status_violations(answer: dict | None, case: dict) -> list[str]:
         return [f"status is {status!r}, expected {case['expected_status']!r}"]
     if status == "open" and not (first.get("follow_up") or "").strip():
         return ["an open question has no follow_up"]
-    expected = case.get("expected_in_decision")
+    # A pattern, not a fixed text: the model words the decision in its own way
+    # ("5 seconds", "a 5-second limit"), and the check is that it holds the value.
+    pattern = case.get("expected_decision_pattern")
     if (
         status == "answered"
-        and expected
-        and expected.lower() not in (first.get("decision") or "").lower()
+        and pattern
+        and not re.search(pattern, first.get("decision") or "", re.IGNORECASE)
     ):
-        return [f"the decision does not name {expected!r}"]
+        return [f"the decision does not match {pattern!r}"]
     return []
 
 
@@ -297,7 +300,10 @@ def test_answer_check_violations() -> None:
 
 def test_answer_status_violations() -> None:
     open_case = {"expected_status": "open"}
-    answered_case = {"expected_status": "answered", "expected_in_decision": "5 seconds"}
+    answered_case = {
+        "expected_status": "answered",
+        "expected_decision_pattern": r"\b(?:5|five)[\s-]*s(?:ec|\b)",
+    }
     pointer = {
         "id": 1,
         "status": "open",
@@ -307,6 +313,9 @@ def test_answer_status_violations() -> None:
 
     assert answer_status_violations({"answers": [pointer]}, open_case) == []
     assert answer_status_violations({"answers": [decided]}, answered_case) == []
+    # The wording the live model gave in CI: the value, not the exact text.
+    hyphenated = {**decided, "decision": "Each test gets a 5-second time limit."}
+    assert answer_status_violations({"answers": [hyphenated]}, answered_case) == []
 
     assert answer_status_violations(None, open_case) == ["no checked answer"]
     assert answer_status_violations({"answers": []}, open_case) == [
@@ -320,4 +329,7 @@ def test_answer_status_violations() -> None:
     ) == ["an open question has no follow_up"]
     assert answer_status_violations(
         {"answers": [{**decided, "decision": "As decided on #122."}]}, answered_case
-    ) == ["the decision does not name '5 seconds'"]
+    ) == [f"the decision does not match {answered_case['expected_decision_pattern']!r}"]
+    assert answer_status_violations(
+        {"answers": [{**decided, "decision": "15 seconds per test."}]}, answered_case
+    ) == [f"the decision does not match {answered_case['expected_decision_pattern']!r}"]
