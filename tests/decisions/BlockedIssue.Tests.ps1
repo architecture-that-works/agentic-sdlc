@@ -2,8 +2,9 @@
 <#
     Decision tables — whether an issue's build waits on open "blocked by" issues: the one
     blocked test (Test-IssueBlocked), the drain's branch for a resolved issue still at
-    agent:backlog (Get-DrainBranch), the blocked note and when a repeat start posts it
-    again (Format-BlockedNote, Test-BlockedNoteDue). Pure decisions: no GitHub, no clock.
+    agent:backlog, or put back there by the drain's save (Get-DrainBranch), the blocked
+    note and when a repeat start posts it again (Format-BlockedNote, Test-BlockedNoteDue).
+    Pure decisions: no GitHub, no clock.
 #>
 
 BeforeAll {
@@ -24,13 +25,15 @@ Describe 'Decision: blocked or buildable' {
 }
 
 Describe 'Decision: the drain after a run' {
-    It 'an issue at <Labels> (blocked: <Blocked>) is <Expect>' -ForEach @(
-        @{ Labels = @('agent:backlog'); Blocked = $true;  Expect = 'blocked' }
-        @{ Labels = @('agent:backlog'); Blocked = $false; Expect = 'no-progress' }
-        @{ Labels = @('agent:paused');  Blocked = $false; Expect = 'paused' }
-        @{ Labels = @('agent:shipped'); Blocked = $false; Expect = 'drain' }
+    It 'an issue at <Labels> (blocked: <Blocked>, restarted: <Restarted>) is <Expect>' -ForEach @(
+        @{ Labels = @('agent:backlog'); Blocked = $true;  Restarted = $false; Expect = 'blocked' }
+        @{ Labels = @('agent:backlog'); Blocked = $false; Restarted = $false; Expect = 'no-progress' }
+        @{ Labels = @('agent:paused');  Blocked = $false; Restarted = $false; Expect = 'paused' }
+        @{ Labels = @('agent:shipped'); Blocked = $false; Restarted = $false; Expect = 'drain' }
+        # The drain's save put it back at agent:backlog (#665): that is progress, not a loop.
+        @{ Labels = @('agent:backlog'); Blocked = $false; Restarted = $true;  Expect = 'drain' }
     ) {
-        & $script:module { param($l, $b) Get-DrainBranch -Labels $l -Blocked $b } $Labels $Blocked | Should -Be $Expect
+        & $script:module { param($l, $b, $r) Get-DrainBranch -Labels $l -Blocked $b -Restarted $r } $Labels $Blocked $Restarted | Should -Be $Expect
     }
 }
 

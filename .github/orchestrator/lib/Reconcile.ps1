@@ -1243,6 +1243,14 @@ function Close-SplitWhenDone {
 # stops quietly — the pause resumes later. Still at agent:backlog: the run made no
 # progress, and dispatching again could loop forever, so it throws.
 #
+# -BuildOutcome is the build step's outcome (orchestrator.yml steps.build.outcome). The
+# drain runs on the job's second sign-in, so it first saves a build that outlasted the
+# first one (#665): when Get-SaveVerdict says 'save', the work is committed and pushed to
+# the feature branch (Save-OutlastedRound) and the issue restarted from it, or handed to
+# the owner past MaxReconcile (Invoke-SaveRestart). A restarted issue is back at
+# agent:backlog and drains on. A save that fails leaves the issue as it is: the queue and
+# the recovery pass still run, and the run then ends red naming the failed part.
+#
 # Its three GitHub calls — the queue's list, the dispatch and the recovery pass's list of
 # open issues — are each retried on any failure (Invoke-GhRetry, #630). When the queue's
 # list or the dispatch runs out of attempts, the drain comments on -ResolvedIssue
@@ -1250,14 +1258,25 @@ function Close-SplitWhenDone {
 # recovery pass's list runs out, it posts the same comment and the run stays green (#518).
 # A run posts at most one such comment.
 function Complete-ImplementRun {
-    param([Parameter(Mandatory)][int]$ResolvedIssue)
+    param(
+        [Parameter(Mandatory)][int]$ResolvedIssue,
+        [ValidateSet('success', 'failure', 'cancelled', 'skipped')][string]$BuildOutcome = 'success'
+    )
 
     $commented = $false
+    $saveError = ''
+    $drainError = $null
     try {
         $labels = @(Get-IssueLabel -IssueNumber $ResolvedIssue)
+        $restarted = $false
+        try { $restarted = Invoke-OutlastedSave -IssueNumber $ResolvedIssue -BuildOutcome $BuildOutcome -Labels $labels }
+        catch {
+            $saveError = $_.Exception.Message
+            Write-Log "  ❌ $saveError" -Color Red
+        }
         # Only an issue still at agent:backlog can be blocked-and-waiting: read its summary then.
         $blocked = $labels -contains 'agent:backlog' -and (Test-IssueBlocked -Summary (Get-IssueDependencySummary -IssueNumber $ResolvedIssue))
-        $branch = Get-DrainBranch -Labels $labels -Blocked $blocked
+        $branch = Get-DrainBranch -Labels $labels -Blocked $blocked -Restarted $restarted
         if ($branch -eq 'paused') {
             Write-Log ("Paused on the Claude usage limit — resumes on the next orchestrator run or the hourly check; " +
                 "pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 reconcile resumes it now.") -Color Yellow
@@ -1282,12 +1301,138 @@ function Complete-ImplementRun {
             $commented = Send-DrainFailure -IssueNumber $ResolvedIssue -Step dispatch -ErrorText ($out | Out-String)
             throw "Could not dispatch the next drain run: $(($out | Out-String).Trim())"
         }
+    } catch {
+        $drainError = $_
+        throw
     } finally {
         $failed = @(Invoke-Reconciliation -AfterRun | Where-Object { $_.PSObject.Properties['Failed'] -and $_.Failed })
         if ($failed.Count -gt 0 -and -not $commented) {
             $null = Send-DrainFailure -IssueNumber $ResolvedIssue -Step survey -ErrorText $failed[0].Error
         }
+        # The queue and the recovery pass ran: now the failed save ends the run red, unless
+        # another failure of the drain already does.
+        if ($saveError -and -not $drainError) { throw $saveError }
     }
+}
+
+# ── A build that outlasted its sign-in (#665) ─────────────────────────────────
+
+# Decision: whether the drain asks GitHub about the first sign-in at all — the build step
+# did not succeed (-BuildOutcome) and the issue still carries agent:implementing
+# (-Labels): a run that failed on a GitHub call leaves its label as it is, while any other
+# ending moved it. Otherwise nothing more is read.
+function Test-SaveProbeDue {
+    param([string]$BuildOutcome, [object[]]$Labels = @())
+    return $BuildOutcome -ne 'success' -and @($Labels) -contains 'agent:implementing'
+}
+
+# Decision: whether the drain saves the build's work — 'save' only when the probe is due
+# (Test-SaveProbeDue), GitHub refused the first sign-in with HTTP 401
+# (-FirstSignInRefused) and git holds work no push saved (-UnsavedWork), else 'none'. A
+# GitHub outage within the hour leaves agent:implementing too, but GitHub still accepts
+# the first token, so that run is left to the recovery pass as before.
+function Get-SaveVerdict {
+    param([string]$BuildOutcome, [object[]]$Labels = @(), [bool]$FirstSignInRefused, [bool]$UnsavedWork)
+    if (-not (Test-SaveProbeDue -BuildOutcome $BuildOutcome -Labels $Labels)) { return 'none' }
+    if ($FirstSignInRefused -and $UnsavedWork) { return 'save' }
+    return 'none'
+}
+
+# Decision: what follows a save, from the issue's carrier -State — { Count; Kind }. Count is
+# this restart (Get-ReconcileCount at agent:implementing + 1), the recovery pass's own
+# counter, so a save and a stuck re-entry share one budget. Kind is 're-enter' while Count
+# is within -MaxReconcile, 'give-up' past it.
+function Get-SaveRestart {
+    param([object]$State, [int]$MaxReconcile)
+    $count = (Get-ReconcileCount -State $State -Label 'agent:implementing') + 1
+    $kind  = if ($count -gt $MaxReconcile) { 'give-up' } else { 're-enter' }
+    return [pscustomobject]@{ Count = $count; Kind = $kind }
+}
+
+# Decision: the signal on an issue whose build was saved and goes on — 🤖, never 🤖❌
+# (Restart-FailedIssue reads those as a failed build's notes, and this is no failure). It
+# names the -Branch, the -Commit and restart -Count of -MaxReconcile.
+function Format-SaveComment {
+    param([string]$Branch, [string]$Commit, [int]$Count, [int]$MaxReconcile)
+    return ("🤖 Build outlasted its sign-in — work saved, the build goes on`n`n" +
+        "The build ran longer than its one-hour GitHub sign-in, so its last GitHub calls failed before its work was pushed. " +
+        "The run signed in again and saved that work on ``$Branch`` (commit ``$Commit``). " +
+        "The build goes on from there (restart $Count of $MaxReconcile).")
+}
+
+# Decision: the owner's message when the saves reached the cap — 🤖❌, naming -MaxReconcile,
+# the -Branch and the -Commit the work is on.
+function Format-SaveGiveUpComment {
+    param([string]$Branch, [string]$Commit, [int]$MaxReconcile)
+    return ("🤖❌ Build outlasted its sign-in again — needs you`n`n" +
+        "The build ran longer than its one-hour GitHub sign-in, and was saved and restarted $MaxReconcile time(s); " +
+        "each time it ran out of time again. Its work is on ``$Branch`` (commit ``$Commit``). " +
+        "It has stopped restarting rather than run out of time forever.`n`n" +
+        "Split the issue into smaller ones, or comment with what should change — your comment starts a fresh round from that branch.")
+}
+
+# The save at the start of the drain: decides from -BuildOutcome, -Labels, GitHub's answer
+# to the first token (FIRST_TOKEN, Test-SignInRefused) and git (Get-UnsavedWork), then
+# saves (Save-OutlastedRound, with GH_TOKEN, the second sign-in) and restarts or gives up
+# (Invoke-SaveRestart). Returns $true when the issue was restarted at agent:backlog. Throws,
+# naming the part that failed and quoting its output verbatim (Format-ErrorBlock).
+function Invoke-OutlastedSave {
+    param([int]$IssueNumber, [string]$BuildOutcome, [object[]]$Labels)
+
+    if (-not (Test-SaveProbeDue -BuildOutcome $BuildOutcome -Labels $Labels)) { return $false }
+    $refused = Test-SignInRefused -Token "$env:FIRST_TOKEN"
+    $work    = Get-UnsavedWork -IssueNumber $IssueNumber
+    if ((Get-SaveVerdict -BuildOutcome $BuildOutcome -Labels $Labels -FirstSignInRefused $refused -UnsavedWork $work.Unsaved) -ne 'save') {
+        Write-Log "#$IssueNumber's build ended $BuildOutcome at agent:implementing — nothing to save (first sign-in refused: $refused; unsaved work: $($work.Unsaved)); left to the recovery pass." -Color DarkGray
+        return $false
+    }
+
+    Write-Log "#$IssueNumber's build outlasted its sign-in — saving its work with the second sign-in." -Color Yellow
+    $saved = Invoke-SavePart -IssueNumber $IssueNumber -Part 'saving the work to the feature branch' -Block {
+        Save-OutlastedRound -IssueNumber $IssueNumber -Token "$env:GH_TOKEN"
+    }
+    if (-not $saved.Pushed) {
+        Write-Log "  #$IssueNumber — the save found nothing to commit or push; left to the recovery pass." -Color DarkGray
+        return $false
+    }
+    return Invoke-SavePart -IssueNumber $IssueNumber -Part 'restarting the issue' -Block {
+        Invoke-SaveRestart -IssueNumber $IssueNumber -Saved $saved
+    }
+}
+
+# Runs -Block, one part of the save; a failure throws naming -Part, with the error verbatim.
+function Invoke-SavePart {
+    param([int]$IssueNumber, [string]$Part, [scriptblock]$Block)
+    try { return (& $Block) }
+    catch {
+        throw "The save of #$IssueNumber's build that outlasted its sign-in failed at ${Part}:`n$(Format-ErrorBlock -Raw $_.Exception.Message)"
+    }
+}
+
+# After a save (-Saved, Save-OutlastedRound's result): counted and restarted through
+# Restart-Issue (agent:implementing → agent:backlog) with one 🤖 signal, or past
+# MaxReconcile handed to the owner on agent:failed. The count is recorded before the
+# restart, so a restart that crashes still spends it. Returns $true when restarted.
+function Invoke-SaveRestart {
+    param([int]$IssueNumber, [object]$Saved)
+
+    $max   = $OrchestratorConfig.MaxReconcile
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    $plan  = Get-SaveRestart -State $state -MaxReconcile $max
+    if ($plan.Kind -eq 'give-up') {
+        Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt 'implement' `
+            -Reason "The build outlasted its sign-in $max time(s); its work is on $($Saved.Branch)." `
+            -Body (Format-SaveGiveUpComment -Branch $Saved.Branch -Commit $Saved.Commit -MaxReconcile $max)
+        Write-Log "  ⛔ #$IssueNumber outlasted its sign-in past the cap of $max — handed to the owner." -Color Red
+        return $false
+    }
+
+    Set-ReconcileCount -IssueNumber $IssueNumber -State $state -Label 'agent:implementing' -Count $plan.Count
+    $entered = Restart-Issue -IssueNumber $IssueNumber -Reason 'the build outlasted its sign-in'
+    if (-not $entered) { throw "Restart-Issue could not re-enter issue #$IssueNumber." }
+    Add-Comment -Number $IssueNumber -Body (Format-SaveComment -Branch $Saved.Branch -Commit $Saved.Commit -Count $plan.Count -MaxReconcile $max)
+    Write-Log "  ▶ #$IssueNumber saved on $($Saved.Branch) and restarted ($($plan.Count)/$max)." -Color Green
+    return ($entered -eq 'implement')
 }
 
 # The drain's failure comment on -IssueNumber, best effort (Add-Comment logs a failed
@@ -1318,9 +1463,11 @@ function Format-DrainFailureComment {
 # Decision: what the drain does after a run, from the resolved issue's -Labels —
 # 'paused' (on the usage limit: stop quietly), 'no-progress' (still at agent:backlog),
 # 'blocked' (still at agent:backlog, waiting on open blockers: go on to the next pick) or 'drain'.
+# An issue the drain's save just put back at agent:backlog (-Restarted, #665) drains on.
 function Get-DrainBranch {
-    param([object[]]$Labels, [bool]$Blocked = $false)
+    param([object[]]$Labels, [bool]$Blocked = $false, [bool]$Restarted = $false)
     if (@($Labels) -contains 'agent:paused') { return 'paused' }
+    if ($Restarted) { return 'drain' }
     if (@($Labels) -contains 'agent:backlog') { if ($Blocked) { return 'blocked' } return 'no-progress' }
     return 'drain'
 }

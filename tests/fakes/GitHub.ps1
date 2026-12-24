@@ -99,7 +99,10 @@
     in order, { Issue; Body }. RefuseGraphql fails every call that goes through GitHub's
     GraphQL API — `gh issue …`, `gh pr …`, `gh project …`, `gh repo view` and `gh api
     graphql`, board calls included — with the rate-limit answer, while REST still answers:
-    the App's GraphQL limit used up (#645).
+    the App's GraphQL limit used up (#645). RefuseTokens names the tokens GitHub no longer
+    accepts (#665): every call made with one as GH_TOKEN fails with `gh: Bad credentials
+    (HTTP 401)`, and a `gh api --include` call answers with its status line first, as
+    gh prints it (`HTTP/2.0 401 Unauthorized`; `HTTP/2.0 200 OK` for an accepted one).
 
     Who writes: an issue, a comment, a pull request or a merge the orchestrator makes is
     the login's (OWNER, a user), as on a person's own gh login, until Set-FakeAppIdentity
@@ -115,7 +118,7 @@ if ($null -eq $global:OrchestratorJourneyTransitions) {
 }
 
 # Flags of the gh calls the orchestrator makes that take no value.
-$global:FakeGhSwitches = @('--paginate', '--draft', '--undo', '--name-only', '--comment', '--squash', '--delete-branch', '--checkout', '--force')
+$global:FakeGhSwitches = @('--paginate', '--draft', '--undo', '--name-only', '--comment', '--squash', '--delete-branch', '--checkout', '--force', '--include')
 
 # The jq filters the orchestrator passes, by the call that passes them. A different
 # filter is a different call: the fake refuses it rather than guess its output.
@@ -205,6 +208,9 @@ function New-FakeGitHub {
         RefuseBoard    = $false       # every board read fails: an issue's card (GraphQL) and the items listing (REST)
         RefusePrReady  = $false       # every `gh pr ready` (and `--undo`) fails (HTTP 502)
         RefuseGraphql  = $false       # every GraphQL call fails (the limit used up): gh issue/pr/project, gh repo view, gh api graphql
+        # The tokens GitHub no longer accepts (an expired sign-in, #665): every call made with
+        # one of them as GH_TOKEN fails with HTTP 401 — with --include, its status line first.
+        RefuseTokens   = [System.Collections.Generic.List[string]]::new()
         BodyWrites     = [System.Collections.Generic.List[object]]::new()   # every body PATCH, in order: { Issue; Body }
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
@@ -1133,7 +1139,13 @@ function Invoke-FakeGh {
         }) | Select-Object -First 1
         if ($failure -and $failure.After -gt 0) { $failure.After--; $failure = $null }
         if ($failure) { $failure.Times--; Stop-FakeGh $failure.Exit $failure.Message }
+        if ($env:GH_TOKEN -and $fake.RefuseTokens.Contains("$env:GH_TOKEN")) {
+            $status = if ($flags['--include']) { "HTTP/2.0 401 Unauthorized`nContent-Type: application/json; charset=utf-8`n`n{`"message`":`"Bad credentials`",`"status`":`"401`"}`n" } else { '' }
+            Stop-FakeGh 1 "${status}gh: Bad credentials (HTTP 401)"
+        }
         $out = Invoke-FakeGhRoute -Pos $pos -Flags $flags
+        # --include: the response's status line and headers come first, as gh prints them.
+        if ($flags['--include']) { return "HTTP/2.0 200 OK`nContent-Type: application/json; charset=utf-8`n`n$(@($out) -join "`n")" }
         return $out
     } catch {
         if ("$($_.Exception.Message)" -like 'FAKE-EXIT|*') {

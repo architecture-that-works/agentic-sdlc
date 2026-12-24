@@ -60,7 +60,7 @@ A journey enters only through a public entry point the workflow calls — the or
 workflow step calls itself: `Complete-HeldPR -PRNumber <n> -Branch <branch> -Merged <bool>`
 (orchestrator.yml `pr-closed`), `Start-ConflictRounds -MergedPR <n>` (orchestrator.yml `conflict-rounds`), and the
 hourly job's `Invoke-Reconciliation` and `Resume-PausedIssues` (orchestrator.yml `reconcile`), the drain
-step's `Complete-ImplementRun -ResolvedIssue <n>` (orchestrator.yml `implement`) and pr-closed's
+step's `Complete-ImplementRun -ResolvedIssue <n> -BuildOutcome <outcome>` (orchestrator.yml `implement`) and pr-closed's
 `Invoke-Reconciliation -AfterRun`. Time passes
 through the fakes, not a clock: Set-FakeIssueIdle puts an issue's last activity in the past,
 and a pause is seeded with its resume time (`New-PlannedIssueBody -State @{ paused_until = … }`). It

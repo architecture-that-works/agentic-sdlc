@@ -4,7 +4,9 @@
     makes of the engine's replies. It removes trailer lines itself, checks the rest
     against the commit-message rules, asks once more naming the broken rule, and uses
     the fallback when the second reply breaks a rule too or a call fails. The fallback
-    meets the rules as well. The first line is also the pull request's title.
+    meets the rules as well. The first line is also the pull request's title. A commit
+    asked for the fallback outright (Invoke-CommitAndPR -FallbackMessage, #665) starts no
+    model at all.
 
     The generator runs for real against the stand-in CLI (tests/fakes/Cli.ps1), in the
     module's scope. Each row scripts the replies and asserts the message, whether the
@@ -79,6 +81,26 @@ Describe 'Decision: the commit message' {
         $result.Message | Should -Be 'feat(#42): Keep the settings tolerant'
         $result.FromEngine | Should -BeFalse
         @(Get-FakeCliCalls).Count | Should -Be 1
+    }
+
+    It 'a commit asked for the fallback message (-FallbackMessage) starts no model, and its message meets the rules' {
+        # The save of a build that outlasted its sign-in runs with no model token (#665).
+        $null = New-FakeCli -Attempts @((New-Reply 'fix(#42): a message nobody asked for'))
+        Install-FakeCli
+        Add-FakeIssue -Number 42 -Title 'Keep the settings tolerant' -Labels @('agent:implementing')
+        git checkout --quiet -b 'feature/42-keep-settings-tolerant'
+        Set-Content -LiteralPath 'settings.md' -Value "# Settings`n"
+
+        $result = & (Get-Module Orchestrator) {
+            Invoke-CommitAndPR -Number 42 -Title 'Keep the settings tolerant' -Branch 'feature/42-keep-settings-tolerant' -NoPR -FallbackMessage
+        }
+
+        $result.Pushed | Should -BeTrue
+        @(Get-FakeCliCalls).Count | Should -Be 0
+        $message = "$(git log -1 --format=%B)".Trim()
+        $message | Should -Be 'feat(#42): Keep the settings tolerant'
+        & (Get-Module Orchestrator) { param($m) Get-CommitRuleBroken -Message $m -Number 42 } $message | Should -BeNullOrEmpty
+        Get-RemoteCommits $script:repo -Branch 'feature/42-keep-settings-tolerant' | Should -Be @($message)
     }
 
     It 'the fallback for a long issue title is cut at a word to fit in 72 characters, and meets the rules' {
