@@ -13,7 +13,11 @@ the owner's reply picking an option that overrides a requirement. The eval build
 answer-check prompt (`Get-AnswerCheckPrompt`) and starts the `Refine` task's model with the
 answer-check schema, as `Invoke-AnswerCheck` does. The check reads `body_changes`: one item
 replaces the overridden requirement's exact line with text stating the chosen option, and
-no item touches a line written on its heading (Goal, Description).
+no item touches a line written on its heading (Goal, Description). A case with
+`expected_status` checks the answer itself instead (#667): a reply that only points
+elsewhere ("as decided on #122") stays open with a follow-up asking for the decision, and
+one that points elsewhere and states the decision is answered with it, its decision
+matching `expected_decision_pattern` (a pattern, since the model words the value itself).
 """
 
 import json
@@ -210,13 +214,42 @@ def answer_check_violations(answer: dict | None, case: dict) -> list[str]:
     return violations
 
 
+def answer_status_violations(answer: dict | None, case: dict) -> list[str]:
+    """The rules the answer check's reading of the one question breaks; empty when it passes."""
+    if not answer:
+        return ["no checked answer"]
+    answers = answer.get("answers") or []
+    if not answers:
+        return ["no answer for the question"]
+    first = answers[0]
+    status = first.get("status")
+    if status != case["expected_status"]:
+        return [f"status is {status!r}, expected {case['expected_status']!r}"]
+    if status == "open" and not (first.get("follow_up") or "").strip():
+        return ["an open question has no follow_up"]
+    # A pattern, not a fixed text: the model words the decision in its own way
+    # ("5 seconds", "a 5-second limit"), and the check is that it holds the value.
+    pattern = case.get("expected_decision_pattern")
+    if (
+        status == "answered"
+        and pattern
+        and not re.search(pattern, first.get("decision") or "", re.IGNORECASE)
+    ):
+        return [f"the decision does not match {pattern!r}"]
+    return []
+
+
 @pytest.mark.eval
 @pytest.mark.parametrize(
     "case", GOLDENS_ANSWER_CHECK, ids=[g["id"] for g in GOLDENS_ANSWER_CHECK]
 )
 def test_refine_answer_check(case) -> None:
     run = answer_check(case)
-    violations = answer_check_violations(run.get("Answer"), case)
+    violations = []
+    if "expected_line" in case:
+        violations += answer_check_violations(run.get("Answer"), case)
+    if "expected_status" in case:
+        violations += answer_status_violations(run.get("Answer"), case)
     assert violations == [], f"{violations}\n{json.dumps(run, indent=2)}"
 
 
@@ -263,3 +296,40 @@ def test_answer_check_violations() -> None:
     assert violations == [
         "body change touches a line written on its heading: '**Goal**: Greet.'"
     ]
+
+
+def test_answer_status_violations() -> None:
+    open_case = {"expected_status": "open"}
+    answered_case = {
+        "expected_status": "answered",
+        "expected_decision_pattern": r"\b(?:5|five)[\s-]*s(?:ec|\b)",
+    }
+    pointer = {
+        "id": 1,
+        "status": "open",
+        "follow_up": "Write the time limit here: A or B?",
+    }
+    decided = {"id": 1, "status": "answered", "decision": "5 Seconds per test."}
+
+    assert answer_status_violations({"answers": [pointer]}, open_case) == []
+    assert answer_status_violations({"answers": [decided]}, answered_case) == []
+    # The wording the live model gave in CI: the value, not the exact text.
+    hyphenated = {**decided, "decision": "Each test gets a 5-second time limit."}
+    assert answer_status_violations({"answers": [hyphenated]}, answered_case) == []
+
+    assert answer_status_violations(None, open_case) == ["no checked answer"]
+    assert answer_status_violations({"answers": []}, open_case) == [
+        "no answer for the question"
+    ]
+    assert answer_status_violations({"answers": [decided]}, open_case) == [
+        "status is 'answered', expected 'open'"
+    ]
+    assert answer_status_violations(
+        {"answers": [{"id": 1, "status": "open", "follow_up": " "}]}, open_case
+    ) == ["an open question has no follow_up"]
+    assert answer_status_violations(
+        {"answers": [{**decided, "decision": "As decided on #122."}]}, answered_case
+    ) == [f"the decision does not match {answered_case['expected_decision_pattern']!r}"]
+    assert answer_status_violations(
+        {"answers": [{**decided, "decision": "15 seconds per test."}]}, answered_case
+    ) == [f"the decision does not match {answered_case['expected_decision_pattern']!r}"]

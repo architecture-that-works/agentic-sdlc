@@ -16,7 +16,7 @@
           "status": {
             "type": "string",
             "enum": ["answered", "open"],
-            "description": "\"answered\" only when the owner gave a clear decision an engineer can act on; \"open\" when the reply is ambiguous, defers the choice, contradicts itself or leaves a trade-off unsettled."
+            "description": "\"answered\" only when the owner gave a clear decision an engineer can act on; \"open\" when the reply is ambiguous, defers the choice, contradicts itself, leaves a trade-off unsettled, or only points to another issue, comment or document (\"as decided on #122\") without stating the decision."
           },
           "decision": {
             "type": "string",
@@ -29,7 +29,7 @@
           },
           "follow_up": {
             "type": "string",
-            "description": "For an open question: what is still needed from the owner, offering the concrete options."
+            "description": "For an open question: what is still needed from the owner, offering the concrete options. For a reply that only points elsewhere: a request for the decision itself, written in this issue."
           }
         },
         "required": ["id", "status"],
