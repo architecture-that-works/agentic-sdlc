@@ -25,6 +25,9 @@
          parent at human:decision through one open question (split anyway, fold into
          #N, drop), WITHOUT readiness.planned; the owner's chosen option is carried out
          on the next run and the question is never asked again (#564).
+         While the carrier still holds an open question, the epic is held too: refine
+         asks the owner first, and the split waits until every question is answered,
+         so the owner's decisions reach the children (#667).
       2. PRD synthesis -- Claude produces a Lean PRD with the plan/SKILL.md six-
          section structure (Problem Statement, User Stories, Tracer Bullet,
          Implementation Decisions, Testing Decisions, Out of Scope) plus a
@@ -38,7 +41,7 @@
          recorded in the parent's carrier (`children`); the parent then ends at
          agent:split and is never built itself (#523).
       5. Heuristic:
-           * wide blast OR open_questions[] non-empty -> the child needs the owner
+           * wide blast -> the child needs the owner (no question is open at a split)
          A child may opt UP via the synthesised PRD's needs_owner; never down. Needing
          the owner is an advisory planner note in the child's body for refine, never a
          label: refine, not the planner, decides whether to ask the owner.
@@ -152,17 +155,10 @@ function Test-NarrowBlast {
 }
 
 # ── Needs-the-owner heuristic ────────────────────────────────────────────────
-# A child needs the owner when the blast is wide OR unresolved open_questions remain —
-# correctness for recursive issue creation matters more than throughput. Needing the
-# owner is an advisory note for refine, never a label.
-
-function Test-PlanNeedsOwner {
-    param(
-        [Parameter(Mandatory)][bool]$NarrowBlast,
-        [int]$OpenQuestionCount = 0
-    )
-    return -not ($NarrowBlast -and $OpenQuestionCount -eq 0)
-}
+# Every child needs the owner when the blast is wide (not Test-NarrowBlast) — correctness
+# for recursive issue creation matters more than throughput. No question is open at a
+# split: an epic with one is held until the owner answers (#667). Needing the owner is an
+# advisory note for refine, never a label.
 
 # Decision: whether one child needs the owner. A child may opt UP (the model flagged
 # it); the heuristic (-AllNeedOwner) may opt every child UP — never down.
@@ -172,6 +168,7 @@ function Test-ChildNeedsOwner {
 }
 
 # Decision: the open-question count of a carrier; 0 when it is unreadable or holds none.
+# An epic is split only at 0 (Invoke-PlanDecomposition).
 function Measure-OpenQuestions {
     param($State)
     if ($State -and $State.open_questions) { return @($State.open_questions).Count }
@@ -223,7 +220,7 @@ function Format-PlanChildBody {
         [string]$Inherited = ''
     )
     $sections = if ($Child.PSObject.Properties['sections'] -and $Child.sections) { $Child.sections } else { @{} }
-    $note = if ($NeedsOwner) { '_Planner note: wide blast radius or open questions — refine should confirm the decisions with the owner._' } else { '' }
+    $note = if ($NeedsOwner) { '_Planner note: wide blast radius — refine should confirm the decisions with the owner._' } else { '' }
     $footer = @($Inherited, $note | Where-Object { $_ }) -join "`n`n"
     return Format-ChildIssue -Headings $Headings -Sections $sections -Footer $footer
 }
@@ -574,8 +571,9 @@ function Invoke-PlanDedupe {
 #   split   { Children = <the child numbers> } once the children exist — the refine run
 #           ends at agent:split, never agent:backlog (#523)
 #   held    the dedupe gate found a covered requirement: one open question (raised_by
-#           plan) waits in the carrier, readiness.planned is withheld, and the refine
-#           run asks the owner (human:decision)
+#           plan) waits in the carrier; or the carrier still holds an open question of
+#           refine's (#667). readiness.planned is withheld, and the refine run asks the
+#           owner (human:decision); the split runs once every question is answered
 #   closed  { CloseReason; DuplicateOf; Note } the owner chose fold or drop: the refine
 #           run closes the issue without a pull request
 # A judgement without an answer, or a PRD with zero children, ends the attempt 'failed'.
@@ -612,6 +610,14 @@ function Invoke-PlanDecomposition {
         Write-Log "  The owner chose to split #$IssueNumber anyway — no dedupe gate." -Color DarkGray
     }
 
+    # An open question is asked before the split, never after: the children are opened
+    # once the owner has answered, so every decision reaches them (#667).
+    $openCount = Measure-OpenQuestions -State $state
+    if ($openCount -gt 0) {
+        Write-Log "  #$IssueNumber has $openCount open question(s) — the split waits on the owner." -Color Yellow
+        return [pscustomobject]@{ Outcome = 'held' }
+    }
+
     # ── 2. PRD synthesis ────────────────────────────────────────────────────
     $prd = Invoke-PrdSynthesis -IssueNumber $IssueNumber
 
@@ -622,11 +628,10 @@ function Invoke-PlanDecomposition {
     Write-Log "  Lean PRD written into #$IssueNumber body and announced via signal comment" -Color Green
 
     # ── 4. Needs-the-owner heuristic ────────────────────────────────────────
-    $state     = Get-IssueState -IssueNumber $IssueNumber
-    $narrow    = Test-NarrowBlast -BlastRadius $state.blast_radius
-    $openCount = Measure-OpenQuestions -State $state
-    $allNeedOwner = Test-PlanNeedsOwner -NarrowBlast $narrow -OpenQuestionCount $openCount
-    Write-Log "  Heuristic: narrowBlast=$narrow openQuestions=$openCount → every child needs the owner = $allNeedOwner" -Color DarkGray
+    $state  = Get-IssueState -IssueNumber $IssueNumber
+    $narrow = Test-NarrowBlast -BlastRadius $state.blast_radius
+    $allNeedOwner = -not $narrow
+    Write-Log "  Heuristic: narrowBlast=$narrow → every child needs the owner = $allNeedOwner" -Color DarkGray
     # The owner's decisions on this issue go into every child, from the carrier just read (#667).
     $inherited = Format-InheritedDecisions -Decided @($state.decided_questions) -ParentNumber $IssueNumber
 

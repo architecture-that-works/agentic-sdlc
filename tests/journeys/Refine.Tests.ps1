@@ -7,7 +7,8 @@
     posted and is asked once by the recovery pass, a reply posted while another is checked, a body reshaped to the issue template, a bare issue given every template heading
     when the engine's rewrite leaves one out or cannot be read, an epic split into child issues
     that ends at agent:split and closes with its last child (each child holding the owner's
-    decisions on it, never refine's), a split run again or that creates no child, a
+    decisions on it, never refine's), an epic with an open question held at human:decision
+    and split only after the answer, a split run again or that creates no child, a
     plan read from its checked answer and proposing paths outside the writable ones, the
     architect's placement call (placement written; unknown when it ends without an answer), its Docs
     read subsection (entries, "none", an off-site link), a plan
@@ -834,6 +835,48 @@ Describe 'Refine journey' {
             $body | Should -Match ([regex]::Escape('- Time limit per test? → 5 seconds (#13)'))
             $body | Should -Not -Match ([regex]::Escape('Where is the name read from?')) -Because 'refine''s own decision is not copied'
             $body.TrimEnd() | Should -Match 'Parent: #13\z'
+        }
+        Assert-JourneyClean
+    }
+
+    It 'asks the open question of an epic before it is split, and splits it after the answer into children that each hold the decision' {
+        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
+        Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
+        $question = [ordered]@{
+            text = 'Greet by first name or full name?'; raised_by = 'refine'
+            decision = 'First name — because it reads friendlier'
+            alternatives = @('Full name — formal', 'Whatever the visitor typed — no parsing')
+        }
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($question))
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 13 -From refine
+
+        # Held on the question: asked, and no child opened, no PRD synthesised.
+        Get-FakeStateLabel 13 | Should -Be 'human:decision' -Because (Get-JourneyStory 13)
+        (Get-FakeCommentHeadings 13)[-1] | Should -Be '🤖⏸ Needs your decision — 1 question(s) before this can be built:'
+        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 1 -Because 'no child is opened while a question is open'
+        @(Get-FakeEngineCalls -Task Plan) | Should -BeNullOrEmpty
+        (Get-CarrierState 13).readiness.planned.done | Should -Not -BeTrue
+        @((Get-CarrierState 13).children) | Should -BeNullOrEmpty
+
+        # The owner answers; the epic is split, and every child holds the decision.
+        Add-FakeComment -Issue 13 -Body '1A'
+        Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @([ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }))
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        $children = @('Greet by name on the home page', 'Greet by name on the about page', 'Greet by name on the contact page')
+        Add-EngineResult -Task Plan -Answer (New-PrdAnswer -Titles $children)
+
+        $null = Invoke-Orchestration -IssueNumber 13 -From comment
+
+        Get-FakeStateLabel 13 | Should -Be 'agent:split' -Because (Get-JourneyStory 13)
+        $created = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 13 })
+        @($created.Title) | Should -Be $children
+        foreach ($child in $created) {
+            $child.Body | Should -Match ([regex]::Escape('<!-- INHERITED-DECISIONS:BEGIN -->'))
+            $child.Body | Should -Match ([regex]::Escape('- Greet by first name or full name? → Greet by first name. (#13)'))
+            $child.Body | Should -Not -Match 'Planner note' -Because 'no question is open at the split'
+            $child.Body.TrimEnd() | Should -Match 'Parent: #13\z'
         }
         Assert-JourneyClean
     }
