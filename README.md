@@ -31,11 +31,13 @@ is a skill in `.agents/skills/` and a stage file in `.github/orchestrator/stages
 | Blocking gates | ruff, pyright, pip-audit, coverage floors for pytest and Pester, the repository checks, secret scanning with push protection, SHA-pinned actions, Dependabot | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) |
 | Agent context | A routing `AGENTS.md`, constraints and a Module Map in `TEMPLATE.md`, a read-the-map-first protocol | [`AGENTS.md`](AGENTS.md) |
 | Skills | A skill per stage, plus intake and diagnosis, each with SKILL, REFERENCE and EXAMPLES, stage answers checked against a schema | [`.agents/skills/`](.agents/skills/) |
-| Stage evals | Each stage's instructions run on a real model against stored cases, only when a file they read changes | [`tests/evals/`](tests/evals/) |
+| Stage evals | The refine, implement, review and commit-message instructions run on a real model against stored cases, only when a file they read changes | [`tests/evals/`](tests/evals/) |
 | Ideas from your phone | Intake challenges, researches and opens the issue on your go | [`.agents/skills/intake/SKILL.md`](.agents/skills/intake/SKILL.md) |
+| Template updates | A weekly pull request brings a project the newest released template version and leaves its own files alone | [`.github/orchestrator/update.ps1`](.github/orchestrator/update.ps1) |
 | Reproducible setup | uv lock, Python 3.14 pin, Dev Container, two-stage Docker image | [`pyproject.toml`](pyproject.toml) |
 
-Not in yet: a generated codebase map. Left out on purpose: see `.out-of-scope.md`.
+Left out on purpose: a generated codebase map, because the [Module Map](TEMPLATE.md#module-map) is the
+one map, and everything in [`.out-of-scope.md`](.out-of-scope.md).
 
 ## How it's built
 
@@ -94,6 +96,7 @@ and posts a 🤖⏸ comment naming the files. You then do one of three things: m
 and the issue ships; comment on the issue, and a revision round changes that same pull request;
 or close the pull request to reject it, and the issue goes to `agent:failed`, where your next
 comment starts a new round.
+
 ## Set it up
 
 Six steps take you from the template to a first issue. The orchestrator signs in as a GitHub App
