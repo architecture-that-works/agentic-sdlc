@@ -23,14 +23,15 @@ def test_base_image_follows_requires_python() -> None:
 
 
 def test_installs_the_tools_the_orchestrator_runs_on() -> None:
+    # Names only: a Feature's version is written once, in devcontainer.json (Dependabot).
     content = DEVCONTAINER.read_text()
     for feature in (
-        "ghcr.io/devcontainers/features/github-cli:1",
-        "ghcr.io/devcontainers/features/powershell:1",
-        "ghcr.io/devcontainers/features/docker-in-docker:2",
-        "ghcr.io/anthropics/devcontainer-features/claude-code:1.0",
+        "ghcr.io/devcontainers/features/github-cli",
+        "ghcr.io/devcontainers/features/powershell",
+        "ghcr.io/devcontainers/features/docker-in-docker",
+        "ghcr.io/anthropics/devcontainer-features/claude-code",
     ):
-        assert feature in content, f"devcontainer.json lacks {feature}"
+        assert f'"{feature}:' in content, f"devcontainer.json lacks {feature}"
     assert "uv sync" in content, "the post-create step must run uv sync"
     assert "npm install" not in content, "the Claude Code Feature installs the CLI"
     assert "GitHub.Copilot" not in content
