@@ -568,6 +568,9 @@ function Get-PRAction {
 function Invoke-CommitAndPR {
     # -NoPR commits and pushes only (#346): a round the engine's refusal ended keeps
     # the rest of its work on the branch for the owner, without a PR or a review.
+    # -FallbackMessage writes the commit with the fallback message (Get-CommitFallback)
+    # and starts no model: the save of a build that outlasted its sign-in runs in a step
+    # with no model token (#665).
     #
     # The PR description is filled from the pull request template (#375) with the
     # round's facts: the closing note's three lists, its placement deviations and every command run — those
@@ -575,7 +578,7 @@ function Invoke-CommitAndPR {
     # checked before anything is staged, so a broken one stops the round before any
     # commit or push; it is filled after the push, so Validation lists the push too.
     param(
-        [int]$Number, [string]$Title, [string]$Branch, [switch]$NoPR,
+        [int]$Number, [string]$Title, [string]$Branch, [switch]$NoPR, [switch]$FallbackMessage,
         [string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(),
         [array]$PlacementDeviations = @(), [array]$PriorCommands = @()
     )
@@ -664,7 +667,8 @@ function Invoke-CommitAndPR {
     $prTitle = $null
     if (Test-StagedChange -Staged (git diff --cached --name-only 2>&1)) {
         $diff    = git diff --staged 2>&1 | Out-String
-        $message = (Get-CommitMessage -Diff $diff -Number $Number -Title $Title).Message
+        $message = if ($FallbackMessage) { Get-CommitFallback -Number $Number -Title $Title }
+                   else { (Get-CommitMessage -Diff $diff -Number $Number -Title $Title).Message }
         $prTitle = @($message -split '\r?\n')[0]
         $msgFile = New-TemporaryFile
         try {
@@ -761,6 +765,90 @@ function Invoke-CommitAndPR {
 
     Add-Comment -Number $Number -Body (Format-PROpenedComment -PrUrl $prUrl -NotDraft $notDraft)
     return @{ PrUrl = $prUrl; Commands = $commands.ToArray() }
+}
+
+# ── The work of a build that outlasted its sign-in (#665) ─────────────────────
+# A build step that ran past its token's hour fails on its next GitHub call, before its
+# work is pushed. The run's return to the default branch (Invoke-ReturnToDefaultBranch)
+# stashed the work it left and kept the feature branch with its local commits. The drain
+# (Complete-ImplementRun) reads that work from git alone and saves it with its new token.
+
+# Decision: the ref (stash@{n}) of issue -IssueNumber's branch-switch stash among
+# `git stash list --format=%gd%x09%s` lines, the newest first — '' when there is none. A
+# stash's subject is "On <branch>: <message>"; the message is Format-BranchSwitchStashMessage's.
+function Select-BranchSwitchStash {
+    param([object[]]$Lines = @(), [Parameter(Mandatory)][int]$IssueNumber)
+    $message = Format-BranchSwitchStashMessage -IssueNumber $IssueNumber
+    foreach ($line in @($Lines | Where-Object { $_ })) {
+        $ref, $subject = "$line" -split "`t", 2
+        if ("$subject".EndsWith(": $message") -or "$subject" -eq $message) { return $ref.Trim() }
+    }
+    return ''
+}
+
+# Decision: issue -IssueNumber's feature branch among local branch names -Branches
+# (Get-BranchIssue, the one branch rule), '' when the clone has none.
+function Select-IssueBranch {
+    param([object[]]$Branches = @(), [Parameter(Mandatory)][int]$IssueNumber)
+    $found = @($Branches | ForEach-Object { "$_".Trim() } | Where-Object { (Get-BranchIssue -Branch $_) -eq $IssueNumber }) | Select-Object -First 1
+    return "$found"
+}
+
+# Decision: there is work no push saved — a branch-switch -Stash, or local commits
+# -Ahead of what origin holds.
+function Test-UnsavedWork {
+    param([string]$Stash = '', [int]$Ahead = 0)
+    return [bool]($Stash -or $Ahead -gt 0)
+}
+
+# The work a run left unpushed for issue -IssueNumber, from local git state alone — no
+# network call, so it answers while git's stored credential is the expired one: { Branch;
+# Stash; Ahead; Unsaved }. Ahead counts the local branch's commits past origin's copy of
+# it, as the clone last saw it, or past the default branch when origin never held it.
+function Get-UnsavedWork {
+    param([Parameter(Mandatory)][int]$IssueNumber)
+    $branch = Select-IssueBranch -IssueNumber $IssueNumber -Branches @(git for-each-ref --format='%(refname:short)' refs/heads/feature/ 2>$null)
+    $stash  = Select-BranchSwitchStash -IssueNumber $IssueNumber -Lines @(git stash list --format='%gd%x09%s' 2>$null)
+    $ahead  = 0
+    if ($branch) {
+        git rev-parse --verify --quiet "refs/remotes/origin/$branch" 2>$null | Out-Null
+        $base  = if ($LASTEXITCODE -eq 0) { "origin/$branch" } else { "origin/$KanbanDefaultBranch" }
+        $ahead = [int]("$(git rev-list --count "$base..refs/heads/$branch" 2>$null)".Trim() -replace '^$', '0')
+    }
+    $global:LASTEXITCODE = 0
+    return [pscustomobject]@{ Branch = $branch; Stash = $stash; Ahead = $ahead; Unsaved = (Test-UnsavedWork -Stash $stash -Ahead $ahead) }
+}
+
+# Saves the work of issue -IssueNumber's build that outlasted its sign-in: checks out the
+# issue's local feature branch with plain git (New-FeatureBranch would stash the work
+# away again), restores the branch-switch stash, then commits and pushes through
+# Invoke-CommitAndPR -NoPR -FallbackMessage — the formatter, the ISSUES.md revert, the
+# secrets denylist and the shipped guard all apply, no pull request is opened and no model
+# starts. git pushes with -Token, the second sign-in, over the credential actions/checkout
+# stored. Returns { Pushed; Branch; Commit }. A step that fails throws, naming it, with
+# git's output verbatim.
+function Save-OutlastedRound {
+    param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][string]$Token)
+
+    $work = Get-UnsavedWork -IssueNumber $IssueNumber
+    if (-not $work.Branch) { throw "No local feature branch of issue #$IssueNumber holds the build's work." }
+    $title = (Read-Issue -IssueNumber $IssueNumber -What 'the save of its build').title
+
+    $credential = Set-GitCredential -Token $Token
+    try {
+        $out = git checkout --quiet $work.Branch 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "git checkout of $($work.Branch) failed:`n$($out.Trim())" }
+        if ($work.Stash) {
+            $out = git stash pop --quiet $work.Stash 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { throw "git stash pop of $($work.Stash) on $($work.Branch) failed:`n$($out.Trim())" }
+        }
+        Write-Log "  Saving the work of #$IssueNumber's build on $($work.Branch) (stash: $(if ($work.Stash) { $work.Stash } else { 'none' }); $($work.Ahead) local commit(s))." -Color Yellow
+        $result = Invoke-CommitAndPR -Number $IssueNumber -Title $title -Branch $work.Branch -NoPR -FallbackMessage
+        $commit = "$(git rev-parse --short HEAD 2>$null)".Trim()
+        return [pscustomobject]@{ Pushed = [bool]$result.Pushed; Branch = $work.Branch; Commit = $commit }
+    } finally {
+        Restore-GitCredential -Saved $credential
+    }
 }
 
 # ── Orchestrator entry point ──────────────────────────────────────────────────

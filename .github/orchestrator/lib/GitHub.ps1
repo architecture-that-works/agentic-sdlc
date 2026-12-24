@@ -1981,6 +1981,92 @@ function Invoke-GhWrite {
     return $out
 }
 
+# ── A second sign-in (#665) ───────────────────────────────────────────────────
+# The implement job signs in again after its build step (orchestrator.yml app-token-save).
+# Its last step asks GitHub whether the first token is still accepted, and pushes with the
+# new one rather than with the one actions/checkout stored.
+
+# Decision: the HTTP status of the first status line in `gh api --include` output
+# (`HTTP/2.0 401 Unauthorized`), or 0 when it has none — a call that never reached GitHub.
+function Get-HttpStatus {
+    param([AllowEmptyString()][string]$Output)
+    if ("$Output" -match '(?m)^HTTP/\S+\s+(\d{3})\b') { return [int]$Matches[1] }
+    return 0
+}
+
+# Decision: what one sign-in probe's -Status says — 'refused' (401: GitHub no longer
+# accepts the token), 'unknown' (no status, or a server error: ask again), else 'accepted'.
+function Get-SignInProbeVerdict {
+    param([int]$Status)
+    if ($Status -eq 401) { return 'refused' }
+    if ($Status -eq 0 -or $Status -ge 500) { return 'unknown' }
+    return 'accepted'
+}
+
+# Whether GitHub refuses -Token: one authenticated read of this repository made with it
+# (`gh api --include`), the answer read from its HTTP status line, never from gh's error
+# text. A 401 is final, so it is never asked again; a call with no status or a server
+# error is asked again with Invoke-GhRetry's back-off, and still unknown after the last
+# attempt it counts as not refused. An empty -Token is not refused. GH_TOKEN is put back.
+function Test-SignInRefused {
+    param([AllowEmptyString()][string]$Token)
+    if (-not $Token) { return $false }
+    $saved = $env:GH_TOKEN
+    try {
+        $env:GH_TOKEN = $Token
+        for ($attempt = 1; ; $attempt++) {
+            $out     = gh api --include "repos/$KanbanRepo" 2>&1 | Out-String
+            $verdict = Get-SignInProbeVerdict -Status (Get-HttpStatus -Output $out)
+            if ($verdict -ne 'unknown') { return $verdict -eq 'refused' }
+            $delay = Get-GhRetryDelay -Attempt $attempt -MaxAttempts $script:GhRetryMaxAttempts -ExitCode 1
+            if ($null -eq $delay) { return $false }
+            Write-Log "  ⚠️ asking GitHub whether the first sign-in still holds gave no answer (attempt $attempt/$script:GhRetryMaxAttempts) — retrying in ${delay}s" -Color DarkYellow
+            Start-Sleep -Seconds $delay
+        }
+    } finally {
+        $env:GH_TOKEN = $saved
+        $global:LASTEXITCODE = 0
+    }
+}
+
+# Decision: the git settings that make git present -Token to -ServerUrl over the
+# credential actions/checkout stored — one { Key; Value } each, in order. An empty
+# extraheader first empties the list git reads from the checkout's config, so the stored
+# header is never sent beside the new one.
+function Get-GitCredentialConfig {
+    param([Parameter(Mandatory)][string]$Token, [string]$ServerUrl = 'https://github.com')
+    $key   = "http.$($ServerUrl.TrimEnd('/'))/.extraheader"
+    $basic = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("x-access-token:$Token"))
+    return @(
+        [pscustomobject]@{ Key = $key; Value = '' }
+        [pscustomobject]@{ Key = $key; Value = "AUTHORIZATION: basic $basic" }
+    )
+}
+
+# Makes every later git call of this process push and fetch with -Token, through git's
+# GIT_CONFIG_COUNT settings, read after every config file. Returns what it replaced, for
+# Restore-GitCredential.
+function Set-GitCredential {
+    param([Parameter(Mandatory)][string]$Token)
+    $server  = if ($env:GITHUB_SERVER_URL) { $env:GITHUB_SERVER_URL } else { 'https://github.com' }
+    $entries = @(Get-GitCredentialConfig -Token $Token -ServerUrl $server)
+    $names   = @('GIT_CONFIG_COUNT') + @(0..($entries.Count - 1) | ForEach-Object { "GIT_CONFIG_KEY_$_"; "GIT_CONFIG_VALUE_$_" })
+    $saved   = @{}
+    foreach ($n in $names) { $saved[$n] = [Environment]::GetEnvironmentVariable($n) }
+    for ($i = 0; $i -lt $entries.Count; $i++) {
+        [Environment]::SetEnvironmentVariable("GIT_CONFIG_KEY_$i", $entries[$i].Key)
+        [Environment]::SetEnvironmentVariable("GIT_CONFIG_VALUE_$i", $entries[$i].Value)
+    }
+    $env:GIT_CONFIG_COUNT = "$($entries.Count)"
+    return $saved
+}
+
+# Puts back the git settings Set-GitCredential replaced (-Saved).
+function Restore-GitCredential {
+    param([hashtable]$Saved)
+    foreach ($n in @($Saved.Keys)) { [Environment]::SetEnvironmentVariable($n, $Saved[$n]) }
+}
+
 function Get-ProjectId {
     if ($script:_CachedProjectId) { return $script:_CachedProjectId }
     if ($script:_ProjectIdFailed) { return $null }
