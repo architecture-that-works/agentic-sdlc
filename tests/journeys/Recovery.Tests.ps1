@@ -436,7 +436,13 @@ Describe 'Recovery journey' {
             $summaryFile = Join-Path $TestDrive 'step-summary.md'
             $oldSummary = $env:GITHUB_STEP_SUMMARY
             $oldPref = $global:ErrorActionPreference
+            # Journey.ps1 sets a breakpoint on every exported function. While one exists, PowerShell
+            # stores an empty result in a typed variable as an empty list, not $null (disabling
+            # them is not enough), so the bug stays hidden. Remove them for this case, as a
+            # runner has none, and set them again in finally so the export-reach record holds.
+            $breakpoints = @(Get-PSBreakpoint -Command *)
             try {
+                $breakpoints | Remove-PSBreakpoint
                 $env:GITHUB_STEP_SUMMARY = $summaryFile
                 # The Actions runner stops on the first error; the harness would only log it.
                 $global:ErrorActionPreference = 'Stop'
@@ -466,6 +472,12 @@ Describe 'Recovery journey' {
                 Assert-JourneyClean
             }
             finally {
+                foreach ($b in $breakpoints) {
+                    $new = Set-PSBreakpoint -Command $b.Command -Action $b.Action
+                    if ($global:OrchestratorExportReachBreakpoints.ContainsKey($b.Command)) {
+                        $global:OrchestratorExportReachBreakpoints[$b.Command] = $new.Id
+                    }
+                }
                 $global:ErrorActionPreference = $oldPref
                 $env:GITHUB_STEP_SUMMARY = $oldSummary
             }
