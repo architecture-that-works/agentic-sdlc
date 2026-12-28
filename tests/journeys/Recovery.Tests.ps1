@@ -440,7 +440,7 @@ Describe 'Recovery journey' {
             # stores an empty result in a typed variable as an empty list, not $null (disabling
             # them is not enough), so the bug stays hidden. Remove them for this case, as a
             # runner has none, and set them again in finally so the export-reach record holds.
-            $breakpoints = @(Get-PSBreakpoint -Command *)
+            $breakpoints = @(Get-PSBreakpoint -Type Command)
             try {
                 $breakpoints | Remove-PSBreakpoint
                 $env:GITHUB_STEP_SUMMARY = $summaryFile
