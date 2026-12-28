@@ -19,7 +19,10 @@
     a tag without a release or unreleased work after it, writes the template record with it, and changes nothing when no
     version passed or the project's record is already at or past it. With -RecordOnly, on a branch
     an older copy of it made with no record, it writes the record of the commit that
-    branch took.
+    branch took. One journey runs in the template only: a project on the newest version — the
+    highest version tag in this clone's history — takes the code under test with that
+    version's own Commands, on that version's own module in a process of its own, and the
+    update branch passes the same gates.
 
     The full test run (test.ps1) runs as a child process with a pytest stand-in: once in a
     temporary repository of its own, where the template-update pull request, whose template
@@ -49,6 +52,52 @@ BeforeAll {
             Output = (@($lines) + @($err) | Where-Object { $null -ne $_ } | ForEach-Object { "$_" }) -join "`n"
             Error  = if ($err) { "$err" } else { '' }
         }
+    }
+
+    # Runs one Command of the journey's working tree on that tree's own module, in a
+    # PowerShell process of its own: the module this run has loaded holds today's settings
+    # and must stay as it is. The process stands today's fake GitHub in front of gh, seeded
+    # with the journey's; what the Command did to it comes back into the journey's. Returns
+    # what Invoke-Command does, with RequiredChecks as that tree's module has them.
+    function Invoke-OwnCommand {
+        param([Parameter(Mandatory)][string]$Name)
+        $folder = Join-Path $script:repo.Root "command-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
+        $null = New-Item -ItemType Directory -Path $folder
+        $file = @{ Script = (Join-Path $folder 'run.ps1'); State = (Join-Path $folder 'state.json'); Result = (Join-Path $folder 'result.json') }
+        $fake = $global:FakeGitHub
+        $state = @{}
+        foreach ($key in 'Remote', 'Journey', 'Login', 'RepoSettings', 'TemplateRuns', 'TemplateReleases', 'PullRequests') { $state[$key] = $fake[$key] }
+        Set-Content -LiteralPath $file.State -Value ($state | ConvertTo-Json -Depth 8) -Encoding utf8NoBOM
+        Set-Content -LiteralPath $file.Script -Encoding utf8NoBOM -Value @'
+param([string]$Name, [string]$Root, [string]$Fake, [string]$State, [string]$Result)
+$ErrorActionPreference = 'Stop'
+$script:Commands = Join-Path $Root '.github/orchestrator'
+Import-Module (Join-Path $script:Commands 'Orchestrator.psd1') -DisableNameChecking -Global
+. $Fake
+$start = Get-Content -LiteralPath $State -Raw | ConvertFrom-Json -AsHashtable
+$github = New-FakeGitHub -Remote $start.Remote -Journey $start.Journey -Login $start.Login
+foreach ($key in 'RepoSettings', 'TemplateRuns', 'TemplateReleases') { $github[$key] = $start[$key] }
+foreach ($pr in $start.PullRequests) { $github.PullRequests.Add([pscustomobject]$pr) }
+Install-FakeGitHub -NoPester
+function Invoke-Command {
+__INVOKE_COMMAND__
+}
+$run = Invoke-Command $Name -Arguments @{ Root = $Root }
+$answer = @{
+    Exit = $run.Exit; Output = $run.Output; Error = $run.Error; RequiredChecks = @($github.RequiredChecks)
+    PullRequests = @($github.PullRequests); Changes = @($github.Changes); Unknown = @($github.Unknown)
+}
+Set-Content -LiteralPath $Result -Value ($answer | ConvertTo-Json -Depth 8) -Encoding utf8NoBOM
+'@.Replace('__INVOKE_COMMAND__', "${function:Invoke-Command}")
+        $out = & pwsh -NoProfile -File $file.Script -Name $Name -Root $script:repo.Work -Fake (Join-Path $PSScriptRoot '../fakes/GitHub.ps1') -State $file.State -Result $file.Result 2>&1 | Out-String
+        $global:LASTEXITCODE = 0
+        if (-not (Test-Path -LiteralPath $file.Result)) { throw "The $Name Command of the copy did not run to its end:`n$out" }
+        $answer = Get-Content -LiteralPath $file.Result -Raw | ConvertFrom-Json
+        $fake.PullRequests.Clear()
+        foreach ($pr in $answer.PullRequests) { $fake.PullRequests.Add($pr) }
+        foreach ($change in $answer.Changes) { $fake.Changes.Add($change) }
+        foreach ($call in $answer.Unknown) { $fake.Unknown.Add($call) }
+        return $answer | Select-Object Exit, Output, Error, RequiredChecks
     }
 
     # One commit on the template's -Branch (its default branch in the journey), and the push
@@ -468,16 +517,19 @@ Describe 'Command journey: setup' {
 
 Describe 'Project journey: setup makes a copy of the template the project''s own' {
     BeforeAll {
-        # The template record's shape, text form and the Pester decision, as the Commands read them.
+        # The template record's shape, text form and the Pester decision, and a version's form and
+        # order, as the Commands read them.
         . (Join-Path $script:Commands 'TemplateRecord.ps1')
+        . (Join-Path $script:Commands 'TemplateVersion.ps1')
 
         # A repository created from the template: this repository's files, committed and
         # pushed (the template's starting repository, built once per run and copied for
         # each journey), with the .env setup needs. -Repository is what GitHub answers for
         # it: name, description and template_repository (none in the template itself).
+        # -TemplateCommit starts it from that commit's files instead of those on disk.
         function Start-ProjectCopy {
-            param([string]$Name, [hashtable]$Repository = @{})
-            $repo = Start-Journey -Name $Name -Template
+            param([string]$Name, [hashtable]$Repository = @{}, [string]$TemplateCommit = '')
+            $repo = Start-Journey -Name $Name -Template -TemplateCommit $TemplateCommit
             # The template's licence line names a person. The files copied here may be a
             # project's already (this suite runs in every project), so give the copy the
             # template's shape: a licence line that names no project, and no template record.
@@ -584,6 +636,54 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
 
         function Get-ChangedFiles {
             return @(git -C $script:repo.Work status --porcelain)
+        }
+
+        # The newest version of the template in this repository's own clone: the highest
+        # version tag on the commit under test or an ancestor of it, as { Sha; Version }.
+        # With none it throws, naming the command that fetches the tags. No CI run or release
+        # is read: that takes the network.
+        function Get-NewestVersion {
+            $tags = @(git -C $PSScriptRoot show-ref --tags -d)
+            $global:LASTEXITCODE = 0   # show-ref exits 1 when there is no tag
+            $newest = Select-TemplateVersion -Versions @(ConvertFrom-TagLines -Lines $tags) -BranchCommits @(git -C $PSScriptRoot rev-list HEAD) -Passed { $true }
+            if ($newest) { return $newest }
+            $fetch = if ("$(git -C $PSScriptRoot rev-parse --is-shallow-repository)".Trim() -eq 'true') { 'git fetch --unshallow --tags origin' } else { 'git fetch --tags origin' }
+            throw "This clone has no version tag (v<major>.<minor>.<patch>) in the history of HEAD, so the update from the newest version cannot be tested. Fetch the tags: $fetch"
+        }
+
+        # The jobs of the CI workflow under test, read by the repository tests' own reader.
+        function Get-WorkflowJobs {
+            $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
+            $read = 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); from workflow_text import job_names, without_comments; ' +
+                    'print("\n".join(job_names(without_comments(Path(sys.argv[2]).read_text(encoding="utf-8")))))'
+            $out = & uv run --project $root python -c $read (Join-Path $root 'tests/repository') (Join-Path $root '.github/workflows/ci.yml') 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "The jobs of ci.yml could not be read: $($out | Out-String)" }
+            return @($out | Where-Object { $_ -is [string] })
+        }
+
+        # A project's gates on the checkout at -Folder: the template's repository tests, then
+        # every check, each run as { Name; Exit; Output }. The checks only read, so they run
+        # side by side to save time. The checkout runs on its own environment, and as the
+        # current location: some checks find the repository from it.
+        # Only the template-owned tests/repository/ runs — the outer full test run already
+        # runs every application test with the src/ gate — so the time does not grow with the
+        # project's tests/app/ or src/. Never Pester, which the outer run has done.
+        function Invoke-ProjectGates {
+            param([Parameter(Mandatory)][string]$Folder)
+            $saved = $env:UV_PROJECT
+            Push-Location -LiteralPath $Folder
+            try {
+                $env:UV_PROJECT = $null
+                $out = & uv run --project $Folder pytest tests/repository 2>&1
+                [pscustomobject]@{ Name = 'repository tests'; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
+                Get-ChildItem -LiteralPath (Join-Path $Folder '.github/checks') -Filter 'check-*.ps1' | ForEach-Object -ThrottleLimit ([Environment]::ProcessorCount) -Parallel {
+                    $out = & pwsh -NoProfile -File $_.FullName 2>&1
+                    [pscustomobject]@{ Name = $_.Name; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
+                } | Sort-Object Name
+            } finally {
+                Pop-Location
+                $env:UV_PROJECT = $saved
+            }
         }
     }
 
@@ -1302,11 +1402,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: set up'
         $null = & git -C $script:repo.Work push --quiet origin HEAD 2>&1
 
-        # The copy runs on its own environment. It runs only the template-owned
-        # tests/repository/ — the outer full test run already runs every application test
-        # with the src/ gate, and the copy's own src.main still serves its page below — so
-        # its run time does not grow with the project's tests/app/ or src/. Never Pester,
-        # which the outer run has done.
+        # The copy runs on its own environment.
         $saved = @{ UV_PROJECT = $env:UV_PROJECT }
         $results = @()
         try {
@@ -1314,14 +1410,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             # First: `uv run` would bring a stale lock file up to date.
             $out = & uv lock --check --project $script:repo.Work 2>&1
             $results += [pscustomobject]@{ Name = 'uv lock --check'; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
-            Push-Location -LiteralPath $script:repo.Work
-            try { $out = & uv run --project $script:repo.Work pytest tests/repository 2>&1 } finally { Pop-Location }
-            $repositoryTests = $out | Out-String
-            $results += [pscustomobject]@{ Name = 'repository tests'; Exit = $LASTEXITCODE; Output = $repositoryTests }
-            foreach ($check in Get-ChildItem -LiteralPath (Join-Path $script:repo.Work '.github/checks') -Filter 'check-*.ps1' | Sort-Object Name) {
-                $out = & pwsh -NoProfile -File $check.FullName 2>&1
-                $results += [pscustomobject]@{ Name = $check.Name; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
-            }
+            $results += @(Invoke-ProjectGates -Folder $script:repo.Work)
             # The copy's page, served by its own code from its own environment.
             $serve = 'import threading, urllib.request; from http.server import HTTPServer; from src.main import HelloHandler; ' +
                      's = HTTPServer(("127.0.0.1", 0), HelloHandler); threading.Thread(target=s.serve_forever, daemon=True).start(); ' +
@@ -1334,9 +1423,58 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         }
 
         foreach ($result in $results) { $result.Exit | Should -Be 0 -Because "$($result.Name) in the project:`n$($result.Output)" }
-        $repositoryTests | Should -Not -Match 'test_always_fails' -Because 'the copy runs only the template''s repository tests, never the project''s tests/app/'
+        @($results | Where-Object Name -eq 'repository tests').Output | Should -Not -Match 'test_always_fails' -Because 'the copy runs only the template''s repository tests, never the project''s tests/app/'
         $pageExit | Should -Be 0 -Because $page
         $page | Should -Match '<h1>end-to-end-project v0\.1\.0' -Because 'the project''s page shows its own name, not the template''s'
+    }
+
+    It 'a project on the newest version takes the code under test' {
+        $script:repo = $null   # AfterEach stops only what this journey starts
+        if (Test-Path -LiteralPath (Join-Path $PSScriptRoot '../..' $TemplateRecordPath)) {
+            Set-ItResult -Skipped -Because 'this repository is a project: the version tags here are its own, not the template''s'
+            return
+        }
+        $newest = Get-NewestVersion
+
+        # The project, set up from the newest version by that version's own Command.
+        $script:repo = Start-ProjectCopy -Name 'Projects: the newest version takes the code under test' -TemplateCommit $newest.Sha
+        Set-CreatedFromTemplate -Name 'acme' -Description 'Acme' -TemplateBranch 'template-main'
+        $start = Get-RemoteHead -Repo $script:repo -Branch $script:repo.Branch
+        $null = & git --git-dir $script:repo.Remote update-ref refs/heads/template-main $start 2>&1
+        Publish-TemplateRelease -Tag $newest.Version -Sha $start
+        $setup = Invoke-OwnCommand setup
+        $setup.Exit | Should -Be 0 -Because $setup.Output
+        $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: set up'
+        $null = & git -C $script:repo.Work push --quiet origin HEAD 2>&1
+
+        # The code under test, released as the next version. The added line gives the
+        # update something to take when nothing has changed since the newest version.
+        $number = ConvertTo-TemplateVersion $newest.Version
+        $next = "v$($number.Major).$($number.Minor + 1).0"
+        $taken = Push-RepositoryFiles -Repo $script:repo -Branch 'template-main' -AppendTo '.github/orchestrator/README.md' -Line "`nReleased as $next."
+        Publish-TemplateRelease -Tag $next -Sha $taken
+        $run = Invoke-OwnCommand update
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $prs = Get-UpdatePullRequests
+        $prs | Should -HaveCount 1 -Because $run.Output
+        $prs[0].State | Should -Be 'OPEN'
+        $prs[0].Title | Should -Match ([regex]::Escape(" $next at "))
+        Get-RemoteCommits -Repo $script:repo -Branch 'template-update' | Should -Be @($prs[0].Title) -Because 'the branch holds only the Command''s own commit'
+        (Get-RemoteRecord).commit | Should -Be $taken
+
+        # Branch protection in a project keeps the names the version it holds required.
+        $run.RequiredChecks | Should -Not -BeNullOrEmpty
+        $jobs = Get-WorkflowJobs
+        $missing = @($run.RequiredChecks | Where-Object { $_ -cnotin $jobs })
+        $missing -join ', ' | Should -BeNullOrEmpty -Because "ci.yml has no job of that name any more, and branch protection in projects on $($newest.Version) still requires the old name, so their update pull request can never merge"
+
+        Sync-FakeRepo -Repo $script:repo
+        $out = & git -C $script:repo.Work checkout --quiet --detach origin/template-update 2>&1
+        $LASTEXITCODE | Should -Be 0 -Because ($out | Out-String)
+        $failed = @(Invoke-ProjectGates -Folder $script:repo.Work | Where-Object Exit -ne 0 | ForEach-Object { "$($_.Name) exits $($_.Exit) on the update branch:`n$($_.Output)" })
+        $failed -join "`n" | Should -BeNullOrEmpty -Because "a project on $($newest.Version) must take the code under test with every gate green and no commit by a person"
+        Assert-FakeGitHubClean
     }
 }
 

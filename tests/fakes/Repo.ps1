@@ -10,8 +10,9 @@
     and lock files, so nothing a journey does reaches this repository's own clone —
     the orchestrator resets the working tree to origin when it finishes.
 
-    Each distinct starting repository — the files, the branch, and whether this
-    repository's own files are in it (-Template) — is built once per process, as an
+    Each distinct starting repository — the files, the branch, whether this
+    repository's own files are in it (-Template), and of which commit (-TemplateCommit;
+    without it, as they are on disk) — is built once per process, as an
     original; every call copies that original's working tree and bare remote into a
     folder of its own and points the copy's `origin` at the copy's remote, so no test
     sees another's commits, branches, logs or lock. The originals are removed when the
@@ -30,13 +31,17 @@
 
     Copy-RepositoryFiles puts this repository's own files in a working tree, as GitHub
     does for a repository created from the template (New-FakeRepo -Template does so in
-    the original); Save-FakeRepoWork commits the tree.
+    the original); Save-FakeRepoWork commits the tree. Write-RepositoryFiles is the one
+    copy of those files, from disk or from a commit, and leaves this repository's own clone
+    as it is: no ref, worktree or index change.
     New-GeneratedRemote makes the bare remote of a repository the fake GitHub generates
     from a template: the template's default branch as one commit.
 
     Someone else's work reaches the remote with Push-RemoteCommit (a commit on the
-    default branch, or on a feature branch), from a clone of its own; Sync-FakeRepo
-    fetches every branch into the working tree, as a workflow's full checkout does.
+    default branch, or on a feature branch), from a clone of its own. Push-RepositoryFiles
+    pushes this repository's files as they are on disk the same way, as one commit that
+    replaces the branch's whole tree. Sync-FakeRepo fetches every branch into the working
+    tree, as a workflow's full checkout does.
 
     uv commands the stages run in the working tree (the questioning's schema check, ruff)
     use this project's environment (UV_PROJECT).
@@ -53,13 +58,15 @@ function New-FakeRepo {
         [string]$Branch = 'main',
         # This repository's own files committed over -Files, as in a repository created
         # from the template (Copy-RepositoryFiles), pushed.
-        [switch]$Template
+        [switch]$Template,
+        # With -Template: the files of this commit of this repository, not those on disk.
+        [string]$TemplateCommit = ''
     )
     $module = Get-Module Orchestrator
     if (-not $module) { throw 'New-FakeRepo: import the Orchestrator module first.' }
     $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 
-    $original = Get-FakeRepoOriginal -Files $Files -Branch $Branch -Template:$Template
+    $original = Get-FakeRepoOriginal -Files $Files -Branch $Branch -Template:$Template -TemplateCommit $TemplateCommit
     $root   = Join-Path ([System.IO.Path]::GetTempPath()) "journey-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
     $work   = Join-Path $root 'work'
     $remote = Join-Path $root 'remote.git'
@@ -120,17 +127,17 @@ exit $code
 '@
 }
 
-# The key of a starting repository: its files (paths and contents), its branch, and
-# whether this repository's own files are in it. The exit codes are not part of it.
+# The key of a starting repository: its files (paths and contents), its branch, whether
+# this repository's own files are in it, and of which commit ('' for those on disk). The exit codes are not part of it.
 function Get-FakeRepoKey {
-    param([hashtable]$Files, [string]$Branch, [switch]$Template)
+    param([hashtable]$Files, [string]$Branch, [switch]$Template, [string]$TemplateCommit = '')
     $text = [System.Text.StringBuilder]::new()
     [string[]]$paths = @($Files.Keys)
     [System.Array]::Sort($paths, [System.StringComparer]::Ordinal)
     foreach ($path in $paths) {
         $null = $text.Append("$path`0$($Files[$path])`0")
     }
-    $null = $text.Append("branch=$Branch`0template=$([bool]$Template)")
+    $null = $text.Append("branch=$Branch`0template=$([bool]$Template)`0commit=$TemplateCommit")
     $hash = [System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($text.ToString()))
     return [System.Convert]::ToHexString($hash).Substring(0, 16).ToLowerInvariant()
 }
@@ -140,7 +147,7 @@ function Get-FakeRepoKey {
 # remote beside it — and its folder on every later use. The first original of a process
 # registers the exit hook that removes them all.
 function Get-FakeRepoOriginal {
-    param([hashtable]$Files, [string]$Branch, [switch]$Template)
+    param([hashtable]$Files, [string]$Branch, [switch]$Template, [string]$TemplateCommit = '')
     if ($null -eq $global:FakeRepoOriginals) {
         $parent = Join-Path ([System.IO.Path]::GetTempPath()) "journey-originals-$PID"
         # An earlier process with the same id may have died before its hook ran.
@@ -163,7 +170,7 @@ try {
         $null = Register-EngineEvent -SourceIdentifier PowerShell.Exiting -SupportEvent -Action ([scriptblock]::Create($action))
     }
     if ($null -eq $global:FakeRepoBuilds) { $global:FakeRepoBuilds = @{} }
-    $key = Get-FakeRepoKey -Files $Files -Branch $Branch -Template:$Template
+    $key = Get-FakeRepoKey -Files $Files -Branch $Branch -Template:$Template -TemplateCommit $TemplateCommit
     $known = $global:FakeRepoOriginals[$key]
     if ($known -and (Test-Path -LiteralPath $known)) { return $known }
 
@@ -200,7 +207,7 @@ try {
     & $git $work @('push', '--quiet', '-u', 'origin', $Branch)
     & $git $work @('remote', 'set-head', 'origin', $Branch)
     if ($Template) {
-        $null = Copy-RepositoryFiles -Repo ([pscustomobject]@{ Work = $work })
+        $null = Copy-RepositoryFiles -Repo ([pscustomobject]@{ Work = $work }) -Commit $TemplateCommit
         & $git $work @('push', '--quiet', 'origin', $Branch)
     }
 
@@ -241,16 +248,16 @@ function Install-FakeTestCommand {
     }
 }
 
-# Pushes one commit to -Branch on the remote — someone else's work, made in a clone of
-# its own so the orchestrator's working tree is not touched. -Files @{ path = content }
-# ($null content deletes the file). A branch the remote does not have starts from the
-# default branch. Returns the new commit's sha.
-function Push-RemoteCommit {
+# Pushes one commit to -Branch on the remote, made in a clone of its own so the
+# orchestrator's working tree is not touched: -Change, given the clone's folder, edits the
+# files. A branch the remote does not have starts from the default branch. Returns the new
+# commit's sha.
+function Push-CloneCommit {
     param(
         [Parameter(Mandatory)]$Repo,
-        [Parameter(Mandatory)][hashtable]$Files,
-        [string]$Branch = $Repo.Branch,
-        [string]$Message = 'chore: someone else moves on'
+        [Parameter(Mandatory)][string]$Branch,
+        [Parameter(Mandatory)][string]$Message,
+        [Parameter(Mandatory)][scriptblock]$Change
     )
     $clone = Join-Path $Repo.Root "other-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
     $git = {
@@ -268,12 +275,7 @@ function Push-RemoteCommit {
         $exists = @(& $git @('ls-remote', '--heads', 'origin', $Branch)).Count -gt 0
         $start  = if ($exists) { "origin/$Branch" } else { "origin/$($Repo.Branch)" }
         & $git @('checkout', '--quiet', '-B', $Branch, $start) | Out-Null
-        foreach ($path in $Files.Keys) {
-            $full = Join-Path $clone $path
-            if ($null -eq $Files[$path]) { Remove-Item -LiteralPath $full -Force; continue }
-            $null = New-Item -ItemType Directory -Force -Path (Split-Path $full)
-            Set-Content -LiteralPath $full -Value $Files[$path] -Encoding utf8NoBOM -NoNewline
-        }
+        $null = & $Change $clone
         & $git @('add', '-A') | Out-Null
         & $git @('commit', '--quiet', '-m', $Message) | Out-Null
         & $git @('push', '--quiet', 'origin', "HEAD:refs/heads/$Branch") | Out-Null
@@ -283,22 +285,85 @@ function Push-RemoteCommit {
     }
 }
 
-# Copies this repository's files — the ones git tracks or would add, as they are on
-# disk — into the journey's working tree over what it holds (the stand-in test command
-# included), and commits them: the files GitHub copies into a repository created from
-# the template. Returns the commit's sha.
-function Copy-RepositoryFiles {
-    param([Parameter(Mandatory)]$Repo, [string]$Message = 'chore: created from the template')
+# Pushes one commit to -Branch on the remote — someone else's work. -Files
+# @{ path = content } ($null content deletes the file). Returns the new commit's sha.
+function Push-RemoteCommit {
+    param(
+        [Parameter(Mandatory)]$Repo,
+        [Parameter(Mandatory)][hashtable]$Files,
+        [string]$Branch = $Repo.Branch,
+        [string]$Message = 'chore: someone else moves on'
+    )
+    return Push-CloneCommit -Repo $Repo -Branch $Branch -Message $Message -Change {
+        param($Clone)
+        foreach ($path in $Files.Keys) {
+            $full = Join-Path $Clone $path
+            if ($null -eq $Files[$path]) { Remove-Item -LiteralPath $full -Force; continue }
+            $null = New-Item -ItemType Directory -Force -Path (Split-Path $full)
+            Set-Content -LiteralPath $full -Value $Files[$path] -Encoding utf8NoBOM -NoNewline
+        }
+    }
+}
+
+# Pushes this repository's files, as they are on disk, to -Branch on the remote as one
+# commit that replaces the branch's whole tree, so a file deleted here is deleted there.
+# -Line is added to the file -AppendTo, so the commit always changes something. Returns
+# the new commit's sha.
+function Push-RepositoryFiles {
+    param(
+        [Parameter(Mandatory)]$Repo,
+        [Parameter(Mandatory)][string]$Branch,
+        [Parameter(Mandatory)][string]$AppendTo,
+        [Parameter(Mandatory)][string]$Line,
+        [string]$Message = 'chore: the files under test'
+    )
+    return Push-CloneCommit -Repo $Repo -Branch $Branch -Message $Message -Change {
+        param($Clone)
+        Get-ChildItem -LiteralPath $Clone -Force | Where-Object Name -ne '.git' | Remove-Item -Recurse -Force
+        Write-RepositoryFiles -Into $Clone
+        Add-Content -LiteralPath (Join-Path $Clone $AppendTo) -Value $Line -Encoding utf8NoBOM
+    }
+}
+
+# Writes this repository's files into the folder -Into, over what it holds: the ones git
+# tracks or would add, as they are on disk — or, with -Commit, the files of that commit,
+# read through an index of their own so nothing in this repository's clone changes.
+function Write-RepositoryFiles {
+    param([Parameter(Mandatory)][string]$Into, [string]$Commit = '')
     $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
+    if ($Commit) {
+        $saved = $env:GIT_INDEX_FILE
+        $index = Join-Path ([System.IO.Path]::GetTempPath()) "index-$([guid]::NewGuid().ToString('N'))"
+        try {
+            $env:GIT_INDEX_FILE = $index
+            foreach ($a in @(@('read-tree', $Commit), @('checkout-index', '--all', '--force', "--prefix=$Into/"))) {
+                $out = & git -C $projectRoot @a 2>&1
+                if ($LASTEXITCODE -ne 0) { throw "git $($a -join ' ') failed in ${projectRoot}: $($out | Out-String)" }
+            }
+        } finally {
+            $env:GIT_INDEX_FILE = $saved
+            Remove-Item -LiteralPath $index -Force -ErrorAction SilentlyContinue
+        }
+        return
+    }
     $files = @(git -C $projectRoot ls-files --cached --others --exclude-standard)
     if ($LASTEXITCODE -ne 0) { throw "git ls-files failed in $projectRoot" }
     foreach ($file in $files) {
         $from = Join-Path $projectRoot $file
         if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { continue }   # deleted, not yet staged
-        $to = Join-Path $Repo.Work $file
+        $to = Join-Path $Into $file
         $null = New-Item -ItemType Directory -Force -Path (Split-Path $to)
         Copy-Item -LiteralPath $from -Destination $to -Force
     }
+}
+
+# Copies this repository's files (Write-RepositoryFiles; -Commit: those of that commit)
+# into the journey's working tree over what it holds (the stand-in test command included),
+# and commits them: the files GitHub copies into a repository created from the template.
+# Returns the commit's sha.
+function Copy-RepositoryFiles {
+    param([Parameter(Mandatory)]$Repo, [string]$Message = 'chore: created from the template', [string]$Commit = '')
+    Write-RepositoryFiles -Into $Repo.Work -Commit $Commit
     return Save-FakeRepoWork -Repo $Repo -Message $Message
 }
 

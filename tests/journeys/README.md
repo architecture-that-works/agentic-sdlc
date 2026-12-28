@@ -55,6 +55,29 @@ A Command journey runs one of the Commands a person runs by hand, in-process wit
 operator and its `-Root` pointing at the journey's temporary repository, so it reads and
 writes that repository's `.env` and code-owners file, never this one's.
 
+**The update from the newest version.** A project updates with the Command of the release it
+took earlier, so one journey in `Commands.Tests.ps1`, 'a project on the newest version takes
+the code under test', does the same: it sets a project up from the files of the newest version,
+releases the code under test (this repository's files as they are on disk) as the next version
+on the template's stand-in, and runs the project's own update. On the update branch, with no
+commit by a person, the repository tests and every check must pass, and every job the newest
+version's `RequiredChecks` names must still be a job of `ci.yml`.
+
+- That version's Commands run in a PowerShell process of their own, on that version's own
+  module. On the module the run has loaded, setup would write the project's code owners from
+  today's `GovernancePaths`, and a new entry would never show as uncovered.
+- The newest version is the highest version tag on the commit under test or an ancestor of it.
+  No version is written in the test, so it moves on with each release. A clone with no such tag
+  fails the journey with the command that fetches the tags; CI checks out with the full history
+  and has them.
+- In a project (a template record is present) the journey is skipped: the version tags there are
+  the project's own.
+- The fake GitHub keeps answering the calls the newest version's Commands make, also after
+  today's Commands change theirs.
+- A required job is retired in two releases: first release a version whose `RequiredChecks` no
+  longer lists it while the job still exists, then remove the job. A project's branch
+  protection asks for the old name until protect is run there again.
+
 A journey enters only through a public entry point the workflow calls — the orchestrator,
 `Invoke-Orchestration -IssueNumber <n> -From refine|implement|comment`, or the function a
 workflow step calls itself: `Complete-HeldPR -PRNumber <n> -Branch <branch> -Merged <bool>`
@@ -147,24 +170,25 @@ the fake engine, for the engine adapter's own tables only.
 - **The fake repository** is a temporary git repository with a bare remote; git runs for real,
   so the test asks the remote what was pushed. Each distinct starting repository — its files,
   its branch, and whether this repository's own files are in it (`Start-Journey -Template`, the
-  project journeys) — is built once per run as an original, and every test gets its own copy
+  project journeys; `-TemplateCommit` takes them from a commit instead of the disk) — is built once per run as an original, and every test gets its own copy
   of the working tree and the remote, its `origin` pointing at its own remote, so no test sees
   another's changes; the originals are removed when the process that built them exits. The
   stand-in full test command reports one exit code per run (`Start-Journey -TestExit 1, 0`). It
   runs inside the test's own process; one journey, the implement → review → ship happy path in
   `Build.Tests.ps1`, keeps the real PowerShell process (`Start-Journey -RealTestProcess`), so
   the command line the implement stage starts stays tested. Push-RemoteCommit pushes someone
-  else's commit; Sync-FakeRepo fetches every branch, as a workflow's full checkout does.
+  else's commit; Push-RepositoryFiles pushes this repository's files as one commit; Sync-FakeRepo fetches every branch, as a workflow's full checkout does.
   New-CheckRepo and Invoke-CheckScript give a check's table a repository of its own.
 - **The stand-in CLI** replaces `claude` for the engine adapter's own tables: it records each
   start's arguments and piped prompt and replays the lines and exit code each attempt prints; a
   retry's back-off is recorded, not waited. Get-CliUsageLimitText is the CLI's spent-allowance
   message, taken from the adapter's wording, with a reset time when asked.
 
-No journey writes its own stand-in for `gh`: every one uses the fake GitHub. The fakes replace
-`gh` and `Invoke-EngineTask` inside the module's scope with Pester mocks — and `gh` in the
-caller's scope too, which a Command run with `&` inherits — so the orchestrator's own code
-runs unchanged and the `Engine` setting is not touched.
+No journey writes its own stand-in for `gh`: every one uses the fake GitHub. It replaces `gh`
+with a plain global function, which the module and a Command run with `&` both find before the
+CLI; the fake engine replaces `Invoke-EngineTask` in the module's scope with a Pester mock. So
+the orchestrator's own code runs unchanged and the `Engine` setting is not touched. In a process
+with no Pester run, Install-FakeGitHub takes `-NoPester`.
 
 **A test runs with the settings it states and none of the machine's.** Importing the module
 reads no file: the one reader of `.env` is `.github/orchestrator/Settings.ps1`, which only the

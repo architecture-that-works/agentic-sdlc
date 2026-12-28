@@ -85,6 +85,8 @@ if ($null -eq $global:OrchestratorExportReach) {
 #                          against whatever `claude` the table stands in
 #   -Template              this repository's own files committed over -Files, as in a
 #                          repository created from the template (the project journeys)
+#   -TemplateCommit        with -Template: the files of that commit of this repository
+#                          instead of those on disk
 #   -RealTestProcess       the implement stage starts the stand-in full test command in a
 #                          PowerShell process of its own, on the command line it runs in
 #                          a real run; without it the stand-in runs in the test's own
@@ -107,11 +109,12 @@ function Start-Journey {
         [int]$ChecksTimeoutSeconds = -1,
         [switch]$RealEngine,
         [switch]$Template,
+        [string]$TemplateCommit = '',
         [switch]$RealTestProcess,
         [switch]$NoRepo
     )
     $global:OrchestratorJourneyStarts = 1 + [int]$global:OrchestratorJourneyStarts
-    $repo = if ($NoRepo) { New-JourneyLogFolder } else { New-FakeRepo -Files $Files -TestExit $TestExit -Template:$Template }
+    $repo = if ($NoRepo) { New-JourneyLogFolder } else { New-FakeRepo -Files $Files -TestExit $TestExit -Template:$Template -TemplateCommit $TemplateCommit }
     $null = New-FakeGitHub -Remote "$($repo.Remote)" -Journey $Name
     $null = New-FakeEngine
     Install-FakeGitHub
