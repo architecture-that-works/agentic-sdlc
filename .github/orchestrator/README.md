@@ -50,7 +50,9 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> [
   the invitation, then `-Resume`.
 - **When a step fails** it names the step and prints the command that finishes the job: the same
   command with `-Resume`, the same `-Path` and the same `-Owner` when you gave one. Every step is safe to run again, so it changes
-  nothing that is already done. It never deletes the repository it created.
+  nothing that is already done. It never deletes the repository it created. It also stops at
+  setup, before the push and the protection, when setup claimed nothing (a read failed, or an
+  uncommitted change would be lost): fix the cause setup named, then `-Resume` finishes the job.
 - **It ends** with one line for each secret and variable the orchestrator needs and the new
   repository cannot read yet: `Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md §
   Secrets`, or `Add the Actions variable <NAME> to <owner>/<name> — SECURITY.md § GitHub App`.

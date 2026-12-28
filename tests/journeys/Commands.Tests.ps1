@@ -1826,6 +1826,63 @@ Describe 'Command journey: start' {
         Assert-FakeGitHubClean
     }
 
+    It 'stops at setup when it claimed nothing because <Case>, and -Resume finishes it' -ForEach @(
+        @{ Case = 'a read failed'; Resume = $false; Created = 1; Says = 'Could not read the releases of '
+           Break = { Set-FakeGhFailure -Match 'repos/[^ ]+/releases' -Times 3 }; Mend = { } }
+        @{ Case = 'an uncommitted change would be lost'; Resume = $true; Created = 0; Says = 'Uncommitted changes would be lost, commit or undo them first: AGENTS.md'
+           Break = {
+               param($Folder)
+               $remote = New-GeneratedRemote -From $global:FakeGitHub.Remote -Branch 'main' -Into (Join-Path $script:repo.Root 'acme-generated.git')
+               $null = Add-FakeRepository -Slug 'acme-org/acme' -Remote $remote -DefaultBranch 'main' -Settings @{
+                   is_template = $false; clone_url = $remote
+                   template_repository = [ordered]@{
+                       name = ($global:FakeGitHub.Repo -split '/')[1]; full_name = $global:FakeGitHub.Repo
+                       clone_url = $global:FakeGitHub.Remote; default_branch = 'main'
+                   }
+               }
+               $null = & git clone --quiet $remote $Folder 2>&1
+               Publish-TemplateRelease -Tag 'v3.2.1' -Sha "$(git --git-dir $global:FakeGitHub.Remote rev-parse refs/heads/main)".Trim()
+               Add-Content -LiteralPath (Join-Path $Folder 'AGENTS.md') -Value 'Not committed yet.'
+           }
+           Mend = {
+               param($Folder)
+               Get-Content -LiteralPath (Join-Path $Folder 'AGENTS.md') | Should -Contain 'Not committed yet.' -Because 'the owner''s change is kept'
+               $null = & git -C $Folder checkout --quiet -- AGENTS.md 2>&1
+           } }
+    ) {
+        $script:repo = Start-TemplateJourney -Name "Commands: start claims nothing — $Case"
+        $folder = Join-Path $script:repo.Root 'acme'
+        & $Break $folder
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $Resume; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1 -Because $run.Output
+        $run.Output | Should -Match 'Step 3 \(setup\) failed: setup claimed nothing'
+        $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
+        $run.Output | Should -Not -Match 'acme-org/acme is set up'
+        $run.Output | Should -Not -Match 'Add the Actions (secret|variable)'
+        Get-JourneyLog | Should -Match ([regex]::Escape($Says)) -Because 'setup names the cause'
+        $new = $global:FakeGitHub.Repos['acme-org/acme']
+        Invoke-NewRemoteGit @('log', '--format=%s', 'refs/heads/main') | Should -HaveCount 1 -Because 'nothing is pushed'
+        $new.Protection | Should -BeNullOrEmpty
+        $new.Collaborators.Count | Should -Be 0
+        Get-Content -LiteralPath (Join-Path $folder 'pyproject.toml') | Should -Contain 'name = "sandbox"'
+        $board = $global:FakeGitHub.Project.Number
+
+        & $Mend $folder
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        $again.Output | Should -Match 'acme-org/acme is set up'
+        Invoke-NewRemoteGit @('log', '--format=%s', 'refs/heads/main') | Should -HaveCount 2
+        Invoke-NewRemoteGit @('show', 'refs/heads/main:pyproject.toml') | Should -Contain 'name = "acme"'
+        $new.Protection.enforce_admins | Should -BeTrue
+        $global:FakeGitHub.Project.Number | Should -Be $board -Because 'the board of the stopped run is reused'
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 1
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'repository * created *' }) | Should -HaveCount $Created
+        Assert-FakeGitHubClean
+    }
+
     It 'finishes a private start whose branch protection GitHub refuses, warns once and does not call it protected' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start private no protection'
         $folder = Join-Path $script:repo.Root 'acme'
