@@ -12,7 +12,8 @@
 
     The answer is checked by the engine against .agents/skills/review/answer.schema.json.
     How the review ends is a stage outcome ($StageOutcomes, lib/Config.ps1):
-    verdict approved → returns Outcome 'done'; label agent:reviewing, Review lane.
+    verdict approved → the approved commit recorded in the carrier (review_approval, #703);
+                       returns Outcome 'done'; label agent:reviewing, Review lane.
     verdict rejected → post the report; label agent:implementing; ends on 'failed' —
                        the orchestrator records the attempt and retries.
     turn budget spent → ends on 'turns_spent' — the round fails at once.
@@ -162,6 +163,41 @@ function Get-ReviewComments {
     }
 }
 
+# ── The approval record (#703) ────────────────────────────────────────────────
+# Which commit of which pull request the review approved: the carrier's review_approval,
+# { pr; sha; at }. The drain reads it to finish an approved pull request whose build
+# outlasted its sign-in; the comments never say it to code.
+
+# Decision: the carrier with the approval of PR -PRNumber at commit -Sha recorded at -Now
+# (ISO-8601 UTC), as a copy.
+function New-ApprovalRecordState {
+    param([Parameter(Mandatory)][pscustomobject]$State, [Parameter(Mandatory)][int]$PRNumber,
+          [Parameter(Mandatory)][string]$Sha, [Parameter(Mandatory)][datetime]$Now)
+    $state  = $State.PSObject.Copy()
+    $record = [pscustomobject]@{ pr = $PRNumber; sha = $Sha; at = (ConvertTo-UtcTime -Value $Now).ToString('o') }
+    $state | Add-Member -NotePropertyName review_approval -NotePropertyValue $record -Force
+    return $state
+}
+
+# Decision: the carrier without its approval record, as a copy; $null when it holds none —
+# nothing to write.
+function Get-ApprovalRemoval {
+    param($State)
+    if ($null -eq $State -or -not $State.PSObject.Properties['review_approval']) { return $null }
+    $state = $State.PSObject.Copy()
+    $state.PSObject.Properties.Remove('review_approval')
+    return $state
+}
+
+# Decision: the review approved commit -Sha of PR -PRNumber — the carrier's record names
+# both. A missing or unreadable record is not an approval.
+function Test-ApprovalRecorded {
+    param($State, [int]$PRNumber, [string]$Sha)
+    $record = if ($State) { $State.review_approval } else { $null }
+    return ($null -ne $record -and $PRNumber -gt 0 -and [bool]$Sha -and
+        "$($record.pr)" -eq "$PRNumber" -and "$($record.sha)" -eq $Sha)
+}
+
 function Invoke-Review {
     param([int]$IssueNumber = 0, [int]$PRNumber = 0)
 
@@ -179,10 +215,15 @@ function Invoke-Review {
 
     $sp = Get-IssueEstimate -IssueNumber $IssueNumber
     Write-Log "▶ Review — issue #$IssueNumber / PR #$PRNumber  SP=$sp" -Color Cyan
+    # An earlier approval ends before the label moves: this review may reject the same commit.
+    $cleared = Get-ApprovalRemoval -State (Get-IssueState -IssueNumber $IssueNumber)
+    if ($cleared) { Set-PlanningState -IssueNumber $IssueNumber -State $cleared }
     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:reviewing'
     Add-Comment -Number $IssueNumber -Body "· reviewing PR #$PRNumber"
 
     $issue         = Read-Issue -IssueNumber $IssueNumber -What 'review'
+    # Before the diff: a commit pushed while the review runs is never taken as approved.
+    $headSha       = (Read-PRHead -PRNumber $PRNumber).Sha
     $diff          = gh pr diff $PRNumber 2>&1 | Out-String
     $prDescription = gh pr view $PRNumber --json body --jq '.body' 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { $prDescription = '(the pull request description could not be read)' }
@@ -208,6 +249,14 @@ function Invoke-Review {
         { $_ -in 'no_answer', 'failed', 'invalid_verdict' } { throw $result.Message }
     }
 
+    if ($result.Name -eq 'approved') {
+        $state = Get-IssueState -IssueNumber $IssueNumber
+        if ($state) {
+            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $headSha -Now (Get-Date))
+        } else {
+            Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — the approval is not recorded." -Color Yellow
+        }
+    }
     $comments = Get-ReviewComments -Approved ($result.Name -eq 'approved') -Report $run.Answer.report `
         -IssueNumber $IssueNumber
     Add-Comment -Number $IssueNumber -Body $comments.IssueComment

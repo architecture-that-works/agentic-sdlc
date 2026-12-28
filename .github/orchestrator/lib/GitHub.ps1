@@ -769,7 +769,7 @@ function Format-FeedbackWhere {
 
 # The issue an open pull request of this repository belongs to (Get-PRHeadIssue). Read over
 # REST: the issue_comment payload has no head. Throws on a failed read.
-$KanbanPRHeadJq = '{state: .state, ref: .head.ref, repo: .head.repo.full_name}'
+$KanbanPRHeadJq = '{state: .state, ref: .head.ref, repo: .head.repo.full_name, sha: .head.sha}'
 
 function Resolve-PRIssue {
     param([Parameter(Mandatory)][int]$PRNumber)
@@ -777,6 +777,24 @@ function Resolve-PRIssue {
     if ($LASTEXITCODE -ne 0) { throw "Could not read pull request #${PRNumber}: $($raw.Trim())" }
     $pr = $raw | ConvertFrom-Json
     return Get-PRHeadIssue -State "$($pr.state)" -HeadRepo "$($pr.repo)" -Ref "$($pr.ref)" -Repo $KanbanRepo
+}
+
+# A pull request's state ('open' or 'closed', a merged one too), head branch and head
+# commit: { State; Branch; Sha }, from the fields of one REST answer. A read that still
+# fails after its retries, or an answer without a state or a commit, throws read_failed: it
+# never passes as closed or as another commit (#703).
+function Read-PRHead {
+    param([Parameter(Mandatory)][int]$PRNumber)
+    $step = "read the head of pull request #$PRNumber"
+    $raw  = "$(Invoke-GhRead -Step $step -Block {
+        gh api "repos/$KanbanRepo/pulls/$PRNumber" --jq $KanbanPRHeadJq 2>&1 | Out-String
+    })".Trim()
+    $pr = $null
+    if ($raw) { try { $pr = $raw | ConvertFrom-Json -ErrorAction Stop } catch { $pr = $null } }
+    if ($null -eq $pr -or -not "$($pr.state)" -or "$($pr.sha)" -notmatch '^[0-9a-f]{40}$') {
+        Stop-Stage -Outcome read_failed -Message "Could not ${step}: gh's answer names no state or no head commit:`n$raw"
+    }
+    return [pscustomobject]@{ State = "$($pr.state)"; Branch = "$($pr.ref)"; Sha = "$($pr.sha)" }
 }
 
 # Every review of a pull request, oldest first, across every page: { id; state; login;
@@ -1988,7 +2006,8 @@ function Invoke-GhWrite {
 # ── A second sign-in (#665) ───────────────────────────────────────────────────
 # The implement job signs in again after its build step (orchestrator.yml app-token-save).
 # Its last step asks GitHub whether the first token is still accepted, and pushes with the
-# new one rather than with the one actions/checkout stored.
+# new one rather than with the one actions/checkout stored. Ship's wait for the required
+# checks asks the same of its own token when a read of them fails (#703).
 
 # Decision: the HTTP status of the first status line in `gh api --include` output
 # (`HTTP/2.0 401 Unauthorized`), or 0 when it has none — a call that never reached GitHub.
@@ -2024,7 +2043,7 @@ function Test-SignInRefused {
             if ($verdict -ne 'unknown') { return $verdict -eq 'refused' }
             $delay = Get-GhRetryDelay -Attempt $attempt -MaxAttempts $script:GhRetryMaxAttempts -ExitCode 1
             if ($null -eq $delay) { return $false }
-            Write-Log "  ⚠️ asking GitHub whether the first sign-in still holds gave no answer (attempt $attempt/$script:GhRetryMaxAttempts) — retrying in ${delay}s" -Color DarkYellow
+            Write-Log "  ⚠️ asking GitHub whether it still accepts the sign-in gave no answer (attempt $attempt/$script:GhRetryMaxAttempts) — retrying in ${delay}s" -Color DarkYellow
             Start-Sleep -Seconds $delay
         }
     } finally {

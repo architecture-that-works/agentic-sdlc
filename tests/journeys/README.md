@@ -154,7 +154,8 @@ the fake engine, for the engine adapter's own tables only.
   listing fail. Set-FakeGhFailure makes the next N calls that match a pattern fail with an
   exit code and gh's message (`HTTP 503` by default) before they answer as usual, and every
   Start-Sleep is recorded in `Sleeps`, never waited, so a retry's back-off costs no time; `-After`
-  lets that many matching calls answer first, so one body write among several can fail. Issues
+  lets that many matching calls answer first, so one body write among several can fail. Set-FakeSignInEnd ends a token's hour at a
+  chosen call: from then on GitHub refuses that token. Issues
   and comments are read and written over REST only, and `BodyWrites` keeps every body write in
   order. `RefuseGraphql` fails every GraphQL call — `gh issue`, `gh pr`, `gh project`, `gh repo
   view`, `gh api graphql`, the board's included — while REST still answers: the App's GraphQL
