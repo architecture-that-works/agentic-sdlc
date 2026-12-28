@@ -32,6 +32,7 @@ its stored cases:
   `issues_discovered` filled when it is flagged `noticed`, `follow_ups` holding a follow-up that
   waits on the owner when it is flagged `follows`, and `already_met` equal to the case's `met`
   flag when it has one.
+  It runs on `ImplementLarge` and, for the `clamp` case (its `tasks` field), also on `ImplementSmall`, so every model in the engine settings table runs in at least one eval.
 - **Commit** runs the orchestrator's commit-message generator (`Get-CommitMessage`) on a
   staged diff, in one `pwsh` call through the module. The engine wrote the message
   (`FromEngine` is true), not the fallback: the generator checks every reply against the
@@ -41,7 +42,7 @@ An eval starts its model the way its stage does, through the orchestrator module
 `run_in_orchestrator` is the one `pwsh` call that
 imports the module and runs a body in its scope; values such as a prompt, a schema or a
 diff reach the body through `env`, never quoted into it. The review and implement evals
-call `engine_task`, which runs `Invoke-EngineTask` one-shot on the `Review` and `ImplementLarge` tasks with the skill's text at the head of
+call `engine_task`, which runs `Invoke-EngineTask` one-shot on the `Review`, `ImplementLarge` and `ImplementSmall` tasks with the skill's text at the head of
 the prompt and the skill's schema, and read `Answer` from the `{Outcome, Answer, Cause}`
 it returns — a result whose `Outcome` is not `finished` fails the case. The engine
 function picks the model from the task on the engine the `Engine` setting names. The

@@ -63,14 +63,15 @@ $EngineConfig = @{
     Engine = 'claude'
 
     # One row per engine: its model for each tier.
-    # Model IDs — Source: Anthropic models overview, checked 2026-11-20.
+    # Model IDs — Source: Anthropic models overview, checked 2026-12-28.
+    # Opus 5.6 is a Covered Model that needs Anthropic's 30-day data retention, so an organization with a zero-data-retention agreement must check its access first: https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements
     # A further engine is added as one complete definition once it fits the whole flow:
     # its row here and its adapter file in engines/, which supplies Invoke-EngineTask.
     Engines = @{
         claude = @{
             routine  = 'claude-haiku-5-5'
-            standard = 'claude-sonnet-5-5'
-            complex  = 'claude-opus-5-5'
+            standard = 'claude-sonnet-5-6'
+            complex  = 'claude-opus-5-6'
         }
     }
 

@@ -2,7 +2,8 @@
 
 Each stored case is a finished mini-task: what was done, skipped and noticed. The model
 writes the closing note the way the implement stage starts it: through the engine
-function `Invoke-EngineTask`, on the `ImplementLarge` task, one-shot with no tools, with
+function `Invoke-EngineTask`, on the `ImplementLarge` task — and also on `ImplementSmall`
+for a case that lists both in its `tasks` field — one-shot with no tools, with
 the skill's SKILL.md at the head of the prompt and the skill's `answer.schema.json` as
 the schema — the schema the implement stage passes too. The note is read the way
 `stages/Implement.ps1` reads it: the checked lists of the result's `Answer`, only when
@@ -25,6 +26,8 @@ SKILL = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
 SCHEMA = (SKILL_DIR / "answer.schema.json").read_text(encoding="utf-8")
 GOLDENS = load_goldens("implement")
 FIELDS = ("implemented", "left_undone", "issues_discovered", "follow_ups")
+TASKS_DEFAULT = ("ImplementLarge",)
+PAIRS = [(g, t) for g in GOLDENS for t in g.get("tasks", TASKS_DEFAULT)]
 
 
 def note_of(result: dict) -> dict | None:
@@ -68,21 +71,28 @@ def unmet(result: dict, case: dict) -> list[str]:
     return missing
 
 
-def closing_note(task: str) -> dict:
+def closing_note(task: str, work: str) -> dict:
+    """The closing note for the finished `work`, written on the engine task `task`."""
     prompt = (
         f"{SKILL}\n\n---\n\n"
         "The task below is finished. Give the closing note your skill asks for "
-        f"at the end of a task.\n\n{task}"
+        f"at the end of a task.\n\n{work}"
     )
-    return engine_task("ImplementLarge", prompt, SCHEMA)
+    return engine_task(task, prompt, SCHEMA)
 
 
 @pytest.mark.eval
-@pytest.mark.parametrize("case", GOLDENS, ids=[g["id"] for g in GOLDENS])
-def test_closing_note(case) -> None:
-    result = closing_note(case["input"])
+@pytest.mark.parametrize(
+    ("case", "task"), PAIRS, ids=[f"{g['id']}-{t}" for g, t in PAIRS]
+)
+def test_closing_note(case, task) -> None:
+    result = closing_note(task, case["input"])
     missing = unmet(result, case)
     assert missing == [], f"{missing} missing from:\n{json.dumps(result, indent=2)}"
+
+
+def test_the_stored_cases_cover_both_implement_tasks() -> None:
+    assert {t for _, t in PAIRS} == {"ImplementLarge", "ImplementSmall"}
 
 
 def _finished(answer) -> dict:
