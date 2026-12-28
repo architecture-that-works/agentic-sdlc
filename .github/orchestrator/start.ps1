@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     Start a project from the template with one command: a repository created from the
-    template, cloned, set up, its setup commit pushed, and protected.
+    template, cloned, set up, its setup commit pushed, and its protect step run.
 
 .DESCRIPTION
     The template is the repository this is run in when that one is a template repository,
@@ -60,8 +60,9 @@
     The new repository's description. Empty: setup writes its placeholder.
 
 .PARAMETER Private
-    Create a private repository. Absent: public. In an organization on GitHub's Free plan the
-    protect step cannot finish, because GitHub refuses branch protection there
+    Create a private repository. Absent: public. In an organization on GitHub's Free plan
+    GitHub refuses branch protection, so the protect step warns that the repository
+    has no branch protection, applies the merge settings, and the start finishes
     (SECURITY.md § Private repository on GitHub Free).
 
 .PARAMETER Path
@@ -338,7 +339,7 @@ if ($Failed) {
 }
 
 Write-Host ""
-Write-Host "✅ $($repo.Slug) is set up and protected, in $Folder." -ForegroundColor Green
+Write-Host "✅ $($repo.Slug) is set up, in $Folder." -ForegroundColor Green
 foreach ($secret in $missing) {
     Write-Host "Add the Actions secret $secret to $($repo.Slug) — SECURITY.md § Secrets" -ForegroundColor Yellow
 }
