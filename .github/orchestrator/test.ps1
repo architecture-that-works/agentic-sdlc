@@ -2,8 +2,8 @@
 <#
 .SYNOPSIS
     The full test run: pytest with the coverage gate for src/, then — on a template change,
-    in the template, or on request — the orchestrator's decision tables and journeys in
-    Pester, in processes side by side. One exit code.
+    in the template, or on request — one Pester run over the orchestrator's decision
+    tables and journeys. One exit code.
 
 .DESCRIPTION
     The one command that runs every test. The `test` job of ci.yml, the implement
@@ -29,15 +29,12 @@
       2. When Pester runs, Pester 5 must be available; when it is not, the command stops
          with the line that installs it (it never installs anything itself).
       3. uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80, always.
-      4. When Pester runs: every decision table (tests/decisions/) and every journey
-         (tests/journeys/), split over up to $PesterParts PowerShell processes that run
-         side by side (this file with -Part), the journeys one by one and the tables by
-         file; each prints its output as one block when it ends. The run fails when a
-         test ran in none of them. Then the two reports, in this process, on what all the parts
-         recorded, so they read what every one of them did: the state-machine report
+      4. When Pester runs, one Pester run: every decision table (tests/decisions/) and
+         every journey (tests/journeys/), sorted by name, then the two reports last, so
+         they read what every one of them did: the state-machine report
          (tests/journeys/StateMachine.Tests.ps1) checks the label transitions, the
          export-reach report (tests/journeys/ExportReach.Tests.ps1) that every
-         exported function was reached. Line coverage is the parts' together, over the
+         exported function was reached. Line coverage is measured over the
          module: .github/orchestrator/Orchestrator.psm1 and its lib/, stages/ and
          engines/.
 
@@ -52,14 +49,14 @@
         repository variable or, when that is unset, the workflow's default.
 
     It prints the Pester version it runs on, before the run and on Pester's summary
-    line, so a difference between a machine and the runner shows in the output. Its last
-    lines, which the implement stage posts on the issue, are one summary line per runner — passed or failed, and how long it took; for
+    line, so a difference between a machine and the runner shows in the output. It ends
+    with one summary line per runner — passed or failed, and how long it took; for
     Pester also the measured line coverage, the floor and why it ran (`ran: <reason>`),
     or `Pester  skipped  <reason>` when it did not — and exits non-zero when a runner
     that ran failed or the coverage is below the floor. When Pester is skipped, the
     exit code is pytest's and no floor applies.
 
-    Before the summary it prints one outlier report per runner, pytest then Pester: a heading
+    Its output ends with one outlier report per runner, pytest then Pester: a heading
     line with the runner's total time, then every test that took longer than the budget
     the Test budgets table of tests/journeys/README.md states for it, slowest first, or
     `no outliers` (the decision is .github/orchestrator/TestReport.ps1); a skipped
@@ -70,26 +67,18 @@
 .PARAMETER Full
     Run Pester whatever the change touches — the template's tests on demand.
 
-.PARAMETER Part
-    Used by this command itself: run only the test blocks listed in this file, one
-    '<file>:<line>' a line, and write what they did to <Part>.xml.
-
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/test.ps1
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/test.ps1 -Full
 #>
-param([switch]$Full, [string]$Part = '')
+param([switch]$Full)
 
 $ErrorActionPreference = 'Stop'
 
 # The lowest line coverage of the orchestrator module the Pester run accepts, in whole percent.
 $CoverageFloor = 83
-
-# The most processes the tables and journeys run in side by side: one per core, up to the
-# four of the hosted runner.
-$PesterParts = [math]::Min(4, [System.Environment]::ProcessorCount)
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 
@@ -117,32 +106,13 @@ function Select-PesterModule {
     return $Available | Where-Object { $_ -and $_.Version -ge [version]'5.0' } | Sort-Object Version -Descending | Select-Object -First 1
 }
 
-# The blocks of one test file with the name -Block (Describe, It), as '<file>:<line>'.
-function Get-PesterBlockLines {
-    param([Parameter(Mandatory)][string]$File, [Parameter(Mandatory)][string]$Block)
-    $ast = [System.Management.Automation.Language.Parser]::ParseFile($File, [ref]$null, [ref]$null)
-    $isBlock = { param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq $Block }
-    return @($ast.FindAll($isBlock, $true) | ForEach-Object { "${File}:$($_.Extent.StartLineNumber)" })
-}
-
-# Pure: the blocks each of at most -Count parts runs, as { Tests }: the -Groups, { Tests } too,
-# dealt to the parts in turn. The blocks of one group stay together.
-function Split-PesterTests {
-    param([object[]]$Groups = @(), [int]$Count = 1)
-    $parts = @(for ($i = 0; $i -lt $Count; $i++) { [pscustomobject]@{ Tests = @() } })
-    for ($i = 0; $i -lt $Groups.Count; $i++) { $parts[$i % $Count].Tests += @($Groups[$i].Tests) }
-    return @($parts | Where-Object { $_.Tests.Count -gt 0 })
-}
-
-# Pure: the files of -Expected with a test that no part ran, from every part's
-# { Path; Found; Ran } (-Files). A file no part loaded is one of them.
-function Get-UnrunFiles {
-    param([string[]]$Expected = @(), [object[]]$Files = @())
-    return @($Expected | Where-Object {
-        $path = $_
-        $loads = @($Files | Where-Object { $_.Path -eq $path })
-        $loads.Count -eq 0 -or ($loads | Measure-Object Ran -Sum).Sum -lt ($loads | Measure-Object Found -Maximum).Maximum
-    })
+# Pure: the Pester run's files in order — every table and journey (-Found) that is not a
+# report (-Reports), sorted by name, then the reports that exist (-PresentReports), last,
+# so they read what every other file did.
+function Get-PesterRunOrder {
+    param([object[]]$Found = @(), [string[]]$Reports = @(), [string[]]$PresentReports = @())
+    $tables = @($Found | Where-Object { $_ -and $_.FullName -notin $Reports } | Sort-Object Name | ForEach-Object { $_.FullName })
+    return $tables + @($PresentReports)
 }
 
 # Pure: each executed Pester test of -Result with its time and the budget the Test
@@ -159,19 +129,21 @@ function Get-PesterTestTimes {
     })
 }
 
-# Pure: the line coverage of the parts together — of the lines holding a command
-# (-Lines), those where one ran in any part (-Hit) — as Percent (0 when none was measured:
-# below any floor), the summary Text with the floor, and Covered: whether Percent reaches
-# -Floor. A line is '<file>|<number>'.
+# Pure: the line coverage of a Pester result — of the lines holding a command, those
+# where one ran — as Percent (0 when none was measured: below any floor), the summary
+# Text with the floor, and Covered: whether Percent reaches -Floor.
 function Get-LineCoverage {
-    param([string[]]$Hit = @(), [string[]]$Lines = @(), [int]$Floor)
+    param([object]$Result, [int]$Floor)
     $percent  = 0
     $coverage = 'no coverage measured'
-    $ran = @($Hit | Sort-Object -Unique)
-    $all = @($Lines | Sort-Object -Unique)
-    if ($all.Count -gt 0) {
-        $percent  = 100 * $ran.Count / $all.Count
-        $coverage = 'line coverage {0:N1}% of .github/orchestrator/ ({1} of {2} lines)' -f $percent, $ran.Count, $all.Count
+    if ($Result -and $Result.CodeCoverage) {
+        $key = { "$($_.File)|$($_.Line)" }
+        $hit = @($Result.CodeCoverage.CommandsExecuted | ForEach-Object $key | Sort-Object -Unique)
+        $all = @(@($Result.CodeCoverage.CommandsExecuted) + @($Result.CodeCoverage.CommandsMissed) | ForEach-Object $key | Sort-Object -Unique)
+        if ($all.Count -gt 0) {
+            $percent  = 100 * $hit.Count / $all.Count
+            $coverage = 'line coverage {0:N1}% of .github/orchestrator/ ({1} of {2} lines)' -f $percent, $hit.Count, $all.Count
+        }
     }
     return [pscustomobject]@{ Percent = $percent; Text = "$coverage, floor $Floor%"; Covered = $percent -ge $Floor }
 }
@@ -218,70 +190,10 @@ function Invoke-LocalGit {
     return @($out | ForEach-Object { "$_" } | Where-Object { $_ })
 }
 
-# Runs -Files in one Pester run in this process — of them only the blocks at -Tests
-# ('<file>:<line>'), when given — and returns Pester's result object; -Coverage measures the
-# module's lines.
-function Invoke-PesterFiles {
-    param([Parameter(Mandatory)][string[]]$Files, [string[]]$Tests = @(), [switch]$Coverage)
-    $coverageFile = Join-Path ([System.IO.Path]::GetTempPath()) "pester-coverage-$PID.xml"
-    $config = New-PesterConfiguration
-    $config.Run.Container    = @($Files | ForEach-Object { New-PesterContainer -Path $_ })
-    $config.Run.PassThru     = $true
-    $config.Output.Verbosity = 'Normal'
-    if ($Tests.Count -gt 0) { $config.Filter.Line = $Tests }
-    if ($Coverage) {
-        $config.CodeCoverage.Enabled = $true
-        # Pester's profiler-based coverage, not a breakpoint on every command of the module:
-        # the same lines counted, at a fraction of the cost per executed command. The setting
-        # exists from Pester 5.4; an older 5.x, which this command still accepts, keeps the
-        # breakpoint coverage: slower, but the same result.
-        if ($config.CodeCoverage.PSObject.Properties['UseBreakpoints']) {
-            $config.CodeCoverage.UseBreakpoints = $false
-        }
-        # Pester always writes a coverage report file, which nothing here reads: in the format
-        # that is quickest to write, where this Pester has it (seconds saved in every part).
-        if ($config.CodeCoverage.OutputFormat.Description -match 'Cobertura') { $config.CodeCoverage.OutputFormat = 'Cobertura' }
-        # The module only: Orchestrator.psm1 and its lib/, stages/ and engines/. The
-        # runnables beside it (this file, orchestrator.ps1, setup.ps1, …) and the
-        # Settings Library are not the module and are not counted.
-        $module = Join-Path $root '.github/orchestrator'
-        $config.CodeCoverage.Path       = @(@(Join-Path $module 'Orchestrator.psm1') +
-            @('lib', 'stages', 'engines' | ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $module $_) -Recurse -File -Include '*.ps1' } |
-                ForEach-Object { $_.FullName }))
-        $config.CodeCoverage.OutputPath = $coverageFile
-        $config.CodeCoverage.CoveragePercentTarget = 0   # gated below, on line coverage ($CoverageFloor)
-    }
-    try { return Invoke-Pester -Configuration $config }
-    finally { Remove-Item -LiteralPath $coverageFile -ErrorAction SilentlyContinue }
-}
-
 $guide = Join-Path $root 'tests/journeys/README.md'
 $budgets = if (Test-Path -LiteralPath $guide) { @(ConvertFrom-TestBudgetTable -Lines (Get-Content -LiteralPath $guide)) } else { @() }
 $pytestTests = @()
 $pesterTests = @()
-
-# ── One part of the Pester run (-Part) ────────────────────────────────────────
-# What the part did goes to the file beside its list, for the process that started it:
-# the verdict, the tests' times, the lines covered, and the journeys' records the reports read.
-if ($Part) {
-    Import-Module (Select-PesterModule -Available @(Get-Module -ListAvailable Pester)).Path -Force
-    Set-Location -LiteralPath $root
-    $tests  = @(Get-Content -LiteralPath $Part)
-    $result = Invoke-PesterFiles -Files @($tests -replace ':\d+$' | Select-Object -Unique) -Tests $tests -Coverage
-    $key = { "$($_.File)|$($_.Line)" }
-    $hit = @($result.CodeCoverage.CommandsExecuted | Where-Object { $_ } | ForEach-Object $key | Sort-Object -Unique)
-    [pscustomobject]@{
-        Passed      = Test-PesterPassed -Result $result
-        Files       = @($result.Containers | ForEach-Object { [pscustomobject]@{ Path = "$($_.Item)"; Found = $_.TotalCount; Ran = $_.TotalCount - $_.NotRunCount } })
-        Tests       = @(Get-PesterTestTimes -Result $result -Root $root -Budgets $budgets)
-        Hit         = $hit
-        Lines       = @($hit + @($result.CodeCoverage.CommandsMissed | Where-Object { $_ } | ForEach-Object $key) | Sort-Object -Unique)
-        Transitions = @($global:OrchestratorJourneyTransitions | Where-Object { $_ })
-        Exports     = @(if ($global:OrchestratorExportReach) { $global:OrchestratorExportReach.Keys })
-        Starts      = [int]$global:OrchestratorJourneyStarts
-    } | Export-Clixml -LiteralPath "$Part.xml" -Depth 4
-    exit 0
-}
 
 # ── Whether Pester runs ───────────────────────────────────────────────────────
 # Every input from local git and the files at the root; the decision is Get-PesterDecision.
@@ -353,73 +265,47 @@ try {
         Write-Host "━━━ Pester $($pester.Version)" -ForegroundColor Cyan
         Import-Module $pester.Path -Force
         $found = @($decisions, $journeys | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.Tests.ps1' -File })
-        $files = @($found | Where-Object { $_.FullName -notin $reports })
-        $folder = Join-Path ([System.IO.Path]::GetTempPath()) "pester-parts-$([guid]::NewGuid().ToString('N'))"
-        $null = New-Item -ItemType Directory -Path $folder
-        # The parts share the cores with the .NET runtime's own background work: without the
-        # JIT's profiling, which a run this short never earns back, they use a third less CPU.
-        $savedPgo = $env:DOTNET_TieredPGO
-        $clock.Restart()
-        try {
-            $env:DOTNET_TieredPGO = '0'
-            # Every journey (an It, the slow ones) is a group of its own and every other file is
-            # one, so each part gets its share of every journey file and none waits on the longest.
-            $groups = @(foreach ($file in @($files | Sort-Object Name)) {
-                if ($file.DirectoryName -eq $journeys) {
-                    Get-PesterBlockLines -File $file.FullName -Block 'It' | ForEach-Object { [pscustomobject]@{ Tests = @($_) } }
-                } else {
-                    [pscustomobject]@{ Tests = @(Get-PesterBlockLines -File $file.FullName -Block 'Describe') }
-                }
-            })
-            $lists = @(foreach ($p in @(Split-PesterTests -Groups $groups -Count $PesterParts)) {
-                $list = Join-Path $folder "part-$(1 + @(Get-ChildItem -LiteralPath $folder).Count).txt"
-                Set-Content -LiteralPath $list -Value $p.Tests
-                $list
-            })
-            Write-Host "$($files.Count) test files in $($lists.Count) processes side by side"
-            $self = $PSCommandPath
-            # No standard input, so no test waits on it; a part's output is printed whole.
-            $lists | ForEach-Object -ThrottleLimit $PesterParts -Parallel {
-                $lines = @($null | & pwsh -NoProfile -File $using:self -Part $_ 2>&1 | ForEach-Object { "$_" })
-                [pscustomobject]@{ Name = Split-Path $_ -LeafBase; Lines = $lines }
-            } | ForEach-Object {
-                Write-Host "━━━ Pester $($_.Name) of $($lists.Count)" -ForegroundColor Cyan
-                $_.Lines | ForEach-Object { Write-Host $_ }
-            }
-            # A part that ended before it wrote its file counts as failed.
-            $parts = @($lists | Where-Object { Test-Path -LiteralPath "$_.xml" } | ForEach-Object { Import-Clixml -LiteralPath "$_.xml" })
-            foreach ($list in @($lists | Where-Object { -not (Test-Path -LiteralPath "$_.xml") })) {
-                Write-Host "Pester $(Split-Path $list -LeafBase) ended without a result; its output is above." -ForegroundColor Red
-            }
-        } finally {
-            $env:DOTNET_TieredPGO = $savedPgo
-            Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+        $files = @(Get-PesterRunOrder -Found $found -Reports $reports -PresentReports @($reports | Where-Object { Test-Path -LiteralPath $_ }))
+
+        $coverageFile = Join-Path ([System.IO.Path]::GetTempPath()) "pester-coverage-$PID.xml"
+        $config = New-PesterConfiguration
+        $config.Run.Container            = @($files | ForEach-Object { New-PesterContainer -Path $_ })
+        $config.Run.PassThru             = $true
+        $config.Output.Verbosity         = 'Normal'
+        $config.CodeCoverage.Enabled     = $true
+        # Pester's profiler-based coverage, not a breakpoint on every command of the module:
+        # the same lines counted, at a fraction of the cost per executed command. The setting
+        # exists from Pester 5.4; an older 5.x, which this command still accepts, keeps the
+        # breakpoint coverage: slower, but the same result.
+        if ($config.CodeCoverage.PSObject.Properties['UseBreakpoints']) {
+            $config.CodeCoverage.UseBreakpoints = $false
         }
+        # The module only: Orchestrator.psm1 and its lib/, stages/ and engines/. The
+        # runnables beside it (this file, orchestrator.ps1, setup.ps1, …) and the
+        # Settings Library are not the module and are not counted.
+        $module = Join-Path $root '.github/orchestrator'
+        $config.CodeCoverage.Path        = @(@(Join-Path $module 'Orchestrator.psm1') +
+            @('lib', 'stages', 'engines' | ForEach-Object { Get-ChildItem -LiteralPath (Join-Path $module $_) -Recurse -File -Include '*.ps1' } |
+                ForEach-Object { $_.FullName }))
+        $config.CodeCoverage.OutputPath  = $coverageFile
+        $config.CodeCoverage.CoveragePercentTarget = 0   # gated below, on line coverage ($CoverageFloor)
 
-        $unrun = @(Get-UnrunFiles -Expected @($files.FullName) -Files @($parts | ForEach-Object { $_.Files }))
-        foreach ($file in $unrun) { Write-Host "Tests of $file ran in no part of the Pester run." -ForegroundColor Red }
-
-        # The reports read what the parts recorded: the label transitions, the exported
-        # functions reached, the journeys started.
-        $global:OrchestratorJourneyTransitions = [System.Collections.Generic.List[object]]::new()
-        $global:OrchestratorExportReach = @{}
+        # A fresh record of what the tables and journeys do, read by the reports: the
+        # label transitions, the exported functions reached, the journeys started.
+        $global:OrchestratorJourneyTransitions = $null
+        $global:OrchestratorExportReach = $null
         $global:OrchestratorJourneyStarts = 0
-        foreach ($p in $parts) {
-            foreach ($t in @($p.Transitions)) { $global:OrchestratorJourneyTransitions.Add($t) }
-            foreach ($name in @($p.Exports)) { $global:OrchestratorExportReach[$name] = $true }
-            $global:OrchestratorJourneyStarts += $p.Starts
-        }
-        $present = @($reports | Where-Object { Test-Path -LiteralPath $_ })
-        $result  = if ($present.Count -gt 0) { Invoke-PesterFiles -Files $present }
+        $clock.Restart()
+        $result = Invoke-Pester -Configuration $config
         $pesterTime = $clock.Elapsed.TotalSeconds
-        $pesterPassed = $parts.Count -gt 0 -and $parts.Count -eq $lists.Count -and $unrun.Count -eq 0 -and @($parts | Where-Object { -not $_.Passed }).Count -eq 0 -and
-            ($present.Count -eq 0 -or (Test-PesterPassed -Result $result))
+        Remove-Item -LiteralPath $coverageFile -ErrorAction SilentlyContinue
+        $pesterPassed = Test-PesterPassed -Result $result
 
-        # Each executed test's time from the result objects, budgeted by the folder of its file.
-        $pesterTests = @(@($parts | ForEach-Object { $_.Tests }) + @(Get-PesterTestTimes -Result $result -Root $root -Budgets $budgets))
+        # Each executed test's time from the result object, budgeted by the folder of its file.
+        $pesterTests = @(Get-PesterTestTimes -Result $result -Root $root -Budgets $budgets)
 
         # The coverage gate, on line coverage.
-        $coverage = Get-LineCoverage -Hit @($parts | ForEach-Object { $_.Hit }) -Lines @($parts | ForEach-Object { $_.Lines }) -Floor $CoverageFloor
+        $coverage = Get-LineCoverage -Result $result -Floor $CoverageFloor
     }
 } finally {
     Pop-Location
@@ -428,12 +314,11 @@ try {
 # ── Summary ───────────────────────────────────────────────────────────────────
 $summary = Get-TestSummary -PytestExit $pytestExit -PytestTime $pytestTime -PesterPassed $pesterPassed -PesterTime $pesterTime `
     -PesterVersion $(if ($pester) { $pester.Version }) -Coverage $coverage -Floor $CoverageFloor -PesterRun $decision.Run -PesterReason $decision.Reason
-# The outlier reports: information only, printed on pass and on fail.
-Write-Output ''
-Format-OutlierReport -Runner 'pytest' -Seconds $pytestTime -Tests $pytestTests -BudgetsRead ($budgets.Count -gt 0) | Write-Output
-Format-OutlierReport -Runner 'Pester' -Seconds $pesterTime -Tests $pesterTests -BudgetsRead ($budgets.Count -gt 0) -NotRun:(-not $decision.Run) | Write-Output
-# The summary is last: the implement stage posts the end of this output on the issue.
 Write-Host ''
 Write-Host 'Test summary'
 foreach ($line in $summary.Lines) { Write-Output $line }
+# The outlier reports: information only, printed on pass and on fail, last.
+Write-Output ''
+Format-OutlierReport -Runner 'pytest' -Seconds $pytestTime -Tests $pytestTests -BudgetsRead ($budgets.Count -gt 0) | Write-Output
+Format-OutlierReport -Runner 'Pester' -Seconds $pesterTime -Tests $pesterTests -BudgetsRead ($budgets.Count -gt 0) -NotRun:(-not $decision.Run) | Write-Output
 exit $summary.Exit

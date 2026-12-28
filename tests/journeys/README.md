@@ -17,14 +17,9 @@ decision — the repository as a project, and `.github/checks/`, a table per che
 ## The Pester run
 
 The one test command (`tests/README.md` § Running each kind) runs pytest, then — always in
-the template, in a project only on a template change (`tests/README.md` § When Pester runs) —
-every decision table and every journey in Pester, with the line coverage of
-`.github/orchestrator/`, the state-machine report last.
-They are dealt to up to four PowerShell processes that run side by side, one per core: the
-journeys one `It` at a time, the tables by file. So no journey may lean on the one before it,
-and no test uses a fixed name in the temporary folder. What the processes covered and
-recorded is put together before the gates below judge it, and a test that ran in none of them
-fails the run.
+the template, in a project only on a template change (`tests/README.md` § When Pester runs) — one
+Pester run over every decision table and every journey with the line coverage Pester
+measures for `.github/orchestrator/`, the state-machine report last.
 The project journey's copy runs pytest, every check and its page but no Pester, so the run
 tests the orchestrator once.
 The copy takes the template's shape (a licence line naming no project, and no template record),
@@ -122,8 +117,8 @@ there (Get-OrchestratorSetting), and a second copy is removed, not guarded by a 
 table dot-sources `tests/journeys/Journey.ps1` and runs on the same fakes.
 
 **Test budgets** — the most one test result may take; where a new test goes is
-`.agents/skills/implement/REFERENCE.md` § Test Strategy. The test command prints, before
-its summary, one outlier report per runner, pytest then Pester, naming every test over its budget in this
+`.agents/skills/implement/REFERENCE.md` § Test Strategy. The test command's output ends with
+one outlier report per runner, pytest then Pester, naming every test over its budget in this
 table, read as data; the report is information, not a gate.
 
 | Runner | Tests in | Budget a test |
@@ -251,8 +246,8 @@ Invoke-Pester tests/decisions -Output Detailed             # every decision tabl
 ```
 
 Run alone, a journey or table file passes on its own. Only `.github/orchestrator/test.ps1` is sure to
-run the two reports after every table and journey: it runs them on what every part recorded,
-once all the parts have ended.
+run the two reports after every table and journey: it lists them first, sorted by name, and
+the reports last.
 `Invoke-Pester tests/journeys` runs the files in file-name order, so a journey whose name sorts
 after a report runs after it, and the report misses it. `$env:JOURNEY_LOG = 1` shows the orchestrator's own
 log lines while a journey runs. The Python tests the journeys and tables replaced stay

@@ -662,9 +662,8 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         }
 
         # A project's gates on the checkout at -Folder: the template's repository tests, then
-        # every check, each run as { Name; Exit; Output }. The checks only read, so they run
-        # side by side to save time. The checkout runs on its own environment, and as the
-        # current location: some checks find the repository from it.
+        # every check, each run as { Name; Exit; Output }. The checkout runs on its own
+        # environment, and as the current location: some checks find the repository from it.
         # Only the template-owned tests/repository/ runs — the outer full test run already
         # runs every application test with the src/ gate — so the time does not grow with the
         # project's tests/app/ or src/. Never Pester, which the outer run has done.
@@ -676,10 +675,10 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
                 $env:UV_PROJECT = $null
                 $out = & uv run --project $Folder pytest tests/repository 2>&1
                 [pscustomobject]@{ Name = 'repository tests'; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
-                Get-ChildItem -LiteralPath (Join-Path $Folder '.github/checks') -Filter 'check-*.ps1' | ForEach-Object -ThrottleLimit ([Environment]::ProcessorCount) -Parallel {
-                    $out = & pwsh -NoProfile -File $_.FullName 2>&1
-                    [pscustomobject]@{ Name = $_.Name; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
-                } | Sort-Object Name
+                foreach ($check in Get-ChildItem -LiteralPath (Join-Path $Folder '.github/checks') -Filter 'check-*.ps1' | Sort-Object Name) {
+                    $out = & pwsh -NoProfile -File $check.FullName 2>&1
+                    [pscustomobject]@{ Name = $check.Name; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
+                }
             } finally {
                 Pop-Location
                 $env:UV_PROJECT = $saved
