@@ -775,7 +775,7 @@ function Invoke-ReconcilePass {
     $StuckAfterMinutes = $OrchestratorConfig.StuckAfterMinutes
     $MaxReconcile      = $OrchestratorConfig.MaxReconcile
 
-    $rows = if ($PSBoundParameters.ContainsKey('Rows')) { @($Rows) } else { @(Get-StuckIssue) }
+    $rows = @(if ($PSBoundParameters.ContainsKey('Rows')) { $Rows } else { Get-StuckIssue })
     Write-Log "⚖ Reconciliation — $($rows.Count) open issue(s); stuck after ${StuckAfterMinutes}m, cap $MaxReconcile." -Color Cyan
 
     # A cancelled implement run cannot say so itself: name it on its issue. One failed
