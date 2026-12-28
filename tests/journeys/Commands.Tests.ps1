@@ -1173,6 +1173,34 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Assert-FakeGitHubClean
     }
 
+    It 'the template-update Command refuses a named version, changing nothing, when the open template-update pull request carries a person''s commit' {
+        $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw)
+        $null = Start-ProjectBehindTemplate -Name 'Projects: a named version against hand edits' -TemplateFiles @{ '.github/orchestrator/README.md' = "$guide`nVersion one.`n" }
+        $first = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+        $first.Exit | Should -Be 0 -Because $first.Output
+        $pr = (Get-UpdatePullRequests)[0]
+
+        $null = Push-RemoteCommit -Repo $script:repo -Branch 'template-update' -Message 'docs: remove the template rows from CONTEXT.md' -Files @{ 'CONTEXT.md' = "# CONTEXT.md, by hand`n" }
+        $handHead = Get-RemoteHead -Repo $script:repo -Branch 'template-update'
+        $null = Push-TemplateCommit -Message 'feat: a newer check' -Tag 'v1.1.0' -Files @{ '.github/checks/check-renewed.ps1' = "#Requires -Version 7.0`nexit 0`n" }
+        $changes = @($global:FakeGitHub.Changes)
+        $body = "$($pr.Body)"
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work; Version = 'v1.1.0' }
+
+        $run.Exit | Should -Be 1 -Because $run.Output
+        $run.Output | Should -Match "#$($pr.Number)\b"
+        Get-RemoteHead -Repo $script:repo -Branch 'template-update' | Should -Be $handHead -Because 'a person''s commit is never rewritten'
+        Get-RemoteCommits -Repo $script:repo -Branch 'template-update' | Should -Contain 'docs: remove the template rows from CONTEXT.md'
+        Get-UpdatePullRequests | Should -HaveCount 1
+        $after = (Get-UpdatePullRequests)[0].Body
+        $after | Should -Be $body
+        $after | Should -Not -Match 'A newer template exists:' -Because 'a named version adds no notice'
+        @($global:FakeGitHub.Changes) | Should -Be $changes -Because 'no push, description rewrite or comment'
+        $global:LASTEXITCODE = 0
+        Assert-FakeGitHubClean
+    }
+
     It 'the template-update Command does nothing in a repository that was not created from a template' {
         $script:repo = Start-ProjectCopy -Name 'Projects: update in the template' -Repository @{ name = 'agentic-sdlc'; description = 'The template' }
         $branches = Get-RemoteBranches -Repo $script:repo
