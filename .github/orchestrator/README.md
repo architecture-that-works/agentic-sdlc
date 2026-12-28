@@ -429,7 +429,12 @@ does nothing. The pull request belongs to no issue and gets no label, so the orc
 leaves it alone; merge it once the required checks are green. The pull request body lists the
 template-owned paths that changed.
 
-Everything else stays the project's own: its `README.md`, `CONTEXT.md`,
+When the version taken protects a path (`GovernancePaths`) that has no code owner in your
+`.github/CODEOWNERS`, the update adds a line for it at the end of that file, naming the owner
+the file gives for `.github/CODEOWNERS` itself, and the pull request lists each line added. When
+the file gives no owner for itself, nothing is added and `check-codeowners.ps1` names the path.
+
+Everything else stays the project's own, and those lines are all the update adds to it: its `README.md`, `CONTEXT.md`,
 `.github/allowed-web-domains.txt`, `.github/CODEOWNERS`, `pyproject.toml`, `uv.lock`, `src/`,
 `tests/app/` and the rest. The one map of the template-owned files is `TEMPLATE.md`, which
 arrives with the update like any template-owned file; `CONTEXT.md` is your own map, and the

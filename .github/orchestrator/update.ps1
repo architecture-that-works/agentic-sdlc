@@ -9,7 +9,9 @@
     paths listed in $TemplateOwnedPaths below — written here and nowhere else — and the
     project owns everything else (its README, CONTEXT.md, site list, code owners,
     pyproject.toml, uv.lock, src/, tests/app/ and the rest). TEMPLATE.md, the template's
-    map of itself, is template-owned and taken like any other path on the list.
+    map of itself, is template-owned and taken like any other path on the list. The one
+    project-owned file an update adds to is .github/CODEOWNERS: a line for each protected
+    path without a code owner (step 2).
 
     The Command reads the repository over REST (repos/{slug}). When it has no
     template_repository — the template itself, or any repository not created from a
@@ -43,7 +45,13 @@
          commit taken and the blob id of every template-owned file there, which the
          full test run (test.ps1) compares a change with to decide whether to run
          Pester. Setup's claim wrote the first record; this Command renews it only when
-         template-owned files change. The paths are the ones
+         template-owned files change. It also appends to the project's
+         .github/CODEOWNERS one line for each protected path (GovernancePaths) of the
+         version taken that has no code owner, naming the owner or owners the file gives
+         for itself. That version's own module, in a process of its own, says which paths
+         those are; when it cannot, or the file is missing or gives no owner for itself,
+         nothing is added and check-codeowners.ps1 names the paths on the pull request.
+         No existing line changes. The paths taken are the ones
          the fetched template's own copy of this Command lists in $TemplateOwnedPaths,
          read as data and never run, so a path the template newly owns arrives with the
          checks that need it; when that list cannot be read, the run stops with a
@@ -58,7 +66,8 @@
          request saying a newer template exists.
 
     The pull request links the notes of the release it takes and the list of all the
-    template's releases. It lists the changed paths and the template rows still left in the
+    template's releases. It lists the changed paths, each code owner added with its path, and the
+    template rows still left in the
     project's CONTEXT.md (from before TEMPLATE.md held them): under each '## ' heading, a
     table row whose first cell, or a bullet whose bold lead, also appears under the same
     heading of the template's TEMPLATE.md. Each is listed for a person to remove with a
@@ -306,15 +315,42 @@ function Test-ContextOverBudget {
     return $ExitCode -ne 0 -and [bool]($Output | Where-Object { $_ -match 'CONTEXT\.md: \d+ words' })
 }
 
+# Pure: the text that appends -Lines to a file holding -Text, in that file's own line
+# ending, on a line of their own when its last line has no ending.
+function Get-AppendText {
+    param([string]$Text = '', [Parameter(Mandatory)][string[]]$Lines)
+    $eol  = if ($Text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $lead = if ($Text -and -not $Text.EndsWith("`n")) { $eol } else { '' }
+    return $lead + (@($Lines | ForEach-Object { "$_$eol" }) -join '')
+}
+
+# Pure: the pull request's section naming each code-owner line added to the project's
+# .github/CODEOWNERS (-Lines: '<pattern> <owner> [<owner>...]'); nothing when none was. In
+# backticks, so no owner is mentioned by it.
+function Format-AddedOwners {
+    param([string[]]$Lines = @())
+    if ($Lines.Count -eq 0) { return }
+    '## Code owners added'
+    ''
+    "This version protects paths that had no code owner here. These lines were added at the end of the project's ``.github/CODEOWNERS``, for the owner the file gives for itself; to choose another, change them with a commit on the branch."
+    ''
+    foreach ($line in $Lines) {
+        $pattern, $owners = $line -split ' ', 2
+        "- ``$pattern`` — ``$owners``"
+    }
+    ''
+}
+
 # Pure: the template-update pull request's body — the links to the notes of the release
-# taken (-ReleaseUrl) and to all releases (-ReleasesUrl), the changed paths, the CONTEXT.md rows
+# taken (-ReleaseUrl) and to all releases (-ReleasesUrl), the changed paths, the code-owner
+# lines added (-AddedOwners), the CONTEXT.md rows
 # to remove (-Leftover) and whether the budget check fails until they go, and the retired
 # project files the project still has (-Retired). With -MoveBackFrom (the template commit
 # the project's record names) it says the pull request moves the project back from it.
 function Format-UpdateBody {
     param([string]$TemplateName, [string]$Version, [string]$TemplateSha, [string]$Branch, [string[]]$ChangedLines = @(),
         [string[]]$Leftover = @(), [bool]$OverBudget, [string[]]$Retired = @(), [string]$MoveBackFrom = '',
-        [string]$ReleaseUrl, [string]$ReleasesUrl)
+        [string[]]$AddedOwners = @(), [string]$ReleaseUrl, [string]$ReleasesUrl)
     $moveBack = if ($MoveBackFrom) {
         @("**This pull request moves the project back**: from template commit ``$MoveBackFrom`` to **$TemplateName** $Version at ``$TemplateSha``, the version named by hand.", '')
     } else { @() }
@@ -353,6 +389,7 @@ function Format-UpdateBody {
         ''
         $ChangedLines
         ''
+        Format-AddedOwners -Lines $AddedOwners
         '## CONTEXT.md: template rows to remove'
         ''
         $contextPart
@@ -395,6 +432,27 @@ function Get-NoticedBody {
     param([AllowEmptyString()][string]$Body = '', [string]$Lead, [string]$Notice)
     $kept = @($Body -split "`r?`n" | Where-Object { -not $_.StartsWith($Lead) }) -join "`n"
     return $kept.TrimEnd() + "`n`n$Notice"
+}
+
+# The protected paths of the version whose tree is at -Dir that the CODEOWNERS file there
+# leaves without a code owner. That tree's own module answers, in a process of its own: this
+# one has the project's current path list loaded. A version that cannot answer gives none.
+function Read-UncoveredPaths {
+    param([Parameter(Mandatory)][string]$Dir)
+    $ask = {
+        param($Manifest, $File)
+        $ErrorActionPreference = 'Stop'
+        Import-Module $Manifest
+        Get-UncoveredGovernancePaths -Text ([IO.File]::ReadAllText($File))
+    }
+    $out  = @(& pwsh -NoProfile -Command $ask -args (Join-Path $Dir '.github/orchestrator/Orchestrator.psd1'), (Join-Path $Dir '.github/CODEOWNERS') 2>&1)
+    $exit = $LASTEXITCODE
+    $global:LASTEXITCODE = 0
+    if ($exit -ne 0) {
+        Write-Host "⚠️  The version taken could not say which protected paths have no code owner — none is added: $($out -join ' ')" -ForegroundColor Yellow
+        return
+    }
+    return @($out | Where-Object { $_ -is [string] })
 }
 
 # Runs gh; returns its text. A non-zero exit stops the run.
@@ -575,6 +633,17 @@ try {
     # template-owned files change — a record alone never opens a pull request.
     Write-TemplateRecord -Dir $Work -Template "$($Template.full_name)" -Sha $TemplateSha -Paths $TakenPaths
     $null = Invoke-Git $Work @('add', '--', $TemplateRecordPath)
+    # CODEOWNERS is the project's own: only appended to, so every existing byte stays.
+    $OwnersFile  = Join-Path $Work '.github/CODEOWNERS'
+    $AddedOwners = @()
+    if (Test-Path -LiteralPath $OwnersFile -PathType Leaf) {
+        $OwnersText  = [IO.File]::ReadAllText($OwnersFile)
+        $AddedOwners = @(Get-MissingCodeOwnersLines -Text $OwnersText -Uncovered @(Read-UncoveredPaths -Dir $Work))
+        if ($AddedOwners.Count -gt 0) {
+            [IO.File]::AppendAllText($OwnersFile, (Get-AppendText -Text $OwnersText -Lines $AddedOwners))
+            $null = Invoke-Git $Work @('add', '--', '.github/CODEOWNERS')
+        }
+    }
     $null = Invoke-Git $Work @('commit', '--quiet', '--no-verify', '-m', $Title)
     $NewTree = @(Invoke-Git $Work @('rev-parse', 'HEAD^{tree}'))[0].Trim()
 
@@ -598,7 +667,7 @@ try {
     # A project-owned file the template retired is listed, never deleted.
     $Retired = @(Get-RetiredLeftovers -Retired $RetiredPaths -ProjectFiles $ProjectFiles)
     $Body = Format-UpdateBody -TemplateName $TemplateName -Version $Version -TemplateSha $TemplateSha -Branch $UpdateBranch `
-        -ChangedLines $ChangedLines -Leftover $Leftover -OverBudget $OverBudget -Retired $Retired -MoveBackFrom $MoveBackFrom `
+        -ChangedLines $ChangedLines -Leftover $Leftover -OverBudget $OverBudget -Retired $Retired -MoveBackFrom $MoveBackFrom -AddedOwners $AddedOwners `
         -ReleaseUrl $Chosen.Url -ReleasesUrl "$($Template.html_url)/releases"
     $BodyFile = [IO.Path]::GetTempFileName()
 

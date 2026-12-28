@@ -107,6 +107,8 @@
         # protect.ps1 and check-codeowners.ps1: the governance paths CODEOWNERS leaves
         # without a code owner (#615)
         'Get-UncoveredGovernancePaths'
+        # update.ps1: the code-owner lines a template update appends for those paths (#692)
+        'Get-MissingCodeOwnersLines'
         'Initialize-Project'
         # The template version to take, read from the template's published releases: one read
         # for update.ps1 and for setup's claim (#690)

@@ -2422,14 +2422,15 @@ function Set-ProjectPriority {
 # governance paths — and never kept as a second hand-written list. Each entry is
 # owned by the GitHub login of whoever runs setup. A GovernancePaths entry ending in
 # `/*` is written as its folder: in CODEOWNERS `dir/*` covers only the files directly
-# in dir, `dir/` covers everything below it. An existing file is never touched — the
+# in dir, `dir/` covers everything below it. Setup never touches an existing file — the
 # project owns it once it exists — except with -Force, which Initialize-Project uses
-# to replace the template's own file in a copy it claims. Returns the path written,
-# or $null when it wrote nothing. The writer (Format-CodeOwnersLines) and the coverage
-# decision (Get-UncoveredGovernancePaths — read by protect.ps1 and
-# .github/checks/check-codeowners.ps1, #615) share the one rule that turns an entry into
-# its pattern (ConvertTo-CodeOwnersPattern): branch protection requires a code owner's
-# review on exactly the paths this file owns.
+# to replace the template's own file in a copy it claims. The template update only appends
+# to it: a line for each protected path without an owner (Get-MissingCodeOwnersLines, #692).
+# Write-CodeOwners returns the path written, or $null when it wrote nothing. The writer
+# (Format-CodeOwnersLines), the coverage decision (Get-UncoveredGovernancePaths — read by
+# protect.ps1 and .github/checks/check-codeowners.ps1, #615) and the update's lines share the
+# one rule that turns an entry into its pattern (ConvertTo-CodeOwnersPattern): branch
+# protection requires a code owner's review on exactly the paths this file owns.
 
 # Decision: the CODEOWNERS pattern of one GovernancePaths entry — `dir/*` becomes `dir/`.
 function ConvertTo-CodeOwnersPattern {
@@ -2452,29 +2453,43 @@ function Format-CodeOwnersLines {
     return $lines
 }
 
-# Decision: the entries of -Paths (default GovernancePaths) that -Text (a CODEOWNERS file's
-# text; empty or $null when there is none) leaves without a code owner. Coverage, not exact
-# text: a project may add its own lines. As GitHub reads the file, the last line whose
-# pattern covers an entry decides it, and it covers the entry when it names an owner. A line
-# covers an entry when its pattern, a leading `/` dropped, is the entry's pattern, a folder
-# (`dir/`) above it, or the catch-all `*` / `**`. Comment lines and text after ` #` are not read.
-function Get-UncoveredGovernancePaths {
-    param([string]$Text = '', [string[]]$Paths = @($OrchestratorConfig.GovernancePaths))
-    $rules = @(foreach ($line in @("$Text" -split '\r?\n')) {
+# Decision: the owners -Text (a CODEOWNERS file's text) gives -Entry, none when it has no
+# owner. As GitHub reads the file, the last line whose pattern covers the entry decides it,
+# also when that line names no owner. A line covers an entry when its pattern, a leading `/`
+# dropped, is the entry's pattern, a folder (`dir/`) above it, or the catch-all `*` / `**`.
+# Comment lines and text after ` #` are not read.
+function Get-LastMatchOwners {
+    param([string]$Text = '', [Parameter(Mandatory)][string]$Entry)
+    $want = ConvertTo-CodeOwnersPattern -Entry $Entry
+    $owners = @()
+    foreach ($line in @($Text -split '\r?\n')) {
         $body = ($line -replace '(^|\s)#.*$', '').Trim()
         if (-not $body) { continue }
         $tokens = @($body -split '\s+')
-        [pscustomobject]@{ Pattern = $tokens[0].TrimStart('/'); Owned = $tokens.Count -gt 1 }
-    })
-    foreach ($entry in $Paths) {
-        $want = ConvertTo-CodeOwnersPattern -Entry $entry
-        $last = $null
-        foreach ($rule in $rules) {
-            $p = $rule.Pattern
-            if ($p -in @('*', '**') -or $p -eq $want -or ($p.EndsWith('/') -and $want.StartsWith($p))) { $last = $rule }
-        }
-        if (-not $last -or -not $last.Owned) { $entry }
+        $p = $tokens[0].TrimStart('/')
+        if ($p -in @('*', '**') -or $p -eq $want -or ($p.EndsWith('/') -and $want.StartsWith($p))) { $owners = @($tokens | Select-Object -Skip 1) }
     }
+    return $owners
+}
+
+# Decision: the entries of -Paths (default GovernancePaths) that -Text (a CODEOWNERS file's
+# text; empty or $null when there is none) leaves without a code owner. Coverage, not exact
+# text: a project may add its own lines (Get-LastMatchOwners).
+function Get-UncoveredGovernancePaths {
+    param([string]$Text = '', [string[]]$Paths = @($OrchestratorConfig.GovernancePaths))
+    foreach ($entry in $Paths) {
+        if (@(Get-LastMatchOwners -Text $Text -Entry $entry).Count -eq 0) { $entry }
+    }
+}
+
+# Decision: the lines to append to -Text (a CODEOWNERS file's text) for its -Uncovered
+# entries (Get-UncoveredGovernancePaths), each owned by every owner the file gives for
+# itself; none when it gives none.
+function Get-MissingCodeOwnersLines {
+    param([string]$Text = '', [string[]]$Uncovered = @())
+    $owners = @(Get-LastMatchOwners -Text $Text -Entry '.github/CODEOWNERS')
+    if ($owners.Count -eq 0) { return }
+    foreach ($entry in $Uncovered) { "$(ConvertTo-CodeOwnersPattern -Entry $entry) $($owners -join ' ')" }
 }
 
 # Your gh login over REST, '' when it cannot be read.
