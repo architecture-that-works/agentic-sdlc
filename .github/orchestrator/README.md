@@ -353,14 +353,29 @@ pull request carries a record alone.
 version is released by a person tagging a green commit on the template's main
 `v<major>.<minor>.<patch>` (an annotated tag, no suffix such as `-rc1`). The Command lists the
 template's tags with no credential, never storing them in your project, and takes the highest
-version at or above `v1.0.0` on the template's main whose commit has a passing push run of its
-CI workflow (asked per commit from the workflow-runs API); a red version falls back to the next
-lower one, and the older `v0.1.x` tags are never taken. Versions compare part by part as
-numbers, so `v1.10.0` is newer than `v1.9.0`. A project is never moved back: when its template
-record names that version's commit or one after it — a project copied from a newer main — the
-Command changes nothing and says it is already at or past the version. A project without a
-usable record takes the version. When no version qualifies, it changes nothing, says so and
-exits 0.
+version on the template's main whose commit has a passing push run of its CI workflow (asked
+per commit from the workflow-runs API); a red version falls back to the next lower one.
+Versions compare part by part as numbers, so `v0.10.0` is newer than `v0.9.0`. A project is
+never moved back: when its template record names that version's commit or one after it — a
+project copied from a newer main — the Command changes nothing and says it is already at or
+past the version. A project without a usable record takes the version. When no version
+qualifies, it changes nothing, says so and exits 0.
+
+**Choosing a version.** Which version to take is your project's choice; the newest is the
+advised one.
+
+- *The newest*: the weekly run does it, as does a run that names no version — by hand
+  `pwsh -NoProfile -File .github/orchestrator/update.ps1`, or **Run workflow** on *Take a newer
+  template* in the Actions tab with the `version` field left empty.
+- *Another version*: name it — `pwsh -NoProfile -File .github/orchestrator/update.ps1 -Version v0.1.0`,
+  or the same tag in the `version` field. It is taken as named, also when it is older than
+  what the project holds; the pull request then says that it moves the project back, and from
+  which template commit. When that tag is not on the template's main, or its commit has no
+  passing CI push run, the run fails saying which, and changes nothing — it never takes
+  another version instead. So it does when the open `template-update` pull request carries a
+  person's commit: merge or close it, then run again.
+- The next weekly run offers the newest version again: it rebuilds an open pull request that
+  carries only the Command's own commits.
 
 **The first record.** A project set up before setup wrote the record has none. Its first
 update after this rule arrived is made by its older copy of the Command, which writes no
