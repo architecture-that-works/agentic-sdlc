@@ -1244,12 +1244,14 @@ function Close-SplitWhenDone {
 # progress, and dispatching again could loop forever, so it throws.
 #
 # -BuildOutcome is the build step's outcome (orchestrator.yml steps.build.outcome). The
-# drain runs on the job's second sign-in, so it first saves a build that outlasted the
-# first one (#665): when Get-SaveVerdict says 'save', the work is committed and pushed to
-# the feature branch (Save-OutlastedRound) and the issue restarted from it, or handed to
-# the owner past MaxReconcile (Invoke-SaveRestart). A restarted issue is back at
-# agent:backlog and drains on. A save that fails leaves the issue as it is: the queue and
-# the recovery pass still run, and the run then ends red naming the failed part.
+# drain runs on the job's second sign-in, so it first goes on with a build that outlasted
+# the first one, by Get-SaveVerdict: 'save' commits and pushes the work to the feature
+# branch (Save-OutlastedRound, #665) and restarts the issue from it; 'merge' puts a pull
+# request the review approved through the merge step again (Invoke-OutlastedShip, #703);
+# 'restart' restarts an issue whose review had not approved. A restart past MaxReconcile
+# hands the issue to the owner instead (Invoke-SaveRestart). A restarted issue is back at
+# agent:backlog and drains on. A part that fails on GitHub or git leaves the issue as it
+# is: the queue and the recovery pass still run, and the run then ends red naming it.
 #
 # Its three GitHub calls — the queue's list, the dispatch and the recovery pass's list of
 # open issues — are each retried on any failure (Invoke-GhRetry, #630). When the queue's
@@ -1315,30 +1317,37 @@ function Complete-ImplementRun {
     }
 }
 
-# ── A build that outlasted its sign-in (#665) ─────────────────────────────────
+# ── A build that outlasted its sign-in (#665, #703) ───────────────────────────
 
 # Decision: whether the drain asks GitHub about the first sign-in at all — the build step
-# did not succeed (-BuildOutcome) and the issue still carries agent:implementing
-# (-Labels): a run that failed on a GitHub call leaves its label as it is, while any other
-# ending moved it. Otherwise nothing more is read.
+# did not succeed (-BuildOutcome) and the issue still carries agent:implementing or
+# agent:reviewing (-Labels): a run that failed on a GitHub call leaves its label as it is,
+# while any other ending moved it. Otherwise nothing more is read.
 function Test-SaveProbeDue {
     param([string]$BuildOutcome, [object[]]$Labels = @())
-    return $BuildOutcome -ne 'success' -and @($Labels) -contains 'agent:implementing'
+    return $BuildOutcome -ne 'success' -and
+        (@($Labels) -contains 'agent:implementing' -or @($Labels) -contains 'agent:reviewing')
 }
 
-# Decision: whether the drain saves the build's work — 'save' only when the probe is due
-# (Test-SaveProbeDue), GitHub refused the first sign-in with HTTP 401
-# (-FirstSignInRefused) and git holds work no push saved (-UnsavedWork), else 'none'. A
-# GitHub outage within the hour leaves agent:implementing too, but GitHub still accepts
-# the first token, so that run is left to the recovery pass as before.
+# Decision: how the drain goes on with the build — 'none' unless the probe is due
+# (Test-SaveProbeDue) and GitHub refused the first sign-in with HTTP 401
+# (-FirstSignInRefused). At agent:implementing 'save' when git holds work no push saved
+# (-UnsavedWork). At agent:reviewing, with an open pull request -PRNumber (0: none; the
+# closed event owns a closed one), 'merge' when the carrier -State records the review's
+# approval of its head commit -HeadSha (Test-ApprovalRecorded), else 'restart'. A GitHub
+# outage within the hour leaves the same labels, but GitHub still accepts the first token,
+# so that run is left to the recovery pass.
 function Get-SaveVerdict {
-    param([string]$BuildOutcome, [object[]]$Labels = @(), [bool]$FirstSignInRefused, [bool]$UnsavedWork)
-    if (-not (Test-SaveProbeDue -BuildOutcome $BuildOutcome -Labels $Labels)) { return 'none' }
-    if ($FirstSignInRefused -and $UnsavedWork) { return 'save' }
-    return 'none'
+    param([string]$BuildOutcome, [object[]]$Labels = @(), [bool]$FirstSignInRefused, [bool]$UnsavedWork,
+          [int]$PRNumber = 0, [string]$HeadSha = '', [object]$State = $null)
+    if (-not $FirstSignInRefused -or -not (Test-SaveProbeDue -BuildOutcome $BuildOutcome -Labels $Labels)) { return 'none' }
+    if (@($Labels) -contains 'agent:implementing') { if ($UnsavedWork) { return 'save' } return 'none' }
+    if ($PRNumber -eq 0) { return 'none' }
+    if (Test-ApprovalRecorded -State $State -PRNumber $PRNumber -Sha $HeadSha) { return 'merge' }
+    return 'restart'
 }
 
-# Decision: what follows a save, from the issue's carrier -State — { Count; Kind }. Count is
+# Decision: what follows a save, or a build that restarts with nothing saved, from the issue's carrier -State — { Count; Kind }. Count is
 # this restart (Get-ReconcileCount at agent:implementing + 1), the recovery pass's own
 # counter, so a save and a stuck re-entry share one budget. Kind is 're-enter' while Count
 # is within -MaxReconcile, 'give-up' past it.
@@ -1371,16 +1380,51 @@ function Format-SaveGiveUpComment {
         "Split the issue into smaller ones, or comment with what should change — your comment starts a fresh round from that branch.")
 }
 
-# The save at the start of the drain: decides from -BuildOutcome, -Labels, GitHub's answer
-# to the first token (FIRST_TOKEN, Test-SignInRefused) and git (Get-UnsavedWork), then
-# saves (Save-OutlastedRound, with GH_TOKEN, the second sign-in) and restarts or gives up
-# (Invoke-SaveRestart). Returns $true when the issue was restarted at agent:backlog. Throws,
-# naming the part that failed and quoting its output verbatim (Format-ErrorBlock).
+# Decision: the signal on an issue whose approved pull request -PRNumber, at commit -Sha,
+# goes through the merge step again (#703) — 🤖, never 🤖❌, as the save's.
+function Format-OutlastedMergeComment {
+    param([int]$PRNumber, [string]$Sha)
+    return ("🤖 Build outlasted its sign-in — the approved pull request goes on`n`n" +
+        "The build ran longer than its one-hour GitHub sign-in, after its review had approved pull request #$PRNumber (commit $Sha). " +
+        "The run signed in again and now puts that pull request through the merge step once more, " +
+        "with the same required checks and the same hold for your approval. Nothing is built again for this.")
+}
+
+# Decision: the signal on an issue that restarts because the review had not approved its
+# pull request's newest commit when the sign-in ended (#703): restart -Count of -MaxReconcile.
+function Format-OutlastedRestartComment {
+    param([int]$Count, [int]$MaxReconcile)
+    return ("🤖 Build outlasted its sign-in — the issue restarts`n`n" +
+        "The build ran longer than its one-hour GitHub sign-in, and its review had not approved the newest commit of the pull request yet, " +
+        "so nothing was merged. The next build goes on from the work already on the branch (restart $Count of $MaxReconcile).")
+}
+
+# Decision: the owner's message when the restarts reached the cap and nothing had to be
+# saved (#703) — 🤖❌, naming -MaxReconcile.
+function Format-OutlastedGiveUpComment {
+    param([int]$MaxReconcile)
+    return ("🤖❌ Build outlasted its sign-in again — needs you`n`n" +
+        "The build ran longer than its one-hour GitHub sign-in before its pull request was merged, " +
+        "and the issue was already restarted $MaxReconcile time(s) for that. Its work is on the open pull request. " +
+        "It has stopped restarting rather than run out of time forever.`n`n" +
+        "Split the issue into smaller ones, or comment with what should change — your comment starts a fresh round from that branch.")
+}
+
+# A build that outlasted its sign-in, at the start of the drain: decides (Get-SaveVerdict)
+# from -BuildOutcome, -Labels, GitHub's answer to the first token (FIRST_TOKEN,
+# Test-SignInRefused) and, at agent:implementing, git (Get-UnsavedWork) — then saves
+# (Save-OutlastedRound, with GH_TOKEN, the second sign-in) and restarts or gives up
+# (Invoke-SaveRestart); at agent:reviewing the pull request decides
+# (Invoke-OutlastedReviewing). Returns $true when the issue was restarted at agent:backlog.
+# Throws, naming the part that failed and quoting its output verbatim (Format-ErrorBlock).
 function Invoke-OutlastedSave {
     param([int]$IssueNumber, [string]$BuildOutcome, [object[]]$Labels)
 
     if (-not (Test-SaveProbeDue -BuildOutcome $BuildOutcome -Labels $Labels)) { return $false }
     $refused = Test-SignInRefused -Token "$env:FIRST_TOKEN"
+    if (@($Labels) -notcontains 'agent:implementing') {
+        return Invoke-OutlastedReviewing -IssueNumber $IssueNumber -BuildOutcome $BuildOutcome -Labels $Labels -FirstSignInRefused $refused
+    }
     $work    = Get-UnsavedWork -IssueNumber $IssueNumber
     if ((Get-SaveVerdict -BuildOutcome $BuildOutcome -Labels $Labels -FirstSignInRefused $refused -UnsavedWork $work.Unsaved) -ne 'save') {
         Write-Log "#$IssueNumber's build ended $BuildOutcome at agent:implementing — nothing to save (first sign-in refused: $refused; unsaved work: $($work.Unsaved)); left to the recovery pass." -Color DarkGray
@@ -1400,29 +1444,96 @@ function Invoke-OutlastedSave {
     }
 }
 
-# Runs -Block, one part of the save; a failure throws naming -Part, with the error verbatim.
+# The same at agent:reviewing (#703). Only once GitHub refused the first sign-in are the
+# issue's open pull request, its head commit and the carrier read. 'merge' posts its comment,
+# then runs the merge step again; one that failed for a reason of its own restarts the
+# issue without a second comment. 'restart' restarts it with one.
+function Invoke-OutlastedReviewing {
+    param([int]$IssueNumber, [string]$BuildOutcome, [object[]]$Labels, [bool]$FirstSignInRefused)
+
+    $pr = [pscustomobject]@{ Number = 0; Branch = ''; Sha = ''; State = $null }
+    if ($FirstSignInRefused) {
+        $pr = Invoke-SavePart -IssueNumber $IssueNumber -Part 'reading its pull request' -Block {
+            $number = Get-IssuePR -IssueNumber $IssueNumber
+            $head   = if ($number) { Read-PRHead -PRNumber $number } else { $null }
+            if (-not $head -or $head.State -ne 'open') { return $pr }
+            [pscustomobject]@{ Number = $number; Branch = $head.Branch; Sha = $head.Sha; State = (Get-IssueState -IssueNumber $IssueNumber) }
+        }
+    }
+    $verdict = Get-SaveVerdict -BuildOutcome $BuildOutcome -Labels $Labels -FirstSignInRefused $FirstSignInRefused `
+        -PRNumber $pr.Number -HeadSha $pr.Sha -State $pr.State
+    if ($verdict -eq 'none') {
+        Write-Log "#$IssueNumber's build ended $BuildOutcome at agent:reviewing — nothing to go on with (first sign-in refused: $FirstSignInRefused; open pull request: $($pr.Number)); left as it is." -Color DarkGray
+        return $false
+    }
+
+    if ($verdict -eq 'merge') {
+        Write-Log "#$IssueNumber's build outlasted its sign-in after the review approved PR #$($pr.Number) — the merge step again, with the second sign-in." -Color Yellow
+        Add-Comment -Number $IssueNumber -Body (Format-OutlastedMergeComment -PRNumber $pr.Number -Sha $pr.Sha)
+        $settled = Invoke-SavePart -IssueNumber $IssueNumber -Part 'the second merge step' -Block {
+            Complete-OutlastedMerge -IssueNumber $IssueNumber -PRNumber $pr.Number -Branch $pr.Branch -Sha $pr.Sha
+        }
+        if ($settled) { return $false }
+    }
+    return Invoke-SavePart -IssueNumber $IssueNumber -Part 'restarting the issue' -Block {
+        Invoke-SaveRestart -IssueNumber $IssueNumber -NoComment:($verdict -eq 'merge')
+    }
+}
+
+# Runs the second merge step (Invoke-OutlastedShip) and settles its ending as an implement
+# round does, by its stage outcome: merged or held starts a new count of attempts; a failed
+# GitHub read or write is thrown on, no label changed; an issue that shipped meanwhile gets
+# the shipped line. Any other failure is recorded as a failed attempt at ship. Returns $true
+# when the issue is settled, $false when that failure leaves it to be restarted.
+function Complete-OutlastedMerge {
+    param([int]$IssueNumber, [int]$PRNumber, [string]$Branch, [string]$Sha)
+    try {
+        $merged = Invoke-OutlastedShip -IssueNumber $IssueNumber -PRNumber $PRNumber -Branch $Branch -Sha $Sha -Token "$env:GH_TOKEN"
+        Reset-AttemptCount -IssueNumber $IssueNumber
+        Write-Log "  #$IssueNumber — PR #$PRNumber $(if ($merged) { 'merged' } else { 'held for the owner' }) with the second sign-in." -Color Green
+        return $true
+    } catch {
+        $ended = Get-StageOutcome -ErrorRecord $_
+        if ($ended.Follows -eq 'rethrow') { throw }
+        if ($ended.Follows -eq 'stop' -or (Test-IssueShipped -IssueNumber $IssueNumber)) {
+            Add-ShippedStopComment -IssueNumber $IssueNumber
+            return $true
+        }
+        Write-Log "  ❌ #$IssueNumber — the second merge step failed: $($ended.Reason)" -Color Red
+        Add-FailedAttempt -IssueNumber $IssueNumber -Stage 'ship' -Reason $ended.Reason `
+            -Attempt (Get-NextAttempt -State (Get-IssueState -IssueNumber $IssueNumber)) -Max $OrchestratorConfig.MaxRetries
+        return $false
+    }
+}
+
+# Runs -Block, one part of going on with an outlasted build; a failure throws naming -Part,
+# with the error verbatim.
 function Invoke-SavePart {
     param([int]$IssueNumber, [string]$Part, [scriptblock]$Block)
     try { return (& $Block) }
     catch {
-        throw "The save of #$IssueNumber's build that outlasted its sign-in failed at ${Part}:`n$(Format-ErrorBlock -Raw $_.Exception.Message)"
+        throw "Going on with #$IssueNumber's build that outlasted its sign-in failed at ${Part}:`n$(Format-ErrorBlock -Raw $_.Exception.Message)"
     }
 }
 
-# After a save (-Saved, Save-OutlastedRound's result): counted and restarted through
-# Restart-Issue (agent:implementing → agent:backlog) with one 🤖 signal, or past
-# MaxReconcile handed to the owner on agent:failed. The count is recorded before the
-# restart, so a restart that crashes still spends it. Returns $true when restarted.
+# After a save (-Saved, Save-OutlastedRound's result), or with nothing saved ($null, #703):
+# counted and restarted through Restart-Issue (→ agent:backlog) with one 🤖 signal, or past
+# MaxReconcile handed to the owner on agent:failed. Every such restart is counted at
+# agent:implementing, whichever label the build ended at, so they share one limit. The
+# count is recorded before the restart, so a restart that crashes still spends it.
+# -NoComment leaves the signal out: this build has had its one. Returns $true when restarted.
 function Invoke-SaveRestart {
-    param([int]$IssueNumber, [object]$Saved)
+    param([int]$IssueNumber, [object]$Saved = $null, [switch]$NoComment)
 
     $max   = $OrchestratorConfig.MaxReconcile
     $state = Get-IssueState -IssueNumber $IssueNumber
     $plan  = Get-SaveRestart -State $state -MaxReconcile $max
     if ($plan.Kind -eq 'give-up') {
+        $where = if ($Saved) { $Saved.Branch } else { 'its open pull request' }
+        $body  = if ($Saved) { Format-SaveGiveUpComment -Branch $Saved.Branch -Commit $Saved.Commit -MaxReconcile $max }
+                 else { Format-OutlastedGiveUpComment -MaxReconcile $max }
         Set-AgentFailedState -IssueNumber $IssueNumber -FailedAt 'implement' `
-            -Reason "The build outlasted its sign-in $max time(s); its work is on $($Saved.Branch)." `
-            -Body (Format-SaveGiveUpComment -Branch $Saved.Branch -Commit $Saved.Commit -MaxReconcile $max)
+            -Reason "The build outlasted its sign-in $max time(s); its work is on $where." -Body $body
         Write-Log "  ⛔ #$IssueNumber outlasted its sign-in past the cap of $max — handed to the owner." -Color Red
         return $false
     }
@@ -1430,8 +1541,12 @@ function Invoke-SaveRestart {
     Set-ReconcileCount -IssueNumber $IssueNumber -State $state -Label 'agent:implementing' -Count $plan.Count
     $entered = Restart-Issue -IssueNumber $IssueNumber -Reason 'the build outlasted its sign-in'
     if (-not $entered) { throw "Restart-Issue could not re-enter issue #$IssueNumber." }
-    Add-Comment -Number $IssueNumber -Body (Format-SaveComment -Branch $Saved.Branch -Commit $Saved.Commit -Count $plan.Count -MaxReconcile $max)
-    Write-Log "  ▶ #$IssueNumber saved on $($Saved.Branch) and restarted ($($plan.Count)/$max)." -Color Green
+    if (-not $NoComment) {
+        $body = if ($Saved) { Format-SaveComment -Branch $Saved.Branch -Commit $Saved.Commit -Count $plan.Count -MaxReconcile $max }
+                else { Format-OutlastedRestartComment -Count $plan.Count -MaxReconcile $max }
+        Add-Comment -Number $IssueNumber -Body $body
+    }
+    Write-Log "  ▶ #$IssueNumber $(if ($Saved) { "saved on $($Saved.Branch) and " })restarted ($($plan.Count)/$max)." -Color Green
     return ($entered -eq 'implement')
 }
 

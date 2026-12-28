@@ -22,7 +22,7 @@
     review with its state, APPROVED, CHANGES_REQUESTED or COMMENTED, and its inline
     comments, each with path, line and original_line), each with its author's login,
     type and association. The reads serve them over REST: pulls/<n> (state, head ref,
-    head repository), pulls/<n>/reviews and pulls/<n>/comments. The orchestrator's own
+    head repository and head commit, which follows the branch on the remote), pulls/<n>/reviews and pulls/<n>/comments. The orchestrator's own
     review (`gh pr review --comment`) is a COMMENTED review by its writer, and its line
     on the PR (POST issues/<pr>/comments) a conversation comment, read back with
     Get-FakeComments or Get-FakeCommentHeadings and the PR's number.
@@ -106,6 +106,8 @@
     accepts (#665): every call made with one as GH_TOKEN fails with `gh: Bad credentials
     (HTTP 401)`, and a `gh api --include` call answers with its status line first, as
     gh prints it (`HTTP/2.0 401 Unauthorized`; `HTTP/2.0 200 OK` for an accepted one).
+    Set-FakeSignInEnd ends a token's hour in the middle of a run (#703): GitHub refuses it
+    from a chosen call of that token on.
 
     Who writes: an issue, a comment, a pull request or a merge the orchestrator makes is
     the login's (OWNER, a user), as on a person's own gh login, until Set-FakeAppIdentity
@@ -164,7 +166,7 @@ $global:FakeGhJq = @{
     Reopened    = '.[] | select(.event == "reopened") | .created_at'
     MergedHeads = '.[] | select(.merged_at != null and .head.repo.full_name == .base.repo.full_name) | .head.ref'
     # A pull request's state and head (#537), its reviews and its inline review comments.
-    PRHead      = '{state: .state, ref: .head.ref, repo: .head.repo.full_name}'
+    PRHead      = '{state: .state, ref: .head.ref, repo: .head.repo.full_name, sha: .head.sha}'
     Reviews     = '.[] | {id: .id, state: .state, login: .user.login, type: .user.type, association: .author_association, created_at: .submitted_at, body: .body} | @json'
     # The board's items over REST (orgs/<owner>/projectsV2/<n>/items), one JSON object a line.
     BoardItems  = '.[] | @json'
@@ -216,6 +218,7 @@ function New-FakeGitHub {
         # The tokens GitHub no longer accepts (an expired sign-in, #665): every call made with
         # one of them as GH_TOKEN fails with HTTP 401 — with --include, its status line first.
         RefuseTokens   = [System.Collections.Generic.List[string]]::new()
+        SignInEnds     = [System.Collections.Generic.List[object]]::new()   # Set-FakeSignInEnd: { Token; Match; After; Body }
         BodyWrites     = [System.Collections.Generic.List[object]]::new()   # every body PATCH, in order: { Issue; Body }
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
@@ -333,6 +336,14 @@ function Uninstall-FakeGitHub {
 function Set-FakeGhFailure {
     param([Parameter(Mandatory)][string]$Match, [int]$Times = 1, [int]$After = 0, [string]$Body = '', [int]$Exit = 1, [string]$Message = 'gh: Service Unavailable (HTTP 503)')
     $global:FakeGitHub.Failures.Add(@{ Match = $Match; After = $After; Body = $Body; Times = $Times; Exit = $Exit; Message = $Message })
+}
+
+# Ends -Token's hour at a chosen call: from the next call made with it whose command line
+# matches -Match on, that call included, GitHub refuses the token (RefuseTokens). -After and
+# -Body choose the call as in Set-FakeGhFailure.
+function Set-FakeSignInEnd {
+    param([Parameter(Mandatory)][string]$Token, [Parameter(Mandatory)][string]$Match, [int]$After = 0, [string]$Body = '')
+    $global:FakeGitHub.SignInEnds.Add(@{ Token = $Token; Match = $Match; After = $After; Body = $Body })
 }
 
 # The body a write sends in its JSON --input (-Flags), '' for any other call.
@@ -1154,6 +1165,11 @@ function Invoke-FakeGh {
         }) | Select-Object -First 1
         if ($failure -and $failure.After -gt 0) { $failure.After--; $failure = $null }
         if ($failure) { $failure.Times--; Stop-FakeGh $failure.Exit $failure.Message }
+        foreach ($end in @($fake.SignInEnds | Where-Object {
+            $_.Token -eq "$env:GH_TOKEN" -and $line -match $_.Match -and (-not $_.Body -or (Get-FakeInputBody -Flags $flags) -match $_.Body)
+        })) {
+            if ($end.After -gt 0) { $end.After-- } else { $fake.RefuseTokens.Add($end.Token); $null = $fake.SignInEnds.Remove($end) }
+        }
         if ($env:GH_TOKEN -and $fake.RefuseTokens.Contains("$env:GH_TOKEN")) {
             $status = if ($flags['--include']) { "HTTP/2.0 401 Unauthorized`nContent-Type: application/json; charset=utf-8`n`n{`"message`":`"Bad credentials`",`"status`":`"401`"}`n" } else { '' }
             Stop-FakeGh 1 "${status}gh: Bad credentials (HTTP 401)"
@@ -1623,8 +1639,13 @@ function Invoke-FakeGhRoute {
             if ($rest -match '^pulls/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.PRHead) {
                 $pr = Get-FakePullRequest -Number ([int]$Matches[1])
                 if (-not $pr) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                # An open PR's head follows its branch on the remote; a fake with no remote keeps its own.
+                if ($fake.Remote -and $pr.State -eq 'OPEN') {
+                    $sha = @(Invoke-FakeRemoteGit -GitArgs @('for-each-ref', '--format=%(objectname)', "refs/heads/$($pr.Head)"))[0]
+                    if ($sha) { $pr.HeadSha = $sha }
+                }
                 $headRepo = if ($pr.PSObject.Properties['HeadRepo'] -and $pr.HeadRepo) { $pr.HeadRepo } else { $fake.Repo }
-                return ([ordered]@{ state = $(if ($pr.State -eq 'OPEN') { 'open' } else { 'closed' }); ref = $pr.Head; repo = $headRepo } | ConvertTo-Json -Compress)
+                return ([ordered]@{ state = $(if ($pr.State -eq 'OPEN') { 'open' } else { 'closed' }); ref = $pr.Head; repo = $headRepo; sha = $pr.HeadSha } | ConvertTo-Json -Compress)
             }
             # A pull request's reviews, oldest first, with their authors.
             if ($rest -match '^pulls/(\d+)/reviews$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Reviews) {
