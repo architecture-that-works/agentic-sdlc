@@ -14,7 +14,7 @@
     template removed from a template-owned folder and listing a project file it retired;
     none when it is up to date, when only a retired file is left, or when it is not
     created from a template — and run the template's repository tests
-    (tests/repository/), every check and the page in the copy, never Pester. The
+    (tests/repository/) and every check in the copy, never Pester. The
     template-update Command appends a code owner for each path the version taken newly
     protects, and takes only the highest published release whose CI passed, never
     a tag without a release or unreleased work after it, writes the template record with it, and changes nothing when no
@@ -1478,7 +1478,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Assert-FakeGitHubClean
     }
 
-    It 'a copy set up as a project passes the template''s repository tests, every check and shows its own page' {
+    It 'a copy set up as a project, with its own application, passes the template''s repository tests and every check' {
         $script:repo = Start-ProjectCopy -Name 'Projects: a project passes its gates'
         Set-CreatedFromTemplate -Name 'end-to-end-project' -Description 'An end-to-end project'
         # The template is at another version than a project starts at.
@@ -1491,6 +1491,8 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $run.Exit | Should -Be 0 -Because $run.Output
         # A project test that always fails: the copy never collects tests/app/.
         Set-Content -LiteralPath (Join-Path $script:repo.Work 'tests/app/test_always_fails.py') -Value "def test_always_fails():`n    assert False`n" -Encoding utf8NoBOM
+        # A project replaces the sample application, so a template test that needs it fails here first.
+        Set-Content -LiteralPath (Join-Path $script:repo.Work 'src/main.py') -Value "def main() -> None:`n    print(`"An end-to-end project`")`n`n`nif __name__ == `"__main__`":`n    main()`n" -Encoding utf8NoBOM
         $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: set up'
         $null = & git -C $script:repo.Work push --quiet origin HEAD 2>&1
 
@@ -1503,21 +1505,12 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             $out = & uv lock --check --project $script:repo.Work 2>&1
             $results += [pscustomobject]@{ Name = 'uv lock --check'; Exit = $LASTEXITCODE; Output = ($out | Out-String) }
             $results += @(Invoke-ProjectGates -Folder $script:repo.Work)
-            # The copy's page, served by its own code from its own environment.
-            $serve = 'import threading, urllib.request; from http.server import HTTPServer; from src.main import HelloHandler; ' +
-                     's = HTTPServer(("127.0.0.1", 0), HelloHandler); threading.Thread(target=s.serve_forever, daemon=True).start(); ' +
-                     'print(urllib.request.urlopen(f"http://127.0.0.1:{s.server_address[1]}/").read().decode()); s.shutdown()'
-            Push-Location -LiteralPath $script:repo.Work
-            try { $page = & uv run --project $script:repo.Work python -c $serve 2>&1 | Out-String } finally { Pop-Location }
-            $pageExit = $LASTEXITCODE
         } finally {
             foreach ($n in $saved.Keys) { [Environment]::SetEnvironmentVariable($n, $saved[$n]) }
         }
 
         foreach ($result in $results) { $result.Exit | Should -Be 0 -Because "$($result.Name) in the project:`n$($result.Output)" }
         @($results | Where-Object Name -eq 'repository tests').Output | Should -Not -Match 'test_always_fails' -Because 'the copy runs only the template''s repository tests, never the project''s tests/app/'
-        $pageExit | Should -Be 0 -Because $page
-        $page | Should -Match '<h1>end-to-end-project v0\.1\.0' -Because 'the project''s page shows its own name, not the template''s'
     }
 
     It 'a project on the newest version takes the code under test' {

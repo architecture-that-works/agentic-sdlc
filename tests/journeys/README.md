@@ -20,7 +20,7 @@ The one test command (`tests/README.md` § Running each kind) runs pytest, then 
 the template, in a project only on a template change (`tests/README.md` § When Pester runs) — one
 Pester run over every decision table and every journey with the line coverage Pester
 measures for `.github/orchestrator/`, the state-machine report last.
-The project journey's copy runs pytest, every check and its page but no Pester, so the run
+The project journey's copy runs pytest and every check but no Pester, so the run
 tests the orchestrator once.
 The copy takes the template's shape (a licence line naming no project, and no template record),
 so the template-update journeys start from the template's own state in any project.
