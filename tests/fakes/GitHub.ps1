@@ -52,7 +52,10 @@
 
     Install-FakeGitHub puts a global `gh` function in front of the CLI (Uninstall-FakeGitHub
     takes it away), so the orchestrator's own code and a Command run in-process with `&` both
-    reach it unchanged, and the real CLI is never reached. A `gh`
+    reach it unchanged, and the real CLI is never reached. With -NoPester it works in a
+    process with no Pester run too, where a journey runs an older version's Command on that
+    version's own module: New-FakeGitHub then reads that module's settings, and this file
+    keeps answering the calls the newest version's Commands make. A `gh`
     argument shape this file does not know throws `Unknown gh call: gh <args>` and is
     kept, so Assert-FakeGitHubClean fails the test and names it even when the
     orchestrator caught the throw.
@@ -294,13 +297,20 @@ function Add-FakeRepository {
 # Pester mock would cost a call path many times longer on each of a run's thousands of gh
 # calls; no test asserts on the calls with Should -Invoke (the fake records them itself).
 # A test's own `Mock gh` still wins over it for that Pester block. A global gh that was
-# there before is put back by Uninstall-FakeGitHub.
+# there before is put back by Uninstall-FakeGitHub. -NoPester: the module's Start-Sleep is
+# a plain function in its scope, for a process of its own with no Pester run, where Mock
+# does not work.
 function Install-FakeGitHub {
+    param([switch]$NoPester)
     if ($null -eq $global:FakeGhInstalled) {
         $global:FakeGhInstalled = @{ Saved = (Get-Item -LiteralPath 'function:global:gh' -ErrorAction SilentlyContinue)?.ScriptBlock }
     }
     function global:gh { Invoke-FakeGh -Arguments $args }
     # A retry's back-off is recorded, never waited; the CLI stand-in's count holds too.
+    if ($NoPester) {
+        & (Get-Module Orchestrator) { function script:Start-Sleep { param([int]$Seconds) $global:FakeGitHub.Sleeps.Add($Seconds) } }
+        return
+    }
     Mock Start-Sleep -ModuleName Orchestrator -MockWith {
         if ($global:FakeGitHub) { $global:FakeGitHub.Sleeps.Add([int]$Seconds) }
         if ($global:FakeCli) { $global:FakeCli.Sleeps.Add([int]$Seconds) }
