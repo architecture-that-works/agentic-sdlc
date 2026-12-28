@@ -23,15 +23,21 @@
          and description), then deletes every other label on the repository except
          Dependabot's own ('dependencies' and each label a Dependabot pull request
          carries), naming each one it deletes.
-      5. Makes a repository created from the template the project's own, once: reads
-         its name and description from GitHub (REST) and writes them into
+      5. Makes a repository created from the template the project's own, once. It gives
+         every file the template provides the content of the template's newest release
+         and removes a file that is only on the template's unreleased main; a file you
+         added is kept. With no release to take it keeps the copy of main and says so.
+         It reads the name and description from GitHub (REST) and writes them into
          pyproject.toml, the lock file's root package, the licence line and the
-         project's README, and replaces the template's .github/CODEOWNERS. It also
-         writes the first template record, .github/template-record.json: the template
-         default branch's head at setup time and the blob id of every template-owned
-         file in the copy, so the full test run skips the template's Pester tests on a
-         change that touches no template file. In the template repository itself, and
-         once the project is its own, it writes none of these.
+         project's README, sets the version to 0.1.0 (ProjectStartVersion in
+         lib/Config.ps1), and replaces the template's .github/CODEOWNERS. It also
+         writes the first template record, .github/template-record.json: the release's
+         commit (or the head of the template's default branch) and the blob id of every
+         template-owned file there, so the full test run skips the template's Pester
+         tests on a change that touches no template file. When a read fails, or an
+         uncommitted change would be lost, it names it and claims nothing; run it again.
+         In the template repository itself, and once the project is its own, it writes
+         none of these.
       6. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
 
     Run once after creating the repository from the template on GitHub; it needs a .env

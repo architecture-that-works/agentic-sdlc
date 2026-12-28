@@ -32,6 +32,10 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> [
   `KANBAN_PROJECT_OWNER` there and every project you start from it is put on that existing
   board, with no new board created. With both empty, each new project gets a board of its own,
   named after the repository. No other `KANBAN_*` value of that `.env` reaches the new project.
+- **What it starts from:** the files of the template's newest release (§ Take a newer template,
+  *Versions*), at version `0.1.0` whatever the template's own version is. GitHub creates the
+  repository from the template's main; setup then takes back what is not released yet. When the
+  template has no release to take, the project starts from its main and setup says so.
 - **The steps, in order:** create the repository from the template (its default branch, one
   commit); clone it into `<folder>`; copy `.env.example` to `.env`, adding the board named above
   when there is one (again on `-Resume`); run setup (step 3 below);
@@ -66,6 +70,7 @@ login too: its own git configuration names gh's credential helper (`gh auth git-
 |---|---|
 | `repo` | start, setup and protect: creating the repository, its variables, labels and branch rules |
 | `project` | start and setup: creating the board and its fields |
+| `workflow` | start, and pushing what setup wrote: going from the template's main to its newest release may change files in `.github/workflows/`, and GitHub refuses that push without it |
 | `admin:org` | registering or deleting an organization secret or variable (`gh secret set <NAME> --org <org>`, `gh variable set <NAME> --org <org>`); without it GitHub answers 403 |
 | `read:packages` | pulling a private image from GHCR ([`SECURITY.md` § Running the GHCR image locally](../../SECURITY.md#running-the-ghcr-image-locally)) |
 
@@ -75,7 +80,15 @@ What the orchestrator's GitHub App may do is a separate list, in
 ### A repository created by hand
 
 **Use this template** on the template repository creates a repository of your own with the
-template's files. Clone it, then:
+template's files. The start command with `-Resume` finishes it. Run it in a clone of the
+template with the repository's own name and owner, and an empty folder or your clone of it:
+
+```bash
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> -Path <folder> -Resume
+```
+
+It clones the repository when the folder is empty and runs every step after the creation (§ Set
+up the orchestrator). To do the same by hand instead, clone it, then:
 
 1. **Copy `.env.example` to `.env`.** Leave `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`
    empty and setup creates the board; set both to use an existing GitHub Project (v2) as it is.
@@ -96,9 +109,13 @@ template's files. Clone it, then:
    labels (the `agent:*` / `human:*` ones from `$StateLabels`, with their colour and
    description) and deletes every other label but Dependabot's own (`dependencies` and the
    labels on Dependabot's pull requests), naming each one it deletes, and sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the
-   template it also makes the copy the project's own, once, with the repository's name and
-   description read from GitHub: the name and description in `pyproject.toml` and the lock file
-   (so the page at `/` shows the project's name and version), an MIT `LICENSE` in
+   template it also makes the copy the project's own, once. It gives every file the template
+   provides the content of the template's newest release, and removes a file that is only on the
+   template's unreleased main; a file you added stays. Commit your own changes first: it claims
+   nothing while an uncommitted one would be lost, or when a read fails, and names which — run it
+   again then. On top it writes, with the repository's name and
+   description read from GitHub: the name, the description and the version `0.1.0` in
+   `pyproject.toml` and the lock file (so the page at `/` shows the project's name and version), an MIT `LICENSE` in
    `<name> contributors`, a `README.md` of the project's own, and a `.github/CODEOWNERS` written
    from `GovernancePaths` for your login. A second run, or a run in the template itself, writes
    none of them; `.github/checks/check-codeowners.ps1` fails CI when a governance path has no
@@ -345,21 +362,28 @@ template-owned file there. The full test run compares a change with it, and runs
 Pester tests only when the change touches a template file that differs from it
 ([`tests/README.md` § When Pester runs](../../tests/README.md#when-pester-runs)). Every
 project holds a record from setup on: setup's claim writes the first one, naming the
-template's default-branch head at setup time with the blob ids of the copy's own
-template-owned files. The Command renews it only when template-owned files change, so no
+commit of the release the project starts from (the template's default-branch head when there is
+none) with the blob ids of the template-owned files there. The Command renews it only when template-owned files change, so no
 pull request carries a record alone.
 
 **Versions.** A project takes only the template's versions, never its unfinished main. A
-version is released by a person tagging a green commit on the template's main
-`v<major>.<minor>.<patch>` (an annotated tag, no suffix such as `-rc1`). The Command lists the
-template's tags with no credential, never storing them in your project, and takes the highest
-version on the template's main whose commit has a passing push run of its CI workflow (asked
+version is a published GitHub Release with a tag `v<major>.<minor>.<patch>` (no suffix such as
+`-rc1`). A draft, a pre-release and a tag without a release are no versions. The Command reads
+the releases over REST, lists the template's tags with no credential, never storing them in your
+project, and takes the highest version on the template's main whose commit has a passing push run of its CI workflow (asked
 per commit from the workflow-runs API); a red version falls back to the next lower one.
 Versions compare part by part as numbers, so `v0.10.0` is newer than `v0.9.0`. A project is
 never moved back: when its template record names that version's commit or one after it — a
 project copied from a newer main — the Command changes nothing and says it is already at or
 past the version. A project without a usable record takes the version. When no version
-qualifies, it changes nothing, says so and exits 0.
+qualifies, it changes nothing, says so and exits 0. The pull request links the notes of the
+release it takes and the list of all releases, for a project that skipped some.
+
+**Releasing a version** (in the template). Publish a GitHub Release on a green commit of main:
+**Releases** → **Draft a new release**, type the new tag `v<major>.<minor>.<patch>`, choose the
+commit as its target, write a title and notes, and **Publish release**, which also makes the
+tag. The notes say in plain words what is new for someone who uses the template. GitHub Releases
+is the only changelog.
 
 **Choosing a version.** Which version to take is your project's choice; the newest is the
 advised one.
@@ -370,8 +394,8 @@ advised one.
 - *Another version*: name it — `pwsh -NoProfile -File .github/orchestrator/update.ps1 -Version v0.1.0`,
   or the same tag in the `version` field. It is taken as named, also when it is older than
   what the project holds; the pull request then says that it moves the project back, and from
-  which template commit. When that tag is not on the template's main, or its commit has no
-  passing CI push run, the run fails saying which, and changes nothing — it never takes
+  which template commit. When it has no published release, its commit is not on the template's
+  main, or that commit has no passing CI push run, the run fails saying which, and changes nothing — it never takes
   another version instead. So it does when the open `template-update` pull request carries a
   person's commit: merge or close it, then run again.
 - The next weekly run offers the newest version again: it rebuilds an open pull request that

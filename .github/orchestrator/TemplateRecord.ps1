@@ -9,8 +9,8 @@
     The template record ($TemplateRecordPath) is a JSON document in a project:
     { "template": "<owner>/<name>", "commit": "<40-hex sha>", "files": { "<path>": "<blob id>" } },
     every file under the template-owned paths. Setup's claim writes the first one — the
-    template default branch's head at setup time and the blob ids of the copy's own
-    template-owned files — so every project holds one from setup on (#639). The
+    commit of the template's newest release, whose files it puts into the project, or the
+    template default branch's head when there is no release — so every project holds one from setup on (#639). The
     template-update Command renews it, in the same commit as the template-owned files it
     takes. Both write the one text form, Format-TemplateRecordText. It sits outside every
     template-owned folder and is not on the list, so the mirroring step never deletes it and
