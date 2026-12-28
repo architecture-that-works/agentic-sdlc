@@ -4,17 +4,17 @@
     "features": {
         "ghcr.io/devcontainers/features/github-cli:1": {},
         "ghcr.io/devcontainers/features/powershell:2": {},
-        "ghcr.io/devcontainers/features/docker-in-docker:4": {},
-        "ghcr.io/anthropics/devcontainer-features/claude-code:1.0": {}
+        "ghcr.io/devcontainers/features/docker-in-docker:4": {}
     },
-    "postCreateCommand": "curl -LsSf https://astral.sh/uv/install.sh | sh && $HOME/.local/bin/uv sync",
+    "postCreateCommand": "curl -LsSf https://astral.sh/uv/install.sh | sh && curl -fsSL https://claude.ai/install.sh | bash && $HOME/.local/bin/uv sync",
     "customizations": {
         "vscode": {
             "extensions": [
                 "charliermarsh.ruff",
                 "ms-python.python",
                 "ms-python.pyright",
-                "GitHub.vscode-pull-request-github"
+                "GitHub.vscode-pull-request-github",
+                "anthropic.claude-code"
             ]
         }
     }
