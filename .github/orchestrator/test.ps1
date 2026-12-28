@@ -125,29 +125,24 @@ function Get-PesterBlockLines {
     return @($ast.FindAll($isBlock, $true) | ForEach-Object { "${File}:$($_.Extent.StartLineNumber)" })
 }
 
-# The blocks each of at most -Count parts runs, as { Tests }: every journey (an It of a file in
-# -Journeys, the slow ones) and every other file, whole, dealt to the parts in turn, so each
-# part gets its share of every journey file and no part waits on the longest one.
+# Pure: the blocks each of at most -Count parts runs, as { Tests }: the -Groups, { Tests } too,
+# dealt to the parts in turn. The blocks of one group stay together.
 function Split-PesterTests {
-    param([System.IO.FileInfo[]]$Files = @(), [string]$Journeys, [int]$Count = 1)
+    param([object[]]$Groups = @(), [int]$Count = 1)
     $parts = @(for ($i = 0; $i -lt $Count; $i++) { [pscustomobject]@{ Tests = @() } })
-    $next = 0
-    foreach ($file in @($Files | Sort-Object Name)) {
-        if ($file.DirectoryName -eq $Journeys) {
-            foreach ($line in @(Get-PesterBlockLines -File $file.FullName -Block 'It')) { $parts[$next++ % $Count].Tests += $line }
-        } else {
-            $parts[$next++ % $Count].Tests += @(Get-PesterBlockLines -File $file.FullName -Block 'Describe')
-        }
-    }
+    for ($i = 0; $i -lt $Groups.Count; $i++) { $parts[$i % $Count].Tests += @($Groups[$i].Tests) }
     return @($parts | Where-Object { $_.Tests.Count -gt 0 })
 }
 
-# Pure: the files with a test that no part ran, from every part's { Path; Found; Ran }.
+# Pure: the files of -Expected with a test that no part ran, from every part's
+# { Path; Found; Ran } (-Files). A file no part loaded is one of them.
 function Get-UnrunFiles {
-    param([object[]]$Files = @())
-    return @($Files | Group-Object Path | Where-Object {
-        ($_.Group | Measure-Object Ran -Sum).Sum -lt ($_.Group | Measure-Object Found -Maximum).Maximum
-    } | ForEach-Object Name)
+    param([string[]]$Expected = @(), [object[]]$Files = @())
+    return @($Expected | Where-Object {
+        $path = $_
+        $loads = @($Files | Where-Object { $_.Path -eq $path })
+        $loads.Count -eq 0 -or ($loads | Measure-Object Ran -Sum).Sum -lt ($loads | Measure-Object Found -Maximum).Maximum
+    })
 }
 
 # Pure: each executed Pester test of -Result with its time and the budget the Test
@@ -367,7 +362,16 @@ try {
         $clock.Restart()
         try {
             $env:DOTNET_TieredPGO = '0'
-            $lists = @(foreach ($p in @(Split-PesterTests -Files $files -Journeys $journeys -Count $PesterParts)) {
+            # Every journey (an It, the slow ones) is a group of its own and every other file is
+            # one, so each part gets its share of every journey file and none waits on the longest.
+            $groups = @(foreach ($file in @($files | Sort-Object Name)) {
+                if ($file.DirectoryName -eq $journeys) {
+                    Get-PesterBlockLines -File $file.FullName -Block 'It' | ForEach-Object { [pscustomobject]@{ Tests = @($_) } }
+                } else {
+                    [pscustomobject]@{ Tests = @(Get-PesterBlockLines -File $file.FullName -Block 'Describe') }
+                }
+            })
+            $lists = @(foreach ($p in @(Split-PesterTests -Groups $groups -Count $PesterParts)) {
                 $list = Join-Path $folder "part-$(1 + @(Get-ChildItem -LiteralPath $folder).Count).txt"
                 Set-Content -LiteralPath $list -Value $p.Tests
                 $list
@@ -392,7 +396,7 @@ try {
             Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
         }
 
-        $unrun = @(Get-UnrunFiles -Files @($parts | ForEach-Object { $_.Files }))
+        $unrun = @(Get-UnrunFiles -Expected @($files.FullName) -Files @($parts | ForEach-Object { $_.Files }))
         foreach ($file in $unrun) { Write-Host "Tests of $file ran in no part of the Pester run." -ForegroundColor Red }
 
         # The reports read what the parts recorded: the label transitions, the exported

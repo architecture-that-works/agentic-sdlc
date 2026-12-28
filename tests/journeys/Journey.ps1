@@ -15,9 +15,10 @@
     recording-only breakpoint on every exported function, so the export-reach report
     (ExportReach.Tests.ps1, run last) knows which ones the journeys and tables reached.
     Each breakpoint removes itself on its first hit, so the thousands of later calls run
-    without one; a fresh record ($global:OrchestratorExportReach reset to $null, as the
-    full test command does before its Pester run) sets them all again on the next load
-    of this file.
+    without one. They are set when the process holds no record yet
+    ($global:OrchestratorExportReach is $null): each part of the full test command is a
+    process of its own and starts with none, and the command merges the parts' records
+    for the report.
 
     Then loads the fakes (tests/fakes/): GitHub, the engine, the repo, and the stand-in
     CLI that the engine adapter's own tables run against.
@@ -53,7 +54,7 @@ if (-not (Get-Module Orchestrator)) {
 
 # Each exported function's first call is recorded by name, wherever it comes from — a
 # journey, a table, a Command, or the module itself — and its breakpoint then removes
-# itself. Set again for each fresh record: none yet, or the full test command reset it.
+# itself. Set only when this process holds no record yet.
 if ($null -eq $global:OrchestratorExportReach) {
     if ($global:OrchestratorExportReachBreakpoints) {
         foreach ($id in @($global:OrchestratorExportReachBreakpoints.Values)) { Remove-PSBreakpoint -Id $id -ErrorAction SilentlyContinue }
