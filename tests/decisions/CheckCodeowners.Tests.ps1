@@ -4,6 +4,10 @@
     repository's .github/CODEOWNERS. Coverage, not exact text: a project's own extra lines
     pass. Each row writes one CODEOWNERS file (or none), runs the check, and asserts the exit
     code and the entry it names.
+
+    The lines a template update appends for the entries without a code owner
+    (Get-MissingCodeOwnersLines, #692) are the second table: they name the owners the file
+    gives for itself, read by the same last-match and coverage rule.
 #>
 
 BeforeAll {
@@ -53,5 +57,28 @@ Describe 'Decision: check-codeowners' {
         if ($Exit -eq 1 -and $Shape -ne 'missing') {
             @($result.Lines | Where-Object { "$_" -like 'FAIL:*' }).Count | Should -Be 1 -Because 'only the uncovered entry is named'
         }
+    }
+}
+
+Describe 'Decision: the code-owner lines an update adds' {
+    It '<Case>' -ForEach @(
+        @{ Case = 'one owner'; Text = ".github/CODEOWNERS @owner`n"; Lines = @('docs/new.md @owner') }
+        @{ Case = 'several owners, all on each line in the file''s order'; Text = ".github/CODEOWNERS @b @acme/team a@example.invalid`n"; Lines = @('docs/new.md @b @acme/team a@example.invalid') }
+        @{ Case = 'the owner a catch-all gives'; Text = "* @owner`ndocs/new.md`n"; Lines = @('docs/new.md @owner') }
+        @{ Case = 'the owner a parent folder gives'; Text = "* @other`n.github/ @owner`n"; Lines = @('docs/new.md @owner') }
+        @{ Case = 'a line rooted with /'; Text = "/.github/CODEOWNERS @owner`n"; Lines = @('docs/new.md @owner') }
+        @{ Case = 'the last line that covers the file wins'; Text = ".github/CODEOWNERS @first`r`n.github/ @last`r`n"; Lines = @('docs/new.md @last') }
+        @{ Case = 'a comment after the owner is not read'; Text = ".github/CODEOWNERS @owner # not @someone`n"; Lines = @('docs/new.md @owner') }
+        @{ Case = 'a dir/* entry is written as its folder, one line per entry in order'; Text = "* @owner`n"; Uncovered = @('docs/new/*', 'a.md'); Lines = @('docs/new/ @owner', 'a.md @owner') }
+        @{ Case = 'no line covers the file itself: none'; Text = "AGENTS.md @owner`n"; Lines = @() }
+        @{ Case = 'a later owner-less line covers it: none'; Text = "* @owner`n.github/CODEOWNERS`n"; Lines = @() }
+        @{ Case = 'nothing uncovered: none'; Text = "* @owner`n"; Uncovered = @(); Lines = @() }
+        @{ Case = 'an empty file: none'; Text = ''; Lines = @() }
+    ) {
+        $entries = if ($_.ContainsKey('Uncovered')) { $_.Uncovered } else { @('docs/new.md') }
+
+        $added = @(Get-MissingCodeOwnersLines -Text $Text -Uncovered $entries)
+
+        $added -join "`n" | Should -BeExactly ($Lines -join "`n")
     }
 }

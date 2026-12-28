@@ -15,7 +15,8 @@
     none when it is up to date, when only a retired file is left, or when it is not
     created from a template — and run the template's repository tests
     (tests/repository/), every check and the page in the copy, never Pester. The
-    template-update Command takes only the highest published release whose CI passed, never
+    template-update Command appends a code owner for each path the version taken newly
+    protects, and takes only the highest published release whose CI passed, never
     a tag without a release or unreleased work after it, writes the template record with it, and changes nothing when no
     version passed or the project's record is already at or past it. With -RecordOnly, on a branch
     an older copy of it made with no record, it writes the record of the commit that
@@ -618,6 +619,33 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             return $kept
         }
 
+        # The template's lib/Config.ps1 with one more protected path, docs/protected/*, which
+        # the project's running Command does not know.
+        function Get-ConfigWithNewPath {
+            $config = Get-Content -LiteralPath (Join-Path $script:Commands 'lib/Config.ps1') -Raw
+            $config | Should -Not -Match 'docs/protected/' -Because 'the running Command''s own list predates the new path'
+            $newer = $config -replace '(?m)^(    GovernancePaths = @\(\r?\n)', "`$1        'docs/protected/*',`n"
+            $newer | Should -Match "'docs/protected/\*'"
+            return $newer
+        }
+
+        # check-codeowners.ps1 of the update branch on the branch's own tree, as { Exit; Output },
+        # with Owners, the exact text of its code-owners file, line endings included.
+        # In a process of its own: in this one it would read the path list already loaded.
+        function Invoke-BranchCodeOwnersCheck {
+            $tree = Join-Path ([IO.Path]::GetTempPath()) "update-tree-$([guid]::NewGuid().ToString('N').Substring(0, 12))"
+            $null = & git -C $script:repo.Work fetch --quiet origin '+refs/heads/template-update:refs/remotes/origin/template-update' 2>&1
+            $null = & git -C $script:repo.Work worktree add --quiet --detach $tree 'refs/remotes/origin/template-update' 2>&1
+            try {
+                Push-Location -LiteralPath $tree
+                try { $out = & pwsh -NoProfile -File (Join-Path $tree '.github/checks/check-codeowners.ps1') 2>&1 | Out-String } finally { Pop-Location }
+                return [pscustomobject]@{ Exit = $LASTEXITCODE; Output = $out; Owners = [IO.File]::ReadAllText((Join-Path $tree '.github/CODEOWNERS')) }
+            } finally {
+                $null = & git -C $script:repo.Work worktree remove --force $tree 2>&1
+                $global:LASTEXITCODE = 0
+            }
+        }
+
         function Get-UpdatePullRequests {
             return @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -eq 'template-update' })
         }
@@ -1076,6 +1104,71 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         } finally {
             $null = & git -C $script:repo.Work worktree remove --force $tree 2>&1
             $global:LASTEXITCODE = 0
+        }
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command adds the code owner a newly protected path needs, in its one commit' {
+        # The project's file covers every path protected so far, in CRLF; its last line has no line ending.
+        $covered = @(Get-OrchestratorSetting -Name GovernancePaths | ForEach-Object { "$($_ -replace '/\*$', '/') @someone" })
+        $owners = (@('# Ours') + $covered + '.github/ @octo-owner @acme/team' + 'docs/adr/ @someone') -join "`r`n"
+        $null = Start-ProjectBehindTemplate -Name 'Projects: a newly protected path' -TemplateFiles @{
+            '.github/orchestrator/lib/Config.ps1' = Get-ConfigWithNewPath
+        } -ProjectFiles @{ '.github/CODEOWNERS' = $owners }
+        $mainBefore = Get-RemoteHead -Repo $script:repo -Branch $script:repo.Branch
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $prs = Get-UpdatePullRequests
+        $prs | Should -HaveCount 1
+        Get-RemoteCommits -Repo $script:repo -Branch 'template-update' | Should -Be @($prs[0].Title) -Because 'the line is in the update''s own commit'
+        Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Be @('.github/CODEOWNERS', '.github/orchestrator/lib/Config.ps1', '.github/template-record.json')
+        $prs[0].Body | Should -Match '(?m)^## Code owners added$'
+        $prs[0].Body | Should -Match ('(?m)^' + [regex]::Escape('- `docs/protected/` — `@octo-owner @acme/team`') + '$')
+        (Get-RemoteRecord).files.Keys | Should -Not -Contain '.github/CODEOWNERS' -Because 'the file stays the project''s own'
+        $check = Invoke-BranchCodeOwnersCheck
+        $check.Exit | Should -Be 0 -Because $check.Output
+        $check.Owners | Should -BeExactly "$owners`r`ndocs/protected/ @octo-owner @acme/team`r`n" -Because 'the old content is followed by exactly the new line'
+        Get-RemoteHead -Repo $script:repo -Branch $script:repo.Branch | Should -Be $mainBefore
+        @(git -C $script:repo.Work status --porcelain) | Should -BeNullOrEmpty -Because 'the caller''s checkout is left as it was'
+        @($global:FakeGitHub.Calls | Where-Object { $_ -match 'protection' }) | Should -BeNullOrEmpty -Because 'branch protection is not touched'
+
+        # A second run recomputes the same line and pushes nothing.
+        $head = Get-RemoteHead -Repo $script:repo -Branch 'template-update'
+        $again = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        Get-RemoteHead -Repo $script:repo -Branch 'template-update' | Should -Be $head
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command leaves the code owners as they are when <Case>' -ForEach @(
+        @{ Case = 'a catch-all covers the new path'; Owners = "* @owner`r`n"; CheckExit = 0 }
+        @{ Case = 'the file gives no owner for itself'; Owners = "* @owner`ndocs/protected/`n.github/CODEOWNERS`n"; CheckExit = 1 }
+        @{ Case = 'the version taken cannot say which paths have none'; Owners = "AGENTS.md @owner`n.github/ @owner`n"; Unasked = $true }
+    ) {
+        $files = @{ '.github/orchestrator/lib/Config.ps1' = Get-ConfigWithNewPath }
+        if ($_.Unasked) {
+            $manifest = Get-Content -LiteralPath (Join-Path $script:Commands 'Orchestrator.psd1') -Raw
+            $files['.github/orchestrator/Orchestrator.psd1'] = $manifest -replace "(?m)^\s*'Get-UncoveredGovernancePaths'\r?\n", ''
+            $files['.github/orchestrator/Orchestrator.psd1'] | Should -Not -Be $manifest
+        }
+        $null = Start-ProjectBehindTemplate -Name "Projects: code owners kept — $Case" -TemplateFiles $files -ProjectFiles @{ '.github/CODEOWNERS' = $Owners }
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $prs = Get-UpdatePullRequests
+        $prs | Should -HaveCount 1
+        Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Not -Contain '.github/CODEOWNERS'
+        $prs[0].Body | Should -Not -Match 'Code owners added'
+        if ($_.Unasked) {
+            $run.Output | Should -Match 'could not say which protected paths have no code owner'
+        } else {
+            $check = Invoke-BranchCodeOwnersCheck
+            $check.Exit | Should -Be $CheckExit -Because $check.Output
+            if ($CheckExit) { $check.Output | Should -Match ([regex]::Escape("'docs/protected/*' has no code owner")) }
         }
         Assert-FakeGitHubClean
     }
