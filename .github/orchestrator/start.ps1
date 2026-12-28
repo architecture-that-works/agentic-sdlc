@@ -26,6 +26,8 @@
                        after the repository.
       3 setup          setup.ps1, with the run context pointed at the new repository. It
                        puts the files of the template's newest release into the project.
+                       When it claimed nothing (a read failed, or an uncommitted change
+                       would be lost) the start stops here, before the push and protect.
       4 commit and push  what setup wrote, as one commit pushed straight to the default
                        branch — before protect, which then requires a pull request for
                        every change, admins included.
@@ -297,6 +299,10 @@ try {
 
     $Step = @{ Number = 3; Name = 'setup' }
     Invoke-SetupCommand "$PSScriptRoot/setup.ps1"
+    # Setup exits 0 when it claimed nothing, so the clone's own files say whether it did.
+    if (Test-UnclaimedProject -Root $Folder -Template ($start.Template -split '/')[-1] -Name ($repo.Slug -split '/')[-1]) {
+        throw "setup claimed nothing, so $($repo.Slug) still has the template's files — fix the reason setup printed above"
+    }
 
     $Step = @{ Number = 4; Name = 'commit and push' }
     if (Test-SetupLeftChanges -StatusLines (Invoke-CloneGit @('status', '--porcelain'))) {

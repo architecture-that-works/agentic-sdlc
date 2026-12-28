@@ -32,6 +32,9 @@ def test_installs_the_tools_the_orchestrator_runs_on() -> None:
     ):
         assert f'"{feature}:' in content, f"devcontainer.json lacks {feature}"
     assert "uv sync" in content, "the post-create step must run uv sync"
+    assert "apt-get install -y --no-install-recommends nodejs" in content, (
+        "pyright needs Node.js: Debian's own package, or it downloads one itself"
+    )
     assert "source " not in content, "the post-create step runs in sh, not bash"
     assert "https://claude.ai/install.sh" in content, "Claude Code's own installer"
     assert "npm install" not in content, "Claude Code needs no Node.js"

@@ -2558,6 +2558,18 @@ function Get-ProjectClaim {
     return 'claim'
 }
 
+# Whether the copy at -Root is still the template's, by that one decision on its files; a
+# missing file reads as empty. Setup claims by it, and start.ps1 stops by it when setup
+# claimed nothing (#699).
+function Test-UnclaimedProject {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Template, [Parameter(Mandatory)][string]$Name)
+    $pyproject, $licence = foreach ($file in 'pyproject.toml', 'LICENSE') {
+        $path = Join-Path $Root $file
+        if (Test-Path -LiteralPath $path) { [IO.File]::ReadAllText($path) } else { '' }
+    }
+    return (Get-ProjectClaim -Pyproject $pyproject -Licence $licence -Template $Template -Name $Name) -eq 'claim'
+}
+
 # Decision: the project's description — the repository's, or a placeholder when it has none.
 function Get-ProjectDescription {
     param($Repo)
@@ -2704,7 +2716,7 @@ function Initialize-Project {
     $read = { param($Path) if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { '' } }
     $template = $repo.template_repository.name
     $name = $repo.name
-    if ((Get-ProjectClaim -Pyproject (& $read $pyprojectPath) -Licence (& $read $licencePath) -Template $template -Name $name) -ne 'claim') {
+    if (-not (Test-UnclaimedProject -Root $Root -Template $template -Name $name)) {
         Write-Log "  The project is already its own — no project file written." -Color DarkGray
         return $false
     }
