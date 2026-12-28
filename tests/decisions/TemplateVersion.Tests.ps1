@@ -14,12 +14,12 @@ BeforeAll {
     function Get-Sha { param([string]$Digit) return $Digit * 40 }
 
     # The version chosen from -Tags (name = sha digit) on a branch of -Branch digits, where
-    # the commits of -Green digits passed CI.
+    # the commits of -Green digits passed CI; -Version names the one version to take.
     function Select-Case {
-        param([hashtable]$Tags, [string[]]$Branch, [string[]]$Green)
+        param([hashtable]$Tags, [string[]]$Branch, [string[]]$Green, [string]$Version = '')
         $tagList = @($Tags.Keys | ForEach-Object { [pscustomobject]@{ Name = $_; Sha = (Get-Sha $Tags[$_]) } })
         $green = @($Green | ForEach-Object { Get-Sha $_ })
-        return Select-TemplateVersion -Tags $tagList -BranchCommits @($Branch | ForEach-Object { Get-Sha $_ }) -Passed { param($Sha) $green -contains $Sha }.GetNewClosure()
+        return Select-TemplateVersion -Tags $tagList -BranchCommits @($Branch | ForEach-Object { Get-Sha $_ }) -Passed { param($Sha) $green -contains $Sha }.GetNewClosure() -Version $Version
     }
 }
 
@@ -64,16 +64,33 @@ Describe 'Decision: the template version a project takes' {
         @{ Case = 'a tag off the branch ignored'; Tags = @{ 'v1.0.0' = '1'; 'v2.0.0' = '9' }; Branch = @('2', '1'); Green = @('1', '9'); Expect = 'v1.0.0=1' }
         @{ Case = 'a red highest tag falls back to the next lower'; Tags = @{ 'v1.0.0' = '1'; 'v1.1.0' = '2' }; Branch = @('2', '1'); Green = @('1'); Expect = 'v1.0.0=1' }
         @{ Case = 'an untagged green commit is never taken'; Tags = @{ 'v1.0.0' = '1' }; Branch = @('3', '2', '1'); Green = @('1', '2', '3'); Expect = 'v1.0.0=1' }
-        @{ Case = 'v0.1.x below the minimum, even when green'; Tags = @{ 'v0.1.0' = '1'; 'v0.1.1' = '2' }; Branch = @('2', '1'); Green = @('1', '2'); Expect = $null }
-        @{ Case = 'a red v1.0.0 never falls back to v0.1.1'; Tags = @{ 'v0.1.1' = '1'; 'v1.0.0' = '2' }; Branch = @('2', '1'); Green = @('1'); Expect = $null }
+        @{ Case = 'v0.1.0 taken'; Tags = @{ 'v0.1.0' = '1' }; Branch = @('1'); Green = @('1'); Expect = 'v0.1.0=1' }
+        @{ Case = 'v0.10.0 above v0.9.0'; Tags = @{ 'v0.9.0' = '1'; 'v0.10.0' = '2' }; Branch = @('2', '1'); Green = @('1', '2'); Expect = 'v0.10.0=2' }
+        @{ Case = 'a red v1.0.0 falls back to v0.1.1'; Tags = @{ 'v0.1.1' = '1'; 'v1.0.0' = '2' }; Branch = @('2', '1'); Green = @('1'); Expect = 'v0.1.1=1' }
         @{ Case = 'no tag passed CI'; Tags = @{ 'v1.0.0' = '1'; 'v1.1.0' = '2' }; Branch = @('2', '1'); Green = @(); Expect = $null }
         @{ Case = 'no tag'; Tags = @{}; Branch = @('1'); Green = @('1'); Expect = $null }
+        @{ Case = 'a named version that is not the newest'; Tags = @{ 'v1.0.0' = '1'; 'v1.1.0' = '2' }; Branch = @('2', '1'); Green = @('1', '2'); Version = 'v1.0.0'; Expect = 'v1.0.0=1' }
+        @{ Case = 'a named version without green CI'; Tags = @{ 'v1.0.0' = '1'; 'v1.1.0' = '2' }; Branch = @('2', '1'); Green = @('2'); Version = 'v1.0.0'; Expect = 'not-green' }
+        @{ Case = 'a named version not on the template''s main'; Tags = @{ 'v1.0.0' = '1'; 'v2.0.0' = '9' }; Branch = @('2', '1'); Green = @('1', '9'); Version = 'v2.0.0'; Expect = 'not-on-branch' }
+        @{ Case = 'a named version with no such tag'; Tags = @{ 'v1.0.0' = '1' }; Branch = @('1'); Green = @('1'); Version = 'v9.9.9'; Expect = 'not-on-branch' }
     ) {
-        $chosen = Select-Case -Tags $Tags -Branch $Branch -Green $Green
+        $chosen = Select-Case -Tags $Tags -Branch $Branch -Green $Green -Version "$Version"
         if ($null -eq $Expect) { $chosen | Should -BeNullOrEmpty; return }
+        if ($Expect -notmatch '=') { $chosen.Reason | Should -Be $Expect; return }
         $name, $digit = $Expect -split '='
         $chosen.Version | Should -Be $name
         $chosen.Sha | Should -Be (Get-Sha $digit)
+    }
+
+    It 'asks CI only for the named version and never takes another' {
+        $asked = [System.Collections.Generic.List[string]]::new()
+        $tags = @(
+            [pscustomobject]@{ Name = 'v1.0.0'; Sha = (Get-Sha '1') }
+            [pscustomobject]@{ Name = 'v1.1.0'; Sha = (Get-Sha '2') }
+        )
+        $chosen = Select-TemplateVersion -Tags $tags -BranchCommits @((Get-Sha '2'), (Get-Sha '1')) -Passed { param($Sha) $asked.Add($Sha); $false }.GetNewClosure() -Version 'v1.1.0'
+        $chosen.Reason | Should -Be 'not-green'
+        @($asked) | Should -Be @((Get-Sha '2'))
     }
 
     It 'asks CI only for the tags it tries, highest first, and stops at the first green one' {
@@ -96,8 +113,12 @@ Describe 'Decision: whether taking the version would move the project back' {
         @{ Case = 'the record names the tag commit'; Base = 'a'; HasTag = $true; Expect = 'at-or-past' }
         @{ Case = 'the record is behind the tag'; Base = 'c'; HasTag = $false; Expect = 'take' }
         @{ Case = 'no usable record'; Base = ''; HasTag = $false; Expect = 'take' }
+        @{ Case = 'named, the record is past the tag'; Base = 'b'; HasTag = $true; Named = $true; Expect = 'move-back' }
+        @{ Case = 'named, the record names the tag commit'; Base = 'a'; HasTag = $true; Named = $true; Expect = 'take' }
+        @{ Case = 'named, the record is behind the tag'; Base = 'c'; HasTag = $false; Named = $true; Expect = 'take' }
+        @{ Case = 'named, no usable record'; Base = ''; HasTag = $false; Named = $true; Expect = 'take' }
     ) {
         $base = if ($Base) { Get-Sha $Base } else { '' }
-        Get-MoveBackVerdict -TagSha (Get-Sha 'a') -BaseSha $base -BaseHasTag $HasTag | Should -Be $Expect
+        Get-MoveBackVerdict -TagSha (Get-Sha 'a') -BaseSha $base -BaseHasTag $HasTag -Named:([bool]$Named) | Should -Be $Expect
     }
 }
