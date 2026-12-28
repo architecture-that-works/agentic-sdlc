@@ -26,9 +26,13 @@
         only writable paths on its own. The human:approval label stays the second hold
       - Enforce all rules for admins too (no admin bypass)
 
-    GitHub's Free plan offers no branch protection for a private repository: there a refused
-    branch rule is a warning, the human:approval label is the only hold, and the merge
-    settings and secret scanning still apply. On a public repository a refusal is an error.
+    GitHub's Free plan offers no branch protection for a private repository, so GitHub
+    refuses the branch rules there. The command then prints one warning that the repository
+    has no branch protection and that the human:approval label is the only hold, applies the
+    merge settings, tries secret scanning (refused with another warning unless the owner buys
+    GitHub Secret Protection) and exits 0. On a public repository a refusal of the branch
+    rules is an error. SECURITY.md § Private repository on GitHub Free says what such a
+    repository lacks and what the Team plan adds.
 
     It then sets the merge settings, in a call of its own, so a merge by hand lands like the
     orchestrator's: squash merging only (no merge commits, no rebase merging), the pull
@@ -36,13 +40,7 @@
     merged branches deleted, and the "Update branch" button always offered.
 
     Last it switches on secret scanning and push protection, so GitHub refuses any push that holds a secret.
-    A private repository gets them only if its owner buys GitHub Secret Protection; the branch rules
-    and the merge settings, which come first, apply regardless.
-
-    GitHub refuses branch protection on a private repository in an organization on the Free
-    plan, so there the command stops with an error at its first call. Behaviour does not
-    change for it: SECURITY.md § Private repository on GitHub Free says what such a repository
-    lacks and what the Team plan adds.
+    A private repository gets them only if its owner buys GitHub Secret Protection.
 
     These are one-time settings. The owner runs this once from a terminal
     with their own `gh` login, which needs repository admin rights. No workflow applies
