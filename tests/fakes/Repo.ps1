@@ -51,6 +51,11 @@
     Dot-sourced by the journeys; no top-level param().
 #>
 
+# git by its full path: called by its name, PowerShell looks through every folder of PATH on
+# each call, about 10 ms of CPU that thousands of calls add up to. It is the same git.
+$gitCommand = Get-Command git -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
+if ($gitCommand) { Set-Alias -Name git -Value $gitCommand.Source -Scope Global }
+
 function New-FakeRepo {
     param(
         [hashtable]$Files = @{ 'README.md' = "# Sandbox`n" },
