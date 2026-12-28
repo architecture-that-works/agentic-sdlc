@@ -6,28 +6,16 @@ Static text checks (no YAML library) so they run in every project.
 import re
 from pathlib import Path
 
+from workflow_text import top_level, without_comments
+
 ROOT = Path(__file__).parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "template-update.yml"
 COMMAND = ROOT / ".github" / "orchestrator" / "update.ps1"
-
-
-def _code() -> str:
-    """The workflow without comment lines."""
-    text = WORKFLOW.read_text(encoding="utf-8")
-    return "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith("#")
-    )
-
-
-def _top_level(key: str) -> str:
-    """The text of one top-level key, up to the next top-level key."""
-    match = re.search(rf"^{key}:\n(.*?)(?=^\S|\Z)", _code(), re.MULTILINE | re.DOTALL)
-    assert match, f"no top-level {key!r}"
-    return match.group(1)
+CODE = without_comments(WORKFLOW.read_text(encoding="utf-8"))
 
 
 def test_starts_weekly_or_by_hand_only() -> None:
-    trigger = _top_level("on")
+    trigger = top_level(CODE, "on")
     events = re.findall(r"^  ([\w-]+):", trigger, re.MULTILINE)
     assert events == ["schedule", "workflow_dispatch"]
     crons = re.findall(r"- cron: '([^']+)'", trigger)
@@ -44,9 +32,8 @@ def test_starts_weekly_or_by_hand_only() -> None:
 def test_hands_the_version_over_through_an_environment_variable() -> None:
     """The `version` input is untrusted text: it reaches the Command only through the
     step's TEMPLATE_VERSION variable, never as an expression inside a script."""
-    code = _code()
     steps = re.split(
-        r"(?=^      - )", code.split("    steps:", 1)[1], flags=re.MULTILINE
+        r"(?=^      - )", CODE.split("    steps:", 1)[1], flags=re.MULTILINE
     )[1:]
     command = [s for s in steps if ".github/orchestrator/update.ps1" in s]
     assert len(command) == 1
@@ -69,11 +56,10 @@ def test_signs_in_as_the_app_and_holds_no_stored_token() -> None:
     """The job makes its own App token, limited to this repository, from GitHub's own
     action pinned to a commit; the private key is in that step only, and the step that
     runs the Command takes the token's output, never a stored GH_TOKEN."""
-    code = _code()
-    assert set(re.findall(r"secrets\.(\w+)", code)) == {"GH_APP_PRIVATE_KEY"}
-    assert not re.search(r"^env:", code, re.MULTILINE), "no workflow-level env"
+    assert set(re.findall(r"secrets\.(\w+)", CODE)) == {"GH_APP_PRIVATE_KEY"}
+    assert not re.search(r"^env:", CODE, re.MULTILINE), "no workflow-level env"
     steps = re.split(
-        r"(?=^      - )", code.split("    steps:", 1)[1], flags=re.MULTILINE
+        r"(?=^      - )", CODE.split("    steps:", 1)[1], flags=re.MULTILINE
     )[1:]
     assert "id: app-route" in steps[0]
     assert "github.event.repository.owner.type" in steps[0]
@@ -89,14 +75,14 @@ def test_signs_in_as_the_app_and_holds_no_stored_token() -> None:
     assert len(checkout) == 1
     assert "persist-credentials: false" in checkout[0]
     assert "token:" not in checkout[0], "the checkout keeps no token"
-    assert "GH_TOKEN: ${{ steps.app-token.outputs.token }}" in code
+    assert "GH_TOKEN: ${{ steps.app-token.outputs.token }}" in CODE
 
 
 def test_runs_the_template_update_command() -> None:
-    steps = _code().split("    steps:", 1)[1]
+    steps = CODE.split("    steps:", 1)[1]
     assert "pwsh -NoProfile -File .github/orchestrator/update.ps1" in steps
     assert "fetch-depth: 0" in steps
-    permissions = _top_level("permissions")
+    permissions = top_level(CODE, "permissions")
     assert "contents: write" in permissions
     assert "pull-requests: write" in permissions
 
@@ -106,11 +92,7 @@ def test_reads_the_template_with_no_credential() -> None:
     address: every git call on the template's clone_url (its fetch and its tag listing)
     goes through the one template call, which clears every git credential helper (gh's
     from `gh auth setup-git` included) and cannot prompt."""
-    code = "\n".join(
-        line
-        for line in COMMAND.read_text(encoding="utf-8").splitlines()
-        if not line.lstrip().startswith("#")
-    )
+    code = without_comments(COMMAND.read_text(encoding="utf-8"))
     calls = [
         line for line in code.splitlines() if "clone_url" in line and "Git " in line
     ]

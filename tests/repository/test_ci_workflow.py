@@ -9,43 +9,20 @@ project.
 import re
 from pathlib import Path
 
+from workflow_text import job_names, job_text, required_checks, without_comments
+
 ROOT = Path(__file__).parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 CHECKS = ROOT / ".github" / "checks"
-CONFIG = ROOT / ".github" / "orchestrator" / "lib" / "Config.ps1"
-
-
-def _code() -> str:
-    """The workflow without comment lines."""
-    text = WORKFLOW.read_text(encoding="utf-8")
-    return "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith("#")
-    )
-
-
-def _job_names() -> list[str]:
-    jobs = _code().split("\njobs:\n", 1)[1]
-    return re.findall(r"^  ([A-Za-z0-9_-]+):\s*$", jobs, re.MULTILINE)
-
-
-def _job(name: str) -> str:
-    """Text of one top-level job, up to the next job header."""
-    jobs = _code().split("\njobs:\n", 1)[1]
-    match = re.search(
-        rf"^  {re.escape(name)}:\s*\n(.*?)(?=^  [A-Za-z0-9_-]+:\s*$|\Z)",
-        jobs,
-        re.MULTILINE | re.DOTALL,
-    )
-    assert match, f"no job named {name!r} in ci.yml"
-    return match.group(1)
+CODE = without_comments(WORKFLOW.read_text(encoding="utf-8"))
 
 
 def test_no_job_is_named_guards() -> None:
-    assert "guards" not in _job_names()
+    assert "guards" not in job_names(CODE)
 
 
 def test_checks_job_runs_the_folder_by_pattern() -> None:
-    job = _job("checks")
+    job = job_text(CODE, "checks")
     assert ".github/checks" in job
     assert "'check-*.ps1'" in job
     assert job.count("- name:") + job.count("- run:") + job.count("- uses:") == 2, (
@@ -55,14 +32,13 @@ def test_checks_job_runs_the_folder_by_pattern() -> None:
 
 def test_no_check_is_named_in_the_workflow() -> None:
     """A hand-written list drifts from the folder; the pattern cannot."""
-    code = _code()
-    named = [c.name for c in CHECKS.glob("*.ps1") if c.name in code]
+    named = [c.name for c in CHECKS.glob("*.ps1") if c.name in CODE]
     assert not named, f"ci.yml names {named}; run them by pattern instead"
 
 
 def test_checks_job_has_full_history_on_pull_requests() -> None:
     """check-module-map compares the pull request with its base branch."""
-    job = _job("checks")
+    job = job_text(CODE, "checks")
     assert "github.event_name == 'pull_request'" in job
     assert "fetch-depth: 0" in job
 
@@ -72,7 +48,7 @@ def test_test_job_has_full_history_and_origin_head() -> None:
 
     Without either, every project pull request falls back to the full Pester run.
     """
-    job = _job("test")
+    job = job_text(CODE, "test")
     steps = re.split(r"^      - ", job, flags=re.MULTILINE)[1:]
     checkout = next(s for s in steps if s.startswith("uses: actions/checkout@"))
     assert "fetch-depth: 0" in checkout
@@ -100,26 +76,18 @@ def test_every_check_says_what_it_guards() -> None:
         assert lines[synopsis + 1].strip().startswith("Guards "), check.name
 
 
-def _required_checks() -> list[str]:
-    """RequiredChecks in lib/Config.ps1 — the one list (#373), read as plain text."""
-    text = CONFIG.read_text(encoding="utf-8")
-    match = re.search(r"^\s*RequiredChecks\s*=\s*@\(([^)]*)\)", text, re.MULTILINE)
-    assert match, "no RequiredChecks list in lib/Config.ps1"
-    return re.findall(r"'([^']+)'", match.group(1))
-
-
 def test_required_checks_are_jobs_of_the_workflow() -> None:
     """A required status no job reports blocks every merge on main."""
-    required = _required_checks()
+    required = required_checks()
     assert required, "RequiredChecks in lib/Config.ps1 is empty"
     assert "checks" in required
-    missing = [name for name in required if name not in _job_names()]
+    missing = [name for name in required if name not in job_names(CODE)]
     assert not missing, f"RequiredChecks names checks no job reports: {missing}"
 
 
 def test_test_step_takes_its_limit_from_the_repository_variable() -> None:
     """A project tunes the test limit with TEST_TIMEOUT_MINUTES, not a template edit."""
-    job = _job("test")
+    job = job_text(CODE, "test")
     steps = re.split(r"^      - ", job, flags=re.MULTILINE)[1:]
     runs = [s for s in steps if ".github/orchestrator/test.ps1" in s]
     assert len(runs) == 1, "the test job runs the full test command in one step"
@@ -136,17 +104,17 @@ def test_test_step_takes_its_limit_from_the_repository_variable() -> None:
 
 def test_audit_job_runs_the_dependency_audit_command() -> None:
     """One definition: the audit job and local CI run audit.ps1; nothing runs pip-audit."""
-    steps = re.split(r"^      - ", _job("audit"), flags=re.MULTILINE)[1:]
+    steps = re.split(r"^      - ", job_text(CODE, "audit"), flags=re.MULTILINE)[1:]
     runs = [s for s in steps if ".github/orchestrator/audit.ps1" in s]
     assert len(runs) == 1, "the audit job runs the dependency audit command in one step"
-    direct = [name for name in _job_names() if "pip-audit" in _job(name)]
+    direct = [name for name in job_names(CODE) if "pip-audit" in job_text(CODE, name)]
     assert not direct, f"jobs {direct} run pip-audit directly; run audit.ps1 instead"
 
 
 def _eval_paths() -> dict[str, str]:
     """Every PATHS_<NAME> regex of the eval-scope job, by NAME (SHARED included)."""
     found = re.findall(
-        r"^\s+PATHS_(\w+):\s*'([^']*)'", _job("eval-scope"), re.MULTILINE
+        r"^\s+PATHS_(\w+):\s*'([^']*)'", job_text(CODE, "eval-scope"), re.MULTILINE
     )
     assert found, "the eval-scope job names no PATHS_* regex"
     return dict(found)
@@ -205,8 +173,7 @@ def _orchestrator_jobs() -> dict[str, str]:
     text = (ROOT / ".github" / "workflows" / "orchestrator.yml").read_text(
         encoding="utf-8"
     )
-    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
-    jobs = code.split("\njobs:\n", 1)[1]
+    jobs = without_comments(text).split("\njobs:\n", 1)[1]
     parts = re.split(r"^  ([A-Za-z0-9_-]+):\s*$", jobs, flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2]))
 
