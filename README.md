@@ -33,7 +33,7 @@ is a skill in `.agents/skills/` and a stage file in `.github/orchestrator/stages
 | Skills | A skill per stage, plus intake and diagnosis, each with SKILL, REFERENCE and EXAMPLES, stage answers checked against a schema | [`.agents/skills/`](.agents/skills/) |
 | Stage evals | The refine, implement, review and commit-message instructions run on a real model against stored cases, only when a file they read changes | [`tests/evals/`](tests/evals/) |
 | Ideas from your phone | Intake challenges, researches and opens the issue on your go | [`.agents/skills/intake/SKILL.md`](.agents/skills/intake/SKILL.md) |
-| Template updates | A weekly pull request brings a project the newest released template version and leaves its own files alone | [`.github/orchestrator/update.ps1`](.github/orchestrator/update.ps1) |
+| Template updates | A weekly pull request brings a project the newest released template version and leaves its own files alone, except that it adds a code owner for each newly protected path | [`.github/orchestrator/update.ps1`](.github/orchestrator/update.ps1) |
 | Reproducible setup | uv lock, Python 3.14 pin, Dev Container, two-stage Docker image | [`pyproject.toml`](pyproject.toml) |
 
 Left out on purpose: a generated codebase map, because the [Module Map](TEMPLATE.md#module-map) is the
