@@ -269,18 +269,22 @@ Describe 'Outlasted sign-in journey' {
             Assert-JourneyClean
         }
 
-        It 'ends red with the label as it is, and still moves the queue, when GitHub cannot be read in the second merge step' {
+        It 'ends red with the label as it is, and still moves the queue, when <Read> cannot be read in the second merge step' -ForEach @(
+            # The merge step's first read; the drain's own label read answers.
+            @{ Read = 'the labels';        Match = 'issues/50/labels --jq';     After = 1 }
+            @{ Read = 'the changed files'; Match = 'pr diff \d+ .*--name-only'; After = 0 }
+        ) {
             Add-FakeIssue -Number 51 -Title 'Name the queue' -Body (New-PlannedIssueBody -Number 51) -Labels @('agent:backlog')
             Invoke-OutlastedReview -End $script:InCheckWait
             Set-FakeChecks
-            # The merge step's first read; the drain's own label read answers.
-            Set-FakeGhFailure -Match 'issues/50/labels --jq' -After 1 -Times 3
+            Set-FakeGhFailure -Match $Match -After $After -Times 3
 
             { Complete-ImplementRun -ResolvedIssue 50 -BuildOutcome failure } | Should -Throw '*failed at the second merge step*HTTP 503*'
 
             Get-FakeStateLabel 50 | Should -Be 'agent:reviewing' -Because (Get-JourneyStory 50)
             (Get-CarrierState 50).PSObject.Properties['reconcile_count'] | Should -BeNullOrEmpty
             @(Get-FakeDispatches | ForEach-Object { "$($_.Stage) $($_.Issue)" }) | Should -Be @('implement 0')
+            (Get-FakePullRequest -Head $script:Branch).State | Should -Be 'OPEN'
             Assert-JourneyClean
         }
 

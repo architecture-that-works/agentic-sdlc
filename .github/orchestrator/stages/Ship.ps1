@@ -336,34 +336,20 @@ function Test-MergeInProgress {
 
 # ── Hold announcement ─────────────────────────────────────────────────────────
 
-# The PR's changed paths, read from its diff.
+# The PR's changed paths, read from its diff. A read that fails every attempt ends on
+# read_failed, so an empty list only ever means a read that found no path. gh's error-stream
+# text is captured for that failure's message and is never a path.
 function Get-PRPath {
     param([Parameter(Mandatory)][int]$PRNumber)
-    $files = @(gh pr diff $PRNumber --repo $KanbanRepo --name-only 2>$null | Where-Object { "$_".Trim() })
-    if ($LASTEXITCODE -ne 0) { return @() }
-    return @($files | ForEach-Object { "$_".Trim() })
+    $out = Invoke-GhRead -Step "read the changed files of pull request #$PRNumber" `
+        -Block { gh pr diff $PRNumber --repo $KanbanRepo --name-only 2>&1 }
+    return @($out | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object Trim)
 }
 
 # The paths that are governance files (Get-PathClass) — a pure function.
 function Select-GovernancePath {
     param([string[]]$Paths)
     return @($Paths | Where-Object { (Get-PathClass -Path $_).Governance })
-}
-
-# The PR's changed paths that are governance files.
-function Get-GovernanceFiles {
-    param([Parameter(Mandatory)][int]$PRNumber)
-    return @(Select-GovernancePath -Paths @(Get-PRPath -PRNumber $PRNumber))
-}
-
-# Files the PR changes that sit outside the agent write allowlist — the "proposal"
-# half of the merge decision (#285). These are committed like any other change, but
-# they are what makes the PR something the owner approves rather than something the
-# orchestrator merges. Delegates to Get-UnwritablePaths so the plan stage's early
-# warning and this merge-time decision cannot disagree.
-function Get-ProposedFiles {
-    param([Parameter(Mandatory)][int]$PRNumber)
-    return @(Get-UnwritablePaths -Paths (Get-PRPath -PRNumber $PRNumber))
 }
 
 # Paths that define the agent's own limits. Called out separately in the hold
@@ -707,10 +693,15 @@ function Invoke-ShipRequiredChecks {
 # by hand to hold any issue. The diffstat is read only on the hold path, and only when
 # files are held — the owner is about to read that list and decide on it. Returns
 # $true when it held.
+# Governance files and proposals are both classified from one read of the changed files,
+# made before any write: a read that fails decides nothing (read_failed). A proposal is a
+# file outside the agent write allowlist (#285), by the predicate plan warns with
+# (Get-UnwritablePaths), so the two cannot disagree.
 function Invoke-ShipHold {
     param([int]$IssueNumber, [int]$PRNumber, [string]$Sha, [bool]$LocalCi)
-    $governance = @(Get-GovernanceFiles -PRNumber $PRNumber)
-    $proposed   = @(Get-ProposedFiles   -PRNumber $PRNumber)
+    $paths      = @(Get-PRPath -PRNumber $PRNumber)
+    $governance = @(Select-GovernancePath -Paths $paths)
+    $proposed   = @(Get-UnwritablePaths -Paths $paths)
     $state      = Get-IssueState -IssueNumber $IssueNumber
     $labels     = @(Get-IssueLabel -IssueNumber $IssueNumber)
     $decision   = Get-HoldDecision -Governance $governance -Proposed $proposed -Labels $labels -State $state -LocalCi $LocalCi

@@ -892,6 +892,25 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'merges nothing when the changed files of a pull request that changes a governance file cannot be read' {
+        Add-FakeIssue -Number 38 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 38) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue |') } `
+            -Message 'docs(#38): name the journeys in the glossary'
+        Add-ReviewVerdict
+        # Only the names read: the review's read of the patch answers.
+        Set-FakeGhFailure -Match 'pr diff \d+ .*--name-only' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
+
+        { Invoke-Orchestration -IssueNumber 38 -From implement } | Should -Throw '*Could not read the changed files of pull request #*after 3 attempts:*HTTP 502*'
+
+        Get-FakeStateLabel 38 | Should -Be 'agent:reviewing' -Because (Get-JourneyStory 38)
+        $pr = (Get-PullRequests)[0]
+        $pr.State   | Should -Be 'OPEN' -Because 'nothing is merged after a read that failed'
+        $pr.IsDraft | Should -BeTrue
+        @(Get-FakeCommentHeadings 38 | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖⏸*' -or $_ -like '🤖✅ Merged*' }) | Should -BeNullOrEmpty
+        @((Get-CarrierState 38).attempts | Where-Object { $_.reason }) | Should -BeNullOrEmpty -Because 'no attempt is counted as failed'
+        Assert-JourneyClean
+    }
+
     It 'stops a round whose issue the owner shipped meanwhile, and never opens a second pull request' {
         Add-FakeIssue -Number 26 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 26) -Labels @('agent:backlog')
         # The first attempt opens the PR; its CI fails.

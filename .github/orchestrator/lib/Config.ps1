@@ -246,7 +246,7 @@ function Get-OrchestratorVariableNames {
 # agent:failed, burning the whole retry budget on a predictable outcome.
 # The one definition of "this path is outside the agent write allowlist". The plan
 # stage calls it on the planned paths to warn early; the ship stage calls it on the
-# PR's actual diff to decide whether the PR is a proposal (Get-ProposedFiles). Two
+# PR's actual diff to decide whether the PR is a proposal (Invoke-ShipHold). Two
 # copies of this predicate would be the same shape of bug as #252/#266/#275.
 #
 # An empty or missing allowlist returns every path: with nothing declared writable,

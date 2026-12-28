@@ -6,8 +6,8 @@
     of it (Read-IssueBody), the carrier read on top of that (Get-IssueState), the start
     rule's state read (Test-RunMayStart), the comment-list read (Read-IssueComments), the label read (Get-IssueLabel),
     the close read (Get-IssueClose), the dependency-summary read (Get-IssueDependencySummary)
-    and a split parent's child read (Get-SplitChild, through Close-SplitParent, #656) each go
-    through Invoke-GhRead: Invoke-GhRetry's attempts and back-off, then read_failed when the
+    a split parent's child read (Get-SplitChild, through Close-SplitParent, #656) and ship's
+    changed-files read (Get-PRPath, #708) each go through Invoke-GhRead: Invoke-GhRetry's attempts and back-off, then read_failed when the
     last attempt still exits non-zero — the step in plain words, the attempts made and
     gh's last output verbatim. A read that succeeds decides as before: an untrusted author
     is $false, a body with no AGENT-STATE block the default (unrefined) carrier, a block
@@ -36,12 +36,19 @@ BeforeAll {
         close    = 'issues/30 --jq .*closed_by'
         dependencies = 'issues/30 --jq \.issue_dependencies_summary'
         child    = 'issues/31 --jq \{state, state_reason, title\}'
+        files    = 'pr diff 34 .*--name-only'
     }
 
     # Split issue 30 into child 31, still open: the carrier records the child (#523).
     function Add-SplitChild {
         (Get-FakeIssue 30).Body = New-PlannedIssueBody -Number 30 -State @{ children = @(31) }
         Add-FakeIssue -Number 31 -Title 'Greet in Welsh' -Body (New-PlannedIssueBody -Number 31)
+    }
+
+    # Pull request 34, whose branch changes two files.
+    function Add-ChangedFiles {
+        $null = Push-RemoteCommit -Repo $script:repo -Branch 'feature/30-greet-visitor' -Files @{ 'docs/greet.md' = "# Greet`n"; 'CONTEXT.md' = "# Greet`n" }
+        Add-FakePullRequest -Number 34 -Head 'feature/30-greet-visitor'
     }
 
     # Runs read -Read on issue 30 in the module's scope: what it returned, or the error it raised.
@@ -61,6 +68,7 @@ BeforeAll {
                     'close'  { Get-IssueClose -IssueNumber 30 }
                     'dependencies' { Get-IssueDependencySummary -IssueNumber 30 }
                     'child'  { Close-SplitParent -IssueNumber 30 }
+                    'files'  { , @(Get-PRPath -PRNumber 34) }
                 }
                 [pscustomobject]@{ Value = $value; Ended = $null }
             } catch {
@@ -89,9 +97,11 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'close' }
         @{ Read = 'dependencies' }
         @{ Read = 'child' }
+        @{ Read = 'files' }
     ) {
         Add-FakeComment -Issue 30 -Body 'First name, please.'
         if ($Read -eq 'child') { Add-SplitChild }
+        if ($Read -eq 'files') { Add-ChangedFiles }
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 1
 
         $result = Invoke-Read -Read $Read
@@ -120,6 +130,7 @@ Describe 'Decision: a GitHub read that fails' {
             }
             'dependencies' { $result.Value.blocked_by | Should -Be 0 }
             'child'  { $result.Value | Should -Be 'waiting' -Because 'child #31 is still open' }
+            'files'  { @($result.Value) | Sort-Object | Should -Be @('CONTEXT.md', 'docs/greet.md') }
         }
         @($global:FakeGitHub.Sleeps) | Should -Be @(10)
         Assert-JourneyClean
@@ -137,8 +148,10 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'close';  Step = 'read issue #30 (close)' }
         @{ Read = 'dependencies'; Step = 'read issue #30 (dependencies)' }
         @{ Read = 'child';  Step = 'read child issue #31 of #30' }
+        @{ Read = 'files';  Step = 'read the changed files of pull request #34' }
     ) {
         if ($Read -eq 'child') { Add-SplitChild }
+        if ($Read -eq 'files') { Add-ChangedFiles }
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 3 -Message 'gh: Service Unavailable (HTTP 503) — try again later'
 
         $result = Invoke-Read -Read $Read
@@ -180,6 +193,23 @@ Describe 'Decision: a GitHub read that fails' {
             'none'      { @($result.Value).Count | Should -Be 0 }
         }
         Assert-JourneyClean
+    }
+
+    It 'a changed-files read that exits 0 with <Case> returns <Expected>' -ForEach @(
+        @{ Case = 'no output';                              Lines = @();                            Expected = @() }
+        @{ Case = 'a path, blank lines and an error line';  Lines = @('', ' docs/greet.md ', '  '); Expected = @('docs/greet.md') }
+    ) {
+        $result = InModuleScope Orchestrator -Parameters @{ Lines = $Lines } {
+            param($Lines)
+            Mock gh {
+                $global:LASTEXITCODE = 0
+                $Lines
+                if ($Lines) { [System.Management.Automation.ErrorRecord]::new([Exception]::new('warning: slow'), 'gh', 'NotSpecified', $null) }
+            }
+            , @(Get-PRPath -PRNumber 34)
+        }
+
+        @($result) | Should -Be $Expected
     }
 
     It 'a dependency-summary read that exits 0 with <Case> is no summary — $null, nothing thrown' -ForEach @(
