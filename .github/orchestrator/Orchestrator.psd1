@@ -116,8 +116,10 @@
         # whether it may (Get-ProjectStart), the creation (New-ProjectRepository), and
         # the creator made a direct collaborator so GitHub reports them as COLLABORATOR
         # (Add-ProjectCollaborator, #508), and the orchestrator's secrets and variables
-        # the new repository cannot read yet, by name (#496)
+        # the new repository cannot read yet, by name (#496); and whether the clone is still
+        # the template's copy, by which it stops when setup claimed nothing (#699)
         'Get-ProjectStart'
+        'Test-UnclaimedProject'
         'New-ProjectRepository'
         'Add-ProjectCollaborator'
         'Get-RepositorySecretNames'
