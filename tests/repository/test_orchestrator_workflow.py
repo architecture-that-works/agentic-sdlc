@@ -6,6 +6,8 @@ Static checks (no gh/pwsh needed) so they run on every CI runner.
 import re
 from pathlib import Path
 
+from workflow_text import without_comments
+
 ROOT = Path(__file__).parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "orchestrator.yml"
 CONFIG = ROOT / ".github" / "orchestrator" / "lib" / "Config.ps1"
@@ -421,16 +423,9 @@ def test_installer_steps_precede_credentialed_checkouts():
                 )
 
 
-def _code(text: str) -> str:
-    """Text without its comment lines."""
-    return "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith("#")
-    )
-
-
 def _steps(job: str) -> list[str]:
     """The steps of one job, in order, without comment lines."""
-    body = _code(job).split("    steps:\n", 1)[1]
+    body = without_comments(job).split("    steps:\n", 1)[1]
     return [step for step in re.split(r"(?=^      - )", body, flags=re.MULTILINE)[1:]]
 
 
@@ -465,7 +460,7 @@ def test_the_private_key_is_named_in_the_token_steps_only():
         for step in _steps(_job(name)):
             if "GH_APP_PRIVATE_KEY" in step:
                 assert TOKEN_ACTION.search(step), f"{name}: {step.splitlines()[0]}"
-    code = _code(WORKFLOW.read_text(encoding="utf-8"))
+    code = without_comments(WORKFLOW.read_text(encoding="utf-8"))
     tokens = sum(len(_token_steps(_job(name))) for name in JOBS)
     assert code.count("GH_APP_PRIVATE_KEY") == tokens
     for name in JOBS:
@@ -509,10 +504,10 @@ def test_no_step_reads_a_stored_github_token():
     """Every call to GitHub takes the job's App token: no step reads GH_TOKEN from the
     secrets, and every GH_TOKEN and credentialed checkout reads a token step's output,
     with the slug of the same token step."""
-    code = _code(WORKFLOW.read_text(encoding="utf-8"))
+    code = without_comments(WORKFLOW.read_text(encoding="utf-8"))
     assert "secrets.GH_TOKEN" not in code
     # The relay's run token may only dispatch a workflow (its own test, below).
-    code = code.replace(_code(_job(RELAY)), "")
+    code = code.replace(without_comments(_job(RELAY)), "")
     tokens = re.findall(r"^\s+(?:GH_TOKEN|token): (.+)$", code, re.MULTILINE)
     assert tokens
     made = {"app-token", "app-token-save"}
@@ -536,7 +531,7 @@ def test_feedback_on_a_feature_pr_is_routed_as_an_owner_comment():
     pr-resolve takes them, with the comment job's author filters."""
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.search(r"pull_request_review:\s*\n\s*types: \[submitted\]", text)
-    assert "pull_request_review_comment" not in _code(text)
+    assert "pull_request_review_comment" not in without_comments(text)
     assert "!github.event.issue.pull_request" in _job("comment")
     resolve = _job("pr-resolve")
     for guard in (
@@ -566,7 +561,7 @@ def test_a_review_only_relays_to_the_default_branch():
     An Approve, a bot's, an outsider's or an orchestrator review never dispatches, nor
     does one on a Dependabot, template-update, fork or closed PR."""
     relay = _job(RELAY)
-    code = _code(relay)
+    code = without_comments(relay)
     for guard in (
         "github.event_name == 'pull_request_review'",
         "github.event.pull_request.state == 'open'",
@@ -602,7 +597,7 @@ def test_pr_feedback_runs_the_default_branchs_orchestrator_without_credentials()
     orchestrator from that checkout. pr-feedback joins the issue's refine group, so it
     never runs beside a refine or a comment of the same issue."""
     for name in ("pr-resolve", "pr-feedback"):
-        job = _code(_job(name))
+        job = without_comments(_job(name))
         checkouts = job.count("actions/checkout@")
         assert checkouts == 1, name
         assert "ref: ${{ github.event.repository.default_branch }}" in job, name
@@ -613,7 +608,9 @@ def test_pr_feedback_runs_the_default_branchs_orchestrator_without_credentials()
         ], name
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in _job("pr-resolve")
     group = re.search(
-        r"concurrency:\s*\n\s*group: (.+)$", _code(_job("pr-feedback")), re.MULTILINE
+        r"concurrency:\s*\n\s*group: (.+)$",
+        without_comments(_job("pr-feedback")),
+        re.MULTILINE,
     )
     assert group and group.group(1) == "refine-${{ needs.pr-resolve.outputs.issue }}"
     assert "cancel-in-progress: false" in _job("pr-feedback")
