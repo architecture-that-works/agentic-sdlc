@@ -43,6 +43,7 @@ jobs:
         run: devcontainer exec --workspace-folder . uv run pytest tests/repository
       - name: Trial, removed before the merge
         run: |
-          devcontainer exec --workspace-folder . sh -c 'command -v node; node --version; apt-cache policy nodejs'
-          devcontainer exec --workspace-folder . uv run pyright
-          devcontainer exec --workspace-folder . sh -c 'ls -d ~/.cache/pyright-python 2>&1; find ~/.cache/pyright-python -maxdepth 2 2>&1'
+          devcontainer exec --workspace-folder . which node
+          devcontainer exec --workspace-folder . node --version
+          devcontainer exec --workspace-folder . env PYRIGHT_PYTHON_DEBUG=1 uv run pyright
+          devcontainer exec --workspace-folder . find /home/vscode/.cache -maxdepth 2
