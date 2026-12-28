@@ -2480,22 +2480,30 @@ function Get-UncoveredGovernancePaths {
     }
 }
 
+# Your gh login over REST, '' when it cannot be read.
+function Read-GhLogin {
+    $login = "$(gh api user --jq '.login' 2>$null)".Trim()
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return $login
+}
+
+# -Login: the owner to write, when the caller has read it already; else your gh login.
 function Write-CodeOwners {
-    param([string]$Root = $_Root, [switch]$Force)
+    param([string]$Root = $_Root, [switch]$Force, [string]$Login = '')
     $path = Join-Path $Root '.github/CODEOWNERS'
     if (-not $Force -and (Test-Path -LiteralPath $path)) {
         Write-Log "  .github/CODEOWNERS exists — left as it is." -Color DarkGray
         return $null
     }
-    $login = "$(gh api user --jq '.login' 2>$null)".Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $login) {
+    if (-not $Login) { $Login = Read-GhLogin }
+    if (-not $Login) {
         Write-Log "  ⚠️ Could not read your GitHub login (gh api user) — .github/CODEOWNERS not written. Re-run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
         return $null
     }
-    $lines = Format-CodeOwnersLines -Paths @($OrchestratorConfig.GovernancePaths) -Login $login
+    $lines = Format-CodeOwnersLines -Paths @($OrchestratorConfig.GovernancePaths) -Login $Login
     $null = New-Item -ItemType Directory -Force -Path (Split-Path $path)
     Set-Content -LiteralPath $path -Value $lines -Encoding utf8NoBOM
-    Write-Log "  ✅ Wrote .github/CODEOWNERS ($(@($OrchestratorConfig.GovernancePaths).Count) paths, owner @$login)" -Color Green
+    Write-Log "  ✅ Wrote .github/CODEOWNERS ($(@($OrchestratorConfig.GovernancePaths).Count) paths, owner @$Login)" -Color Green
     return $path
 }
 
@@ -2507,10 +2515,14 @@ function Write-CodeOwners {
 # template (the template itself has none), and the project name in pyproject.toml
 # still equals the template's name until the first claim (and the licence line does
 # not yet name the project, for a project that keeps the template's name). Then, in one pass, it
-# writes the code owners, the first template record (.github/template-record.json, #639),
-# the name and description in pyproject.toml, the lock file's root package, the licence
-# line and the project's README. Once claimed, a second run writes nothing — so a project
-# set up before #639 gets no record here. Returns $true when it claimed the copy.
+# puts the files of the template's newest release into the copy (#690: GitHub copied the
+# template's main, which may hold unreleased work) and writes on top the code owners, the
+# first template record (.github/template-record.json, #639), the project's README, the
+# lock file's root package, the licence line, and the name, description and starting
+# version in pyproject.toml. Without a release to take, the copy of main stays as it is.
+# Every read comes before the first write: when one fails, nothing is written, the read is
+# named, and a later run claims it all. Once claimed, a second run writes nothing — so a
+# project set up before #639 gets no record here. Returns $true when it claimed the copy.
 #
 # Every rewrite below is a decision on the file's text: literal replacements (a `$` in the
 # text is not a substitution) and patterns that stop before the line ending, so a CRLF
@@ -2547,21 +2559,23 @@ function Update-FirstMatch {
     return ([regex]$Pattern).Replace($Value, [Text.RegularExpressions.MatchEvaluator] { param($m) $Text }, 1)
 }
 
-# Decision: pyproject.toml with the project's -Name and -Description (TOML-escaped).
+# Decision: pyproject.toml with the project's -Name, -Version and -Description (TOML-escaped).
 function Update-PyprojectText {
-    param([string]$Text, [string]$Name, [string]$Description)
+    param([string]$Text, [string]$Name, [string]$Version, [string]$Description)
     $tomlDescription = $Description.Replace('\', '\\').Replace('"', '\"')
     $Text = Update-FirstMatch -Value $Text -Pattern '(?m)^name = "[^"\r\n]*"' -Text "name = `"$Name`""
+    $Text = Update-FirstMatch -Value $Text -Pattern '(?m)^version = "[^"\r\n]*"' -Text "version = `"$Version`""
     return Update-FirstMatch -Value $Text -Pattern '(?m)^description = "(?:[^"\\\r\n]|\\.)*"' -Text "description = `"$tomlDescription`""
 }
 
-# Decision: uv.lock with its root package renamed from -Template to -Name. uv writes the
-# root package under its normalised name (PEP 503).
+# Decision: uv.lock with its root package renamed from -Template to -Name and set to
+# -Version; every other package is left alone. uv writes the root package under its
+# normalised name (PEP 503).
 function Update-LockText {
-    param([string]$Text, [string]$Template, [string]$Name)
+    param([string]$Text, [string]$Template, [string]$Name, [string]$Version)
     $normal = { param($n) ($n.ToLowerInvariant() -replace '[-_.]+', '-') }
-    $rootPackage = '(?m)^name = "' + [regex]::Escape((& $normal $Template)) + '"(?=\r?\nversion = "[^"]*"\r?\nsource = \{ editable = "\." \})'
-    return [regex]::Replace($Text, $rootPackage, "name = `"$(& $normal $Name)`"")
+    $rootPackage = '(?m)^name = "' + [regex]::Escape((& $normal $Template)) + '"(\r?\n)version = "[^"]*"(?=\r?\nsource = \{ editable = "\." \})'
+    return [regex]::Replace($Text, $rootPackage, "name = `"$(& $normal $Name)`"`${1}version = `"$Version`"")
 }
 
 # Decision: the licence with its copyright line naming -Name's contributors in -Year; $null
@@ -2570,6 +2584,93 @@ function Update-LicenceText {
     param([string]$Text, [string]$Name, [int]$Year)
     if (-not $Text) { return $null }
     return Update-FirstMatch -Value $Text -Pattern '(?m)^Copyright \(c\) [^\r\n]*' -Text "Copyright (c) $Year $Name contributors"
+}
+
+# git in the project at -Root, its paths printed as they are; returns its output lines and
+# throws git's own message when it fails. It never prompts: a sign-in git has no answer for
+# fails the call.
+function Invoke-ProjectGit {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string[]]$GitArgs)
+    $prompt = $env:GIT_TERMINAL_PROMPT
+    $env:GIT_TERMINAL_PROMPT = '0'
+    try {
+        $out = @(& git -C $Root -c core.quotePath=false @GitArgs 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed: $($out -join ' ')" }
+        return @($out | Where-Object { $_ -is [string] })
+    } finally { $env:GIT_TERMINAL_PROMPT = $prompt }
+}
+
+# The template version to take, the one read of it for the template-update Command and
+# setup's claim (#690): the releases of -Template (<owner>/<name>, every page) and the push
+# runs of its CI workflow on -Branch, asked per commit tried, over REST. The caller's own
+# git gives -TagLines (`git ls-remote --tags`) and -BranchCommits (`git rev-list`). Returns
+# the answer of Select-TemplateVersion; a read that fails throws (Invoke-GhRead) and is
+# never "no release".
+function Read-TemplateVersion {
+    param([Parameter(Mandatory)][string]$Template, [Parameter(Mandatory)][string]$Branch, [string[]]$TagLines = @(),
+        [string[]]$BranchCommits = @(), [AllowEmptyString()][string]$Version = '')
+    # One JSON object a line: each page is an array of its own.
+    $listed = Invoke-GhRead -Step "read the releases of $Template" -Block {
+        gh api --paginate "repos/$Template/releases?per_page=100" --jq '.[] | {tag_name, draft, prerelease, html_url} | @json' 2>&1
+    }
+    $releases = @($listed | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+    $runs = "repos/$Template/actions/workflows/$((Get-OrchestratorContext).TemplateCiWorkflow)/runs" +
+        "?branch=$([uri]::EscapeDataString($Branch))&event=push&head_sha="
+    $passed = {
+        param([string]$Sha)
+        $answer = Invoke-GhRead -Step "read the CI runs of $Template at $Sha" -Block { gh api "$runs$Sha" 2>&1 }
+        $found = @((@($answer | Where-Object { $_ -is [string] }) -join "`n" | ConvertFrom-Json).workflow_runs)
+        return [bool]@($found | Where-Object { $_ -and "$($_.head_sha)" -eq $Sha -and "$($_.conclusion)" -eq 'success' }).Count
+    }
+    $versions = @(Select-ReleasedVersions -Releases $releases -Tags @(ConvertFrom-TagLines -Lines $TagLines))
+    return Select-TemplateVersion -Versions $versions -BranchCommits $BranchCommits -Passed $passed -Version $Version
+}
+
+# Decision: the files the claim removes from the copy — each of -CopyFiles that the release
+# (-ReleaseFiles) does not hold and whose path is in the history of the template's default
+# branch (-TemplateHistory): it came from the template's unreleased main. A file the
+# template never had is the person's own and is kept.
+function Select-UnreleasedFiles {
+    param([string[]]$CopyFiles = @(), [string[]]$ReleaseFiles = @(), [string[]]$TemplateHistory = @())
+    $release = [System.Collections.Generic.HashSet[string]]::new([string[]]@($ReleaseFiles | Where-Object { $_ }))
+    $history = [System.Collections.Generic.HashSet[string]]::new([string[]]@($TemplateHistory | Where-Object { $_ }))
+    return @($CopyFiles | Where-Object { $_ -and -not $release.Contains($_) -and $history.Contains($_) })
+}
+
+# Decision: the files whose uncommitted work the release's files would overwrite for good —
+# those that differ from both the copy's commit (-FromCommit) and the release
+# (-FromRelease). What a claim that stopped half way wrote equals the release, so it never
+# stops the next run; the files a claim writes anew each time are not counted.
+function Select-UnsavedFiles {
+    param([string[]]$FromCommit = @(), [string[]]$FromRelease = @())
+    $written = @('README.md', 'LICENSE', 'uv.lock', '.github/CODEOWNERS')
+    return @($FromCommit | Where-Object { $_ -and $_ -cin $FromRelease -and $_ -cnotin $written })
+}
+
+# What the claim starts from, read before it writes anything: { Sha; Record; Remove } — the
+# commit of the template's newest release ('' when it has none to take), the first template
+# record, and the copy's files to remove. The template's default branch is fetched, and its
+# tags listed but never stored, on the clone's own git sign-in: a project may start from a
+# private template. Throws, naming the read, when one fails.
+function Read-ClaimSource {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Repo)
+    $from = $Repo.template_repository
+    $ref  = "refs/remotes/template/$($from.default_branch)"
+    $null = Invoke-ProjectGit $Root @('fetch', '--quiet', '--no-tags', "$($from.clone_url)", "+refs/heads/$($from.default_branch):$ref")
+    $taken = Read-TemplateVersion -Template "$($from.full_name)" -Branch "$($from.default_branch)" `
+        -TagLines @(Invoke-ProjectGit $Root @('ls-remote', '--tags', "$($from.clone_url)")) `
+        -BranchCommits @(Invoke-ProjectGit $Root @('rev-list', $ref))
+    $sha    = "$($taken.Sha)"
+    $record = Read-SetupTemplateRecord -Root $Root -Repo $Repo -ReleaseSha $sha
+    if (-not $sha) { return [pscustomobject]@{ Sha = ''; Record = $record; Remove = @() } }
+
+    $changed = @('diff', '--name-only', '--no-renames', '--diff-filter=d')
+    $unsaved = @(Select-UnsavedFiles -FromCommit @(Invoke-ProjectGit $Root ($changed + 'HEAD')) -FromRelease @(Invoke-ProjectGit $Root ($changed + $sha)))
+    if ($unsaved.Count -gt 0) { throw "Uncommitted changes would be lost, commit or undo them first: $($unsaved -join ', ')" }
+    $remove = @(Select-UnreleasedFiles -CopyFiles @(Invoke-ProjectGit $Root @('ls-files')) `
+        -ReleaseFiles @(Invoke-ProjectGit $Root @('ls-tree', '-r', '--name-only', $sha)) `
+        -TemplateHistory @(Invoke-ProjectGit $Root @('log', '-m', '--no-renames', '--format=', '--name-only', $ref)))
+    return [pscustomobject]@{ Sha = $sha; Record = $record; Remove = $remove }
 }
 
 function Initialize-Project {
@@ -2586,79 +2687,83 @@ function Initialize-Project {
         return $false
     }
     $pyprojectPath = Join-Path $Root 'pyproject.toml'
-    $pyproject = if (Test-Path -LiteralPath $pyprojectPath) { [IO.File]::ReadAllText($pyprojectPath) } else { '' }
+    $licencePath   = Join-Path $Root 'LICENSE'
+    $lockPath      = Join-Path $Root 'uv.lock'
+    $read = { param($Path) if (Test-Path -LiteralPath $Path) { [IO.File]::ReadAllText($Path) } else { '' } }
     $template = $repo.template_repository.name
     $name = $repo.name
-    $licencePath = Join-Path $Root 'LICENSE'
-    $licence = if (Test-Path -LiteralPath $licencePath) { [IO.File]::ReadAllText($licencePath) } else { '' }
-    if ((Get-ProjectClaim -Pyproject $pyproject -Licence $licence -Template $template -Name $name) -ne 'claim') {
+    if ((Get-ProjectClaim -Pyproject (& $read $pyprojectPath) -Licence (& $read $licencePath) -Template $template -Name $name) -ne 'claim') {
         Write-Log "  The project is already its own — no project file written." -Color DarkGray
         return $false
     }
 
-    # The code owners first: without a login nothing is claimed, so a re-run does it all.
-    if (-not (Write-CodeOwners -Root $Root -Force)) { return $false }
-    # The template record next, before the files that mark the copy as claimed: without the
-    # template's head nothing is claimed either.
-    if (-not (Write-SetupTemplateRecord -Root $Root -Repo $repo)) { return $false }
-
-    $description = Get-ProjectDescription -Repo $repo
-    Set-ProjectFile -Path $pyprojectPath -Content (Update-PyprojectText -Text $pyproject -Name $name -Description $description)
-
-    $lockPath = Join-Path $Root 'uv.lock'
-    if (Test-Path -LiteralPath $lockPath) {
-        Set-ProjectFile -Path $lockPath -Content (Update-LockText -Text ([IO.File]::ReadAllText($lockPath)) -Template $template -Name $name)
+    # Every read before the first write: when one fails nothing is claimed, so a re-run does it all.
+    try {
+        $login = Read-GhLogin
+        if (-not $login) { throw 'Could not read your GitHub login (gh api user)' }
+        $source = Read-ClaimSource -Root $Root -Repo $repo
+    } catch {
+        Write-Log "  ⚠️ Nothing claimed, no project file written: $($_.Exception.Message)`n  Re-run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
+        $global:LASTEXITCODE = 0
+        return $false
     }
 
-    $newLicence = Update-LicenceText -Text $licence -Name $name -Year (Get-Date).Year
-    if ($null -ne $newLicence) { Set-ProjectFile -Path $licencePath -Content $newLicence }
+    if ($source.Sha) {
+        if ($source.Remove.Count -gt 0) { $null = Invoke-ProjectGit $Root (@('--literal-pathspecs', 'rm', '--quiet', '--') + $source.Remove) }
+        $null = Invoke-ProjectGit $Root @('checkout', '--quiet', $source.Sha, '--', '.')
+    } else {
+        Write-Log "  $name starts from the template's default branch ($($repo.template_repository.default_branch)): the template has no release to take." -Color Yellow
+    }
 
+    # The project's own texts on top of the template's files; LICENSE and pyproject.toml,
+    # which mark the copy as claimed (Get-ProjectClaim), last.
+    $null = Write-CodeOwners -Root $Root -Force -Login $login
+    Write-SetupTemplateRecord -Root $Root -Record $source.Record
+    $description = Get-ProjectDescription -Repo $repo
+    $version     = $OrchestratorConfig.ProjectStartVersion
     Set-ProjectFile -Path (Join-Path $Root 'README.md') -Content (Get-ProjectReadme -Name $name -Description $description)
+    if (Test-Path -LiteralPath $lockPath) {
+        Set-ProjectFile -Path $lockPath -Content (Update-LockText -Text (& $read $lockPath) -Template $template -Name $name -Version $version)
+    }
+    $newLicence = Update-LicenceText -Text (& $read $licencePath) -Name $name -Year (Get-Date).Year
+    if ($null -ne $newLicence) { Set-ProjectFile -Path $licencePath -Content $newLicence }
+    Set-ProjectFile -Path $pyprojectPath -Content (Update-PyprojectText -Text (& $read $pyprojectPath) -Name $name -Version $version -Description $description)
     Write-Log "  ✅ $name is its own: pyproject.toml, uv.lock, LICENSE, README.md, .github/CODEOWNERS and $TemplateRecordPath written" -Color Green
     return $true
 }
 
-# The claim's first template record (#639): the template default branch's head, read in one
-# REST call (owner decision: no fetch, no matching), with the blob id of every file in the
-# copy's committed tree under the template-owned paths its own template-update Command
-# lists — read as data, never run. The shape and text form are TemplateRecord.ps1's
-# (ConvertTo-TemplateRecord, Format-TemplateRecordText); only the reads and the write are
-# here. Every claim file lies outside the owned list, so HEAD's owned blobs are the copy's
-# as GitHub made it. Returns the path written, or $null when a read failed — named in a
-# warning — and nothing was written.
-function Write-SetupTemplateRecord {
-    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Repo)
+# The claim's first template record (#639), read but not written: the commit of the release
+# taken (-ReleaseSha), or without one the template default branch's head, read in one REST
+# call — with the blob id of every file under the template-owned paths. Those paths are the
+# ones that tree's own template-update Command lists — read as data, never run: the
+# release's, or without one the copy's committed tree, which is the template's as GitHub
+# copied it. The shape is TemplateRecord.ps1's (ConvertTo-TemplateRecord). Throws, naming
+# the read, when one fails.
+function Read-SetupTemplateRecord {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)]$Repo, [AllowEmptyString()][string]$ReleaseSha = '')
     $template = "$($Repo.template_repository.full_name)"
     $branch   = "$($Repo.template_repository.default_branch)"
-    $retry    = "  Re-run: pwsh -NoProfile -File .github/orchestrator/setup.ps1"
-    $head = Invoke-GhRetry -Description "read the head of $template's $branch" -Block { gh api "repos/$template/commits/$branch" --jq '.sha' 2>&1 }
-    $sha  = "$head".Trim()
-    if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') {
-        Write-Log "  ⚠️ Could not read the head of $template's $branch (repos/$template/commits/$branch) — nothing claimed, $TemplateRecordPath not written: $sha$retry" -Color Yellow
-        $global:LASTEXITCODE = 0
-        return $null
+    $commit   = $ReleaseSha
+    $tree     = $ReleaseSha
+    if (-not $ReleaseSha) {
+        $tree   = 'HEAD'
+        $commit = "$(Invoke-GhRead -Step "read the head of $template's $branch" -Block { gh api "repos/$template/commits/$branch" --jq '.sha' 2>&1 })".Trim()
+        if ($commit -notmatch '^[0-9a-f]{40}$') { throw "Could not read the head of $template's ${branch}: GitHub answered '$commit'" }
     }
-    $source = @(git -C $Root show 'HEAD:.github/orchestrator/update.ps1' 2>&1 | ForEach-Object { "$_" })
-    try {
-        if ($LASTEXITCODE -ne 0) { throw "HEAD declares no readable `$TemplateOwnedPaths: .github/orchestrator/update.ps1 cannot be read there ($($source -join ' '))" }
-        $owned = @(Read-TemplateOwnedPaths -Text ($source -join "`n") -Ref 'HEAD')
-    } catch {
-        Write-Log "  ⚠️ $($_.Exception.Message) — nothing claimed, $TemplateRecordPath not written.$retry" -Color Yellow
-        $global:LASTEXITCODE = 0
-        return $null
-    }
-    $lines = @(git -C $Root -c core.quotePath=false ls-tree -r HEAD -- @owned 2>&1 | ForEach-Object { "$_" })
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not list the template-owned files at HEAD — nothing claimed, $TemplateRecordPath not written: $($lines -join ' ')$retry" -Color Yellow
-        $global:LASTEXITCODE = 0
-        return $null
-    }
-    $record = ConvertTo-TemplateRecord -Template $template -Commit $sha -TreeLines $lines
-    $path   = Join-Path $Root $TemplateRecordPath
+    $source = @(Invoke-ProjectGit $Root @('show', "${tree}:.github/orchestrator/update.ps1"))
+    $owned  = @(Read-TemplateOwnedPaths -Text ($source -join "`n") -Ref $tree)
+    $lines  = @(Invoke-ProjectGit $Root (@('ls-tree', '-r', $tree, '--') + $owned))
+    return ConvertTo-TemplateRecord -Template $template -Commit $commit -TreeLines $lines
+}
+
+# Writes the template record -Record into the project at -Root, in the record's one text
+# form (Format-TemplateRecordText).
+function Write-SetupTemplateRecord {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][System.Collections.IDictionary]$Record)
+    $path = Join-Path $Root $TemplateRecordPath
     $null = New-Item -ItemType Directory -Force -Path (Split-Path $path)
-    Set-Content -LiteralPath $path -Value (Format-TemplateRecordText -Record $record) -Encoding utf8NoBOM -NoNewline
-    Write-Log "  ✅ Wrote $TemplateRecordPath ($template at $($sha.Substring(0, 7)), $($record.files.Count) files)" -Color Green
-    return $path
+    Set-Content -LiteralPath $path -Value (Format-TemplateRecordText -Record $Record) -Encoding utf8NoBOM -NoNewline
+    Write-Log "  ✅ Wrote $TemplateRecordPath ($($Record.template) at $($Record.commit.Substring(0, 7)), $($Record.files.Count) files)" -Color Green
 }
 
 function Set-ProjectFile {
@@ -2788,7 +2893,7 @@ function Get-TargetStop {
     }
     if (-not $Target.Found) { return & $stop "$Slug does not exist — start it without -Resume" }
     if ("$($Target.Repo.template_repository.full_name)" -ne $Template) {
-        return & $stop "$Slug was not created from $Template — -Resume finishes only a project this Command started"
+        return & $stop "$Slug was not created from $Template — -Resume finishes only a repository created from that template"
     }
     return [pscustomobject]@{ Kind = 'resume'; Message = '' }
 }
@@ -2824,8 +2929,8 @@ function Get-ProjectStart {
     $why = Get-TemplateStop -Repo $read.Repo -Template $template
     if ($why) { return & $stop $why }
 
-    $creator = "$(gh api user --jq '.login' 2>$null)".Trim()
-    if ($LASTEXITCODE -ne 0 -or -not $creator) { return & $stop 'Could not read your GitHub login (gh api user) — run gh auth login' }
+    $creator = Read-GhLogin
+    if (-not $creator) { return & $stop 'Could not read your GitHub login (gh api user) — run gh auth login' }
     $result.Creator = $creator
     $owner = Get-StartOwner -Owner $Owner -Creator $creator
     $result.Owner = $owner

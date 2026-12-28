@@ -59,7 +59,8 @@ a template file. The rule, decided by the command itself with local git only:
 
 - **The record.** `.github/template-record.json` names a template commit and the blob id of
   every template-owned file. Every project holds one from setup on: setup's claim writes the
-  first, for the template's default-branch head at setup time and the copy's own blob ids.
+  first, for the release the project starts from (the template's default-branch head when it
+  has none).
   The template-update Command renews it in the same commit as the template files it takes —
   the highest template version whose CI passed (orchestrator guide § Take a newer template) — and only when template-owned
   files change. Its `-RecordOnly` switch stays the step for a project set up before setup

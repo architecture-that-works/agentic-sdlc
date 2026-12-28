@@ -108,6 +108,9 @@
         # without a code owner (#615)
         'Get-UncoveredGovernancePaths'
         'Initialize-Project'
+        # The template version to take, read from the template's published releases: one read
+        # for update.ps1 and for setup's claim (#690)
+        'Read-TemplateVersion'
 
         # start.ps1 starts a project from the template (#481): what it starts from and
         # whether it may (Get-ProjectStart), the creation (New-ProjectRepository), and

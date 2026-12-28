@@ -126,10 +126,14 @@ $OrchestratorConfig = @{
     # check, Test-OrchestratorBusy, and the cancelled-run signal) take it from here.
     OrchestratorWorkflow = 'orchestrator.yml'
 
-    # The template's CI workflow, by file name: the template-update Command
-    # (.github/orchestrator/update.ps1) reads its push runs on the template's default
-    # branch and takes only a commit one of them passed on.
+    # The template's CI workflow, by file name: the read of the template version to take
+    # (Read-TemplateVersion) asks for its push runs on the template's default branch, and
+    # only a commit one of them passed on is taken.
     TemplateCiWorkflow = 'ci.yml'
+
+    # The version a new project starts at, written once by setup's claim whatever the
+    # template's own version is (#690).
+    ProjectStartVersion = '0.1.0'
 
     # Required checks: the ci.yml job names branch protection requires
     # (.github/orchestrator/protect.ps1) and ship waits for on the commit it pushed — every

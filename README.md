@@ -113,11 +113,11 @@ secret's value is always typed at a prompt or read from a file, never put on a c
 - The Claude Code CLI, [`claude`](https://code.claude.com/docs/en/setup), which makes the Claude
   token in step 3.
 
-Sign in to GitHub and add the board scope:
+Sign in to GitHub and add the board and workflow scopes:
 
 ```bash
 gh auth login
-gh auth refresh -s project
+gh auth refresh -s project,workflow
 ```
 
 Which `gh` scope each later step needs, and why, is listed once in
@@ -132,7 +132,8 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> -
 ```
 
 It creates `<org>/<name>` from the template, clones it into `<folder>`, runs setup, pushes the
-commit setup wrote and protects the default branch. Add `-Private` for a private repository; on GitHub's Free plan its protect step warns that
+commit setup wrote and protects the default branch. The project starts from the template's newest
+release, at version `0.1.0`. Add `-Private` for a private repository; on GitHub's Free plan its protect step warns that
 there is no branch protection and the start still finishes (`SECURITY.md` § Private repository on GitHub Free). It
 stops before creating anything when the owner is not an organization or the name is taken.
 When a later step fails, it prints the same command with `-Resume`, which finishes the job.
@@ -140,8 +141,11 @@ When a later step fails, it prints the same command with `-Resume`, which finish
 It ends with one line for each secret and variable the new repository cannot read yet:
 `Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md § Secrets`, or
 `Add the Actions variable <NAME> to <owner>/<name> — SECURITY.md § GitHub App`. Steps 3 to 5
-resolve those lines. For a repository you created with **Use this template** on GitHub, follow
-the guide's § A repository created by hand instead.
+resolve those lines.
+
+You already made the repository with **Use this template** on GitHub? The same command with
+`-Resume` finishes it: give its name and owner, and an empty folder or your clone of it. The steps
+by hand are in the guide's § A repository created by hand.
 
 Setup makes the copy the project's own, with the name and description read from GitHub:
 `pyproject.toml`, an MIT `LICENSE`, a `README.md` of its own and a code-owners file. Taking a
