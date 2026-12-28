@@ -41,9 +41,3 @@ jobs:
           devcontainer exec --workspace-folder . claude --version
       - name: Run the tests of the repository's files
         run: devcontainer exec --workspace-folder . uv run pytest tests/repository
-      - name: Trial, removed before the merge
-        run: |
-          devcontainer exec --workspace-folder . which node
-          devcontainer exec --workspace-folder . node --version
-          devcontainer exec --workspace-folder . env PYRIGHT_PYTHON_DEBUG=1 uv run pyright
-          devcontainer exec --workspace-folder . find /home/vscode/.cache -maxdepth 2
