@@ -157,7 +157,7 @@ gh api repos/<owner>/<repo>/issues \
 
 **Never add:**
 - `labels`: labels are the orchestrator's exclusive output
-- `assignees`: the orchestrator manages assignment
+- `assignees`: nothing reads the assignee; the labels, the board and the pull request carry the state
 - `milestone`: not used by the orchestrator
 - a project: the orchestrator workflow adds the issue to the board when it opens
 

@@ -1827,13 +1827,6 @@ function Test-WorkTreeDirty {
     return [bool]$Porcelain
 }
 
-# Decision: who the issue is assigned to — the workflow's actor (-Actor, GITHUB_ACTOR),
-# or the person running it by hand, by their gh login (-Login): REST has no @me.
-function Get-IssueAssignee {
-    param([string]$Actor = '', [string]$Login = '')
-    return $(if ($Actor) { $Actor } else { $Login })
-}
-
 function New-FeatureBranch {
     param([int]$Number, [string]$Title)
     $branch  = Get-BranchName -Number $Number -Title $Title
@@ -1886,13 +1879,6 @@ function New-FeatureBranch {
         Write-Log "  Stashed leftover changes on $branch before retry." -Color DarkGray
     }
 
-    $login    = if ($env:GITHUB_ACTOR) { '' } else { "$(gh api user --jq '.login' 2>$null)".Trim() }
-    $assignee = Get-IssueAssignee -Actor $env:GITHUB_ACTOR -Login $login
-    if ($assignee) {
-        $null = Invoke-GhRetry -Description "assign issue #$Number" -Block {
-            gh api --method POST "repos/$KanbanRepo/issues/$Number/assignees" -f "assignees[]=$assignee" 2>&1 | Out-String
-        }
-    }
     Write-Log "  Branch $branch — ready." -Color DarkGray
     return $branch
 }
@@ -1941,9 +1927,18 @@ function Get-GhRetryDelay {
     return [int]$schedule[[Math]::Min($Attempt, $schedule.Count) - 1]
 }
 
+# Decision: the last non-blank line, trimmed, of what a `gh` call printed (-Output: one string,
+# or a list of lines and error records), or nothing when there is none.
+function Get-GhLastLine {
+    param([object]$Output)
+    return @($Output) | ForEach-Object { "$_" -split "`n" } | ForEach-Object Trim |
+        Where-Object { $_ } | Select-Object -Last 1
+}
+
 # Runs -Block, a `gh` call, and tries it again whenever it exits non-zero, whatever the
 # error, up to -MaxAttempts with the back-off of Get-GhRetryDelay. Returns the output of
 # the attempt that succeeded, or of the last one, and leaves its exit code in $LASTEXITCODE.
+# The retry line ends with the last line gh printed (Get-GhLastLine), which is only shown.
 function Invoke-GhRetry {
     [CmdletBinding()]
     param(
@@ -1956,7 +1951,9 @@ function Invoke-GhRetry {
         $exit = $LASTEXITCODE
         $delay = Get-GhRetryDelay -Attempt $attempt -MaxAttempts $MaxAttempts -ExitCode $exit
         if ($null -eq $delay) { $global:LASTEXITCODE = $exit; return $out }
-        Write-Log "  ⚠️ $Description failed (attempt $attempt/$MaxAttempts) — retrying in ${delay}s" -Color DarkYellow
+        $line   = Get-GhLastLine -Output $out
+        $reason = if ($line) { ": $line" } else { '' }
+        Write-Log "  ⚠️ $Description failed (attempt $attempt/$MaxAttempts) — retrying in ${delay}s$reason" -Color DarkYellow
         Start-Sleep -Seconds $delay
     }
 }
