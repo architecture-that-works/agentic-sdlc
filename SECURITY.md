@@ -347,9 +347,10 @@ organization on GitHub's Free plan. Before you start one, know what it does not 
 free on a public repository, on any plan:
 
 - **Branch protection and required checks.** GitHub refuses the branch rules, so
-  `protect.ps1` stops with an error at its first call, and `start.ps1 -Private`, which runs it,
-  cannot finish either. Nothing then stops a push to the default branch or a merge with a
-  failed check.
+  `protect.ps1` warns that there is no branch protection, applies the merge settings and goes
+  on, and `start.ps1 -Private`, which runs it, finishes. Nothing on GitHub's side then stops a
+  push to the default branch or a merge with a failed check: the `human:approval` label is the
+  only hold.
 - **Secret scanning and push protection.** A private repository gets them only with GitHub
   Secret Protection, which the Free plan cannot add.
 - **Dependency review.** A private repository needs GitHub Code Security for it. The `audit` job

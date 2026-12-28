@@ -1567,6 +1567,26 @@ Describe 'Command journey: start' {
         Assert-FakeGitHubClean
     }
 
+    It 'finishes a private start whose branch protection GitHub refuses, warns once and does not call it protected' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start private no protection'
+        $folder = Join-Path $script:repo.Root 'acme'
+        $global:FakeGitHub.RefuseProtection = $true
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Private = $true; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $new = $global:FakeGitHub.Repos['acme-org/acme']
+        $new.RepoSettings.visibility | Should -Be 'private'
+        $new.Protection | Should -BeNullOrEmpty
+        @([regex]::Matches($run.Output, 'no branch protection')).Count | Should -Be 1
+        $new.RepoSettings.allow_merge_commit | Should -BeFalse
+        $run.Output | Should -Not -Match 'protected'
+        $lines = @($run.Output -split "`n" | Where-Object { $_.Trim() } | ForEach-Object { $_.TrimEnd() })
+        $lines[-4] | Should -Be "✅ acme-org/acme is set up, in $folder."
+        $lines[-3] | Should -Match '^Add the Actions secret '
+        Assert-FakeGitHubClean
+    }
+
     It 'puts the project on the board the .env it runs in names, creates no board, and lets no other KANBAN_* value through' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start on a shared board'
         $global:FakeGitHub.Project = New-FakeProject
