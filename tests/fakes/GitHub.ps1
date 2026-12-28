@@ -92,9 +92,9 @@
 
     The orchestrator reads and writes issues and comments over REST only (#645): an issue
     (GET issues/<n>: title, body, state as REST words it, label names), its body (PATCH
-    issues/<n> with a JSON --input), a comment on an issue or a pull request's
-    conversation (POST issues/<n>/comments with a JSON --input) and an assignee (POST
-    issues/<n>/assignees). The `gh issue view/edit/comment` and `gh pr comment` calls are
+    issues/<n> with a JSON --input) and a comment on an issue or a pull request's
+    conversation (POST issues/<n>/comments with a JSON --input). The `gh issue
+    view/edit/comment` and `gh pr comment` calls are
     not answered: one is a call the fake does not know. BodyWrites keeps every body PATCH
     in order, { Issue; Body }. RefuseGraphql fails every call that goes through GitHub's
     GraphQL API — `gh issue …`, `gh pr …`, `gh project …`, `gh repo view` and `gh api
@@ -434,7 +434,6 @@ function Add-FakeIssue {
         Login             = $Login
         Type              = $Type
         Labels            = [System.Collections.Generic.List[string]]::new([string[]]@($Labels))
-        Assignees         = [System.Collections.Generic.List[string]]::new()
         # When anything last touched it (-IdleMinutes ago): the hourly check reads it as updated_at.
         UpdatedAt         = Get-FakeNow
         # A closed issue's close as REST gives it (Close-FakeIssue), and every reopen (Open-FakeIssue).
@@ -1428,14 +1427,6 @@ function Invoke-FakeGhRoute {
                     $fake.Changes.Add("#${n}: comment")
                 }
                 return ([ordered]@{ id = $fake.Comments.Count } | ConvertTo-Json -Compress)
-            }
-            # An assignee added (New-FeatureBranch).
-            if ($rest -match '^issues/(\d+)/assignees$' -and $method -eq 'POST' -and "$($Flags['-f'])" -match '^assignees\[\]=(.+)$') {
-                $login = $Matches[1]
-                $issue = Get-FakeIssueRecord -Number ([int]($rest -replace '^issues/(\d+)/assignees$', '$1'))
-                $issue.Assignees.Add($login)
-                $fake.Changes.Add("#$($issue.Number): assigned $login")
-                return ([ordered]@{ number = $issue.Number } | ConvertTo-Json -Compress)
             }
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Author) {
                 $issue = $fake.Issues[$Matches[1]]
