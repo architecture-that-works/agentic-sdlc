@@ -1,0 +1,43 @@
+name: Dev Container
+
+# Proves that the Dev Container still builds, starts and holds its working tools. Not a
+# required check: a red run shows on the pull request, and a person merges the change.
+on:
+  pull_request:
+    paths:
+      - '.devcontainer/**'
+      - '.github/workflows/devcontainer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # The name differs from every RequiredChecks name: ship reads those by job name across
+  # every workflow run of a commit.
+  devcontainer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Raised by hand: Dependabot does not read this pin.
+      DEVCONTAINERS_CLI_VERSION: 0.93.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the Dev Container CLI
+        run: sudo npm install -g @devcontainers/cli@${{ env.DEVCONTAINERS_CLI_VERSION }}
+      # Exits non-zero when the build, a Feature or the post-create step fails.
+      - name: Build and start the Dev Container
+        run: devcontainer up --workspace-folder .
+      # One command per line, never joined: the shell stops at the first that fails.
+      # `docker version` asks the daemon too.
+      - name: Run each tool
+        run: |
+          devcontainer exec --workspace-folder . uv --version
+          devcontainer exec --workspace-folder . pwsh --version
+          devcontainer exec --workspace-folder . gh --version
+          devcontainer exec --workspace-folder . docker version
+          devcontainer exec --workspace-folder . claude --version
+      - name: Run the tests of the repository's files
+        run: devcontainer exec --workspace-folder . uv run pytest tests/repository
