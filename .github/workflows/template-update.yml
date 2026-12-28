@@ -1,8 +1,11 @@
 name: Take a newer template
 
-# Runs the template-update Command (.github/orchestrator/update.ps1) weekly and by hand. In
-# a repository created from a template it opens, or updates, one pull request on the branch
-# template-update with the template's newer template-owned files; in the template itself,
+# Runs the template-update Command (.github/orchestrator/update.ps1) weekly, for the newest
+# template version, and by hand, with an optional version to take instead (empty: the
+# newest). The input reaches the Command only through the TEMPLATE_VERSION environment
+# variable, never inside the script text. In a repository created from a template it opens,
+# or updates, one pull request on the branch template-update with the template-owned files
+# of the version taken; in the template itself,
 # and when nothing changed, it does nothing. A person merges the pull request once the
 # required checks are green.
 #
@@ -16,6 +19,12 @@ on:
   schedule:
     - cron: '41 5 * * 1'
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Template version to take, e.g. v1.2.0 — empty takes the newest'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -58,9 +67,10 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TEMPLATE_VERSION: ${{ inputs.version }}
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           gh auth setup-git
-          pwsh -NoProfile -File .github/orchestrator/update.ps1
+          pwsh -NoProfile -File .github/orchestrator/update.ps1 -Version "$env:TEMPLATE_VERSION"
           exit $LASTEXITCODE

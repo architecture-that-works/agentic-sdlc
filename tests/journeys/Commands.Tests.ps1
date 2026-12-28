@@ -1057,19 +1057,18 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
     It 'the template-update Command changes nothing and exits 0 when no template version passed CI' {
         $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw)
         $null = Start-ProjectBehindTemplate -Name 'Projects: no green template version' -TemplateFiles @{ '.github/orchestrator/README.md' = "$guide`nA red template.`n" }
-        # v1.0.0 is red, v1.1.0 has no run at all, and the green v0.1.1 is below the minimum.
+        # v1.0.0 is red, v1.1.0 has no run at all, and the green commit after them is untagged.
         $global:FakeGitHub.TemplateRuns = @($global:FakeGitHub.TemplateRuns | ForEach-Object { [pscustomobject]@{ head_sha = $_.head_sha; conclusion = 'failure' } })
         $null = Push-TemplateCommit -Message 'feat: an untested version' -Conclusion '' -Tag 'v1.1.0' -Files @{ '.github/checks/check-untested.ps1' = "#Requires -Version 7.0`nexit 0`n" }
         $null = Push-TemplateCommit -Message 'feat: green and untagged' -Files @{ '.github/checks/check-untagged.ps1' = "#Requires -Version 7.0`nexit 0`n" }
-        Add-TemplateTag -Tag 'v0.1.1' -Sha $script:templateStart
-        $global:FakeGitHub.TemplateRuns = @($global:FakeGitHub.TemplateRuns) + @([pscustomobject]@{ head_sha = $script:templateStart; conclusion = 'success' })
         $global:FakeGitHub.Calls.Clear()
 
         $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
 
         $run.Exit | Should -Be 0 -Because $run.Output
-        $run.Output | Should -Match ([regex]::Escape('No template version (v<major>.<minor>.<patch> at or above v1.0.0)'))
-        @($global:FakeGitHub.Calls | Where-Object { $_ -match 'actions/workflows' }) | Should -HaveCount 2 -Because 'CI is asked for each version tried, not for v0.1.1'
+        $run.Output | Should -Match ([regex]::Escape('No template version (v<major>.<minor>.<patch>) on'))
+        $run.Output | Should -Not -Match 'at or above'
+        @($global:FakeGitHub.Calls | Where-Object { $_ -match 'actions/workflows' }) | Should -HaveCount 2 -Because 'CI is asked for each version tried, not for the untagged commit'
         Get-RemoteBranches -Repo $script:repo | Should -Not -Contain 'template-update'
         Get-UpdatePullRequests | Should -BeNullOrEmpty
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
@@ -1117,6 +1116,60 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Get-UpdatePullRequests | Should -BeNullOrEmpty
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
         @(git -C $script:repo.Work worktree list) | Should -HaveCount 1
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command takes a named older version and says it moves the project back' {
+        $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw)
+        $null = Start-ProjectBehindTemplate -Name 'Projects: a named older version' -TemplateFiles @{ '.github/orchestrator/README.md' = "$guide`nVersion one.`n" }
+        $older = "$(git --git-dir $script:repo.Remote rev-parse refs/heads/template-main)".Trim()
+        $newerCheck = "#Requires -Version 7.0`nexit 0`n"
+        $newer = Push-TemplateCommit -Message 'feat: version one point one' -Tag 'v1.1.0' -Files @{ '.github/checks/check-newer.ps1' = $newerCheck }
+        # The project took v1.1.0: its record names that commit and it holds that version's check.
+        $record = Get-RemoteRecord -Branch $script:repo.Branch
+        $record.commit = $newer
+        $null = Push-RemoteCommit -Repo $script:repo -Message 'chore: took v1.1.0' -Files @{
+            '.github/template-record.json'  = (($record | ConvertTo-Json -Depth 4) + "`n")
+            '.github/checks/check-newer.ps1' = $newerCheck
+        }
+        $global:FakeGitHub.Changes.Clear()
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work; Version = 'v1.0.0' }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $prs = Get-UpdatePullRequests
+        $prs | Should -HaveCount 1
+        $prs[0].Title | Should -Be "chore(template): take $($script:repo.Template) v1.0.0 at $($older.Substring(0, 7))"
+        (Get-RemoteRecord).commit | Should -Be $older -Because 'the record names the version named'
+        Get-RemoteFiles -Repo $script:repo -Branch 'template-update' | Should -Contain '.github/checks/check-newer.ps1' -Because 'v1.1.0''s check is deleted'
+        Get-RemoteFileContent -Repo $script:repo -Branch 'template-update' -Path '.github/checks/check-newer.ps1' | Should -BeNullOrEmpty -Because 'v1.0.0 has no such check'
+        Get-RemoteFileContent -Repo $script:repo -Branch 'template-update' -Path '.github/orchestrator/README.md' | Should -Match 'Version one\.'
+        $prs[0].Body | Should -Match ([regex]::Escape("**This pull request moves the project back**: from template commit ``$newer`` to **$($script:repo.Template)** v1.0.0 at ``$older``"))
+        Assert-FakeGitHubClean
+    }
+
+    It 'the template-update Command stops with an error, changing nothing, when the named version does not exist or is no version' {
+        $guide = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator/README.md') -Raw)
+        $null = Start-ProjectBehindTemplate -Name 'Projects: a named version that does not exist' -TemplateFiles @{ '.github/orchestrator/README.md' = "$guide`nVersion one.`n" }
+
+        $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work; Version = 'v9.9.9' }
+
+        $run.Exit | Should -Not -Be 0 -Because $run.Output
+        $run.Output | Should -Match ("$([regex]::Escape($script:repo.Template))'s template-main has no tag v9\.9\.9")
+        @($global:FakeGitHub.Calls | Where-Object { $_ -match 'actions/workflows' }) | Should -BeNullOrEmpty -Because 'CI is asked about no other version'
+        Get-RemoteBranches -Repo $script:repo | Should -Not -Contain 'template-update'
+        Get-UpdatePullRequests | Should -BeNullOrEmpty
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        @(git -C $script:repo.Work worktree list) | Should -HaveCount 1
+
+        $global:FakeGitHub.Calls.Clear()
+        $malformed = Invoke-Command update -Arguments @{ Root = $script:repo.Work; Version = 'main' }
+
+        $malformed.Exit | Should -Not -Be 0 -Because $malformed.Output
+        $malformed.Output | Should -Match 'v<major>\.<minor>\.<patch>'
+        @($global:FakeGitHub.Calls) | Should -BeNullOrEmpty -Because 'a value that is no version is refused before any gh call'
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        $global:LASTEXITCODE = 0
         Assert-FakeGitHubClean
     }
 

@@ -34,7 +34,35 @@ def test_starts_weekly_or_by_hand_only() -> None:
     assert len(crons) == 1
     cron = crons[0].split()
     assert cron[2:4] == ["*", "*"] and cron[4] != "*", "one run a week"
-    assert "inputs:" not in trigger
+    dispatch = trigger.split("  workflow_dispatch:", 1)[1]
+    inputs = re.findall(r"^      ([\w-]+):", dispatch, re.MULTILINE)
+    assert inputs == ["version"], "one optional input: the version to take"
+    assert "required: false" in dispatch
+    assert "type: string" in dispatch
+
+
+def test_hands_the_version_over_through_an_environment_variable() -> None:
+    """The `version` input is untrusted text: it reaches the Command only through the
+    step's TEMPLATE_VERSION variable, never as an expression inside a script."""
+    code = _code()
+    steps = re.split(
+        r"(?=^      - )", code.split("    steps:", 1)[1], flags=re.MULTILINE
+    )[1:]
+    command = [s for s in steps if ".github/orchestrator/update.ps1" in s]
+    assert len(command) == 1
+    assert re.search(
+        r"^          TEMPLATE_VERSION: \$\{\{ inputs\.version \}\}$",
+        command[0],
+        re.MULTILINE,
+    )
+    assert (
+        'pwsh -NoProfile -File .github/orchestrator/update.ps1 -Version "$env:TEMPLATE_VERSION"'
+        in command[0]
+    )
+    for step in steps:
+        run = step.split("run: |", 1)[1] if "run: |" in step else ""
+        assert "${{" not in run, "no expression inside script text"
+        assert "inputs" not in run and "github.event.inputs" not in run
 
 
 def test_signs_in_as_the_app_and_holds_no_stored_token() -> None:
