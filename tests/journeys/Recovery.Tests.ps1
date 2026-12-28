@@ -431,6 +431,58 @@ Describe 'Recovery journey' {
             Assert-JourneyClean
         }
 
+        It 'completes the hourly check with no open issue, says so, and still moves a closed stray to Shipped' {
+            Set-JourneyBoard
+            $summaryFile = Join-Path $TestDrive 'step-summary.md'
+            $oldSummary = $env:GITHUB_STEP_SUMMARY
+            $oldPref = $global:ErrorActionPreference
+            # Journey.ps1 sets a breakpoint on every exported function. While one exists, PowerShell
+            # stores an empty result in a typed variable as an empty list, not $null (disabling
+            # them is not enough), so the bug stays hidden. Remove them for this case, as a
+            # runner has none, and set them again in finally so the export-reach record holds.
+            $breakpoints = @(Get-PSBreakpoint -Type Command)
+            try {
+                $breakpoints | Remove-PSBreakpoint
+                $env:GITHUB_STEP_SUMMARY = $summaryFile
+                # The Actions runner stops on the first error; the harness would only log it.
+                $global:ErrorActionPreference = 'Stop'
+
+                { $script:survey = @(Invoke-Reconciliation -WhatIf) } | Should -Not -Throw
+                $text = Get-Content -Raw $summaryFile
+                $text | Should -Match '## Reconciliation — survey'
+                $text | Should -Match 'No open issues\.'
+                $text | Should -Not -Match '\| # \|'
+                $script:survey.Count | Should -Be 0
+
+                Add-FakeIssue -Number 66 -Title 'Greet the visitor by name'
+                Add-FakeBoardItem -Issue 66 -Status 'Review'
+                Close-FakeIssue -Number 66
+
+                Remove-Item $summaryFile -ErrorAction SilentlyContinue
+                { $null = Invoke-Reconciliation -WhatIf } | Should -Not -Throw
+                { $null = Invoke-Reconciliation } | Should -Not -Throw
+                { $script:after = @(Invoke-Reconciliation -AfterRun) } | Should -Not -Throw
+                @($script:after | Where-Object { $_.Action -eq 'Failed' }).Count | Should -Be 0
+
+                (Get-FakeBoardItem 66).status | Should -Be 'Shipped' -Because (Get-JourneyStory 66)
+                $text = Get-Content -Raw $summaryFile
+                $text | Should -Match '1 of 1 issue\(s\) needed reconciling'
+                $text | Should -Match '\| #66 \|'
+                $text | Should -Not -Match '\| # \|'
+                Assert-JourneyClean
+            }
+            finally {
+                foreach ($b in $breakpoints) {
+                    $new = Set-PSBreakpoint -Command $b.Command -Action $b.Action
+                    if ($global:OrchestratorExportReachBreakpoints.ContainsKey($b.Command)) {
+                        $global:OrchestratorExportReachBreakpoints[$b.Command] = $new.Id
+                    }
+                }
+                $global:ErrorActionPreference = $oldPref
+                $env:GITHUB_STEP_SUMMARY = $oldSummary
+            }
+        }
+
         It 'does nothing on the board for a closed issue whose card is archived' {
             Set-JourneyBoard
             # Left at a state label: the label half finds it, its labels are cleared, its card is left alone.
