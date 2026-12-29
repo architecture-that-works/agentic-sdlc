@@ -70,7 +70,8 @@
     (SECURITY.md § Private repository on GitHub Free).
 
 .PARAMETER Path
-    The folder to clone into: it must not exist or be empty (with -Resume, it may hold the clone).
+    The folder to clone into: it must not exist or be empty. With -Resume it may hold your
+    clone, made over HTTPS or SSH; its origin is left as it is.
 
 .PARAMETER Root
     The repository whose .env is read. Default: the repository this script is in. Its
@@ -125,12 +126,15 @@ function Get-FolderStop {
     return ''
 }
 
-# Pure: why the folder's origin -Origin is not the new repository's clone address, or ''
-# when it is.
+# Pure: why the folder's origin -Origin is not the new repository, or '' when it is: its
+# clone address as GitHub reports it, or a whole github.com address (HTTPS or SSH) of its
+# owner/name. The host is checked here: Get-SlugFromRemoteUrl does not judge it.
 function Get-CloneMismatch {
     param([string]$Origin, [object]$Repository, [string]$Folder)
-    if ($Origin -ne $Repository.CloneUrl) { return "$Folder is not a clone of $($Repository.Slug) (its origin is '$Origin', not '$($Repository.CloneUrl)')" }
-    return ''
+    if ($Origin -eq $Repository.CloneUrl) { return '' }
+    $onGitHub = $Origin -match '^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)[^/:]+/[^/]+$'
+    if ($onGitHub -and (Get-SlugFromRemoteUrl -Url $Origin) -eq $Repository.Slug) { return '' }
+    return "$Folder is not a clone of $($Repository.Slug) (its origin is '$Origin', not '$($Repository.CloneUrl)')"
 }
 
 # Pure: the board a new project starts on, from the Key/Value records of the .env of the

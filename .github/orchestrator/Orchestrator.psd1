@@ -133,6 +133,9 @@
         # and KANBAN_PROJECT_OWNER): setup.ps1 uses or creates the board by it, and
         # start.ps1 by it puts a new project on the board of the repository it runs in (#617)
         'Resolve-BoardChoice'
+
+        # start.ps1 reads the owner and name of a resumed clone's origin (#714)
+        'Get-SlugFromRemoteUrl'
     )
 
     # Never variables: the $Kanban* run state stays private so it cannot leak into

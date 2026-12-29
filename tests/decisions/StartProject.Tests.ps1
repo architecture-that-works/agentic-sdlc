@@ -10,6 +10,11 @@
     row runs the Command in-process on the fake GitHub and asserts exit 1, the line that
     says which stop it was, no change on the fake GitHub, no folder, and no generate call (one, refused, when GitHub refuses the owner).
     The run that goes on is the start journey (tests/journeys/Commands.Tests.ps1).
+
+    Second table: the origin of a clone resumed with -Resume, a row per accepted
+    address form and per refused class. The clone's .env is a folder, so an accepted
+    run stops at step 2 (settings file), before setup, commit and push: no row
+    contacts github.com.
 #>
 
 BeforeAll {
@@ -98,5 +103,54 @@ Describe 'Decision: start stops before it creates anything' {
         $exit | Should -Be 1
         (@($lines | ForEach-Object { "$_" }) -join "`n") | Should -Match 'is not empty'
         $global:FakeGitHub.Calls | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Decision: start -Resume accepts a clone by its origin' {
+    AfterEach { Stop-Journey $script:repo }
+
+    It '<Case> — origin "<Origin>"' -ForEach @(
+        @{ Case = 'HTTPS'; Accepted = $true; Origin = 'https://github.com/acme-org/acme.git' }
+        @{ Case = 'HTTPS without .git'; Accepted = $true; Origin = 'https://github.com/acme-org/acme' }
+        @{ Case = 'SSH, scp form'; Accepted = $true; Origin = 'git@github.com:acme-org/acme.git' }
+        @{ Case = 'SSH, scp form without .git'; Accepted = $true; Origin = 'git@github.com:acme-org/acme' }
+        @{ Case = 'SSH URL'; Accepted = $true; Origin = 'ssh://git@github.com/acme-org/acme.git' }
+        @{ Case = 'SSH URL without .git'; Accepted = $true; Origin = 'ssh://git@github.com/acme-org/acme' }
+        @{ Case = 'another letter case'; Accepted = $true; Origin = 'git@github.com:Acme-Org/ACME.git' }
+        @{ Case = 'another repository'; Accepted = $false; Origin = 'git@github.com:acme-org/other.git' }
+        @{ Case = 'another host'; Accepted = $false; Origin = 'git@gitlab.com:acme-org/acme.git' }
+        @{ Case = 'a longer path ending in the same owner/name'; Accepted = $false; Origin = 'https://github.com/x/acme-org/acme.git' }
+        @{ Case = 'no origin'; Accepted = $false; Origin = '' }
+    ) {
+        $script:repo = Start-Journey -Name "Decision: start -Resume — $Case"
+        $global:FakeGitHub.RepoSettings['is_template'] = $true
+        $remote = New-GeneratedRemote -From $script:repo.Remote -Branch 'main' -Into (Join-Path $script:repo.Root 'acme.git')
+        $null = Add-FakeRepository -Slug 'acme-org/acme' -Remote $remote -Settings @{
+            clone_url           = 'https://github.com/acme-org/acme.git'
+            template_repository = [ordered]@{ full_name = $global:FakeGitHub.Repo }
+        }
+        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=acme-org`n")
+        $folder = Join-Path $script:repo.Root 'acme'
+        $null = git init --quiet $folder
+        if ($Origin) { git -C $folder remote add origin $Origin }
+        # A folder where the settings file goes: step 2 fails, so nothing is pushed.
+        $null = New-Item -ItemType Directory -Path (Join-Path $folder '.env')
+
+        $global:LASTEXITCODE = 0
+        $lines = & $script:Start -Name acme -Owner acme-org -Path $folder -Root $script:repo.Work -Resume *>&1
+        $exit = $LASTEXITCODE
+        $output = @($lines | ForEach-Object { "$_" }) -join "`n"
+
+        $exit | Should -Be 1 -Because $output
+        if ($Accepted) {
+            $output | Should -Match ([regex]::Escape('Step 2 (settings file) failed'))
+            $output | Should -Not -Match 'is not a clone of'
+        } else {
+            $output | Should -Match ([regex]::Escape("Step 1 (clone) failed: $folder is not a clone of acme-org/acme (its origin is '$Origin', not 'https://github.com/acme-org/acme.git')"))
+        }
+        $output | Should -Match ([regex]::Escape('Finish the job with: pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org'))
+        "$(git -C $folder remote get-url origin 2>$null)" | Should -BeExactly $Origin
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
     }
 }
