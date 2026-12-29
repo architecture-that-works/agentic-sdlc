@@ -87,6 +87,11 @@ function Get-StageSchema {
 # lib/EngineConfig.ps1), with its one value. Code reads $OrchestratorConfig.<Key>
 # where it uses the setting; no environment variable, module copy or parameter
 # replaces a key.
+
+# The name of the board token's secret, written once: its row in Secrets below, and the one
+# board call (Invoke-BoardCall, lib/GitHub.ps1).
+$BoardTokenSecret = 'GH_BOARD_TOKEN'
+
 $OrchestratorConfig = @{
     # Story points from which implement is the ImplementLarge task (Get-ImplementTask):
     # 1–2 or no estimate → ImplementSmall  |  3+ → ImplementLarge
@@ -181,12 +186,16 @@ $OrchestratorConfig = @{
     # project must hold, named by start.ps1 when the new repository cannot read it; GH_TOKEN
     # is not stored — each job fills it from the App's token step, and check-token-scope
     # fails a workflow that reads it from the secrets. Step: the one action a stored secret
-    # may reach (check-token-scope fails it anywhere else). Read through
-    # Get-OrchestratorSecretNames.
+    # may reach (check-token-scope fails it anywhere else). Optional: a project may do
+    # without it, so it is not one every project must hold. Withheld: never in the
+    # environment of code an agent runs or wrote (Invoke-WithoutWithheldSecrets,
+    # lib/Util.ps1); check-token-scope allows it only in the env of a run step of
+    # orchestrator.yml. Read through Get-OrchestratorSecretNames.
     Secrets = @(
-        @{ Name = 'GH_TOKEN';                     Stored = $false; Step = '' }
-        @{ Name = 'CLAUDE_CODE_OAUTH_TOKEN';      Stored = $true;  Step = '' }
-        @{ Name = 'GH_APP_PRIVATE_KEY'; Stored = $true;  Step = 'actions/create-github-app-token' }
+        @{ Name = 'GH_TOKEN';                Stored = $false; Optional = $false; Withheld = $false; Step = '' }
+        @{ Name = 'CLAUDE_CODE_OAUTH_TOKEN'; Stored = $true;  Optional = $false; Withheld = $false; Step = '' }
+        @{ Name = 'GH_APP_PRIVATE_KEY';      Stored = $true;  Optional = $false; Withheld = $false; Step = 'actions/create-github-app-token' }
+        @{ Name = $BoardTokenSecret;         Stored = $true;  Optional = $true;  Withheld = $true;  Step = '' }
     )
 
     # The Actions variable that holds the orchestrator's GitHub App client id (SECURITY.md
@@ -224,11 +233,15 @@ $OrchestratorConfig = @{
     RequiredChecksPollSeconds    = 10
 }
 
-# The orchestrator's secrets, by name (Secrets): never a value. -Stored: only the ones a
-# project holds as Actions secrets. -Rows: the rows themselves, { Name; Stored; Step }.
+# The orchestrator's secrets, by name (Secrets): never a value. -Stored: only the ones every
+# project must hold as Actions secrets. -Optional: only the ones a project may do without.
+# -Withheld: only the ones kept from agent-run code. -Rows: the rows themselves,
+# { Name; Stored; Optional; Withheld; Step }.
 function Get-OrchestratorSecretNames {
-    param([switch]$Stored, [switch]$Rows)
-    $secrets = @($OrchestratorConfig.Secrets | ForEach-Object { [pscustomobject]$_ } | Where-Object { -not $Stored -or $_.Stored })
+    param([switch]$Stored, [switch]$Optional, [switch]$Withheld, [switch]$Rows)
+    $secrets = @($OrchestratorConfig.Secrets | ForEach-Object { [pscustomobject]$_ } | Where-Object {
+        (-not $Stored -or ($_.Stored -and -not $_.Optional)) -and (-not $Optional -or $_.Optional) -and (-not $Withheld -or $_.Withheld)
+    })
     if ($Rows) { return $secrets }
     return @($secrets | ForEach-Object { $_.Name })
 }
@@ -296,8 +309,7 @@ function Get-BoardSettings {
     }
 }
 
-# Whether a board is configured: the one test every board operation reads. Without one (a
-# personal account's project) they do nothing and warn of nothing; a configured board that
+# Whether a board is configured: the one test every board operation reads. Without one they do nothing and warn of nothing; a configured board that
 # fails keeps its warnings.
 function Test-BoardConfigured {
     return (Get-BoardSettings).ProjectNumber -gt 0
@@ -313,31 +325,21 @@ function Get-ProjectOwner {
     return '@me'
 }
 
-# Pure: whether a project of an owner of account type -OwnerType (Get-OwnerType) has a board —
-# the one decision start.ps1 and setup.ps1 share. 'board' for an organization; 'none' for a
-# user account, whose board no GitHub App can reach (SECURITY.md § GitHub App); 'stop' for
-# any other answer, '' (unreadable) included.
-function Get-BoardDecision {
-    param([string]$OwnerType = '')
-    switch ($OwnerType) {
-        'Organization' { return 'board' }
-        'User'         { return 'none' }
-        default        { return 'stop' }
-    }
-}
-
 # Pure: which board .env names, from its KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER
 # values — the one 'both or neither' rule setup.ps1 and start.ps1 share. Verdict:
-# 'owner-only' or 'number-only' (one without the other: stop), 'create' (neither: setup
-# creates one), 'use' (both).
+# 'owner-only' or 'number-only' (one without the other: stop), 'use' (both). With neither,
+# the repository owner's account type (-OwnerType, Get-OwnerType) decides: 'create' for an
+# organization, 'none' for a user account, 'unknown' for any other answer, '' included.
 function Resolve-BoardChoice {
-    param([string]$NumberSetting = '', [string]$OwnerSetting = '')
+    param([string]$NumberSetting = '', [string]$OwnerSetting = '', [string]$OwnerType = '')
     $number = if ($NumberSetting) { [int]$NumberSetting } else { 0 }
     $owner  = if ($OwnerSetting)  { $OwnerSetting }       else { '' }
     $verdict = if ($number -eq 0 -and $owner) { 'owner-only' }
         elseif ($number -ne 0 -and -not $owner) { 'number-only' }
-        elseif ($number -eq 0) { 'create' }
-        else { 'use' }
+        elseif ($number -ne 0) { 'use' }
+        elseif ($OwnerType -eq 'Organization') { 'create' }
+        elseif ($OwnerType -eq 'User') { 'none' }
+        else { 'unknown' }
     return [pscustomobject]@{ Verdict = $verdict; Number = $number; Owner = $owner }
 }
 

@@ -4,7 +4,8 @@
     env, and no installer step runs after a checkout that stored credentials in the same
     job, or with a secret in its own env; the App's private key is named only in a step
     that makes the token, however many such steps a job has; GH_TOKEN is never read from
-    the secrets — in orchestrator.yml and in template-update.yml. Each row writes one
+    the secrets — in orchestrator.yml and in template-update.yml; the board token is named only
+    in the env of a run step of orchestrator.yml. Each row writes one
     workflow, runs the check, and asserts the exit code and the violation it names.
 #>
 
@@ -23,6 +24,8 @@ BeforeAll {
                        "        with:`n          client-id: `${{ vars.GH_APP_CLIENT_ID }}`n" +
                        "          private-key: `${{ secrets.GH_APP_PRIVATE_KEY }}`n"
     $script:UseToken = "      - name: Comment`n        env:`n          GH_TOKEN: `${{ steps.app-token.outputs.token }}`n        run: gh issue comment 1 --body hi`n"
+    $script:StoredToken = "      - name: Comment`n        env:`n          GH_TOKEN: `${{ secrets.GH_TOKEN }}`n        run: gh issue comment 1 --body hi`n"
+    $script:Board    = "      - name: Move`n        env:`n          GH_BOARD_TOKEN: `${{ secrets.GH_BOARD_TOKEN }}`n        run: pwsh move.ps1`n"
 }
 
 Describe 'Decision: check-token-scope' {
@@ -46,12 +49,25 @@ Describe 'Decision: check-token-scope' {
            Line = "'GH_APP_PRIVATE_KEY' at line 16 is outside the actions/create-github-app-token step" }
         @{ Case = 'the private key in the workflow-level env'; Exit = 1; Shape = 'token'; Env = "  GH_APP_PRIVATE_KEY: x`n"
            Line = "workflow-level env contains 'GH_APP_PRIVATE_KEY'" }
-        @{ Case = 'the private key in a job''s env'; Exit = 1; Shape = 'token'; JobEnv = $true
+        @{ Case = 'the private key in a job''s env'; Exit = 1; Shape = 'token'; JobEnv = 'GH_APP_PRIVATE_KEY'
            Line = "'GH_APP_PRIVATE_KEY' at line 9 is outside the actions/create-github-app-token step" }
         @{ Case = 'GH_TOKEN read from the secrets'; Exit = 1; Shape = 'token,stored-token'
            Line = 'reads secrets.GH_TOKEN — it is no stored secret' }
         @{ Case = 'GH_TOKEN read from the secrets in template-update.yml'; Exit = 1; Shape = 'token,use-token'; Update = 'stored-token'
            Line = 'template-update.yml: line 9 reads secrets.GH_TOKEN' }
+        @{ Case = 'the board token in the env of a run step'; Exit = 0; Shape = 'token,install,clean,board' }
+        @{ Case = 'the board token in the workflow-level env'; Exit = 1; Shape = 'token'; Env = "  GH_BOARD_TOKEN: x`n"
+           Line = "workflow-level env contains 'GH_BOARD_TOKEN'" }
+        @{ Case = 'the board token in a job''s env'; Exit = 1; Shape = 'token'; JobEnv = 'GH_BOARD_TOKEN'
+           Line = "'GH_BOARD_TOKEN' at line 9 is outside the env of a run step" }
+        @{ Case = 'the board token in an installer step'; Exit = 1; Shape = 'board-install'
+           Line = "installer step (index 0) has secret 'GH_BOARD_TOKEN' in its env" }
+        @{ Case = 'the board token in a step that uses an action'; Exit = 1; Shape = 'board-token-step'
+           Line = "'GH_BOARD_TOKEN' at line 12 is outside the env of a run step" }
+        @{ Case = 'the board token written into a run step''s script'; Exit = 1; Shape = 'board-script'
+           Line = "'GH_BOARD_TOKEN' at line 10 is outside the env of a run step" }
+        @{ Case = 'the board token in template-update.yml'; Exit = 1; Shape = 'token'; Update = 'board'
+           Line = "template-update.yml: 'GH_BOARD_TOKEN' at line 9 is outside the env of a run step" }
         @{ Case = 'a comment naming the private key and GH_TOKEN''s secret'; Exit = 0; Shape = 'token'
            Env = "  # GH_APP_PRIVATE_KEY and secrets.GH_TOKEN are named in a comment only`n  LOG: info`n" }
     ) {
@@ -66,15 +82,19 @@ Describe 'Decision: check-token-scope' {
                 'token-again'    { $script:Token.Replace('id: app-token', 'id: app-token-save') }
                 'use-token-again' { $script:UseToken.Replace('steps.app-token.', 'steps.app-token-save.') }
                 'key-elsewhere'  { "      - name: Sign`n        env:`n          KEY: `${{ secrets.GH_APP_PRIVATE_KEY }}`n        run: echo signed`n" }
-                'stored-token'   { "      - name: Comment`n        env:`n          GH_TOKEN: `${{ secrets.GH_TOKEN }}`n        run: gh issue comment 1 --body hi`n" }
+                'stored-token'   { $script:StoredToken }
+                'board'          { $script:Board }
+                'board-install'  { $script:Board.Replace('run: pwsh', 'run: uv sync; pwsh') }
+                'board-token-step' { "      - id: board`n        uses: actions/create-github-app-token@0123456789abcdef0123456789abcdef01234567 # v3`n        env:`n          GH_BOARD_TOKEN: `${{ secrets.GH_BOARD_TOKEN }}`n" }
+                'board-script'   { "      - name: Move`n        run: echo `${{ secrets.GH_BOARD_TOKEN }}`n" }
             }
         }) -join ''
         $workflow = if ($Env) { New-Workflow -Env $Env -Steps $steps } else { New-Workflow -Steps $steps }
-        if ($JobEnv) { $workflow = $workflow.Replace("    runs-on: ubuntu-latest`n", "    runs-on: ubuntu-latest`n    env:`n      KEY: `${{ secrets.GH_APP_PRIVATE_KEY }}`n") }
+        if ($JobEnv) { $workflow = $workflow.Replace("    runs-on: ubuntu-latest`n", "    runs-on: ubuntu-latest`n    env:`n      KEY: `${{ secrets.$JobEnv }}`n") }
         $files = @{ '.github/workflows/orchestrator.yml' = $workflow }
         if ($Update) {
             $files['.github/workflows/template-update.yml'] = "name: update`non: push`njobs:`n  update:`n    runs-on: ubuntu-latest`n    steps:`n" +
-                "      - name: Comment`n        env:`n          GH_TOKEN: `${{ secrets.GH_TOKEN }}`n        run: gh issue comment 1 --body hi`n"
+                $(if ($Update -eq 'board') { $script:Board } else { $script:StoredToken })
         }
         $script:root = New-CheckRepo -Check $script:Check -Files $files
 

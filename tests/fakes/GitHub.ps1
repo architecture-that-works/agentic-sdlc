@@ -107,6 +107,11 @@
     accepts (#665): every call made with one as GH_TOKEN fails with `gh: Bad credentials
     (HTTP 401)`, and a `gh api --include` call answers with its status line first, as
     gh prints it (`HTTP/2.0 401 Unauthorized`; `HTTP/2.0 200 OK` for an accepted one).
+    SignIns records every call beside Calls: { Call; Token (GH_TOKEN as it was); Board
+    (whether it reads or writes the project board) }. Set-FakeUserBoard makes the board a
+    user's: from then on a board call made with any token but BoardToken is refused, as
+    GitHub refuses an App there; one with no GH_TOKEN is a person's own login and is answered.
+    `gh api --include user` answers with the scopes BoardTokenScopes in its header (#721).
     Set-FakeSignInEnd ends a token's hour in the middle of a run (#703): GitHub refuses it
     from a chosen call of that token on.
 
@@ -169,7 +174,7 @@ $global:FakeGhJq = @{
     # A pull request's state and head (#537), its reviews and its inline review comments.
     PRHead      = '{state: .state, ref: .head.ref, repo: .head.repo.full_name, sha: .head.sha}'
     Reviews     = '.[] | {id: .id, state: .state, login: .user.login, type: .user.type, association: .author_association, created_at: .submitted_at, body: .body} | @json'
-    # The board's items over REST (orgs/<owner>/projectsV2/<n>/items), one JSON object a line.
+    # The board's items over REST (orgs|users/<owner>/projectsV2/<n>/items), one JSON object a line.
     BoardItems  = '.[] | @json'
     ReviewComments = '.[] | {review_id: .pull_request_review_id, login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body, path: .path, line: .line, original_line: .original_line} | @json'
 }
@@ -258,6 +263,9 @@ function New-FakeGitHub {
         Failures       = [System.Collections.Generic.List[object]]::new()   # Set-FakeGhFailure: { Match; After; Body; Times; Exit; Message }
         Sleeps         = [System.Collections.Generic.List[int]]::new()      # every Start-Sleep's seconds, recorded rather than waited
         Calls          = [System.Collections.Generic.List[string]]::new()
+        SignIns        = [System.Collections.Generic.List[object]]::new()   # every call: { Call; Token; Board }
+        BoardToken     = ''           # the one token a user's board accepts (Set-FakeUserBoard)
+        BoardTokenScopes = @('project', 'repo')   # the scopes GitHub reports for a token (X-Oauth-Scopes); $null = no such header
         CardReads      = [System.Collections.Generic.List[int]]::new()      # the issue of every board card read (GraphQL)
         Changes        = [System.Collections.Generic.List[string]]::new()
         Unknown        = [System.Collections.Generic.List[string]]::new()
@@ -378,6 +386,21 @@ function New-FakeProject {
         Number = 5; Owner = 'octo'; Id = 'PROJECT_FAKE'; Title = 'Sandbox board'
         Fields = [System.Collections.Generic.List[object]]::new([object[]]@($Fields))
     }
+}
+
+# Makes the fake board one its owner's user account owns, reached with -Token only.
+function Set-FakeUserBoard {
+    param([Parameter(Mandatory)][string]$Token)
+    $global:FakeGitHub.OwnerTypes[$global:FakeGitHub.Project.Owner] = 'User'
+    $global:FakeGitHub.BoardToken = $Token
+}
+
+# An account's type: as OwnerTypes says, else a user account for the login and an
+# organization for any other owner; '' when the read fails.
+function Get-FakeOwnerType {
+    param([string]$Owner)
+    if ($global:FakeGitHub.OwnerTypes.ContainsKey($Owner)) { return $global:FakeGitHub.OwnerTypes[$Owner] }
+    return $(if ($Owner -eq $global:FakeGitHub.Login) { 'User' } else { 'Organization' })
 }
 
 # The KANBAN_* settings that point the orchestrator at the fake board — what `task
@@ -1100,16 +1123,18 @@ function Get-FakeBoardCardAnswer {
     return (@{ data = @{ repository = @{ issue = @{ projectItems = @{ nodes = $nodes } } } } } | ConvertTo-Json -Depth 10 -Compress)
 }
 
-# The REST listing of the board's items (GET orgs/<owner>/projectsV2/<n>/items) under its
+# The REST listing of the board's items (GET orgs/<owner>/projectsV2/<n>/items, or
+# users/<owner>/… for a user's board; the other path of the two is a 404) under its
 # q filter — repo:, is:issue, is:closed (the fake issue's state) and -status: — each item
 # with content_type, archived_at and content.number, one JSON object a line as `--jq
 # '.[] | @json'` gives them: every page under --paginate, else the first per_page.
 # RefuseBoard fails it; any other filter term is a call the fake does not know.
 function Get-FakeBoardItemListing {
-    param([string]$Owner, [int]$Number, [hashtable]$Query, [bool]$Paginate)
+    param([string]$Account, [string]$Owner, [int]$Number, [hashtable]$Query, [bool]$Paginate)
     $fake = $global:FakeGitHub
     if ($fake.RefuseBoard) { Stop-FakeGh 1 'gh: Bad Gateway (HTTP 502)' }
-    if (-not $fake.Project -or $fake.Project.Owner -ne $Owner -or $fake.Project.Number -ne $Number) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+    if (-not $fake.Project -or $fake.Project.Owner -ne $Owner -or $fake.Project.Number -ne $Number -or
+        ($Account -eq 'users') -ne ((Get-FakeOwnerType -Owner $Owner) -eq 'User')) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
     $items = @($fake.Board)
     foreach ($term in @("$($Query['q'])" -split '\s+' | Where-Object { $_ })) {
         $items = @(switch -Regex ($term) {
@@ -1152,6 +1177,9 @@ function Invoke-FakeGh {
         }
     }
 
+    $board = Test-FakeBoardCall -Pos $pos
+    $fake.SignIns.Add([pscustomobject]@{ Call = $line; Token = "$env:GH_TOKEN"; Board = $board })
+
     # A label add pairs with the removal before it; anything else settles that removal.
     $labelAdd = ($pos.Count -ge 2 -and $pos[0] -eq 'api' -and $flags['--method'] -eq 'POST' -and $pos[1] -match '/issues/(\d+)/labels$')
     Complete-FakeTransitions -Except $(if ($labelAdd) { [int]$Matches[1] } else { 0 })
@@ -1175,9 +1203,13 @@ function Invoke-FakeGh {
             $status = if ($flags['--include']) { "HTTP/2.0 401 Unauthorized`nContent-Type: application/json; charset=utf-8`n`n{`"message`":`"Bad credentials`",`"status`":`"401`"}`n" } else { '' }
             Stop-FakeGh 1 "${status}gh: Bad credentials (HTTP 401)"
         }
+        if ($board -and $fake.BoardToken -and $env:GH_TOKEN -and $env:GH_TOKEN -ne $fake.BoardToken) {
+            Stop-FakeGh 1 "GraphQL: Could not resolve to a ProjectV2 with the number $($fake.Project.Number). (user.projectV2)"
+        }
         $out = Invoke-FakeGhRoute -Pos $pos -Flags $flags
         # --include: the response's status line and headers come first, as gh prints them.
-        if ($flags['--include']) { return "HTTP/2.0 200 OK`nContent-Type: application/json; charset=utf-8`n`n$(@($out) -join "`n")" }
+        $scopes = if ($null -ne $fake.BoardTokenScopes) { "X-Oauth-Scopes: $($fake.BoardTokenScopes -join ', ')`n" } else { '' }
+        if ($flags['--include']) { return "HTTP/2.0 200 OK`nContent-Type: application/json; charset=utf-8`n$scopes`n$(@($out) -join "`n")" }
         return $out
     } catch {
         if ("$($_.Exception.Message)" -like 'FAKE-EXIT|*') {
@@ -1200,6 +1232,14 @@ function Test-FakeGraphqlCall {
     if ($Pos[0] -in @('issue', 'pr', 'project')) { return $true }
     if ($Pos.Count -ge 2 -and "$($Pos[0]) $($Pos[1])" -in @('repo view', 'api graphql')) { return $true }
     return $false
+}
+
+# Whether the gh call -Pos reads or writes the project board: every `gh project` command, the
+# GraphQL calls (the fake answers only the board's) and the REST listing of a board's items.
+function Test-FakeBoardCall {
+    param([System.Collections.Generic.List[string]]$Pos)
+    if ($Pos.Count -lt 2) { return $false }
+    return $Pos[0] -eq 'project' -or ($Pos[0] -eq 'api' -and $Pos[1] -match '^graphql$|^(orgs|users)/[^/]+/projectsV2/')
 }
 
 # A gh call that fails the way gh fails: a non-zero exit and its message.
@@ -1258,13 +1298,12 @@ function Invoke-FakeGhRoute {
                 foreach ($kv in ($Matches[2] -split '&')) { $k, $v = $kv -split '=', 2; $query[$k] = [uri]::UnescapeDataString("$v") }
             }
             if ($path -eq 'user' -and $jq -eq $global:FakeGhJq.Login) { return $fake.Login }
-            # An account's type: a user account for the login, an organization for any other owner.
+            # The token's own account, asked with --include for the scopes in its headers.
+            if ($path -eq 'user' -and $Flags['--include'] -and -not $jq) { return (@{ login = $fake.Login } | ConvertTo-Json -Compress) }
             if ($path -match '^users/([^/]+)$' -and $jq -eq $global:FakeGhJq.OwnerType) {
-                if ($fake.OwnerTypes.ContainsKey($Matches[1])) {
-                    if (-not $fake.OwnerTypes[$Matches[1]]) { Stop-FakeGh 1 'gh: Bad Gateway (HTTP 502)' }
-                    return $fake.OwnerTypes[$Matches[1]]
-                }
-                return $(if ($Matches[1] -eq $fake.Login) { 'User' } else { 'Organization' })
+                $type = Get-FakeOwnerType -Owner $Matches[1]
+                if (-not $type) { Stop-FakeGh 1 'gh: Bad Gateway (HTTP 502)' }
+                return $type
             }
             if ($path -match '^repos/([^/]+/[^/]+)$' -and -not $jq) {
                 $record = Get-FakeRepoRecord -Slug $Matches[1]
@@ -1282,8 +1321,8 @@ function Invoke-FakeGhRoute {
                 throw 'unknown'
             }
             # The board's items over REST, filtered by q (repo:, is:issue, is:closed, -status:).
-            if ($path -match '^orgs/([^/]+)/projectsV2/(\d+)/items$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.BoardItems) {
-                return Get-FakeBoardItemListing -Owner $Matches[1] -Number ([int]$Matches[2]) -Query $query -Paginate ([bool]$Flags['--paginate'])
+            if ($path -match '^(orgs|users)/([^/]+)/projectsV2/(\d+)/items$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.BoardItems) {
+                return Get-FakeBoardItemListing -Account $Matches[1] -Owner $Matches[2] -Number ([int]$Matches[3]) -Query $query -Paginate ([bool]$Flags['--paginate'])
             }
             if ($path -notmatch '^repos/([^/]+/[^/]+)/(.+)$') { throw 'unknown' }
             $slug = $Matches[1]

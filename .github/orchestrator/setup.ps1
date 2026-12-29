@@ -1,14 +1,15 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Bootstrap — make or read an organization project's board, map its lanes, write the ids
+    Bootstrap — make or read the project's board, map its lanes, write the ids
     to .env + GitHub Actions variables, and provision the labels.
 
 .DESCRIPTION
     Uses the board KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER in .env name, as it is.
     When .env names no board, it creates one titled with the repository's name under the
-    repository's owner (both from the run context) and writes its number and owner to
-    .env first, so a second run uses it. Then:
+    organization that owns the repository (both from the run context) and writes its number
+    and owner to .env first, so a second run uses it. It never creates one on a personal
+    account. Then:
       1. Finds the board's Status field and maps each lane (the LaneName values of
          $StateLabels, Get-LaneVariables) to the option with exactly that name. A lane
          the board lacks is added to Status; every other option keeps its id, colour
@@ -40,15 +41,16 @@
          none of these.
       6. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
 
-    On a personal account's repository there is no board: a GitHub App cannot reach a board
-    a user owns (SECURITY.md § GitHub App). Setup then skips steps 1 and 2, writes nothing to
-    .env, sets KANBAN_RUNNER_PROFILE as the only variable, says so in one line and does the
-    rest. When it cannot read the owner's account type it stops before any change.
+    On a personal account whose .env names no board there is none. Setup then skips steps 1
+    and 2, writes nothing to .env, sets KANBAN_RUNNER_PROFILE as the only variable, says so
+    in one line and does the rest. When .env names no board and setup cannot read the owner's
+    account type, it stops before any change. The unattended runs reach a personal account's
+    board with a token of its own (SECURITY.md § Board token).
 
     Run once after creating the repository from the template on GitHub; it needs a .env
     (copy .env.example) and nothing typed into it. Running it again is safe.
-    It runs on your own `gh` login (it writes repository variables and, in an organization,
-    may create a board, which needs the project scope); the App's private key is an Actions
+    It runs on your own `gh` login (it writes repository variables and reads, changes or, in
+    an organization, creates a board, which needs the project scope); the App's private key is an Actions
     secret only and never belongs in .env (SECURITY.md § Secrets).
 
 .PARAMETER Root
@@ -195,36 +197,36 @@ function Get-RepositoryVariableMap {
 }
 
 # ── The board ─────────────────────────────────────────────────────────────────
-# The owner's account type decides, before any change, whether the project has a board
-# (Get-BoardDecision, the decision start.ps1 shares).
+# The board .env names, whatever the owner's account type. With none named the type decides,
+# before any change, whether setup creates one (Resolve-BoardChoice).
 
 $_slug = Split-RepoSlug -Slug "$((Get-OrchestratorContext).Repo)"
 if (-not $_slug) {
     Write-Error "The repository could not be resolved from the run context, so its owner is unknown."
     exit 1
 }
-$_boardDecision = Get-BoardDecision -OwnerType (Get-OwnerType -Owner $_slug.Owner)
-if ($_boardDecision -eq 'stop') {
-    Write-Error "Could not read what kind of account $($_slug.Owner) is (gh api users/$($_slug.Owner)), so setup cannot tell whether the project has a board. Nothing was changed; run it again."
+$board = Resolve-BoardChoice -NumberSetting $env:KANBAN_PROJECT_NUMBER -OwnerSetting $env:KANBAN_PROJECT_OWNER `
+    -OwnerType (Get-OwnerType -Owner $_slug.Owner)
+if ($board.Verdict -eq 'unknown') {
+    Write-Error "Could not read what kind of account $($_slug.Owner) is (gh api users/$($_slug.Owner)), so setup cannot tell whether to create a board. Nothing was changed; run it again."
     exit 1
 }
 
 $_boardVars = @{}
-if ($_boardDecision -eq 'none') {
+if ($board.Verdict -eq 'none') {
     Write-Host ""
-    Write-Host "ℹ️  $($_slug.Owner) is a personal account, which has no board: the issue list with its labels shows the state." -ForegroundColor Cyan
+    Write-Host "ℹ️  $($_slug.Owner) is a personal account and .env names no board, so the project has none: the issue list with its labels shows the state." -ForegroundColor Cyan
 } else {
-    $board         = Resolve-BoardChoice -NumberSetting $env:KANBAN_PROJECT_NUMBER -OwnerSetting $env:KANBAN_PROJECT_OWNER
     $ProjectNumber = $board.Number
     $ProjectOwner  = $board.Owner
     $ProjectNodeId = $null
 
     if ($board.Verdict -eq 'owner-only') {
-        Write-Error "KANBAN_PROJECT_OWNER is set in .env but KANBAN_PROJECT_NUMBER is not. Set both to use that board, or remove both and setup creates one."
+        Write-Error "KANBAN_PROJECT_OWNER is set in .env but KANBAN_PROJECT_NUMBER is not. Set both to use that board, or remove both: setup then creates one in an organization, and uses none on a personal account."
         exit 1
     }
     if ($board.Verdict -eq 'number-only') {
-        Write-Error "KANBAN_PROJECT_NUMBER is set in .env but KANBAN_PROJECT_OWNER is not. Set both to use that board, or remove both and setup creates one."
+        Write-Error "KANBAN_PROJECT_NUMBER is set in .env but KANBAN_PROJECT_OWNER is not. Set both to use that board, or remove both: setup then creates one in an organization, and uses none on a personal account."
         exit 1
     }
 

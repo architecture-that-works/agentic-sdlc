@@ -264,6 +264,26 @@ Describe 'Decision: the engine call' {
             $run.Answer.verdict | Should -Be 'x'
         }
 
+        It 'starts without the board token on every attempt, readable meanwhile, and puts it back when the CLI <Case>' -ForEach @(
+            @{ Case = 'fails, then finishes'; Attempts = { @{ Lines = @(New-CliAssistant (New-CliToolUse 'Read')); Exit = 1 }; @{ Result = @{ subtype = 'success'; result = 'done' } } }; Starts = 2 }
+            @{ Case = 'cannot start';         Attempts = { @{ Throw = 'claude: command not found' } }; Starts = 1 }
+        ) {
+            $env:GH_BOARD_TOKEN = 'board-token'
+            $null = New-FakeCli -Attempts @(& $Attempts)
+            $seen = [System.Collections.Generic.List[string]]::new()
+
+            $null = Invoke-EngineAtSeam @{
+                Task = 'ImplementSmall'; Prompt = 'p'; Label = 'L'; Tools = @('Read'); MaxTurns = 3
+                OnToolCall = { $seen.Add("$(& (Get-Module Orchestrator) { Get-SecretValue -Name 'GH_BOARD_TOKEN' })") }
+            }
+
+            $calls = @(Get-FakeCliCalls)
+            $calls.Count | Should -Be $Starts
+            foreach ($call in $calls) { $call.Withheld | Should -BeNullOrEmpty }
+            if ($Starts -eq 2) { @($seen) | Should -Be @('board-token') -Because 'the orchestrator still needs it in a callback' }
+            $env:GH_BOARD_TOKEN | Should -Be 'board-token'
+        }
+
         It 'drops the CLI''s workspace-trust noise from what it printed, and keeps a real warning' {
             $null = New-FakeCli -Attempts @(@{ Lines = @(
                 'Warning: permissions.allow entries are ignored on an untrusted workspace'

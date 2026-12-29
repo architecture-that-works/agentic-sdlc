@@ -185,7 +185,8 @@ function Get-EngineLineReading {
 
 # Edge: one run of the CLI — starts it, reads its event stream line by line, renders
 # the tool calls and text as Get-EngineLineReading reads them, and calls -OnToolCall
-# for each tool call as it streams.
+# for each tool call as it streams. The CLI starts without the withheld secrets
+# (Invoke-WithoutWithheldSecrets, lib/Util.ps1), so the agent never holds the board token.
 function Invoke-EngineRun {
     param([string]$Prompt, [string[]]$CliArgs, [scriptblock]$OnToolCall)
 
@@ -195,7 +196,7 @@ function Invoke-EngineRun {
 
     try {
         $global:LASTEXITCODE = 0
-        $Prompt | claude @CliArgs 2>&1 | ForEach-Object {
+        Invoke-WithoutWithheldSecrets { $Prompt | claude @CliArgs 2>&1 | ForEach-Object {
             $reading = Get-EngineLineReading -Line ([string]$_)
             switch ($reading.Kind) {
                 'noise'  { return }
@@ -219,7 +220,7 @@ function Invoke-EngineRun {
                     }
                 }
             }
-        } | Out-Null
+        } | Out-Null }
         $state.Exit = $LASTEXITCODE
     } catch {
         # A CLI that cannot start at all (not installed, crashed in the shell).

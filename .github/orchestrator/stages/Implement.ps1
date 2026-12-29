@@ -474,9 +474,10 @@ function Invoke-Develop {
     # working tree it verifies: pytest, then Pester only when the command's own rule says
     # so (tests/README.md § When Pester runs — always in the template). Its output is
     # posted as signal so the reviewer can read exact results. The command ends with one
-    # summary line per runner, saying whether Pester ran and why.
+    # summary line per runner, saying whether Pester ran and why. It executes code the agent
+    # wrote, so it runs without the withheld secrets.
     Write-Log "  Running the full test command independently..." -Color DarkGray
-    $testOutput = pwsh -NoProfile -File .github/orchestrator/test.ps1 2>&1 | Out-String
+    $testOutput = Invoke-WithoutWithheldSecrets { pwsh -NoProfile -File .github/orchestrator/test.ps1 2>&1 | Out-String }
     $testExit   = $LASTEXITCODE
     $phaseOneCommands = @([pscustomobject]@{ Name = 'test'; Exit = $testExit })
 

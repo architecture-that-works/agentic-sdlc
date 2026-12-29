@@ -16,6 +16,10 @@
     address form and per refused class. The clone's .env is a folder, so an accepted
     run stops at step 2 (settings file), before setup, commit and push: no row
     contacts github.com.
+
+    Then two pure decisions: which board a .env names, by the owner's account type when it
+    names none, and which secrets the finished start asks for — the board token only for a
+    board a user owns (#721).
 #>
 
 BeforeAll {
@@ -165,5 +169,37 @@ Describe 'Decision: start -Resume accepts a clone by its origin' {
         "$(git -C $folder remote get-url origin 2>$null)" | Should -BeExactly $Origin
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
         Assert-FakeGitHubClean
+    }
+}
+
+Describe 'Decision: the board a .env names' {
+    It 'number "<Number>", owner "<Owner>", under "<Type>" → <Verdict>' -ForEach @(
+        @{ Number = '';  Owner = '';     Type = 'Organization'; Verdict = 'create' }
+        @{ Number = '';  Owner = '';     Type = 'User';         Verdict = 'none' }
+        @{ Number = '';  Owner = '';     Type = '';             Verdict = 'unknown' }
+        @{ Number = '5'; Owner = 'octo'; Type = 'Organization'; Verdict = 'use' }
+        @{ Number = '5'; Owner = 'octo'; Type = 'User';         Verdict = 'use' }
+        @{ Number = '5'; Owner = 'octo'; Type = '';             Verdict = 'use' }
+        @{ Number = '5'; Owner = '';     Type = 'User';         Verdict = 'number-only' }
+        @{ Number = '';  Owner = 'octo'; Type = 'User';         Verdict = 'owner-only' }
+    ) {
+        (Resolve-BoardChoice -NumberSetting $Number -OwnerSetting $Owner -OwnerType $Type).Verdict | Should -Be $Verdict
+    }
+}
+
+Describe 'Decision: the secrets a new project needs' {
+    BeforeAll {
+        # The decision alone, read from start.ps1 without running the Command.
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script:Start).ProviderPath, [ref]$null, [ref]$null)
+        . ([scriptblock]::Create($ast.Find({ param($n) $n.Name -eq 'Get-WantedSecrets' -and $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true).Extent.Text))
+    }
+
+    It 'board <HasBoard>, owner "<Type>" → the board token wanted: <Wanted>' -ForEach @(
+        @{ HasBoard = $true;  Type = 'User';         Wanted = $true }
+        @{ HasBoard = $false; Type = 'User';         Wanted = $false }
+        @{ HasBoard = $true;  Type = 'Organization'; Wanted = $false }
+    ) {
+        $names = @(Get-WantedSecrets -Stored @(Get-OrchestratorSecretNames -Stored) -Optional @(Get-OrchestratorSecretNames -Optional) -HasBoard $HasBoard -OwnerType $Type)
+        $names | Should -Be (@('CLAUDE_CODE_OAUTH_TOKEN', 'GH_APP_PRIVATE_KEY') + @(if ($Wanted) { 'GH_BOARD_TOKEN' }))
     }
 }

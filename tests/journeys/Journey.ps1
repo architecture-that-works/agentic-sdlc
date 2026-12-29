@@ -104,10 +104,11 @@ function Start-Journey {
     # The board, local CI and the rest of the KANBAN_* settings are settings of the
     # machine that runs a journey, not of the journey, and so are the workflow run a
     # CI runner is in and its job summary, and the App a workflow run signs in as and the
-    # tokens it signs in with (GH_TOKEN, and the drain's FIRST_TOKEN): cleared here, put back
+    # tokens it signs in with (GH_TOKEN, the drain's FIRST_TOKEN and the board's), and the
+    # marker of an unattended run (GITHUB_ACTIONS): cleared here, put back
     # by Stop-Journey. So is what the module read from an earlier journey's board.
     $machine = @{}
-    $names = @('GITHUB_REPOSITORY', 'GITHUB_DEFAULT_BRANCH', 'GITHUB_REPOSITORY_OWNER', 'GITHUB_RUN_ID', 'GITHUB_STEP_SUMMARY', 'GH_APP_SLUG', 'GH_TOKEN', 'FIRST_TOKEN') +
+    $names = @('GITHUB_REPOSITORY', 'GITHUB_DEFAULT_BRANCH', 'GITHUB_REPOSITORY_OWNER', 'GITHUB_RUN_ID', 'GITHUB_STEP_SUMMARY', 'GH_APP_SLUG', 'GH_TOKEN', 'FIRST_TOKEN', 'GH_BOARD_TOKEN', 'GITHUB_ACTIONS') +
              @([System.Environment]::GetEnvironmentVariables('Process').Keys | Where-Object { "$_" -like 'KANBAN_*' })
     foreach ($n in $names) {
         $machine[$n] = [System.Environment]::GetEnvironmentVariable($n)
@@ -162,12 +163,36 @@ function Set-JourneyBoard {
     foreach ($k in $settings.Keys) { [System.Environment]::SetEnvironmentVariable($k, $settings[$k]) }
 }
 
+# The fake board as a user's own, in an unattended run (#721): its settings (Set-JourneyBoard),
+# the App's token as the run's sign-in and, unless -NoToken, the board token beside it.
+function Set-JourneyUserBoard {
+    param([switch]$NoToken)
+    Set-FakeUserBoard -Token 'board-token'
+    Set-JourneyBoard
+    $env:GITHUB_ACTIONS = 'true'
+    $env:GH_TOKEN       = 'app-token'
+    if (-not $NoToken) { $env:GH_BOARD_TOKEN = 'board-token' }
+}
+
+# Every gh call so far that did not carry the sign-in it must: a board call the board token,
+# any other call the App's (Set-JourneyUserBoard).
+function Get-JourneyWrongSignIns {
+    return @($global:FakeGitHub.SignIns | Where-Object { $_.Token -ne $(if ($_.Board) { 'board-token' } else { 'app-token' }) } |
+        ForEach-Object { "$($_.Token): $($_.Call)" })
+}
+
+# The lines of the orchestrator's log that name the board token's secret: the renewal warnings.
+function Get-JourneyBoardWarnings {
+    return @(Get-Content -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile }) | Where-Object { $_ -match 'GH_BOARD_TOKEN' })
+}
+
 # What the module read from a board — each issue's card and its id — lasts for one
 # process in a real run; between journeys it is forgotten, so each one reads its own board.
 function Reset-JourneyBoardCache {
     & (Get-Module Orchestrator) {
         $script:_CachedCards = @{}; $script:_CachedProjectId = $null
         $script:_ProjectIdFailed = $false; $script:_BoardReadFailed = $false
+        $script:_BoardUnavailable = $false; $script:_BoardOwnerType = $null
     }
 }
 

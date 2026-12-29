@@ -1659,7 +1659,7 @@ function Format-CommentBody {
 # Any other comment is best-effort: its failure is logged.
 function Add-Comment {
     param([int]$Number, [string]$Body, [switch]$Required)
-    $secrets = @(foreach ($name in Get-OrchestratorSecretNames) { [System.Environment]::GetEnvironmentVariable($name) })
+    $secrets = @(foreach ($name in Get-OrchestratorSecretNames) { Get-SecretValue -Name $name })
     $Body = Format-CommentBody -Body $Body -Secrets $secrets
     $tmp = New-TemporaryFile
     try {
@@ -1918,6 +1918,8 @@ $script:_CachedProjectId  = $null
 $script:_CachedCards      = @{}        # issue number → its card (Read-BoardCard)
 $script:_ProjectIdFailed  = $false
 $script:_BoardReadFailed  = $false
+$script:_BoardUnavailable = $false     # no accepted sign-in for the board (Stop-BoardCalls)
+$script:_BoardOwnerType   = $null      # the board owner's account type, once read (Get-BoardOwnerType)
 $script:_AuthDiagPrinted  = $false
 
 # Trusts the configured owner. Setup resolves and validates it once; runtime
@@ -1968,16 +1970,19 @@ function Get-GhLastLine {
 # error, up to -MaxAttempts with the back-off of Get-GhRetryDelay. Returns the output of
 # the attempt that succeeded, or of the last one, and leaves its exit code in $LASTEXITCODE.
 # The retry line ends with the last line gh printed (Get-GhLastLine), which is only shown.
+# -StopWhen is asked after every failed attempt: when it answers true, no further one is made.
 function Invoke-GhRetry {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][scriptblock]$Block,
         [string]$Description = 'gh',
-        [int]$MaxAttempts = $script:GhRetryMaxAttempts
+        [int]$MaxAttempts = $script:GhRetryMaxAttempts,
+        [scriptblock]$StopWhen
     )
     for ($attempt = 1; ; $attempt++) {
         $out  = & $Block
         $exit = $LASTEXITCODE
+        if ($exit -ne 0 -and $StopWhen -and (& $StopWhen)) { $global:LASTEXITCODE = $exit; return $out }
         $delay = Get-GhRetryDelay -Attempt $attempt -MaxAttempts $MaxAttempts -ExitCode $exit
         if ($null -eq $delay) { $global:LASTEXITCODE = $exit; return $out }
         $line   = Get-GhLastLine -Output $out
@@ -2101,6 +2106,113 @@ function Restore-GitCredential {
     foreach ($n in @($Saved.Keys)) { [Environment]::SetEnvironmentVariable($n, $Saved[$n]) }
 }
 
+# ── The one board call (#721) ─────────────────────────────────────────────────
+# Every run-time read and write of the board goes through Invoke-BoardCall, the only place
+# that signs in with the board token (SECURITY.md § Board token). Every other call stays on
+# the run's own sign-in.
+
+$script:BoardTokenScopes = @('project', 'repo')
+
+# Decision: what a board call signs in with — 'token' (there is a board token), 'missing'
+# (an unattended run without one on a user's board, which no GitHub App reaches) or
+# 'current' (the run's own sign-in: an organization's board, an owner type that could not
+# be read, or a person's own login by hand).
+function Get-BoardSignIn {
+    param([bool]$HasToken, [string]$OwnerType = '', [string]$Runtime = '')
+    if ($HasToken) { return 'token' }
+    if ($OwnerType -eq 'User' -and $Runtime -eq 'github-actions') { return 'missing' }
+    return 'current'
+}
+
+# Decision: why a board call made with the board token failed, from the `gh api --include
+# user` answer that token gets (-Probe) — 'refused': GitHub does not accept the token (401),
+# or its X-OAuth-Scopes header is absent or lacks a scope of $BoardTokenScopes;
+# 'temporary': anything else.
+function Get-BoardTokenVerdict {
+    param([AllowEmptyString()][string]$Probe)
+    $status = Get-HttpStatus -Output $Probe
+    if ((Get-SignInProbeVerdict -Status $status) -eq 'refused') { return 'refused' }
+    if ($status -lt 200 -or $status -ge 300) { return 'temporary' }
+    $header = [regex]::Match($Probe, '(?im)^X-OAuth-Scopes:[ \t]*(.*?)[ \t]*\r?$')
+    $scopes = @($header.Groups[1].Value -split ',' | ForEach-Object Trim)
+    if (@($script:BoardTokenScopes | Where-Object { $_ -notin $scopes })) { return 'refused' }
+    return 'temporary'
+}
+
+# Decision: the REST path of board -Number's items under the filter -Query, by the account
+# type of its -Owner: a user's board has a path of its own.
+function Get-BoardItemsPath {
+    param([string]$OwnerType = '', [string]$Owner, [int]$Number, [string]$Query)
+    $account = if ($OwnerType -eq 'User') { 'users' } else { 'orgs' }
+    return "$account/$Owner/projectsV2/$Number/items?per_page=100&q=$([uri]::EscapeDataString($Query))"
+}
+
+# The account type of the board's owner (Get-OwnerType), read at most once per process.
+function Get-BoardOwnerType {
+    if ($null -eq $script:_BoardOwnerType) { $script:_BoardOwnerType = Get-OwnerType -Owner (Get-BoardSettings).ProjectOwner }
+    return $script:_BoardOwnerType
+}
+
+# Ends the board calls of this process with the one warning, which names the secret to renew.
+function Stop-BoardCalls {
+    param([Parameter(Mandatory)][string]$Reason)
+    $script:_BoardUnavailable = $true
+    Write-Log "  ⚠️ $Reason — add or renew the Actions secret $BoardTokenSecret (SECURITY.md § Board token). The board is left alone for the rest of this run; the labels show the state." -Color Yellow
+}
+
+# Whether the board has no accepted sign-in in this process: already warned about, so what
+# follows from it is not.
+function Test-BoardUnavailable { return $script:_BoardUnavailable }
+
+# Whether GitHub refuses the board token, asked with it as GH_TOKEN after a failed board
+# call. The answer holds the account's details and is never logged.
+function Test-BoardTokenRefused {
+    $probe = gh api --include user 2>&1 | Out-String
+    if ((Get-BoardTokenVerdict -Probe $probe) -ne 'refused') { return $false }
+    Stop-BoardCalls -Reason 'GitHub refuses the board token (expired, revoked or without the needed scopes)'
+    return $true
+}
+
+# Runs one `gh` board call, tried up to -BoardAttempts times (Invoke-GhRetry), and returns
+# { Output; ExitCode; Unavailable }. It signs in as Get-BoardSignIn says and puts GH_TOKEN
+# back, also after a throw. Unavailable: the board has no accepted sign-in, so the caller
+# returns without a word. A failed board call never fails the run, so $LASTEXITCODE is left
+# at 0. The block sees the locals here, so their names are its own.
+function Invoke-BoardCall {
+    param(
+        [Parameter(Mandatory)][string]$BoardStep,
+        [Parameter(Mandatory)][scriptblock]$BoardBlock,
+        [int]$BoardAttempts = $script:GhRetryMaxAttempts
+    )
+    $boardResult = [pscustomobject]@{ Output = ''; ExitCode = 1; Unavailable = $true }
+    if (Test-BoardUnavailable) { return $boardResult }
+
+    $boardToken  = Get-SecretValue -Name $BoardTokenSecret
+    $boardSignIn = Get-BoardSignIn -HasToken ([bool]$boardToken) -Runtime (Get-RuntimeName) `
+        -OwnerType $(if ($boardToken) { '' } else { Get-BoardOwnerType })
+    if ($boardSignIn -eq 'missing') {
+        Stop-BoardCalls -Reason 'The board belongs to a user account and there is no board token'
+        $global:LASTEXITCODE = 0
+        return $boardResult
+    }
+
+    $boardSavedToken = $env:GH_TOKEN
+    $boardRetry = @{ Description = $BoardStep; Block = $BoardBlock; MaxAttempts = $BoardAttempts }
+    try {
+        if ($boardSignIn -eq 'token') {
+            $env:GH_TOKEN = $boardToken
+            $boardRetry.StopWhen = { Test-BoardTokenRefused }
+        }
+        $boardResult.Output      = Invoke-GhRetry @boardRetry
+        $boardResult.ExitCode    = $LASTEXITCODE
+        $boardResult.Unavailable = Test-BoardUnavailable
+        return $boardResult
+    } finally {
+        $env:GH_TOKEN = $boardSavedToken
+        $global:LASTEXITCODE = 0
+    }
+}
+
 function Get-ProjectId {
     if ($script:_CachedProjectId) { return $script:_CachedProjectId }
     if ($script:_ProjectIdFailed) { return $null }
@@ -2112,16 +2224,17 @@ function Get-ProjectId {
     }
     $owner = Get-ResolvedOwner
     if (-not $owner) { $script:_ProjectIdFailed = $true; return $null }
-    $out = Invoke-GhRetry -Description 'gh project list' -Block {
+    $call = Invoke-BoardCall -BoardStep 'gh project list' -BoardBlock {
         gh project list --owner $owner --format json --jq `
             ".projects[] | select(.number == $((Get-BoardSettings).ProjectNumber)) | .id" 2>&1 | Out-String
     }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ gh project list failed: $($out.Trim())" -Color Yellow
+    if ($call.Unavailable) { return $null }
+    if ($call.ExitCode -ne 0) {
+        Write-Log "  ⚠️ gh project list failed: $($call.Output.Trim())" -Color Yellow
         $script:_ProjectIdFailed = $true
         return $null
     }
-    $script:_CachedProjectId = $out.Trim()
+    $script:_CachedProjectId = $call.Output.Trim()
     return $script:_CachedProjectId
 }
 
@@ -2181,7 +2294,8 @@ function Select-BoardCard {
 # issue number: { onBoard = $true; id; status; estimate; priority }, { onBoard = $false }
 # when it is not on the board, or $null when there is no board or the read failed —
 # never "not on the board". A failed read warns and sets $script:_BoardReadFailed, so
-# one outage does not retrigger the 3-attempt retry for every later issue of the process.
+# one outage does not retrigger the 3-attempt retry for every later issue of the process. A
+# board without an accepted sign-in (Invoke-BoardCall) reads as $null too, with no warning here.
 function Read-BoardCard {
     param([int]$IssueNumber)
     if ($script:_CachedCards.ContainsKey($IssueNumber)) { return $script:_CachedCards[$IssueNumber] }
@@ -2195,18 +2309,18 @@ function Read-BoardCard {
     $file = New-TemporaryFile
     try {
         $request | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8NoBOM -NoNewline
-        $out = Invoke-GhRetry -Description 'gh api graphql (board card)' -Block {
+        $call = Invoke-BoardCall -BoardStep 'gh api graphql (board card)' -BoardBlock {
             gh api graphql --input $file.FullName 2>&1 | Out-String
         }
-        $exit = $LASTEXITCODE
     } finally {
         Remove-Item -LiteralPath $file.FullName -ErrorAction SilentlyContinue
     }
+    if ($call.Unavailable) { return $null }
     $answer = $null
-    if ($exit -eq 0) { try { $answer = $out | ConvertFrom-Json } catch { $answer = $null } }
+    if ($call.ExitCode -eq 0) { try { $answer = $call.Output | ConvertFrom-Json } catch { $answer = $null } }
     $issue = if ($answer -and -not $answer.PSObject.Properties['errors']) { $answer.data.repository.issue }
     if (-not $issue -or -not $issue.projectItems) {
-        Write-Log "  ⚠️ Could not read the board card of issue #${IssueNumber} — skipping project-board ops this pass: $("$out".Trim())" -Color Yellow
+        Write-Log "  ⚠️ Could not read the board card of issue #${IssueNumber} — skipping project-board ops this pass: $("$($call.Output)".Trim())" -Color Yellow
         $script:_BoardReadFailed = $true
         return $null
     }
@@ -2218,22 +2332,24 @@ function Read-BoardCard {
 # The closed issues of this repository whose card rests outside Shipped, over REST (its
 # own limit, not GraphQL's): one paginated listing of the board's items filtered by q.
 # Returns the items as REST gives them (archived ones and non-issues included — the
-# caller filters them, Select-ClosedStrayNumber), or $null (warned) when the listing fails.
+# caller filters them, Select-ClosedStrayNumber), or $null when the listing fails (warned)
+# or the board has no accepted sign-in (Invoke-BoardCall).
 function Get-ClosedStrayBoardItems {
     $board = Get-BoardSettings
     $owner = Get-ResolvedOwner
     if (-not $owner) { return $null }
     $q   = "repo:$KanbanRepo is:issue is:closed -status:$(Get-StateLane -Label 'agent:shipped')"
-    $url = "orgs/$owner/projectsV2/$($board.ProjectNumber)/items?per_page=100&q=$([uri]::EscapeDataString($q))"
-    $out = Invoke-GhRetry -Description 'gh api projectsV2 items' -Block {
+    $url = Get-BoardItemsPath -OwnerType (Get-BoardOwnerType) -Owner $owner -Number $board.ProjectNumber -Query $q
+    $call = Invoke-BoardCall -BoardStep 'gh api projectsV2 items' -BoardBlock {
         gh api --paginate $url --jq '.[] | @json' 2>&1 | Out-String
     }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not list the board's closed issues outside Shipped — skipping the board half this pass: $($out.Trim())" -Color Yellow
+    if ($call.Unavailable) { return $null }
+    if ($call.ExitCode -ne 0) {
+        Write-Log "  ⚠️ Could not list the board's closed issues outside Shipped — skipping the board half this pass: $($call.Output.Trim())" -Color Yellow
         return $null
     }
     try {
-        $items = @("$out" -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
+        $items = @("$($call.Output)" -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | ForEach-Object { $_ | ConvertFrom-Json })
     } catch {
         Write-Log "  ⚠️ The board's item listing returned malformed JSON — skipping the board half this pass." -Color Yellow
         return $null
@@ -2296,6 +2412,7 @@ function Move-ToLane {
         $itemId = Get-ProjectItemId -IssueNumber $IssueNumber
     }
     $projectId = Get-ProjectId
+    if (Test-BoardUnavailable) { return }
     if (-not $itemId -or -not $projectId) {
         Write-Log "  Could not resolve project item for issue #$IssueNumber — skipping lane move." -Color Yellow
         return
@@ -2310,11 +2427,12 @@ function Move-ToLane {
     }
 
     $ghArgs = @('project','item-edit','--id',$itemId,'--field-id',(Get-BoardSettings).StatusFieldId,'--project-id',$projectId,'--single-select-option-id',$OptionId)
-    $out = Invoke-GhRetry -Description 'gh project item-edit' -Block {
+    $call = Invoke-BoardCall -BoardStep 'gh project item-edit' -BoardBlock {
         gh @ghArgs 2>&1 | Out-String
     }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Lane move failed for issue #$IssueNumber → $LaneName : $($out.Trim())" -Color Yellow
+    if ($call.Unavailable) { return }
+    if ($call.ExitCode -ne 0) {
+        Write-Log "  ⚠️ Lane move failed for issue #$IssueNumber → $LaneName : $($call.Output.Trim())" -Color Yellow
     } else {
         Write-Log "  Issue #$IssueNumber → $LaneName" -Color DarkGray
         # Reflect the new lane in the card cache so a subsequent same-pass call sees it.
@@ -2355,13 +2473,14 @@ function Add-IssueToBoard {
     if (-not $owner) { return $false }
 
     $url = "https://github.com/$KanbanRepo/issues/$IssueNumber"
-    $out = Invoke-GhRetry -Description 'gh project item-add' -Block {
+    $call = Invoke-BoardCall -BoardStep 'gh project item-add' -BoardBlock {
         gh project item-add $number --owner $owner --url $url --format json 2>&1 | Out-String
     }
+    if ($call.Unavailable) { return $false }
     $itemId = $null
-    if ($LASTEXITCODE -eq 0) { try { $itemId = ($out.Trim() | ConvertFrom-Json).id } catch {} }
+    if ($call.ExitCode -eq 0) { try { $itemId = ($call.Output.Trim() | ConvertFrom-Json).id } catch {} }
     if (-not $itemId) {
-        Write-Log "  ⚠️ Could not add issue #$IssueNumber to the project board: $($out.Trim())" -Color Yellow
+        Write-Log "  ⚠️ Could not add issue #$IssueNumber to the project board: $($call.Output.Trim())" -Color Yellow
         return $false
     }
     $script:_CachedCards[$IssueNumber] = New-BoardItem -ItemId $itemId
@@ -2418,9 +2537,12 @@ function Set-ProjectEstimate {
     $itemId    = Get-ProjectItemId -IssueNumber $IssueNumber
     $projectId = Get-ProjectId
     if (-not $itemId -or -not $projectId) { return }
-    $out = gh project item-edit --id $itemId --field-id $fieldId --project-id $projectId --number $Estimate 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not set Estimate field: $($out.Trim())" -Color Yellow
+    $call = Invoke-BoardCall -BoardStep 'set the Estimate field' -BoardAttempts 1 -BoardBlock {
+        gh project item-edit --id $itemId --field-id $fieldId --project-id $projectId --number $Estimate 2>&1 | Out-String
+    }
+    if ($call.Unavailable) { return }
+    if ($call.ExitCode -ne 0) {
+        Write-Log "  ⚠️ Could not set Estimate field: $($call.Output.Trim())" -Color Yellow
     } else {
         Write-Log "  Project field Estimate = $Estimate" -Color DarkGray
     }
@@ -2442,9 +2564,12 @@ function Set-ProjectPriority {
     $itemId    = Get-ProjectItemId -IssueNumber $IssueNumber
     $projectId = Get-ProjectId
     if (-not $itemId -or -not $projectId) { return }
-    $out = gh project item-edit --id $itemId --field-id $fieldId --project-id $projectId --single-select-option-id $optionId 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Log "  ⚠️ Could not set Priority field: $($out.Trim())" -Color Yellow
+    $call = Invoke-BoardCall -BoardStep 'set the Priority field' -BoardAttempts 1 -BoardBlock {
+        gh project item-edit --id $itemId --field-id $fieldId --project-id $projectId --single-select-option-id $optionId 2>&1 | Out-String
+    }
+    if ($call.Unavailable) { return }
+    if ($call.ExitCode -ne 0) {
+        Write-Log "  ⚠️ Could not set Priority field: $($call.Output.Trim())" -Color Yellow
     } else {
         Write-Log "  Project field Priority = $Priority" -Color DarkGray
     }
@@ -2926,13 +3051,13 @@ function Get-StartOwner {
     return $(if ($owner) { $owner } else { $Creator })
 }
 
-# Decision: why owner -Owner, whose board decision is -Board (Get-BoardDecision), stops the
+# Decision: why owner -Owner, an account of type -OwnerType (Get-OwnerType), stops the
 # start of -Login — its account type could not be read, or it is another person's user
 # account; '' for an organization or the login's own account (case aside).
 function Get-OwnerStop {
-    param([string]$Owner, [string]$Login, [string]$Board)
-    if ($Board -eq 'stop') { return "Could not read what kind of account $Owner is (gh api users/$Owner)" }
-    if ($Board -eq 'none' -and $Owner -ne $Login) {
+    param([string]$Owner, [string]$Login, [string]$OwnerType)
+    if ($OwnerType -notin 'Organization', 'User') { return "Could not read what kind of account $Owner is (gh api users/$Owner)" }
+    if ($OwnerType -eq 'User' -and $Owner -ne $Login) {
         return ("$Owner is another person's user account — pass -Owner <organization>, " +
             "or leave -Owner out to start on your own account, $Login")
     }
@@ -2958,8 +3083,8 @@ function Get-TargetStop {
 }
 
 # What start.ps1 starts from, read without writing anything: { Stop; Template; Owner;
-# Slug; Creator; Board; Repository }. Board is the owner's board decision
-# (Get-BoardDecision): 'board' for an organization, 'none' for a user account. Creator is
+# Slug; Creator; OwnerType; Repository }. OwnerType is the owner's account type,
+# 'Organization' or 'User' (Get-OwnerType). Creator is
 # your gh login, read even when -Owner is given: start makes it a direct collaborator of an
 # organization's repository (Add-ProjectCollaborator). Stop is '' when the start may go on,
 # otherwise why it may not.
@@ -2973,7 +3098,7 @@ function Get-TargetStop {
 # { Slug; CloneUrl; DefaultBranch }, the shape New-ProjectRepository returns.
 function Get-ProjectStart {
     param([Parameter(Mandatory)][string]$Name, [string]$Owner = '', [switch]$Resume)
-    $result = [pscustomobject]@{ Stop = ''; Template = ''; Owner = ''; Slug = ''; Creator = ''; Board = ''; Repository = $null }
+    $result = [pscustomobject]@{ Stop = ''; Template = ''; Owner = ''; Slug = ''; Creator = ''; OwnerType = ''; Repository = $null }
     $stop = { param($Message) $result.Stop = $Message; return $result }
 
     $template = (Get-OrchestratorContext).Repo
@@ -2997,8 +3122,8 @@ function Get-ProjectStart {
     $owner = Get-StartOwner -Owner $Owner -Creator $creator
     $result.Owner = $owner
     $result.Slug  = "$owner/$Name"
-    $result.Board = Get-BoardDecision -OwnerType (Get-OwnerType -Owner $owner)
-    $why = Get-OwnerStop -Owner $owner -Login $creator -Board $result.Board
+    $result.OwnerType = Get-OwnerType -Owner $owner
+    $why = Get-OwnerStop -Owner $owner -Login $creator -OwnerType $result.OwnerType
     if ($why) { return & $stop $why }
 
     $target = Read-RestRepository -Slug $result.Slug

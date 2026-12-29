@@ -204,6 +204,33 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
+    It 'on a user''s board <Case>' -ForEach @(
+        @{ Case = 'adds the issue and sets its lane, estimate and priority with the board token alone'; NoToken = $false }
+        @{ Case = 'refines the issue without a board token, leaves the board alone and warns once';     NoToken = $true }
+    ) {
+        Set-JourneyUserBoard -NoToken:$NoToken
+        Add-FakeIssue -Number 16 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3 -Priority 'P2')
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 16 -From refine
+
+        Get-FakeStateLabel 16 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 16)
+        (Get-CarrierState 16).estimate | Should -Be 3
+        $item = Get-FakeBoardItem 16
+        if ($NoToken) {
+            $item | Should -BeNullOrEmpty
+            @(Get-JourneyBoardWarnings) | Should -HaveCount 1
+            Get-Content -Raw -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile }) | Should -Not -Match 'Could not read project fields'
+        } else {
+            "$($item.status) $($item.estimate) $($item.priority)" | Should -Be 'Backlog 3 P2'
+            Get-JourneyWrongSignIns | Should -BeNullOrEmpty
+        }
+        Assert-JourneyClean
+    }
+
     It 'gives the estimate call every value of the scale with its meaning' {
         Set-JourneyBoard
         Add-FakeIssue -Number 16 -Title 'Greet the visitor by name' -Body (New-IssueBody)

@@ -431,6 +431,21 @@ Describe 'Recovery journey' {
             Assert-JourneyClean
         }
 
+        It 'moves a closed issue left in another lane of a user''s board to Shipped, with the board token' {
+            Set-JourneyUserBoard
+            Add-FakeIssue -Number 67 -Title 'Greet the visitor by name'
+            Add-FakeBoardItem -Issue 67 -Status 'Review'
+            Close-FakeIssue -Number 67
+
+            $null = Invoke-Reconciliation
+
+            (Get-FakeBoardItem 67).status | Should -Be 'Shipped' -Because (Get-JourneyStory 67)
+            @($global:FakeGitHub.Calls | Where-Object { $_ -match ' users/octo/projectsV2/5/items' }) | Should -HaveCount 1
+            @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh api users/octo *' }) | Should -HaveCount 1 -Because 'the owner''s account type is read once'
+            Get-JourneyWrongSignIns | Should -BeNullOrEmpty
+            Assert-JourneyClean
+        }
+
         It 'completes the hourly check with no open issue, says so, and still moves a closed stray to Shipped' {
             Set-JourneyBoard
             $summaryFile = Join-Path $TestDrive 'step-summary.md'

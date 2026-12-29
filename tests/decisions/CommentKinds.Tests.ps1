@@ -105,8 +105,9 @@ Describe 'Decision: a secret in an orchestrator comment' {
         Add-FakeIssue -Number 71 -Title 'Describe the decisions'
         $printed = @($values.Keys | Sort-Object | ForEach-Object { "the test run printed $($values[$_])" }) -join "`n"
 
+        # Posted from a tool-call callback: the withheld ones are out of the environment then.
         InModuleScope Orchestrator -Parameters @{ Text = "🤖 Implementation`n`n$printed" } { param($Text)
-            Add-Comment -Number 71 -Body $Text }
+            Invoke-WithoutWithheldSecrets { Add-Comment -Number 71 -Body $Text } }
 
         $posted = @(Get-FakeComments 71)
         $posted.Count | Should -Be 1

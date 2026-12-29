@@ -16,8 +16,9 @@ issue for a suspected vulnerability.
 
 | Secret | Used by | Local dev | CI | Production |
 |---|---|---|---|---|
-| `GH_APP_PRIVATE_KEY` | the token step of every orchestrator and template-update job, which makes that job's GitHub App token (§ GitHub App) for every `gh` call — issues, labels, board, PRs, merges | not used — the hand-run Commands (start, setup, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | — (orchestrator credential) |
+| `GH_APP_PRIVATE_KEY` | the token step of every orchestrator and template-update job, which makes that job's GitHub App token (§ GitHub App) for every `gh` call — issues, labels, an organization's board, PRs, merges | not used — the hand-run Commands (start, setup, protect, the orchestrator by hand) run on your own `gh` login | Actions secret | — (orchestrator credential) |
 | `CLAUDE_CODE_OAUTH_TOKEN` | every `claude` call in the orchestrator — refine, plan, implement, review, commit messages | your own `claude` login | Actions secret | — (developer credential) |
+| `GH_BOARD_TOKEN` — optional | the board calls, and nothing else, of a project on a personal account that has a board (§ Board token) | not used — the hand-run Commands run on your own `gh` login | Actions secret of the repository | — (orchestrator credential) |
 | `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the orchestrator | `.env` | Actions secret | the deployment target's secret store (project's choice) |
 
 `.env` is git-ignored and must never be committed. The template builds a container image and
@@ -25,9 +26,10 @@ stops there: where it is deployed is the project's choice. In production, read s
 through the deployment target's own identity — no secret value is stored in the repository or in
 host environment variables.
 
-This section is the one place that says where the orchestrator's two secrets,
-`GH_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and its one variable, the App's
-client id `GH_APP_CLIENT_ID`, live, how a new project gets them and how one is replaced.
+This section is the one place that says where the two secrets every project needs,
+`GH_APP_PRIVATE_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, and the one variable, the App's
+client id `GH_APP_CLIENT_ID`, live, how a new project gets them and how one is replaced. The
+optional third secret has a section of its own: § Board token.
 The names are kept once, in `.github/orchestrator/lib/Config.ps1`: the `Secrets` setting (with
 `GH_TOKEN`, which no project stores — each job's token step fills it) and `AppClientIdVariable`.
 
@@ -107,8 +109,9 @@ for every project of that account. Its private key and client id are Actions set
 Secrets) — never in `.env`. The hand-run Commands keep running on your own `gh` login.
 
 **The board** is the one difference between the two: a GitHub App cannot reach a board a user
-owns, so a project on a personal account has none, and its issue list with its labels shows the
-state. Everything else the App does is on the repository and works the same.
+owns. A project on a personal account uses a board you already have, with a token for the board
+alone (§ Board token), or has none, and its issue list with its labels shows the state.
+Everything else the App does is on the repository and works the same.
 
 #### Create it
 
@@ -173,8 +176,9 @@ several keys at once, so the old one keeps working until it is deleted.
   client id or key with the action's message, which the README's step 6 quotes. The token step
   is the one step that holds the private key, and it limits the token to the repository the run
   is in. Every later
-  step takes the token as `GH_TOKEN`; no step reads a stored token, and a workflow never falls
-  back to another sign-in.
+  step takes the token as `GH_TOKEN`, and a workflow never falls back to another sign-in. The
+  one stored token a step may read is the optional board token, for board calls alone (§ Board
+  token).
 - **Its lifetime:** in GitHub's words, "The installation access token will expire after 1
   hour." No step renews it: a step that outlasts it fails on its next GitHub call (HTTP 401),
   as on a revoked token. The `implement` job alone signs in a second time, after its build step,
@@ -223,6 +227,32 @@ several keys at once, so the old one keeps working until it is deleted.
   closing an issue: none of them can drop an owner's answer.
 - **The private key** is the one long-lived credential of the route: see the accepted risk in
   § Secrets › Where they live.
+
+### Board token
+
+`GH_BOARD_TOKEN` is needed only by a project on a personal account that has a board. A project
+without a board does not need it, and neither does one in an organization, whose board the App
+reaches. For a board a user owns, GitHub's [page on automating projects with
+Actions](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/automating-projects-using-actions)
+recommends a personal access token and names the kind and scopes below.
+
+- **Make it:** your own Settings → Developer settings → Personal access tokens → **Tokens
+  (classic)**, a new token with the scopes `project` and `repo` and an **expiry date**.
+- **Store it** as an Actions secret of the repository, and nowhere else — never in `.env`:
+  `gh secret set GH_BOARD_TOKEN --repo <owner>/<name>`, pasting the value at the prompt.
+- **What it reaches:** the `repo` scope reaches **every private repository of your account**, not
+  only this project's. **The remaining risk:** the orchestrator takes the token out of the
+  environment of the agent and of the full test run, but an agent that deliberately looks for it in
+  the orchestrator's own process, which runs as the same user on the same machine, could still
+  find it. Leave the board out if you do not accept that.
+- **What uses it:** the board calls of the orchestrator's runs, through one function
+  (`Invoke-BoardCall`). It is no fallback for the App: comments, labels, branches, pull requests
+  and merges never use it. A run step of `orchestrator.yml` that can reach the board gets it in its
+  own environment; `check-token-scope.ps1` keeps it out of every other place, and its value is
+  masked in every comment.
+- **When it is missing, expired or refused:** no issue stops. The run logs one warning that names
+  the secret, leaves the board alone and goes on by the labels. Make a new token the same way,
+  store it under the same name, confirm that the next run moves the card, then delete the old one.
 
 ### CLAUDE_CODE_OAUTH_TOKEN
 

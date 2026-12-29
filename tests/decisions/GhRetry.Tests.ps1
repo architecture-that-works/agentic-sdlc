@@ -48,9 +48,11 @@ Describe 'Decision: Invoke-GhRetry on a call that fails' {
         @{ Case = 'a list ending in an error record';   Fails = 1;  Message = @('{"message":"Not Found"}', $record); Calls = 2; Exit = 0; Output = 'ok'; Sleeps = @(10); Logs = @("${first}: gh: Not Found (HTTP 404)") }
         @{ Case = 'a call that prints nothing';         Fails = 1;  Message = $null;         Calls = 2; Exit = 0; Output = 'ok'; Sleeps = @(10); Logs = @($first) }
         @{ Case = 'a call that prints only blank lines'; Fails = 1; Message = "`r`n   `n";   Calls = 2; Exit = 0; Output = 'ok'; Sleeps = @(10); Logs = @($first) }
+        @{ Case = 'a stop condition that holds after the second failure'; Fails = 99; Message = $unavailable; StopAt = 2; Calls = 2; Exit = 1; Output = $unavailable; Sleeps = @(10); Logs = @("${first}: $unavailable") }
+        @{ Case = 'a stop condition on a call that succeeds';             Fails = 0;  Message = $unavailable; StopAt = 1; Calls = 1; Exit = 0; Output = 'ok'; Sleeps = @(); Logs = @() }
     ) {
-        $result = InModuleScope Orchestrator -Parameters @{ Fails = $Fails; Message = $Message } {
-            param($Fails, $Message)
+        $result = InModuleScope Orchestrator -Parameters @{ Fails = $Fails; Message = $Message; StopAt = [int]$StopAt } {
+            param($Fails, $Message, $StopAt)
             $script:retrySleeps = [System.Collections.Generic.List[int]]::new()
             $script:retryLogs   = [System.Collections.Generic.List[string]]::new()
             Mock Start-Sleep { $script:retrySleeps.Add([int]$Seconds) }
@@ -58,7 +60,9 @@ Describe 'Decision: Invoke-GhRetry on a call that fails' {
             # Write-Log's own -Message hides the row's inside the mock, not inside the block.
             $printed = $Message
             $calls = @{ n = 0 }
-            $out = Invoke-GhRetry -Description 'a test call' -Block {
+            # The condition makes a call of its own, whose exit code must not become the result's.
+            $stop = if ($StopAt) { @{ StopWhen = { $global:LASTEXITCODE = 0; $calls.n -ge $StopAt } } } else { @{} }
+            $out = Invoke-GhRetry @stop -Description 'a test call' -Block {
                 $calls.n++
                 if ($calls.n -le $Fails) {
                     $global:LASTEXITCODE = 1

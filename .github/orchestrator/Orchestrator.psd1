@@ -133,10 +133,8 @@
         # and KANBAN_PROJECT_OWNER): setup.ps1 uses or creates the board by it, and
         # start.ps1 by it puts a new project on the board of the repository it runs in (#617)
         'Resolve-BoardChoice'
-        # Whether a project has a board, from its owner's account type (#720): setup.ps1 reads
-        # the type and leaves the board out on a user account; start.ps1 gets the same decision
-        # from Get-ProjectStart
-        'Get-BoardDecision'
+        # setup.ps1 reads the account type of the repository's owner for that rule: with no
+        # board named, a user account gets none (#720)
         'Get-OwnerType'
         # start.ps1 reads the owner of the board its .env names, @me as the login (#720)
         'Get-ProjectOwner'

@@ -6,8 +6,8 @@
     Everywhere else the fake engine (Engine.ps1) replaces Invoke-EngineTask, so the
     adapter never runs. Here it runs for real: Install-FakeCli defines `claude` as a
     global function, which the adapter's `$Prompt | claude @CliArgs 2>&1` reaches as it
-    would reach the CLI. Each start is recorded — the arguments and the piped prompt —
-    and replays the next scripted attempt: the lines it prints (event-stream JSON or
+    would reach the CLI. Each start is recorded — the arguments, the piped prompt and the
+    withheld secrets it finds in its environment — and replays the next scripted attempt: the lines it prints (event-stream JSON or
     plain text), the exit code it ends with, or a throw for a CLI that cannot start.
     The last attempt repeats. Start-Sleep is mocked in the module's scope, so a retry's
     back-off is recorded rather than waited (Get-FakeCliSleeps).
@@ -36,6 +36,12 @@ function New-FakeCli {
     return $global:FakeCli
 }
 
+# The withheld secrets (Get-OrchestratorSecretNames -Withheld) the process environment holds
+# now, by name: what a child process started here would inherit.
+function Get-WithheldInEnvironment {
+    return @(Get-OrchestratorSecretNames -Withheld | Where-Object { Test-Path -LiteralPath "Env:$_" })
+}
+
 # Puts the stand-in where the adapter finds `claude`, and records Start-Sleep, for the
 # current Pester block. Remove-FakeCli takes the stand-in away again.
 function Install-FakeCli {
@@ -43,7 +49,7 @@ function Install-FakeCli {
         $prompt = @($input) -join "`n"
         $cli = $global:FakeCli
         $n = $cli.Calls.Count
-        $cli.Calls.Add([pscustomobject]@{ Argv = @($args | ForEach-Object { "$_" }); Prompt = $prompt })
+        $cli.Calls.Add([pscustomobject]@{ Argv = @($args | ForEach-Object { "$_" }); Prompt = $prompt; Withheld = @(Get-WithheldInEnvironment) })
         $attempt = $cli.Attempts[[Math]::Min($n, $cli.Attempts.Count - 1)]
         if ($attempt.Throw) { throw $attempt.Throw }
         foreach ($line in @($attempt.Lines)) { $line }
@@ -56,7 +62,7 @@ function Remove-FakeCli {
     Remove-Item -LiteralPath function:global:claude -ErrorAction SilentlyContinue
 }
 
-# Every start of the CLI, oldest first: { Argv; Prompt }.
+# Every start of the CLI, oldest first: { Argv; Prompt; Withheld }.
 function Get-FakeCliCalls { return @($global:FakeCli.Calls) }
 
 # The seconds each retry's back-off asked to wait.

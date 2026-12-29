@@ -42,6 +42,41 @@ function Get-RuntimeName {
     return Get-RuntimeFromEnv -Value $env:GITHUB_ACTIONS
 }
 
+# ── Secrets kept from agent-run code (#721) ───────────────────────────────────
+# The engine, the full test run and local CI run what an agent chose or wrote, and a child
+# process inherits this process's environment. A Withheld secret (lib/Config.ps1) is taken
+# out of it while they run.
+
+$script:WithheldSecretValues = @{}    # name → value, only while a block runs without them
+
+# Runs the block with every withheld secret out of the process environment, and puts back
+# the ones it took, also after a throw. The block's output and $LASTEXITCODE are kept. The
+# block sees the locals here, so their names are its own.
+function Invoke-WithoutWithheldSecrets {
+    param([Parameter(Mandatory)][scriptblock]$WithheldBlock)
+    $withheldTaken = @(Get-OrchestratorSecretNames -Withheld | Where-Object { Test-Path -LiteralPath "Env:$_" })
+    try {
+        foreach ($withheldName in $withheldTaken) {
+            $script:WithheldSecretValues[$withheldName] = [Environment]::GetEnvironmentVariable($withheldName)
+            Remove-Item -LiteralPath "Env:$withheldName"
+        }
+        & $WithheldBlock
+    } finally {
+        foreach ($withheldName in $withheldTaken) {
+            [Environment]::SetEnvironmentVariable($withheldName, $script:WithheldSecretValues[$withheldName])
+            $script:WithheldSecretValues.Remove($withheldName)
+        }
+    }
+}
+
+# The value of secret -Name for the orchestrator itself, also while it is withheld (a
+# tool-call callback runs during the engine's run); $null when it is not set.
+function Get-SecretValue {
+    param([Parameter(Mandatory)][string]$Name)
+    if ($script:WithheldSecretValues.ContainsKey($Name)) { return $script:WithheldSecretValues[$Name] }
+    return [Environment]::GetEnvironmentVariable($Name)
+}
+
 # ── Orchestrator lock (prevents concurrent terminal instances) ────────────────
 
 $OrchestratorLockFile = "$_Root\logs\orchestrator.lock"
