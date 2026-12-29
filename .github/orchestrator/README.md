@@ -82,8 +82,10 @@ What the orchestrator's GitHub App may do is a separate list, in
 ### A repository created by hand
 
 **Use this template** on the template repository creates a repository of your own with the
-template's files. The start command with `-Resume` finishes it. Run it in a clone of the
-template with the repository's own name and owner, and an empty folder or your clone of it:
+template's files. Keep its hash algorithm on SHA-1, the default: the template does not work with
+SHA-256, and GitHub can't change the algorithm later. The start command with `-Resume` finishes
+it. Run it in a clone of the template with the repository's own name and owner, and an empty
+folder or your clone of it:
 
 ```bash
 pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> -Path <folder> -Resume
