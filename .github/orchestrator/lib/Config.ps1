@@ -296,6 +296,13 @@ function Get-BoardSettings {
     }
 }
 
+# Whether a board is configured: the one test every board operation reads. Without one (a
+# personal account's project) they do nothing and warn of nothing; a configured board that
+# fails keeps its warnings.
+function Test-BoardConfigured {
+    return (Get-BoardSettings).ProjectNumber -gt 0
+}
+
 # The board's owner (a decision): the configured one, unless it is unset or @me — gh
 # project does not resolve @me in GHA context, so the repository's owner stands in, and
 # @me only when that is unset too.
@@ -304,6 +311,19 @@ function Get-ProjectOwner {
     if ($Configured -and $Configured -ne '@me') { return $Configured }
     if ($RepositoryOwner) { return $RepositoryOwner }
     return '@me'
+}
+
+# Pure: whether a project of an owner of account type -OwnerType (Get-OwnerType) has a board —
+# the one decision start.ps1 and setup.ps1 share. 'board' for an organization; 'none' for a
+# user account, whose board no GitHub App can reach (SECURITY.md § GitHub App); 'stop' for
+# any other answer, '' (unreadable) included.
+function Get-BoardDecision {
+    param([string]$OwnerType = '')
+    switch ($OwnerType) {
+        'Organization' { return 'board' }
+        'User'         { return 'none' }
+        default        { return 'stop' }
+    }
 }
 
 # Pure: which board .env names, from its KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER

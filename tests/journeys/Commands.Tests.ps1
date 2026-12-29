@@ -309,7 +309,7 @@ Describe 'Command journey: setup' {
         $run.Exit | Should -Be 0 -Because $run.Output
         $global:FakeGitHub.Project.Owner | Should -Be $owner
         $global:FakeGitHub.Project.Title | Should -Be $name
-        @($global:FakeGitHub.Calls)[0] | Should -Be "gh project create --owner $owner --title $name --format json"
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project *' })[0] | Should -Be "gh project create --owner $owner --title $name --format json"
         $board = Get-FakeBoardSettings
         $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
         foreach ($key in $board.Keys) {
@@ -499,8 +499,43 @@ Describe 'Command journey: setup' {
         $run.Error | Should -Match ('^Failed to list project fields: ' + [regex]::Escape($ghSays))
         @($global:FakeGitHub.Variables.Keys | Where-Object { $_ -like 'KANBAN_*' }) | Should -BeNullOrEmpty
         Test-Path -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -BeFalse
-        # The field list is setup's first gh call: it reads no token and checks no scopes.
-        @($global:FakeGitHub.Calls)[0] | Should -BeLike 'gh project field-list *'
+        # Setup reads the owner's account type, then the field list: it reads no token and checks no scopes.
+        @($global:FakeGitHub.Calls)[0] | Should -BeLike 'gh api users/octo *'
+        @($global:FakeGitHub.Calls)[1] | Should -BeLike 'gh project field-list *'
+    }
+
+    It 'on a user account''s repository leaves the board out, says so once, and does the rest' {
+        $settings = "PORT=8000`nKANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n"
+        $script:repo = Start-Journey -Name 'Commands: setup on a user account' -Files @{ '.env' = $settings }
+        $global:FakeGitHub.OwnerTypes['octo'] = 'User'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project *' -or $_ -like 'gh api graphql*' }) | Should -BeNullOrEmpty
+        Get-Content -LiteralPath (Join-Path $script:repo.Work '.env') -Raw | Should -BeExactly $settings
+        @($global:FakeGitHub.Variables.Keys) | Should -Be @('KANBAN_RUNNER_PROFILE')
+        $global:FakeGitHub.Variables['KANBAN_RUNNER_PROFILE'] | Should -Be 'hosted'
+        @($run.Output -split "`n" | Where-Object { $_ -match 'board' }) | Should -HaveCount 1
+        $run.Output | Should -Match 'octo is a personal account, which has no board: the issue list with its labels shows the state'
+        foreach ($label in Get-StateLabelTable) { $global:FakeGitHub.RepoLabels.Contains($label.Name) | Should -BeTrue }
+        Get-Content -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -Contain "AGENTS.md @$($global:FakeGitHub.Login)"
+        Assert-FakeGitHubClean
+    }
+
+    It 'stops before any change when it cannot read the owner''s account type' {
+        $settings = "KANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n"
+        $script:repo = Start-Journey -Name 'Commands: setup with an unreadable owner' -Files @{ '.env' = $settings }
+        $global:FakeGitHub.OwnerTypes['octo'] = ''
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $run.Error | Should -Match ([regex]::Escape('Could not read what kind of account octo is (gh api users/octo)'))
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        Get-Content -LiteralPath (Join-Path $script:repo.Work '.env') -Raw | Should -BeExactly $settings
+        Test-Path -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -BeFalse
+        Assert-FakeGitHubClean
     }
 
     It 'stops and says where .env should be when the repository has none, and writes nothing' {
@@ -1739,7 +1774,7 @@ Describe 'Command journey: start' {
             $global:FakeGitHub.RepoSettings['name'] = 'sandbox'
             $global:FakeGitHub.RepoSettings['is_template'] = $true
             $global:FakeGitHub.Project = $null
-            # The orchestrator signs in as a GitHub App, so a project is an organization's.
+            # The login's own account, and an organization the login is a member of.
             $global:FakeGitHub.CreatableOwners = @('owner', 'acme-org')
             # A runner may have no git identity of its own for the setup commit.
             $repo | Add-Member -NotePropertyName Identity -NotePropertyValue @{}
@@ -1763,8 +1798,8 @@ Describe 'Command journey: start' {
 
         # git against the new repository's bare remote.
         function Invoke-NewRemoteGit {
-            param([string[]]$GitArgs)
-            return @(& git --git-dir $global:FakeGitHub.Repos['acme-org/acme'].Remote @GitArgs 2>$null)
+            param([string[]]$GitArgs, [string]$Slug = 'acme-org/acme')
+            return @(& git --git-dir $global:FakeGitHub.Repos[$Slug].Remote @GitArgs 2>$null)
         }
     }
 
@@ -2070,6 +2105,46 @@ Describe 'Command journey: start' {
         $global:FakeGitHub.Project.Number | Should -Be $board
         $new.Protection.enforce_admins | Should -BeTrue
         $again.Output | Should -Match ([regex]::Escape('Add the Actions variable GH_APP_CLIENT_ID to acme-org/acme'))
+        Assert-FakeGitHubClean
+    }
+
+    It 'starts on the login''s own account, <Case>: no board, no collaborator call, and the missing secrets and variable named' -ForEach @(
+        @{ Case = 'public, with no owner given'; Private = $false; Given = @{}; Env = '' }
+        @{ Case = 'private, with the owner in another case and a .env naming a board of that account'; Private = $true
+           Given = @{ Owner = 'OWNER' }; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=owner`n" }
+    ) {
+        $script:repo = Start-TemplateJourney -Name "Commands: start on the login's own account, $Case"
+        $folder = Join-Path $script:repo.Root 'acme'
+        if ($Env) { [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), $Env) }
+        # GitHub refuses branch protection to a private repository of a free personal account.
+        $global:FakeGitHub.RefuseProtection = $Private
+
+        $run = Invoke-Command start -Arguments (@{ Name = 'acme'; Path = $folder; Private = $Private; Root = $script:repo.Work } + $Given)
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $new = $global:FakeGitHub.Repos['owner/acme']
+        $new.RepoSettings.visibility | Should -Be $(if ($Private) { 'private' } else { 'public' })
+        Invoke-NewRemoteGit @('log', '--format=%s', 'refs/heads/main') -Slug 'owner/acme' | Should -HaveCount 2
+        Invoke-NewRemoteGit @('show', 'refs/heads/main:pyproject.toml') -Slug 'owner/acme' | Should -Contain 'name = "acme"'
+        foreach ($label in Get-StateLabelTable) { $new.RepoLabels.Contains($label.Name) | Should -BeTrue }
+
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project *' -or $_ -like 'gh api graphql*' }) | Should -BeNullOrEmpty
+        @($new.Variables.Keys) | Should -Be @('KANBAN_RUNNER_PROFILE')
+        Get-Content -LiteralPath (Join-Path $folder '.env') -Raw | Should -Be "PORT=8000`nKANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n"
+        @([regex]::Matches($run.Output, 'has no board')) | Should -HaveCount 1
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like '*/collaborators/*' }) | Should -BeNullOrEmpty
+        if ($Private) {
+            $new.Protection | Should -BeNullOrEmpty
+            @([regex]::Matches($run.Output, 'no branch protection')) | Should -HaveCount 1
+        } else {
+            $new.Protection.enforce_admins | Should -BeTrue
+        }
+        $slug = @($global:FakeGitHub.Repos.Keys)[0]
+        $lines = @($run.Output -split "`n" | Where-Object { $_.Trim() })
+        $lines[-3..-1] | Should -Be @(
+            "Add the Actions secret CLAUDE_CODE_OAUTH_TOKEN to $slug — SECURITY.md § Secrets"
+            "Add the Actions secret GH_APP_PRIVATE_KEY to $slug — SECURITY.md § Secrets"
+            "Add the Actions variable GH_APP_CLIENT_ID to $slug — SECURITY.md § GitHub App")
         Assert-FakeGitHubClean
     }
 

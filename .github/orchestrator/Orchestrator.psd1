@@ -133,6 +133,13 @@
         # and KANBAN_PROJECT_OWNER): setup.ps1 uses or creates the board by it, and
         # start.ps1 by it puts a new project on the board of the repository it runs in (#617)
         'Resolve-BoardChoice'
+        # Whether a project has a board, from its owner's account type (#720): setup.ps1 reads
+        # the type and leaves the board out on a user account; start.ps1 gets the same decision
+        # from Get-ProjectStart
+        'Get-BoardDecision'
+        'Get-OwnerType'
+        # start.ps1 reads the owner of the board its .env names, @me as the login (#720)
+        'Get-ProjectOwner'
 
         # start.ps1 reads the owner and name of a resumed clone's origin (#714)
         'Get-SlugFromRemoteUrl'

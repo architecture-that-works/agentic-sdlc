@@ -61,16 +61,14 @@ def test_signs_in_as_the_app_and_holds_no_stored_token() -> None:
     steps = re.split(
         r"(?=^      - )", CODE.split("    steps:", 1)[1], flags=re.MULTILINE
     )[1:]
-    assert "id: app-route" in steps[0]
-    assert "github.event.repository.owner.type" in steps[0]
-    assert "id: app-token" in steps[1]
+    assert "id: app-token" in steps[0]
     assert re.search(
         r"uses: actions/create-github-app-token@[0-9a-f]{40} # v\d+\.\d+\.\d+$",
-        steps[1],
+        steps[0],
         re.MULTILINE,
     )
-    assert "owner:" not in steps[1] and "repositories:" not in steps[1]
-    assert [s for s in steps if "GH_APP_PRIVATE_KEY" in s] == [steps[1]]
+    assert "owner:" not in steps[0] and "repositories:" not in steps[0]
+    assert [s for s in steps if "GH_APP_PRIVATE_KEY" in s] == [steps[0]]
     checkout = [s for s in steps if "actions/checkout@" in s]
     assert len(checkout) == 1
     assert "persist-credentials: false" in checkout[0]

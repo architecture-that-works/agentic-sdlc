@@ -2,10 +2,11 @@
 <#
     Decision table — start.ps1 before it creates anything: a row per stop. The
     .env of the repository it runs in names a board for new projects by both
-    KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER or by neither, never by one. The
+    KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER or by neither, never by one, and a named
+    board belongs to the new repository's owner ('@me' read as the login). The
     template is the repository the Command runs in when it is a template repository,
     else the template it was created from; the new repository is <owner>/<name>, the owner defaulting to the login, and
-    that owner must be an organization (the orchestrator signs in as a GitHub App), and
+    that owner must be an organization or the login itself, its account type readable, and
     your login — the creator, made a direct collaborator later — must be readable. Each
     row runs the Command in-process on the fake GitHub and asserts exit 1, the line that
     says which stop it was, no change on the fake GitHub, no folder, and no generate call (one, refused, when GitHub refuses the owner).
@@ -28,10 +29,10 @@ Describe 'Decision: start stops before it creates anything' {
     It '<Case> — stops with "<Says>"' -ForEach @(
         @{ Case = 'the name is taken'; Says = 'acme-org/acme already exists'
            Owner = 'acme-org'; Template = @{ is_template = $true }; Others = @{ 'acme-org/acme' = @{} } }
-        @{ Case = 'the owner defaults to the login, a user account'; Says = 'owner is a user account — the orchestrator signs in as a GitHub App'
-           Template = @{ is_template = $true }; Others = @{} }
-        @{ Case = 'the owner given is a user account'; Says = 'someone is a user account'
-           Owner = 'someone'; Users = @('someone'); Template = @{ is_template = $true }; Others = @{} }
+        @{ Case = 'the owner given is another person''s user account'; Says = 'someone is another person''s user account'
+           Owner = 'someone'; OwnerType = 'User'; Template = @{ is_template = $true }; Others = @{} }
+        @{ Case = 'the owner''s account type cannot be read'; Says = 'Could not read what kind of account acme-org is (gh api users/acme-org)'
+           Owner = 'acme-org'; OwnerType = ''; Template = @{ is_template = $true }; Others = @{} }
         @{ Case = 'the repository it runs in is no template and was created from none'; Says = 'octo/sandbox is not a template repository'
            Template = @{ is_template = $false }; Others = @{} }
         @{ Case = 'the template it was created from is no longer a template repository'; Says = 'octo/template is not a template repository'
@@ -45,7 +46,7 @@ Describe 'Decision: start stops before it creates anything' {
         $script:repo = Start-Journey -Name "Decision: start — $Case"
         foreach ($k in $Template.Keys) { $global:FakeGitHub.RepoSettings[$k] = $Template[$k] }
         foreach ($slug in $Others.Keys) { $null = Add-FakeRepository -Slug $slug -Settings $Others[$slug] }
-        foreach ($user in @($Users)) { if ($user) { $global:FakeGitHub.OwnerTypes[$user] = 'User' } }
+        if ($null -ne $OwnerType) { $global:FakeGitHub.OwnerTypes[$Owner] = $OwnerType }
         if ($NoLogin) { $global:FakeGitHub.Login = '' }
         $folder = Join-Path $script:repo.Root 'acme'
 
@@ -65,25 +66,37 @@ Describe 'Decision: start stops before it creates anything' {
         Assert-FakeGitHubClean
     }
 
-    It 'stops when the .env it runs in <Case>, before it reads anything' -ForEach @(
+    It 'stops when the .env it runs in <Case>' -ForEach @(
         @{ Case = 'sets only KANBAN_PROJECT_NUMBER'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=`n"
-           Says = 'KANBAN_PROJECT_NUMBER is set in' }
+           Owner = 'acme-org'; Says = @('KANBAN_PROJECT_NUMBER is set in', 'set both to start every new project on that board') }
         @{ Case = 'sets only KANBAN_PROJECT_OWNER'; Env = "KANBAN_PROJECT_OWNER=acme-org`n"
-           Says = 'KANBAN_PROJECT_OWNER is set in' }
+           Owner = 'acme-org'; Says = @('KANBAN_PROJECT_OWNER is set in', 'set both to start every new project on that board') }
+        @{ Case = 'names another account''s board for an organization''s project'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=other-org`n"
+           Owner = 'acme-org'; Says = @('names a board of other-org', 'the new repository belongs to acme-org') }
+        @{ Case = 'names an organization''s board for a project on the login''s own account'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=acme-org`n"
+           Owner = ''; Says = @('names a board of acme-org', 'the new repository belongs to owner') }
+        @{ Case = 'names the board of @me, the login, for an organization''s project'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=@me`n"
+           Owner = 'acme-org'; Says = @('names a board of owner', 'the new repository belongs to acme-org') }
+        @{ Case = 'names another account''s board, with -Resume'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=other-org`n"
+           Owner = 'acme-org'; Resume = $true; Says = @('names a board of other-org', 'the new repository belongs to acme-org') }
     ) {
         $script:repo = Start-Journey -Name "Decision: start — the .env $Case"
         $global:FakeGitHub.RepoSettings['is_template'] = $true
         [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), $Env)
         $folder = Join-Path $script:repo.Root 'acme'
+        if ($Resume) {
+            $null = Add-FakeRepository -Slug 'acme-org/acme' -Remote $script:repo.Remote -Settings @{
+                clone_url = $script:repo.Remote; template_repository = [ordered]@{ full_name = $global:FakeGitHub.Repo }
+            }
+        }
 
         $global:LASTEXITCODE = 0
-        $lines = & $script:Start -Name acme -Owner acme-org -Path $folder -Root $script:repo.Work *>&1
+        $lines = & $script:Start -Name acme -Owner $Owner -Path $folder -Root $script:repo.Work -Resume:([bool]$Resume) *>&1
         $exit = $LASTEXITCODE
         $output = @($lines | ForEach-Object { "$_" }) -join "`n"
 
         $exit | Should -Be 1 -Because $output
-        $output | Should -Match ([regex]::Escape($Says))
-        $output | Should -Match 'set both to start every new project on that board'
+        foreach ($part in $Says) { $output | Should -Match ([regex]::Escape($part)) }
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
         @($global:FakeGitHub.Calls | Where-Object { $_ -like '*/generate*' }) | Should -HaveCount 0
         Test-Path -LiteralPath $folder | Should -BeFalse

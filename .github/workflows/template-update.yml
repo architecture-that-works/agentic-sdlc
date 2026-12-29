@@ -34,19 +34,7 @@ jobs:
   template-update:
     runs-on: ubuntu-latest
     steps:
-      # The sign-in (SECURITY.md § GitHub App): a repository owned by a user account stops
-      # here naming the cause; the token step is the one step that holds the private key.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
+      # The sign-in (SECURITY.md § GitHub App): the one step that holds the private key.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0

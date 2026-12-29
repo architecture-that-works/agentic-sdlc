@@ -51,11 +51,11 @@ one map, and everything in [`.out-of-scope.md`](.out-of-scope.md).
 
 ### 1. Refine
 
-Starts when you open the issue. It reads the issue and settles its language, boundaries and
-open questions. **Writes:** the Agent Brief (problem, interfaces, constraints, out of scope) and
-the Decisions section into the issue body, and adds the issue to the board in Backlog.
-**Waits:** when a question is open, it lists each one with a recommended answer and labels the
-issue `human:decision`. Reply in a plain comment: `ok` accepts every recommendation, `1B` picks
+Starts when you open the issue. It reads the issue and settles its language, boundaries and open
+questions. **Writes:** the Agent Brief (problem, interfaces, constraints, out of scope) and the
+Decisions section into the issue body, and adds the issue to the board, if there is one, in
+Backlog. **Waits:** when a question is open, it lists each one with a recommended answer and labels
+the issue `human:decision`. Reply in a plain comment: `ok` accepts every recommendation, `1B` picks
 an option, `2: own words` gives your own answer. Your reply starts refine again. When nothing is
 open, the flow goes straight on to architect.
 
@@ -99,9 +99,9 @@ comment starts a new round.
 
 ## Set it up
 
-Six steps take you from the template to a first issue. The orchestrator signs in as a GitHub App
-of your organization, so the project belongs to an organization: a repository on a user account
-is not supported ([`SECURITY.md`](SECURITY.md) § GitHub App says why, and how to move one). A
+Six steps take you from the template to a first issue, on your own GitHub account or in an
+organization. The route is the same for both; a project on a personal account has no board, and
+its issue list with its labels shows the state ([`SECURITY.md`](SECURITY.md) § GitHub App). A
 secret's value is always typed at a prompt or read from a file, never put on a command line.
 
 ### Step 1 — Install the tools and sign in
@@ -113,11 +113,12 @@ secret's value is always typed at a prompt or read from a file, never put on a c
 - The Claude Code CLI, [`claude`](https://code.claude.com/docs/en/setup), which makes the Claude
   token in step 3.
 
-Sign in to GitHub and add the board and workflow scopes:
+Sign in to GitHub and add the workflow scope, and in an organization the board's scope too:
 
 ```bash
 gh auth login
-gh auth refresh -s project,workflow
+gh auth refresh -s workflow          # on your own account
+gh auth refresh -s project,workflow  # in an organization
 ```
 
 Which `gh` scope each later step needs, and why, is listed once in
@@ -128,14 +129,16 @@ Which `gh` scope each later step needs, and why, is listed once in
 In a clone of this template, run:
 
 ```bash
-pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> -Description <text> -Path <folder>
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>] -Description <text> -Path <folder>
 ```
 
-It creates `<org>/<name>` from the template, clones it into `<folder>`, runs setup, pushes the
+Leave `-Owner` out to start on your own account; give it to start in an organization. The command
+creates `<owner>/<name>` from the template, clones it into `<folder>`, runs setup, pushes the
 commit setup wrote and protects the default branch. The project starts from the template's newest
 release, at version `0.1.0`. Add `-Private` for a private repository; on GitHub's Free plan its protect step warns that
 there is no branch protection and the start still finishes (`SECURITY.md` § Private repository on GitHub Free). It
-stops before creating anything when the owner is not an organization or the name is taken.
+stops before creating anything when the owner is another person's account, the name is taken, or
+the `.env` of the clone you run it in names a board of another account.
 When a later step fails, it prints the same command with `-Resume`, which finishes the job.
 
 It ends with one line for each secret and variable the new repository cannot read yet:
@@ -154,11 +157,13 @@ newer template (the guide's § Take a newer template) never overwrites them.
 
 ### Step 3 — Make the App and the Claude token
 
-Once per organization, an owner of the organization makes both; every later project reuses them.
+Once per account: you make both for your personal account, or an owner of the organization makes
+them for the organization. A personal account's App and token are its own, separate from any
+organization's; every later project of the same account reuses them.
 
-- **The GitHub App:** create it and install it on the organization's repositories as
-  [`SECURITY.md`](SECURITY.md) § GitHub App says — its permissions, no webhook, where to install
-  it. Then make its private key (§ GitHub App › Its key), which downloads a `.pem` file, and
+- **The GitHub App:** create it and install it on the account's repositories as
+  [`SECURITY.md`](SECURITY.md) § GitHub App says — it starts with a link that fills in GitHub's
+  form. Then make its private key (§ GitHub App › Its key), which downloads a `.pem` file, and
   copy its **Client ID** from the settings page for your GitHub App.
 - **`CLAUDE_CODE_OAUTH_TOKEN`:** run `claude setup-token` and approve in the browser. It prints
   a one-year token once and saves it nowhere, so keep the terminal open for step 4.
@@ -178,8 +183,8 @@ paste it at the prompt; the key is read from its file. Delete the `.pem` file af
 
   This needs one more scope on your `gh` login (the guide's § The `gh` login); without it
   GitHub answers 403. Add it first with `gh auth refresh -s admin:org`.
-- **In the repository** (a private repository on GitHub Free, which cannot read organization
-  secrets):
+- **In the repository** (every repository on a personal account, which has no shared secrets; and
+  an organization's private repository on GitHub Free, which cannot read organization secrets):
 
   ```bash
   gh secret set GH_APP_PRIVATE_KEY --repo <owner>/<name> < <key>.pem
@@ -205,22 +210,20 @@ gh api --paginate repos/<owner>/<name>/actions/variables --jq '.variables[].name
 gh api --paginate repos/<owner>/<name>/actions/organization-variables --jq '.variables[].name'
 ```
 
-Of each pair, the first lists the repository's own names, the second the organization's shared
-with it. GitHub never shows a secret's value, only its name.
+Of each pair, the first lists the repository's own names, the second the organization's shared with
+it; on a personal account only the first of each pair applies. GitHub never shows a secret's value,
+only its name.
 
 ### Step 6 — Check it with a first issue
 
-Open an issue in the new repository, with no label. One issue tests the App, the Claude token
-and the board: its run makes the App's token, first asks Claude whether it answers, and puts the
-issue on the board. Find the run under **Actions → Orchestrator**, named `refine #<n> <title>`.
+Open an issue in the new repository, with no label. One issue tests the App and the Claude token:
+its run makes the App's token and first asks Claude whether it answers. In an organization it tests
+the board too, and puts the issue on it. Find the run under **Actions → Orchestrator**, named
+`refine #<n> <title>`.
 
 - **It works:** the run is green. The issue body holds the Agent Brief and the sections after
-  it, the issue is in **Backlog** on the board, it is labelled `agent:backlog` or
-  `human:decision`, and every comment on it is written by the App (`<app-slug>[bot]`).
-- **The repository is on a user account:** the run is red at its first step,
-  **Check the sign-in route**: `<owner>/<name> is owned by a user account. The orchestrator
-  signs in as a GitHub App, which needs a repository owned by an organization`. Move it as
-  [`SECURITY.md`](SECURITY.md) § GitHub App › Organizations only says.
+  it, it is labelled `agent:backlog` or `human:decision`, and every comment on it is written by
+  the App (`<app-slug>[bot]`). In an organization the issue is also in **Backlog** on the board.
 - **`GH_APP_CLIENT_ID` or `GH_APP_PRIVATE_KEY` is missing:** the run is red
   at **Make the App's token for this repository**: `The 'client-id' (or deprecated 'app-id')
   input must be set to a non-empty string`, or the same for `'private-key'`. Check step 5, then

@@ -2186,8 +2186,8 @@ function Read-BoardCard {
     param([int]$IssueNumber)
     if ($script:_CachedCards.ContainsKey($IssueNumber)) { return $script:_CachedCards[$IssueNumber] }
     if ($script:_BoardReadFailed) { return $null }
+    if (-not (Test-BoardConfigured)) { return $null }
     $board = Get-BoardSettings
-    if ($board.ProjectNumber -le 0) { return $null }
     if (-not (Get-ResolvedOwner)) { $script:_BoardReadFailed = $true; return $null }
 
     $repoOwner, $repoName = "$KanbanRepo" -split '/', 2
@@ -2286,6 +2286,7 @@ function Test-LaneCurrent {
 
 function Move-ToLane {
     param([int]$IssueNumber, [string]$OptionId, [string]$LaneName)
+    if (-not (Test-BoardConfigured)) { return }
     if (-not $OptionId) {
         Write-Log "  Lane option ID not configured for '$LaneName' — skipping. Run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
         return
@@ -2404,6 +2405,7 @@ function Test-EstimateOnScale {
 
 function Set-ProjectEstimate {
     param([int]$IssueNumber, [int]$Estimate)
+    if (-not (Test-BoardConfigured)) { return }
     if (-not (Test-EstimateOnScale -Estimate $Estimate -Scale (Get-EstimateScale))) {
         Write-Log "  ⚠️ Estimate $Estimate is not on the scale ($($EstimateScale -join ', ')) — not set." -Color Yellow
         return
@@ -2426,6 +2428,7 @@ function Set-ProjectEstimate {
 
 function Set-ProjectPriority {
     param([int]$IssueNumber, [string]$Priority)
+    if (-not (Test-BoardConfigured)) { return }
     $fieldId = (Get-BoardSettings).PriorityFieldId
     if (-not $fieldId) {
         Write-Log "  ⚠️ KANBAN_PRIORITY_FIELD_ID not configured — run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
@@ -2923,15 +2926,17 @@ function Get-StartOwner {
     return $(if ($owner) { $owner } else { $Creator })
 }
 
-# Decision: why owner -Owner of account type -Type ('' when unreadable) stops the start —
-# the orchestrator signs in as a GitHub App, which reaches only an organization's board;
-# '' for an organization.
+# Decision: why owner -Owner, whose board decision is -Board (Get-BoardDecision), stops the
+# start of -Login — its account type could not be read, or it is another person's user
+# account; '' for an organization or the login's own account (case aside).
 function Get-OwnerStop {
-    param([string]$Owner, [string]$Type = '')
-    if ($Type -eq 'Organization') { return '' }
-    $what = if ($Type) { "a $($Type.ToLowerInvariant()) account" } else { 'not readable (gh api users/' + $Owner + ')' }
-    return ("$Owner is $what — the orchestrator signs in as a GitHub App, which needs a repository " +
-        "owned by an organization: pass -Owner <organization> (SECURITY.md § GitHub App)")
+    param([string]$Owner, [string]$Login, [string]$Board)
+    if ($Board -eq 'stop') { return "Could not read what kind of account $Owner is (gh api users/$Owner)" }
+    if ($Board -eq 'none' -and $Owner -ne $Login) {
+        return ("$Owner is another person's user account — pass -Owner <organization>, " +
+            "or leave -Owner out to start on your own account, $Login")
+    }
+    return ''
 }
 
 # Decision: what the read of the new repository -Slug (-Target, Read-RestRepository's
@@ -2953,19 +2958,22 @@ function Get-TargetStop {
 }
 
 # What start.ps1 starts from, read without writing anything: { Stop; Template; Owner;
-# Slug; Creator; Repository }. Creator is your gh login, read even when -Owner is given:
-# start makes it a direct collaborator of the new repository (Add-ProjectCollaborator). Stop is '' when the start may go on, otherwise why it may not.
+# Slug; Creator; Board; Repository }. Board is the owner's board decision
+# (Get-BoardDecision): 'board' for an organization, 'none' for a user account. Creator is
+# your gh login, read even when -Owner is given: start makes it a direct collaborator of an
+# organization's repository (Add-ProjectCollaborator). Stop is '' when the start may go on,
+# otherwise why it may not.
 # The template is the repository of the run context when it is a template repository,
 # otherwise the template it was created from (template_repository), so a project can
 # start the next one; either way its is_template must be true. The new repository is
 # <Owner>/<Name>, the Owner given or else your gh login, and that owner must be an
-# organization (the orchestrator's GitHub App reaches no board on a user account):
+# organization or your own account (Get-OwnerStop):
 # a fresh start needs the name free (404). -Resume needs it
 # taken by a repository created from that same template, and returns it as Repository
 # { Slug; CloneUrl; DefaultBranch }, the shape New-ProjectRepository returns.
 function Get-ProjectStart {
     param([Parameter(Mandatory)][string]$Name, [string]$Owner = '', [switch]$Resume)
-    $result = [pscustomobject]@{ Stop = ''; Template = ''; Owner = ''; Slug = ''; Creator = ''; Repository = $null }
+    $result = [pscustomobject]@{ Stop = ''; Template = ''; Owner = ''; Slug = ''; Creator = ''; Board = ''; Repository = $null }
     $stop = { param($Message) $result.Stop = $Message; return $result }
 
     $template = (Get-OrchestratorContext).Repo
@@ -2989,7 +2997,8 @@ function Get-ProjectStart {
     $owner = Get-StartOwner -Owner $Owner -Creator $creator
     $result.Owner = $owner
     $result.Slug  = "$owner/$Name"
-    $why = Get-OwnerStop -Owner $owner -Type (Get-OwnerType -Owner $owner)
+    $result.Board = Get-BoardDecision -OwnerType (Get-OwnerType -Owner $owner)
+    $why = Get-OwnerStop -Owner $owner -Login $creator -Board $result.Board
     if ($why) { return & $stop $why }
 
     $target = Read-RestRepository -Slug $result.Slug

@@ -81,7 +81,8 @@
     secret-listing reads answer per slug (404 for an unknown one); `gh variable set`
     takes the repository of the current location's origin, `gh label create` its --repo.
     An owner is a user account when it is the login, an organization otherwise, unless
-    OwnerTypes names it (the `users/<owner>` read start.ps1 makes).
+    OwnerTypes names it (the `users/<owner>` read start.ps1 and setup.ps1 make); an entry
+    of '' makes that read fail (HTTP 502).
 
     Each repository holds its direct collaborators (Collaborators: login → permission).
     `PUT repos/<slug>/collaborators/<login> -f permission=<p>` answers as GitHub does: for
@@ -250,7 +251,7 @@ function New-FakeGitHub {
         Secrets        = @()          # the names of the repository's Actions secrets
         OrgSecrets     = @()          # the names of the organization secrets every repository can read
         OrgVariables   = @()          # the names of the organization variables every repository can read
-        OwnerTypes     = @{}          # owner → 'User' | 'Organization', over the default (the login a user, others organizations)
+        OwnerTypes     = @{}          # owner → 'User' | 'Organization' | '' (the read fails), over the default (the login a user, others organizations)
         App            = ''           # the slug of the GitHub App the orchestrator writes as (Set-FakeAppIdentity); '' = the login
         Repos          = [ordered]@{} # slug → the record of every other repository (Add-FakeRepository)
         Dispatches     = [System.Collections.Generic.List[object]]::new()
@@ -1259,7 +1260,10 @@ function Invoke-FakeGhRoute {
             if ($path -eq 'user' -and $jq -eq $global:FakeGhJq.Login) { return $fake.Login }
             # An account's type: a user account for the login, an organization for any other owner.
             if ($path -match '^users/([^/]+)$' -and $jq -eq $global:FakeGhJq.OwnerType) {
-                if ($fake.OwnerTypes.ContainsKey($Matches[1])) { return $fake.OwnerTypes[$Matches[1]] }
+                if ($fake.OwnerTypes.ContainsKey($Matches[1])) {
+                    if (-not $fake.OwnerTypes[$Matches[1]]) { Stop-FakeGh 1 'gh: Bad Gateway (HTTP 502)' }
+                    return $fake.OwnerTypes[$Matches[1]]
+                }
                 return $(if ($Matches[1] -eq $fake.Login) { 'User' } else { 'Organization' })
             }
             if ($path -match '^repos/([^/]+/[^/]+)$' -and -not $jq) {
