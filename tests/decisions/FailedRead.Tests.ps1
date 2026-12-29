@@ -6,8 +6,9 @@
     of it (Read-IssueBody), the carrier read on top of that (Get-IssueState), the start
     rule's state read (Test-RunMayStart), the comment-list read (Read-IssueComments), the label read (Get-IssueLabel),
     the close read (Get-IssueClose), the dependency-summary read (Get-IssueDependencySummary)
-    a split parent's child read (Get-SplitChild, through Close-SplitParent, #656) and ship's
-    changed-files read (Get-PRPath, #708) each go through Invoke-GhRead: Invoke-GhRetry's attempts and back-off, then read_failed when the
+    a split parent's child read (Get-SplitChild, through Close-SplitParent, #656), ship's
+    changed-files read (Get-PRPath, #708) and the review's patch read (Read-PRPatch, #713)
+    each go through Invoke-GhRead: Invoke-GhRetry's attempts and back-off, then read_failed when the
     last attempt still exits non-zero — the step in plain words, the attempts made and
     gh's last output verbatim. A read that succeeds decides as before: an untrusted author
     is $false, a body with no AGENT-STATE block the default (unrefined) carrier, a block
@@ -37,6 +38,7 @@ BeforeAll {
         dependencies = 'issues/30 --jq \.issue_dependencies_summary'
         child    = 'issues/31 --jq \{state, state_reason, title\}'
         files    = 'pr diff 34 .*--name-only'
+        patch    = 'pr diff 34(?!.*--name-only)'
     }
 
     # Split issue 30 into child 31, still open: the carrier records the child (#523).
@@ -69,6 +71,7 @@ BeforeAll {
                     'dependencies' { Get-IssueDependencySummary -IssueNumber 30 }
                     'child'  { Close-SplitParent -IssueNumber 30 }
                     'files'  { , @(Get-PRPath -PRNumber 34) }
+                    'patch'  { Read-PRPatch -PRNumber 34 }
                 }
                 [pscustomobject]@{ Value = $value; Ended = $null }
             } catch {
@@ -98,10 +101,11 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'dependencies' }
         @{ Read = 'child' }
         @{ Read = 'files' }
+        @{ Read = 'patch' }
     ) {
         Add-FakeComment -Issue 30 -Body 'First name, please.'
         if ($Read -eq 'child') { Add-SplitChild }
-        if ($Read -eq 'files') { Add-ChangedFiles }
+        if ($Read -in 'files', 'patch') { Add-ChangedFiles }
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 1
 
         $result = Invoke-Read -Read $Read
@@ -131,6 +135,11 @@ Describe 'Decision: a GitHub read that fails' {
             'dependencies' { $result.Value.blocked_by | Should -Be 0 }
             'child'  { $result.Value | Should -Be 'waiting' -Because 'child #31 is still open' }
             'files'  { @($result.Value) | Sort-Object | Should -Be @('CONTEXT.md', 'docs/greet.md') }
+            'patch'  {
+                $result.Value | Should -BeOfType [string]
+                $result.Value | Should -Match '(?m)^diff --git .*CONTEXT\.md'
+                $result.Value | Should -Match '(?m)^diff --git .*docs/greet\.md'
+            }
         }
         @($global:FakeGitHub.Sleeps) | Should -Be @(10)
         Assert-JourneyClean
@@ -149,9 +158,10 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'dependencies'; Step = 'read issue #30 (dependencies)' }
         @{ Read = 'child';  Step = 'read child issue #31 of #30' }
         @{ Read = 'files';  Step = 'read the changed files of pull request #34' }
+        @{ Read = 'patch';  Step = 'read the patch of pull request #34' }
     ) {
         if ($Read -eq 'child') { Add-SplitChild }
-        if ($Read -eq 'files') { Add-ChangedFiles }
+        if ($Read -in 'files', 'patch') { Add-ChangedFiles }
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 3 -Message 'gh: Service Unavailable (HTTP 503) — try again later'
 
         $result = Invoke-Read -Read $Read
@@ -210,6 +220,21 @@ Describe 'Decision: a GitHub read that fails' {
         }
 
         @($result) | Should -Be $Expected
+    }
+
+    It 'a patch read that exits 0 keeps blank and indented lines and drops the error line' {
+        $result = InModuleScope Orchestrator {
+            Mock gh {
+                $global:LASTEXITCODE = 0
+                'diff --git a/docs/greet.md b/docs/greet.md'
+                ''
+                [System.Management.Automation.ErrorRecord]::new([Exception]::new('warning: slow'), 'gh', 'NotSpecified', $null)
+                '    indented  '
+            }
+            Read-PRPatch -PRNumber 34
+        }
+
+        $result | Should -BeExactly "diff --git a/docs/greet.md b/docs/greet.md`n`n    indented  "
     }
 
     It 'a dependency-summary read that exits 0 with <Case> is no summary — $null, nothing thrown' -ForEach @(

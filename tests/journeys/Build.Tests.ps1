@@ -911,6 +911,26 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'judges nothing when the patch of the pull request cannot be read' {
+        Add-FakeIssue -Number 39 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 39) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#39): describe the journeys'
+        # Only the patch read: the names read answers.
+        Set-FakeGhFailure -Match 'pr diff \d+(?!.*--name-only)' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
+
+        { Invoke-Orchestration -IssueNumber 39 -From implement } | Should -Throw '*Could not read the patch of pull request #*after 3 attempts:*HTTP 502*'
+
+        @(Get-FakeEngineCalls -Task Review) | Should -BeNullOrEmpty
+        Get-FakeStateLabel 39 | Should -Be 'agent:reviewing' -Because (Get-JourneyStory 39)
+        $pr = (Get-PullRequests)[0]
+        $pr.State   | Should -Be 'OPEN'
+        $pr.IsDraft | Should -BeTrue
+        @($pr.Reviews) | Should -BeNullOrEmpty
+        (Get-CarrierState 39).review_approval | Should -BeNullOrEmpty
+        @((Get-CarrierState 39).attempts | Where-Object { $_.reason }) | Should -BeNullOrEmpty -Because 'no attempt is counted as failed'
+        @(Get-FakeCommentHeadings 39 | Where-Object { $_ -like '🤖✅ Review Approved*' -or $_ -like '🤖❌*' -or $_ -like '🤖🔁*' -or $_ -like '🤖✅ Merged*' }) | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
     It 'stops a round whose issue the owner shipped meanwhile, and never opens a second pull request' {
         Add-FakeIssue -Number 26 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 26) -Labels @('agent:backlog')
         # The first attempt opens the PR; its CI fails.

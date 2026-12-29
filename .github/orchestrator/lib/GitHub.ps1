@@ -797,6 +797,17 @@ function Read-PRHead {
     return [pscustomobject]@{ State = "$($pr.state)"; Branch = "$($pr.ref)"; Sha = "$($pr.sha)" }
 }
 
+# The patch of pull request -PRNumber as one text, no line of it trimmed or dropped (#713).
+# A read that still fails after its retries throws read_failed; what gh writes to its error
+# stream is captured for that message only, never part of the patch.
+function Read-PRPatch {
+    param([Parameter(Mandatory)][int]$PRNumber)
+    $out = Invoke-GhRead -Step "read the patch of pull request #$PRNumber" -Block {
+        gh pr diff $PRNumber --repo $KanbanRepo 2>&1
+    }
+    return @($out | Where-Object { $_ -is [string] }) -join "`n"
+}
+
 # Every review of a pull request, oldest first, across every page: { id; state; login;
 # type; association; created_at (submitted); body }. state is APPROVED, CHANGES_REQUESTED,
 # COMMENTED, … as REST gives it. Throws on a failed read.

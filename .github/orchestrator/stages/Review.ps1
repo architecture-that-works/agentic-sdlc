@@ -19,6 +19,8 @@
     turn budget spent → ends on 'turns_spent' — the round fails at once.
     allowance spent   → ends on 'usage_limit' — the orchestrator pauses the issue.
     No checked answer → ends on 'failed'; the orchestrator records a failed attempt.
+    head commit or patch unreadable → ends on 'read_failed' before the engine is called;
+                       nothing is decided and the label stays.
 #>
 
 $ErrorActionPreference = 'Stop'
@@ -224,7 +226,7 @@ function Invoke-Review {
     $issue         = Read-Issue -IssueNumber $IssueNumber -What 'review'
     # Before the diff: a commit pushed while the review runs is never taken as approved.
     $headSha       = (Read-PRHead -PRNumber $PRNumber).Sha
-    $diff          = gh pr diff $PRNumber 2>&1 | Out-String
+    $diff          = Read-PRPatch -PRNumber $PRNumber
     $prDescription = gh pr view $PRNumber --json body --jq '.body' 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { $prDescription = '(the pull request description could not be read)' }
     $budget = Get-ReviewTurnBudget -Diff $diff -BaseTurns $OrchestratorConfig.MaxTurns_Review `
