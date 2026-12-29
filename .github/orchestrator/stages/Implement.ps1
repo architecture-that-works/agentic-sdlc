@@ -593,8 +593,9 @@ function Invoke-CommitAndPR {
 
     $commands = [System.Collections.Generic.List[object]]::new()
 
-    # Auto-format before staging so ruff format --check in CI always passes.
-    $fmtOut = uv run ruff format . 2>&1 | Out-String
+    # Auto-format before staging so ruff format --check in CI always passes. The agent could
+    # have changed the formatter or a commit hook, so both run without the withheld secrets.
+    $fmtOut = Invoke-WithoutWithheldSecrets { uv run ruff format . 2>&1 | Out-String }
     $commands.Add([pscustomobject]@{ Name = 'ruff'; Exit = $LASTEXITCODE })
     Write-Log "  ruff format: $($fmtOut.Trim())" -Color DarkGray
 
@@ -674,7 +675,7 @@ function Invoke-CommitAndPR {
         $msgFile = New-TemporaryFile
         try {
             $message | Out-File $msgFile.FullName -Encoding utf8
-            $commitOut = git commit -F $msgFile.FullName 2>&1 | Out-String
+            $commitOut = Invoke-WithoutWithheldSecrets { git commit -F $msgFile.FullName 2>&1 | Out-String }
             $commands.Add([pscustomobject]@{ Name = 'git commit'; Exit = $LASTEXITCODE })
             if ($LASTEXITCODE -ne 0) { throw "git commit failed for issue #${Number}:`n$commitOut" }
         } finally {

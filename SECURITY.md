@@ -242,9 +242,10 @@ recommends a personal access token and names the kind and scopes below.
   `gh secret set GH_BOARD_TOKEN --repo <owner>/<name>`, pasting the value at the prompt.
 - **What it reaches:** the `repo` scope reaches **every private repository of your account**, not
   only this project's. **The remaining risk:** the orchestrator takes the token out of the
-  environment of the agent and of the full test run, but an agent that deliberately looks for it in
-  the orchestrator's own process, which runs as the same user on the same machine, could still
-  find it. Leave the board out if you do not accept that.
+  environment of the agent, the full test run, and the formatter and commit that follow it. But an
+  agent that deliberately looks for it could still find it: in the orchestrator's own process,
+  which runs as the same user on the same machine, or through another program the orchestrator
+  starts later, such as a git hook on a push. Leave the board out if you do not accept that.
 - **What uses it:** the board calls of the orchestrator's runs, through one function
   (`Invoke-BoardCall`). It is no fallback for the App: comments, labels, branches, pull requests
   and merges never use it. A run step of `orchestrator.yml` that can reach the board gets it in its

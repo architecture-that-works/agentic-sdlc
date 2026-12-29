@@ -736,6 +736,12 @@ Describe 'Build journey' {
         Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#23): describe the journeys'
         Add-ReviewVerdict
         Set-FakeChecks -Conclusions @{ eval = 'skipped' }
+        # An agent can write a git hook: the commit's one says whether it finds the board token.
+        $hookLog = Join-Path $script:repo.Root 'pre-commit.log'
+        $hook    = Join-Path $script:repo.Work '.git/hooks/pre-commit'
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $hook)
+        Set-Content -LiteralPath $hook -Value "#!/bin/sh`necho `"token:`${GH_BOARD_TOKEN-none}`" >> '$hookLog'`n" -NoNewline
+        & chmod +x $hook
 
         Invoke-Orchestration -IssueNumber 23 -From implement
 
@@ -747,6 +753,7 @@ Describe 'Build journey' {
         Get-JourneyWrongSignIns | Should -BeNullOrEmpty
         # The full test run executes what the agent wrote: it finds no board token.
         $global:FakeTestCommandWithheld | Should -BeNullOrEmpty
+        @(Get-Content -LiteralPath $hookLog | Select-Object -Unique) | Should -Be @('token:none')
         $env:GH_BOARD_TOKEN | Should -Be 'board-token'
         $env:GH_TOKEN | Should -Be 'app-token'
         Get-JourneyBoardWarnings | Should -BeNullOrEmpty

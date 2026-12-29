@@ -309,8 +309,8 @@ function Get-BoardSettings {
     }
 }
 
-# Whether a board is configured: the one test every board operation reads. Without one they do nothing and warn of nothing; a configured board that
-# fails keeps its warnings.
+# Whether a board is configured: the one test every board operation reads. Without one they
+# do nothing and warn of nothing; a configured board that fails keeps its warnings.
 function Test-BoardConfigured {
     return (Get-BoardSettings).ProjectNumber -gt 0
 }
