@@ -22,11 +22,11 @@
                        KANBAN_PROJECT_OWNER, they are written into the clone's .env (again
                        on -Resume), so setup uses that existing board and creates none:
                        every new project started from here lands on one board. With both
-                       empty the clone's .env names no board, so setup creates one named
-                       after the repository. On your own account no board is written.
+                       empty the clone's .env names no board: in an organization setup
+                       creates one named after the repository, on your own account the
+                       project has none.
       3 setup          setup.ps1, with the run context pointed at the new repository. It
                        puts the files of the template's newest release into the project.
-                       On your own account it uses no board (SECURITY.md § GitHub App).
                        When it claimed nothing (a read failed, or an uncommitted change
                        would be lost) the start stops here, before the push and protect.
       4 commit and push  what setup wrote, as one commit pushed straight to the default
@@ -41,7 +41,9 @@
                        added at once, with no invitation; any other answer stops here.
                        Skipped on your own account, where GitHub reports you as OWNER.
       7 secrets        one line per orchestrator secret and variable the new repository
-                       cannot read (its own or its organization's).
+                       cannot read (its own or its organization's). The board token is one
+                       of them only when the project has a board on your own account
+                       (SECURITY.md § Board token).
     During steps 3–5 the run context names the new repository (GITHUB_REPOSITORY,
     GITHUB_DEFAULT_BRANCH, the clone as the current location, no KANBAN_* setting of this
     repository — the board of step 2 reaches setup only through the clone's .env); the environment and location are put back when it ends.
@@ -58,7 +60,7 @@
 
 .PARAMETER Owner
     The owner of the new repository: your own account, which is the default, or an
-    organization. A project on your own account has no board (SECURITY.md § GitHub App).
+    organization. A project on your own account has a board only when .env names one.
     When GitHub refuses that owner, nothing is created.
 
 .PARAMETER Description
@@ -142,8 +144,8 @@ function Get-CloneMismatch {
 # Pure: the board a new project starts on, from the Key/Value records of the .env of the
 # repository this runs in (-EnvPath names that file in the stop): its KANBAN_PROJECT_NUMBER
 # and KANBAN_PROJECT_OWNER, the last of each, by the one 'both or neither' rule
-# (Resolve-BoardChoice). Both set: that Number and Owner. Both empty: no board, so setup
-# creates one named after the repository. One without the other: a Stop.
+# (Resolve-BoardChoice). Both set: that Number and Owner. Both empty: no board, and setup
+# decides whether it creates one. One without the other: a Stop.
 function Get-NewProjectBoard {
     param([object[]]$Settings = @(), [string]$EnvPath = '.env')
     $number = @($Settings | Where-Object Key -eq 'KANBAN_PROJECT_NUMBER') | Select-Object -Last 1
@@ -155,7 +157,7 @@ function Get-NewProjectBoard {
         default       { '', '' }
     }
     $stop = if ($set) {
-        "$set is set in $EnvPath but $unset is not — set both to start every new project on that board, or leave both empty and each gets its own"
+        "$set is set in $EnvPath but $unset is not — set both to start every new project on that board, or leave both empty and each project in an organization gets its own"
     } else { '' }
     $use = $choice.Verdict -eq 'use'
     return [pscustomobject]@{
@@ -197,6 +199,13 @@ function Test-CommitsToPush {
     return [int]@($CountLines)[0] -gt 0
 }
 
+# Pure: the Actions secrets the new project needs — every -Stored name, and the -Optional
+# ones only for a project whose board (-HasBoard) a user owns (-OwnerType).
+function Get-WantedSecrets {
+    param([string[]]$Stored = @(), [string[]]$Optional = @(), [bool]$HasBoard, [string]$OwnerType = '')
+    return @($Stored) + @(if ($HasBoard -and $OwnerType -eq 'User') { $Optional })
+}
+
 # Pure: the names in -Wanted that are not in -Readable, in -Wanted order.
 function Select-UnreadableNames {
     param([string[]]$Wanted = @(), [string[]]$Readable = @())
@@ -218,6 +227,12 @@ function Test-EmptyFolder([string]$Dir) {
     return -not (Test-Path -LiteralPath $Dir) -or -not (Get-ChildItem -LiteralPath $Dir -Force | Select-Object -First 1)
 }
 
+# The Key/Value records of settings file -File, none when there is no such file.
+function Read-SettingsFile([string]$File) {
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return }
+    ConvertFrom-SettingsLines -Lines @(Get-Content -LiteralPath $File)
+}
+
 function Stop-Start([string]$Message) {
     Write-Host "❌ $Message" -ForegroundColor Red
     exit 1
@@ -230,8 +245,7 @@ if ($folderStop) { Stop-Start $folderStop }
 # The board for the new project is read from this repository's .env file itself, not from
 # the process environment, which the run strips of every KANBAN_* value.
 $RunningEnv = [System.IO.Path]::GetFullPath((Join-Path $(if ($Root) { $Root } else { Join-Path $PSScriptRoot '../..' }) '.env'))
-$runningSettings = if (Test-Path -LiteralPath $RunningEnv -PathType Leaf) { @(ConvertFrom-SettingsLines -Lines @(Get-Content -LiteralPath $RunningEnv)) } else { @() }
-$Board = Get-NewProjectBoard -Settings $runningSettings -EnvPath $RunningEnv
+$Board = Get-NewProjectBoard -Settings @(Read-SettingsFile $RunningEnv) -EnvPath $RunningEnv
 if ($Board.Stop) { Stop-Start $Board.Stop }
 $start = Get-ProjectStart -Name $Name -Owner $Owner -Resume:$Resume
 if ($start.Stop) { Stop-Start $start.Stop }
@@ -302,9 +316,8 @@ try {
         else { $null = New-Item -ItemType File -Path $envFile }
     }
     # The board this repository's .env names, written on every run (-Resume too) so a
-    # corrected board takes effect; setup then uses it and creates none. Never on a user
-    # account, whose project has no board.
-    if ($Board.Number -and $start.Board -eq 'board') {
+    # corrected board takes effect; setup then uses it and creates none.
+    if ($Board.Number) {
         Write-Host "📋 Putting $($repo.Slug) on board $($Board.Owner)/$($Board.Number), named in $RunningEnv..." -ForegroundColor Cyan
         Set-EnvVar $envFile 'KANBAN_PROJECT_NUMBER' "$($Board.Number)"
         Set-EnvVar $envFile 'KANBAN_PROJECT_OWNER'  $Board.Owner
@@ -351,7 +364,11 @@ try {
 
     $Step = @{ Number = 7; Name = 'secrets' }
     $readable  = @(Get-RepositorySecretNames -Repo $repo.Slug)
-    $missing   = @(Select-UnreadableNames -Wanted @(Get-OrchestratorSecretNames -Stored) -Readable $readable)
+    # The clone's own .env says whether the project has a board, also one named there by hand.
+    $hasBoard  = (Get-NewProjectBoard -Settings @(Read-SettingsFile $envFile)).Number -gt 0
+    $wanted    = @(Get-WantedSecrets -Stored @(Get-OrchestratorSecretNames -Stored) -Optional @(Get-OrchestratorSecretNames -Optional) `
+            -HasBoard $hasBoard -OwnerType $start.OwnerType)
+    $missing   = @(Select-UnreadableNames -Wanted $wanted -Readable $readable)
     $variables = @(Get-RepositoryVariableNames -Repo $repo.Slug)
     $unset     = @(Select-UnreadableNames -Wanted @(Get-OrchestratorVariableNames) -Readable $variables)
 } catch {

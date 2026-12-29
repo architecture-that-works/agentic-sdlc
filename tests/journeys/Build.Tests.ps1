@@ -729,6 +729,87 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'takes an issue on a user''s board from agent:backlog to shipped, the board token on every board call and nowhere else' {
+        Set-JourneyUserBoard
+        Add-FakeIssue -Number 23 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 23) -Labels @('agent:backlog')
+        Add-FakeBoardItem -Issue 23 -Status 'Backlog'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#23): describe the journeys'
+        Add-ReviewVerdict
+        Set-FakeChecks -Conclusions @{ eval = 'skipped' }
+        # An agent can write a git hook: the commit's one says whether it finds the board token.
+        $hookLog = Join-Path $script:repo.Root 'pre-commit.log'
+        $hook    = Join-Path $script:repo.Work '.git/hooks/pre-commit'
+        $null = New-Item -ItemType Directory -Force -Path (Split-Path $hook)
+        Set-Content -LiteralPath $hook -Value "#!/bin/sh`necho `"token:`${GH_BOARD_TOKEN-none}`" >> '$hookLog'`n" -NoNewline
+        & chmod +x $hook
+
+        Invoke-Orchestration -IssueNumber 23 -From implement
+
+        Get-FakeStateLabel 23 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 23)
+        (Get-PullRequests)[0].State | Should -Be 'MERGED'
+        @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board item ITEM_23 Status = *' }) |
+            Should -Be @('board item ITEM_23 Status = Implementing', 'board item ITEM_23 Status = Review', 'board item ITEM_23 Status = Shipped')
+        @($global:FakeGitHub.SignIns | Where-Object Board).Count | Should -BeGreaterThan 3
+        Get-JourneyWrongSignIns | Should -BeNullOrEmpty
+        # The full test run executes what the agent wrote: it finds no board token.
+        $global:FakeTestCommandWithheld | Should -BeNullOrEmpty
+        @(Get-Content -LiteralPath $hookLog | Select-Object -Unique) | Should -Be @('token:none')
+        $env:GH_BOARD_TOKEN | Should -Be 'board-token'
+        $env:GH_TOKEN | Should -Be 'app-token'
+        Get-JourneyBoardWarnings | Should -BeNullOrEmpty
+        Assert-JourneyClean
+    }
+
+    It 'ships an issue on a user''s board by its labels, with one warning, when the board token <Case>' -ForEach @(
+        @{ Case = 'is missing';            NoToken = $true;  Break = { };                                                       BoardCalls = 0 }
+        @{ Case = 'has expired';           NoToken = $false; Break = { $global:FakeGitHub.RefuseTokens.Add('board-token') };    BoardCalls = 1 }
+        @{ Case = 'lacks a needed scope';  NoToken = $false; BoardCalls = 1
+           Break = { $global:FakeGitHub.BoardTokenScopes = @('repo'); $global:FakeGitHub.RefuseBoard = $true } }
+        @{ Case = 'expires during the run'; NoToken = $false; BoardCalls = 3
+           Break = { Set-FakeSignInEnd -Token 'board-token' -Match 'project item-edit' -After 1 } }
+    ) {
+        Set-JourneyUserBoard -NoToken:$NoToken
+        Add-FakeIssue -Number 24 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 24) -Labels @('agent:backlog')
+        Add-FakeBoardItem -Issue 24 -Status 'Backlog'
+        & $Break
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#24): describe the journeys'
+        Add-ReviewVerdict
+        Set-FakeChecks -Conclusions @{ eval = 'skipped' }
+
+        Invoke-Orchestration -IssueNumber 24 -From implement
+        # The recovery pass at the end of the same process lists the board: no second warning.
+        $null = Invoke-Reconciliation -AfterRun
+
+        Get-FakeStateLabel 24 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 24)
+        (Get-PullRequests)[0].State | Should -Be 'MERGED'
+        @(Get-JourneyBoardWarnings) | Should -HaveCount 1
+        @(Get-JourneyBoardWarnings)[0] | Should -Match 'SECURITY\.md § Board token'
+        @($global:FakeGitHub.SignIns | Where-Object Board) | Should -HaveCount $BoardCalls -Because 'a refused sign-in is not tried again'
+        $global:FakeGitHub.Sleeps | Should -BeNullOrEmpty
+        @(Get-FakeCommentHeadings 24 | Where-Object { $_ -match '❌|🔁|(?i)board' }) | Should -BeNullOrEmpty
+        @((Get-CarrierState 24).attempts | Where-Object { $_.reason }) | Should -BeNullOrEmpty -Because 'no attempt failed'
+        $log = Get-Content -Raw -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile })
+        $log | Should -Not -Match 'Could not resolve project item|Could not read the board card|Lane move failed|Could not list the board|board-token'
+        Assert-JourneyClean
+    }
+
+    It 'keeps the retry and today''s warning, and asks for no new token, when a user''s board fails for a while' {
+        Set-JourneyUserBoard
+        $global:FakeGitHub.RefuseBoard = $true
+        Add-FakeIssue -Number 25 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 25) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#25): describe the journeys'
+        Add-ReviewVerdict
+        Set-FakeChecks -Conclusions @{ eval = 'skipped' }
+
+        Invoke-Orchestration -IssueNumber 25 -From implement
+
+        Get-FakeStateLabel 25 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 25)
+        Get-JourneyBoardWarnings | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Sleeps) | Should -Be @(10, 30)
+        Get-Content -Raw -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile }) | Should -Match 'Could not read the board card of issue #25'
+        Assert-JourneyClean
+    }
+
     It 'takes an issue from refine to shipped with no board configured, and its log says nothing about one' {
         Add-FakeIssue -Number 22 -Title 'Describe the journeys in the docs' -Body (New-IssueBody)
         Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3)

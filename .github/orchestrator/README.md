@@ -29,15 +29,14 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>]
   not a template repository, when the owner is another person's user account or its account type
   cannot be read, when the name is taken, or when that `.env` names a board of another account
   than the new repository's owner.
-- **No board on a personal account:** a GitHub App cannot reach a board a user owns, so a project
-  on your own account has none, even when the `.env` names one of that account. Setup says so in
-  one line; the issue list with its labels shows the state.
-- **The board** of every new project in an organization is named once, in the git-ignored `.env` of
+- **The board** of every new project is named once, in the git-ignored `.env` of
   the repository you run `start.ps1` in (`-Root`, by default that clone): set both
   `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER` there, the owner being the new repository's
   (`@me` is your login), and every project you start from it is put on that existing board, with no
-  new board created. With both empty, each new project gets a board of its own, named after the
-  repository. No other `KANBAN_*` value of that `.env` reaches the new project.
+  new board created. With both empty, each new project in an organization gets a board of its own,
+  named after the repository, and one on your own account has none: setup never creates a board
+  there, says so in one line, and the issue list with its labels shows the state. No other
+  `KANBAN_*` value of that `.env` reaches the new project.
 - **What it starts from:** the files of the template's newest release (§ Take a newer template,
   *Versions*), at version `0.1.0` whatever the template's own version is. GitHub creates the
   repository from the template's main; setup then takes back what is not released yet. When the
@@ -78,7 +77,7 @@ login too: its own git configuration names gh's credential helper (`gh auth git-
 | Scope | Needed for |
 |---|---|
 | `repo` | start, setup and protect: creating the repository, its variables, labels and branch rules |
-| `project` | start and setup in an organization: creating the board and its fields. Not needed on a personal account |
+| `project` | start and setup of a project with a board: creating it in an organization, and its lanes and fields anywhere. Not needed without a board |
 | `workflow` | start, and pushing what setup wrote: going from the template's main to its newest release may change files in `.github/workflows/`, and GitHub refuses that push without it |
 | `admin:org` | registering or deleting an organization secret or variable (`gh secret set <NAME> --org <org>`, `gh variable set <NAME> --org <org>`); without it GitHub answers 403 |
 | `read:packages` | pulling a private image from GHCR ([`SECURITY.md` § Running the GHCR image locally](../../SECURITY.md#running-the-ghcr-image-locally)) |
@@ -102,8 +101,8 @@ It clones the repository when the folder is empty and runs every step after the 
 up the orchestrator). To do the same by hand instead, clone it, then:
 
 1. **Copy `.env.example` to `.env`.** Leave `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`
-   empty and setup creates the board; set both to use an existing GitHub Project (v2) as it is.
-   On a personal account leave them empty: it has no board.
+   empty and setup creates the board in an organization, and uses none on a personal account; set
+   both to use an existing GitHub Project (v2) of the same owner as it is.
    The orchestrator's GitHub App must be installed on the repository
    ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)). The hand-run Commands below run
    on your own `gh` login.
@@ -111,12 +110,15 @@ up the orchestrator). To do the same by hand instead, clone it, then:
    `CLAUDE_CODE_OAUTH_TOKEN` and the variable `GH_APP_CLIENT_ID` are needed; add each
    to the repository (Settings → Secrets and variables → Actions) only when the repository
    cannot already read it from its organization. Where they live, how a new repository is
-   included and how one is replaced: [`SECURITY.md` § Secrets](../../SECURITY.md#secrets).
+   included and how one is replaced: [`SECURITY.md` § Secrets](../../SECURITY.md#secrets). A
+   project with a board on a personal account needs one more secret (§ A board on a personal
+   account).
 3. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login. It asks
-   nothing. On a personal account it leaves out the board, its fields and their IDs, says so in one
-   line and does the rest; when it cannot read the owner's account type it stops before any change.
-   In an organization, when `.env` names no board it creates one titled with the repository's name
-   under the repository's owner, and writes its number and owner to `.env`. On either board it adds
+   nothing. When `.env` names no board, the owner's account type decides: in an organization it
+   creates one titled with the repository's name under that owner, and writes its number and owner
+   to `.env`; on a personal account it leaves out the board, its fields and their IDs, says so in
+   one line and does the rest; when it cannot read the type it stops before any change. On either
+   board, named or created, it adds
    the lanes `Backlog`, `Implementing`, `Review` and `Shipped` that the **Status** field lacks. It
    keeps every other option of that field, and creates any missing Estimate and Priority fields. It
    writes the IDs to `.env` and to repository variables, provisions the labels (the `agent:*` /
@@ -217,12 +219,25 @@ flowchart LR
   of the issue template, `.github/ISSUE_TEMPLATE/issue.md`, in template order, with a
   placeholder under any it could not fill.
 
+### A board on a personal account
+
+A project on a personal account can use a GitHub project that account already has; nothing
+creates one. Set `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER` in `.env` and run setup, which
+adds only the lanes and fields the board lacks — for a new project, before `start.ps1`; for one
+that has no board yet, at any time. Then add the board's own token, which the App's cannot replace:
+[`SECURITY.md` § Board token](../../SECURITY.md#board-token) says how it is made and what it
+reaches. `start.ps1` names the secret when it is missing.
+
+Without that token, or once GitHub refuses it, every issue still ships by its labels. The log of
+each run holds one warning that names the secret to add or renew, and the cards stay where they
+are.
+
 ### Estimate and priority
 
 Every issue on a board carries two fields, and refine sets both — for an issue opened by
 hand, through intake or by plan alike — whenever one is unset or off its scale. Each scale is
 written once, in [`lib/Config.ps1`](lib/Config.ps1), and read from there by refine, plan and
-setup; nothing else copies the values. Without a board (a personal account) refine still sets the
+setup; nothing else copies the values. Without a board refine still sets the
 estimate, kept in the issue alone, and no priority is set.
 
 - **Priority** — `$PriorityScale`: `P1` to `P4`, `P1` the highest. Setup creates the board's
@@ -323,7 +338,7 @@ script is for is in the Module Map of [`TEMPLATE.md`](../../TEMPLATE.md#module-m
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
-start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect; in an organization also owner access, and the board this repository's .env names (KANBAN_PROJECT_NUMBER/OWNER) or else a new one
+start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect; in an organization also owner access; on the board this repository's .env names (KANBAN_PROJECT_NUMBER/OWNER), or else a new one in an organization and none on your own account
 setup.ps1                              # once, after creating the repository; needs a .env
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label
 orchestrator.ps1 implement [-Issue N]  # one issue in this terminal; without -Issue, pick one an implement run may start from

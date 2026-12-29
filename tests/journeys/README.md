@@ -201,7 +201,9 @@ Stop-Journey puts them back. The run context is read from the environment each t
 Start-Journey also points `GITHUB_REPOSITORY` and `GITHUB_DEFAULT_BRANCH` at the fake
 GitHub's repository. A journey or table that needs a board states it:
 Set-JourneyBoard puts the fake GitHub's board (its project, Status field and lanes, Estimate
-and Priority) into the environment, as setup leaves it in `.env`. No test reads or
+and Priority) into the environment, as setup leaves it in `.env`; Set-JourneyUserBoard makes
+it a user's board in an unattended run, with the App's token and the board token, and
+Get-JourneyWrongSignIns names every call that carried the wrong one. No test reads or
 writes this repository's own `.env`.
 `tests/journeys/Journey.ps1` loads the module once per run (only when it is not loaded yet)
 and starts each journey with a fresh set of fakes. `Start-Journey -ChecksTimeoutSeconds 0` lowers

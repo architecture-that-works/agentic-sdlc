@@ -100,9 +100,10 @@ comment starts a new round.
 ## Set it up
 
 Six steps take you from the template to a first issue, on your own GitHub account or in an
-organization. The route is the same for both; a project on a personal account has no board, and
-its issue list with its labels shows the state ([`SECURITY.md`](SECURITY.md) § GitHub App). A
-secret's value is always typed at a prompt or read from a file, never put on a command line.
+organization. The route is the same for both, except for the board: an organization's project gets
+one, and a project on a personal account uses a GitHub project you already have, or none: its issue
+list with its labels then shows the state. A secret's value is always typed at a prompt or read
+from a file, never put on a command line.
 
 ### Step 1 — Install the tools and sign in
 
@@ -113,12 +114,12 @@ secret's value is always typed at a prompt or read from a file, never put on a c
 - The Claude Code CLI, [`claude`](https://code.claude.com/docs/en/setup), which makes the Claude
   token in step 3.
 
-Sign in to GitHub and add the workflow scope, and in an organization the board's scope too:
+Sign in to GitHub and add the workflow scope, and for a project with a board its scope too:
 
 ```bash
 gh auth login
-gh auth refresh -s workflow          # on your own account
-gh auth refresh -s project,workflow  # in an organization
+gh auth refresh -s workflow          # on your own account, without a board
+gh auth refresh -s project,workflow  # in an organization, or with a board of your own
 ```
 
 Which `gh` scope each later step needs, and why, is listed once in
@@ -139,6 +140,8 @@ release, at version `0.1.0`. Add `-Private` for a private repository; on GitHub'
 there is no branch protection and the start still finishes (`SECURITY.md` § Private repository on GitHub Free). It
 stops before creating anything when the owner is another person's account, the name is taken, or
 the `.env` of the clone you run it in names a board of another account.
+To put a project on your own account on a board you already have, set `KANBAN_PROJECT_NUMBER` and
+`KANBAN_PROJECT_OWNER` in that `.env` first; with both empty it has no board.
 When a later step fails, it prints the same command with `-Resume`, which finishes the job.
 
 It ends with one line for each secret and variable the new repository cannot read yet:
@@ -192,6 +195,10 @@ paste it at the prompt; the key is read from its file. Delete the `.pem` file af
   gh variable set GH_APP_CLIENT_ID --repo <owner>/<name> --body <client-id>
   ```
 
+A project with a board on a personal account needs one more secret, for the board alone:
+[`SECURITY.md`](SECURITY.md) § Board token says how to make it and what it reaches. No other
+project needs it.
+
 When both hold a secret of the same name, the repository's wins. In GitHub's words: "If a
 secret with the same name exists at multiple levels, the secret at the lowest level takes
 precedence." To move a secret from a repository to its organization, see
@@ -217,13 +224,13 @@ only its name.
 ### Step 6 — Check it with a first issue
 
 Open an issue in the new repository, with no label. One issue tests the App and the Claude token:
-its run makes the App's token and first asks Claude whether it answers. In an organization it tests
-the board too, and puts the issue on it. Find the run under **Actions → Orchestrator**, named
+its run makes the App's token and first asks Claude whether it answers. In a project with a board it
+tests the board too, and puts the issue on it. Find the run under **Actions → Orchestrator**, named
 `refine #<n> <title>`.
 
 - **It works:** the run is green. The issue body holds the Agent Brief and the sections after
   it, it is labelled `agent:backlog` or `human:decision`, and every comment on it is written by
-  the App (`<app-slug>[bot]`). In an organization the issue is also in **Backlog** on the board.
+  the App (`<app-slug>[bot]`). In a project with a board the issue is also in **Backlog** there.
 - **`GH_APP_CLIENT_ID` or `GH_APP_PRIVATE_KEY` is missing:** the run is red
   at **Make the App's token for this repository**: `The 'client-id' (or deprecated 'app-id')
   input must be set to a non-empty string`, or the same for `'private-key'`. Check step 5, then

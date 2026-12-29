@@ -3,8 +3,9 @@
 .SYNOPSIS
     Guards the orchestrator's tokens in orchestrator.yml and template-update.yml: no secret
     sits in the workflow-level env, no installer step runs after a checkout that stored
-    credentials in the same job, the App's private key reaches only its token step, and no
-    token is read from a secret that is not stored.
+    credentials in the same job, the App's private key reaches only its token step, no
+    token is read from a secret that is not stored, and the board token reaches only the env
+    of a run step of orchestrator.yml.
 
 .DESCRIPTION
     The secrets are the one list, Secrets in .github/orchestrator/lib/Config.ps1, read
@@ -17,6 +18,9 @@
        uses that action — never in another step, a job's env or the workflow-level env.
     4. A secret that is not Stored (GH_TOKEN, filled from the App's token step) is never
        read as secrets.<name>.
+    5. A Withheld secret (the board token) is named only as a key in the env of a step that
+       runs a script (run:) — never at job level, in a step that uses an action, or in
+       template-update.yml.
     Comment lines are not read.
 
     Exits 0 when every check passes; exits 1 with a descriptive message on failure.
@@ -145,17 +149,19 @@ foreach ($path in $workflows) {
         elseif ($lines[$i] -match '^ {0,4}\S') { $current = -1 }
         $stepOf[$i] = $current
     }
+    # The text of the step line -Index sits in, '' outside any step.
+    $stepText = {
+        param([int]$Index)
+        $start = $stepOf[$Index]
+        if ($start -lt 0) { return '' }
+        $end = $start + 1
+        while ($end -lt $lines.Count -and $stepOf[$end] -eq $start) { $end++ }
+        return $lines[$start..($end - 1)] -join "`n"
+    }
     foreach ($secret in @($secrets | Where-Object { $_.Step })) {
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -notmatch "\b$($secret.Name)\b") { continue }
-            $start = $stepOf[$i]
-            $inStep = $false
-            if ($start -ge 0) {
-                $end = $start + 1
-                while ($end -lt $lines.Count -and $stepOf[$end] -eq $start) { $end++ }
-                $inStep = ($lines[$start..($end - 1)] -join "`n") -match "uses:\s*$([regex]::Escape($secret.Step))@"
-            }
-            if (-not $inStep) {
+            if ((& $stepText $i) -notmatch "uses:\s*$([regex]::Escape($secret.Step))@") {
                 $failures.Add("${file}: '$($secret.Name)' at line $($i + 1) is outside the $($secret.Step) step — only the step that makes the token may hold it")
             }
         }
@@ -166,6 +172,23 @@ foreach ($path in $workflows) {
         for ($i = 0; $i -lt $lines.Count; $i++) {
             if ($lines[$i] -match "secrets\.$($secret.Name)\b") {
                 $failures.Add("${file}: line $($i + 1) reads secrets.$($secret.Name) — it is no stored secret: take it from the App's token step (steps.app-token.outputs.token)")
+            }
+        }
+    }
+
+    # ── Check 5: a withheld secret is only a key in the env of a run step ─────────
+    # A step's env keys are the lines ten spaces deep under its `        env:`; the first
+    # line at eight spaces or fewer ends the block.
+    $inStepEnv = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^(        |      - )env:\s*$') { $inStepEnv = $true; continue }
+        if ($lines[$i] -match '^ {0,8}\S') { $inStepEnv = $false }
+        foreach ($secret in @($secrets | Where-Object { $_.Withheld -and $lines[$i] -match "\b$($_.Name)\b" })) {
+            $step = & $stepText $i
+            $allowed = $file -eq 'orchestrator.yml' -and $inStepEnv -and $lines[$i] -match "^          $($secret.Name)\s*:" -and
+                $step -match '(?m)^(        |      - )run:' -and $step -notmatch '(?m)^(        |      - )uses:'
+            if (-not $allowed) {
+                $failures.Add("${file}: '$($secret.Name)' at line $($i + 1) is outside the env of a run step of orchestrator.yml — only a step that runs the orchestrator may hold it")
             }
         }
     }

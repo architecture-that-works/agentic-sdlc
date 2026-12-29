@@ -240,13 +240,18 @@ function Copy-FakeRepoTree {
 # in with the call operator, its output returned and its exit code in $LASTEXITCODE.
 # Any other pwsh call starts the real process, and so does that one once
 # $global:FakeTestCommandInProcess is false (a later Start-Journey -RealTestProcess in the
-# same Pester block). $global:FakeTestCommandRuns counts the runs.
+# same Pester block). $global:FakeTestCommandRuns counts the runs, and
+# $global:FakeTestCommandWithheld holds each withheld secret a run found in its environment.
 function Install-FakeTestCommand {
     $global:FakeTestCommandInProcess = $true
+    $global:FakeTestCommandWithheld  = [System.Collections.Generic.List[string]]::new()
     Mock pwsh -ModuleName Orchestrator -ParameterFilter {
         $global:FakeTestCommandInProcess -and "$args" -eq '-NoProfile -File .github/orchestrator/test.ps1'
     } -MockWith {
         $global:FakeTestCommandRuns = 1 + [int]$global:FakeTestCommandRuns
+        foreach ($name in Get-OrchestratorSecretNames -Withheld) {
+            if (Test-Path -LiteralPath "Env:$name") { $global:FakeTestCommandWithheld.Add($name) }
+        }
         $global:LASTEXITCODE = 0
         & (Join-Path (Get-Location).ProviderPath '.github/orchestrator/test.ps1') 2>&1
         $global:LASTEXITCODE = $LASTEXITCODE

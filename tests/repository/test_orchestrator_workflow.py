@@ -487,13 +487,48 @@ def test_the_implement_job_signs_in_again_after_its_build():
         assert value and value == [ln for ln in second.splitlines() if line in ln], line
     assert "owner:" not in second and "repositories:" not in second
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in steps[again]
-    assert "secrets." not in steps[build].replace("secrets.CLAUDE_CODE_OAUTH_TOKEN", "")
+    stored = set(re.findall(r"secrets\.(\w+)", steps[build]))
+    assert stored == {"CLAUDE_CODE_OAUTH_TOKEN", "GH_BOARD_TOKEN"}
     last = steps[drain]
     assert "GH_TOKEN: ${{ steps.app-token-save.outputs.token }}" in last
     assert "GH_APP_SLUG: ${{ steps.app-token-save.outputs.app-slug }}" in last
     assert "FIRST_TOKEN: ${{ steps.app-token.outputs.token }}" in last
     assert "BUILD_OUTCOME: ${{ steps.build.outcome }}" in last
     assert "-BuildOutcome $env:BUILD_OUTCOME" in last
+
+
+def test_the_board_token_reaches_exactly_the_steps_that_can_reach_the_board():
+    """Every step that can change an issue's state or read the board takes the board token in
+    its own env, and no other step does (#721)."""
+    line = "\n          GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}\n"
+    holders = [
+        (name, step.splitlines()[0].split("- name: ")[-1])
+        for name in (*JOBS, RELAY)
+        for step in _steps(_job(name))
+        if line in step
+    ]
+    recover = "Re-enter what nothing is working on"
+    assert sorted(holders) == sorted(
+        [
+            (
+                "refine",
+                "Refine (refine → architect → plan → grant agent:backlog when ready)",
+            ),
+            ("comment", "Route comment"),
+            ("pr-feedback", "Route the feedback"),
+            ("implement", "Run implement → review loop → ship"),
+            ("implement", "Drain remaining backlog"),
+            ("ship", "Ship"),
+            ("issue-closed", "Clear the closed issue"),
+            ("pr-closed", "Ship or fail the issue"),
+            ("pr-closed", recover),
+            ("conflict-rounds", "Start a round for each held PR that now conflicts"),
+            ("reconcile", "Is anything stuck or paused?"),
+            ("reconcile", recover),
+        ]
+    )
+    code = without_comments(WORKFLOW.read_text(encoding="utf-8"))
+    assert code.count("secrets.GH_BOARD_TOKEN") == len(holders)
 
 
 def test_no_step_reads_a_stored_github_token():

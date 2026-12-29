@@ -27,7 +27,7 @@
                   the same REST POST, never `gh pr comment`.
 
     Projects v2 calls are not checked. The board's list of closed strays is read over REST
-    (`gh api orgs/<owner>/projectsV2/<n>/items` with a `q` filter); one issue's card is read
+    (`gh api orgs/<owner>/projectsV2/<n>/items`, or `users/<owner>/…`, with a `q` filter); one issue's card is read
     over GraphQL (`issue.projectItems`, about 1 point) only because REST cannot find an
     issue's card without its item id; the `gh project` writes have no REST equivalent.
     Scans the orchestrator, the Commands, the workflows and the skill scripts; comments

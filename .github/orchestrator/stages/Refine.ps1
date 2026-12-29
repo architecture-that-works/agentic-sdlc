@@ -297,7 +297,7 @@ function Invoke-Refine {
             $carrierEstimate = Get-CarrierEstimateValue -State (Get-IssueState -IssueNumber $Number)
             $needs = Get-RefineFieldNeeds -Missing $missing -Fields (Get-ProjectFieldValues -IssueNumber $Number) `
                 -EstimateScale $EstimateScale -PriorityScale $PriorityScale -CarrierEstimate $carrierEstimate
-            if ($needs.fieldsUnreadable -and (Test-BoardConfigured)) {
+            if ($needs.fieldsUnreadable -and (Test-BoardConfigured) -and -not (Test-BoardUnavailable)) {
                 Write-Log "  ⚠️ Could not read project fields — the board is left alone (any manual values preserved); the estimate goes to the carrier only." -Color Yellow
             }
             # The copy read when the module was imported, never the branch's.

@@ -168,23 +168,26 @@ $LocalCiJobs = [ordered]@{
 
 function Test-LocalCI { return [bool]$env:KANBAN_LOCAL_CI }
 
-# Runs every local CI job in the working tree; one row per job: Name, ExitCode, Tail.
+# Runs every local CI job in the working tree; one row per job: Name, ExitCode, Tail. The
+# jobs execute code the agent wrote, so they run without the withheld secrets.
 function Invoke-LocalCI {
     param([int]$Tail = 30)
-    $null = & uv sync 2>&1
-    $jobs = [ordered]@{}
-    foreach ($k in $LocalCiJobs.Keys) { $jobs[$k] = $LocalCiJobs[$k] }
-    foreach ($c in Get-ChildItem (Join-Path $_Root '.github/checks') -Filter 'check-*.ps1' | Sort-Object Name) {
-        $jobs["checks: $($c.BaseName)"] = @('pwsh', '-NoProfile', '-File', $c.FullName)
-    }
-    foreach ($name in $jobs.Keys) {
-        $cmd  = $jobs[$name]
-        $rest = @($cmd | Select-Object -Skip 1)
-        $out  = & $cmd[0] @rest 2>&1 | Out-String
-        [pscustomobject]@{
-            Name     = $name
-            ExitCode = $LASTEXITCODE
-            Tail     = ((($out -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last $Tail) -join "`n")
+    Invoke-WithoutWithheldSecrets {
+        $null = & uv sync 2>&1
+        $jobs = [ordered]@{}
+        foreach ($k in $LocalCiJobs.Keys) { $jobs[$k] = $LocalCiJobs[$k] }
+        foreach ($c in Get-ChildItem (Join-Path $_Root '.github/checks') -Filter 'check-*.ps1' | Sort-Object Name) {
+            $jobs["checks: $($c.BaseName)"] = @('pwsh', '-NoProfile', '-File', $c.FullName)
+        }
+        foreach ($name in $jobs.Keys) {
+            $cmd  = $jobs[$name]
+            $rest = @($cmd | Select-Object -Skip 1)
+            $out  = & $cmd[0] @rest 2>&1 | Out-String
+            [pscustomobject]@{
+                Name     = $name
+                ExitCode = $LASTEXITCODE
+                Tail     = ((($out -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last $Tail) -join "`n")
+            }
         }
     }
 }
