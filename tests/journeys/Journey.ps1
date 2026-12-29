@@ -11,13 +11,7 @@
     schemas under .agents/skills/ (Read-StageSchemas, the single list). A missing or invalid file
     stops the import, so a test that imports a copy of the module into a sandbox
     (for example ModelTier.Tests.ps1) must make both available next to that copy,
-    at the same relative paths. The import also sets a
-    recording-only breakpoint on every exported function, so the export-reach report
-    (ExportReach.Tests.ps1, run last) knows which ones the journeys and tables reached.
-    Each breakpoint removes itself on its first hit, so the thousands of later calls run
-    without one; a fresh record ($global:OrchestratorExportReach reset to $null, as the
-    full test command does before its Pester run) sets them all again on the next load
-    of this file.
+    at the same relative paths.
 
     Then loads the fakes (tests/fakes/): GitHub, the engine, the repo, and the stand-in
     CLI that the engine adapter's own tables run against.
@@ -48,25 +42,6 @@ if (-not (Get-Module Orchestrator)) {
         Import-Module (Join-Path $PSScriptRoot '../../.github/orchestrator/Orchestrator.psd1') -DisableNameChecking -Global
     } finally {
         foreach ($n in $names) { [System.Environment]::SetEnvironmentVariable($n, $saved[$n]) }
-    }
-}
-
-# Each exported function's first call is recorded by name, wherever it comes from — a
-# journey, a table, a Command, or the module itself — and its breakpoint then removes
-# itself. Set again for each fresh record: none yet, or the full test command reset it.
-if ($null -eq $global:OrchestratorExportReach) {
-    if ($global:OrchestratorExportReachBreakpoints) {
-        foreach ($id in @($global:OrchestratorExportReachBreakpoints.Values)) { Remove-PSBreakpoint -Id $id -ErrorAction SilentlyContinue }
-    }
-    $global:OrchestratorExportReach = @{}
-    $global:OrchestratorExportReachBreakpoints = @{}
-    foreach ($name in @((Get-Module Orchestrator).ExportedFunctions.Keys)) {
-        $record = [scriptblock]::Create(
-            "`$global:OrchestratorExportReach['$name'] = `$true; " +
-            "if (`$global:OrchestratorExportReachBreakpoints.ContainsKey('$name')) { " +
-            "Remove-PSBreakpoint -Id `$global:OrchestratorExportReachBreakpoints['$name'] -ErrorAction SilentlyContinue; " +
-            "`$global:OrchestratorExportReachBreakpoints.Remove('$name') }")
-        $global:OrchestratorExportReachBreakpoints[$name] = (Set-PSBreakpoint -Command $name -Action $record).Id
     }
 }
 

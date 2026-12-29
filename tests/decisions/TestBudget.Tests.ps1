@@ -1,12 +1,13 @@
 #Requires -Version 7.0
 <#
-    Decision table — the full test run's budget decision: which tests its outlier reports
-    name (.github/orchestrator/TestReport.ps1, dot-sourced by test.ps1). Each row hands the
-    pure functions in-memory input: the lines of a guide, a test's runner and file, or a
-    runner's measured tests, and asserts what they produce. The budgets here are made up for
-    the row; the real ones are stated once, in the Test budgets table of
-    tests/journeys/README.md, and no row repeats them. The decision is not in the module, so
-    the table needs neither the module nor the fakes.
+    Decision table — the full test run's report decisions (.github/orchestrator/TestReport.ps1,
+    dot-sourced by test.ps1): which tests its outlier reports name, and which exported
+    functions no test reached. Each row hands the pure functions in-memory input: the lines
+    of a guide, a test's runner and file, a runner's measured tests, or the exports and the
+    commands the coverage result lists as executed, and asserts what they produce. The
+    budgets here are made up for the row; the real ones are stated once, in the Test budgets
+    table of tests/journeys/README.md, and no row repeats them. The decisions are not in the
+    module, so the table needs neither the module nor the fakes.
 #>
 
 BeforeAll {
@@ -75,5 +76,21 @@ Describe 'Decision: what a runner''s outlier report names' {
     It 'a runner that was skipped reports one line saying it did not run' {
         $lines = @(Format-OutlierReport -Runner 'Pester' -Seconds 0 -Tests @() -NotRun)
         $lines | Should -BeExactly @('Outliers  Pester  did not run')
+    }
+}
+
+Describe 'Decision: which exported functions no test reached' {
+    It '<Case> names "<Expect>"' -ForEach @(
+        @{ Case = 'every export reached, one in another case and one twice'
+           Ran = @('get-alpha', 'Get-Beta', 'Get-Beta', '', 'Get-Gamma'); Expect = '' }
+        @{ Case = 'one export not reached, beside a private function that ran'
+           Ran = @('Get-Alpha', 'Get-Private', 'Get-Gamma'); Expect = 'Get-Beta' }
+        @{ Case = 'a coverage result with no executed command'; Ran = @(); Expect = 'Get-Gamma|Get-Alpha|Get-Beta' }
+        @{ Case = 'no coverage result'; Ran = $null; Expect = 'Get-Gamma|Get-Alpha|Get-Beta' }
+    ) {
+        $executed = $null
+        if ($null -ne $Ran) { $executed = @($Ran | ForEach-Object { [pscustomobject]@{ Function = $_ } }) }
+        $unreached = @(Get-UnreachedExport -Exports @('Get-Gamma', 'Get-Alpha', 'Get-Beta') -Executed $executed)
+        $unreached -join '|' | Should -BeExactly $Expect
     }
 }

@@ -1,8 +1,9 @@
 #Requires -Version 7.0
 <#
-    The budget decision of the full test run's outlier reports, dot-sourced by test.ps1 and
-    called by its decision table (tests/decisions/TestBudget.Tests.ps1). Pure: no file, no
-    console, no runner. The per-test budgets are stated once, in the Test budgets table of
+    The report decisions of the full test run — which tests its outlier reports name, and
+    which exported functions no test reached — dot-sourced by test.ps1 and called by their
+    decision table (tests/decisions/TestBudget.Tests.ps1). Pure: no file, no console, no
+    runner. The per-test budgets are stated once, in the Test budgets table of
     tests/journeys/README.md; test.ps1 reads that file and hands its lines in.
 #>
 
@@ -52,4 +53,13 @@ function Format-OutlierReport {
     elseif ($over.Count -eq 0)   { $lines += '    no outliers' }
     else { $lines += $over | ForEach-Object { [string]::Format($inv, '    {0:N2}s  over {1} s  {2}', $_.Seconds, $_.Budget, $_.Name) } }
     return $lines
+}
+
+# The exported functions (-Exports) no test reached, in the order given: those none of the
+# commands the coverage result lists as executed (-Executed) names as its Function. Any
+# caller counts; a mocked call does not, as no command of the function itself ran.
+function Get-UnreachedExport {
+    param([string[]]$Exports = @(), [object[]]$Executed = @())
+    $reached = @($Executed | ForEach-Object { $_.Function } | Sort-Object -Unique)
+    return @($Exports | Where-Object { $_ -notin $reached })
 }
