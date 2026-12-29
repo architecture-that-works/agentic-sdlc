@@ -144,8 +144,9 @@ It ends with one line for each secret and variable the new repository cannot rea
 resolve those lines.
 
 You already made the repository with **Use this template** on GitHub? The same command with
-`-Resume` finishes it: give its name and owner, and an empty folder or your clone of it. The steps
-by hand are in the guide's § A repository created by hand.
+`-Resume` finishes it: give its name and owner, and an empty folder or your clone of it. When you
+make one there, keep the hash algorithm on SHA-1, the default; the reason and the steps by hand are
+in the guide's § A repository created by hand.
 
 Setup makes the copy the project's own, with the name and description read from GitHub:
 `pyproject.toml`, an MIT `LICENSE`, a `README.md` of its own and a code-owners file. Taking a

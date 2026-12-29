@@ -134,10 +134,14 @@ your app's IDs on the settings page for your GitHub App."
 #### Install it
 
 The App's page → **Install App** → the organization → **All repositories** or **Only select
-repositories**. GitHub's documentation does not say whether an installation on all repositories
-covers a repository created later. After a project is created, check that the installation
-lists it (the organization's Settings → GitHub Apps → the App → **Configure**), and add it there
-when it does not.
+repositories**. For a new project:
+
+- **All repositories:** it covered a repository created later when this was tried (28 December
+  2026); GitHub's documentation does not say that it will.
+- **Only select repositories:** you add each new project yourself.
+
+After a project is created, check that the installation lists it (the organization's Settings →
+GitHub Apps → the App → **Configure**), and add it there when it does not.
 
 #### Its key
 
