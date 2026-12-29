@@ -99,11 +99,29 @@ comment starts a new round.
 
 ## Set it up
 
-Six steps take you from the template to a first issue, on your own GitHub account or in an
-organization. The route is the same for both, except for the board: an organization's project gets
-one, and a project on a personal account uses a GitHub project you already have, or none: its issue
-list with its labels then shows the state. A secret's value is always typed at a prompt or read
-from a file, never put on a command line.
+### Choose where it lives
+
+**Recommended: a public repository in an organization.** A free organization with you as its only
+member is enough. A personal account works too. Both sign in through a GitHub App of their own.
+
+| | Organization (recommended) | Personal account |
+|---|---|---|
+| GitHub App | Made once, for all its repositories | Made once, for all your repositories |
+| Secrets | Stored once and shared; a private repository on GitHub Free needs its own | Stored in each repository |
+| Board | Made by setup and kept up to date by the App | Optional: one you already have, with a personal token that reaches all your private repositories. Without it, labels show the progress |
+
+| | Public | Private |
+|---|---|---|
+| Build minutes | [Free on standard runners](https://docs.github.com/en/billing/concepts/product-billing/github-actions) | GitHub Free [includes $12 a month](https://docs.github.com/en/billing/concepts/product-billing/github-actions) for the whole account, about 2,000 minutes at $0.006 each. An issue takes roughly an hour of job minutes (measured in this template), and the hourly recovery check uses at least one billed minute a run: about 720 a month even with no issue open |
+| Branch protection | Included | Needs [GitHub Pro (personal account) or Team (organization)](https://docs.github.com/en/get-started/learning-about-github/githubs-plans); without it, only the `human:approval` label holds a merge |
+| Secret scanning | Included | [Not included](https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning) |
+| Who can read it | Everyone, with the issues and the agent's comments. Only the owner, public organization members and collaborators can start the agent | You and the people you give access; in an organization, also the members its settings let in |
+
+More in `SECURITY.md`: [the GitHub App](SECURITY.md#github-app), [the secrets](SECURITY.md#secrets)
+and [private repositories](SECURITY.md#private-repository-on-github-free).
+
+Six steps then take you from the template to a first issue. A secret's value is always typed at a
+prompt or read from a file, never put on a command line.
 
 ### Step 1 — Install the tools and sign in
 
@@ -136,10 +154,10 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>]
 Leave `-Owner` out to start on your own account; give it to start in an organization. The command
 creates `<owner>/<name>` from the template, clones it into `<folder>`, runs setup, pushes the
 commit setup wrote and protects the default branch. The project starts from the template's newest
-release, at version `0.1.0`. Add `-Private` for a private repository; on GitHub's Free plan its protect step warns that
-there is no branch protection and the start still finishes (`SECURITY.md` § Private repository on GitHub Free). It
-stops before creating anything when the owner is another person's account, the name is taken, or
-the `.env` of the clone you run it in names a board of another account.
+release, at version `0.1.0`. Add `-Private` for a private repository; on GitHub's Free plan its
+protect step then warns and the start still finishes (`SECURITY.md` § Private repository on GitHub
+Free). It stops before creating anything when the owner is another person's account, the name is
+taken, or the `.env` of the clone you run it in names a board of another account.
 To put a project on your own account on a board you already have, set `KANBAN_PROJECT_NUMBER` and
 `KANBAN_PROJECT_OWNER` in that `.env` first; with both empty it has no board.
 When a later step fails, it prints the same command with `-Resume`, which finishes the job.
@@ -160,9 +178,8 @@ newer template (the guide's § Take a newer template) never overwrites them.
 
 ### Step 3 — Make the App and the Claude token
 
-Once per account: you make both for your personal account, or an owner of the organization makes
-them for the organization. A personal account's App and token are its own, separate from any
-organization's; every later project of the same account reuses them.
+You make both for your personal account, or an owner of the organization makes them for the
+organization.
 
 - **The GitHub App:** create it and install it on the account's repositories as
   [`SECURITY.md`](SECURITY.md) § GitHub App says — it starts with a link that fills in GitHub's
@@ -186,8 +203,8 @@ paste it at the prompt; the key is read from its file. Delete the `.pem` file af
 
   This needs one more scope on your `gh` login (the guide's § The `gh` login); without it
   GitHub answers 403. Add it first with `gh auth refresh -s admin:org`.
-- **In the repository** (every repository on a personal account, which has no shared secrets; and
-  an organization's private repository on GitHub Free, which cannot read organization secrets):
+- **In the repository** (every repository on a personal account, and an organization's private
+  repository on GitHub Free):
 
   ```bash
   gh secret set GH_APP_PRIVATE_KEY --repo <owner>/<name> < <key>.pem
