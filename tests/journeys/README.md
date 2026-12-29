@@ -32,12 +32,13 @@ it stops and prints the line that installs it:
 Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser -Force
 ```
 
-The Pester run holds three gates, so what the tables and journeys reached cannot slip back
+The Pester run holds four gates, so what the tables and journeys reached cannot slip back
 unnoticed. The measured values are in the command's output; each limit is set in one place:
 
 | Gate | Fails when | Set in |
 |---|---|---|
 | Coverage floor | the line coverage of the orchestrator module (`Orchestrator.psm1`, `lib/`, `stages/`, `engines/`) is below the floor, even when every test passed | `$CoverageFloor` in `.github/orchestrator/test.ps1` |
+| Export reach | a function in `FunctionsToExport` had no command run by any table or journey | `FunctionsToExport` in `.github/orchestrator/Orchestrator.psd1`, checked by `.github/orchestrator/test.ps1` |
 | Complete state machine | a designed transition — an `AllowedFrom` entry of `$StateLabels` — was exercised by no table or journey | `$StateLabels` in `.github/orchestrator/lib/Config.ps1`, checked by `tests/journeys/StateMachine.Tests.ps1` |
 | Time budget | the run takes longer than the step allows | `timeout-minutes` of the step of the `test` job in `.github/workflows/ci.yml` that runs the command — the `TEST_TIMEOUT_MINUTES` repository variable when the project sets it, otherwise the workflow's default |
 
@@ -232,11 +233,11 @@ an entry nothing in the orchestrator can cause is removed from the table, never 
 of exceptions. Setting the label an issue already carries is no transition. Run alone, no
 journey ran: it lists the designed transitions and those not exercised, and passes.
 
-`tests/journeys/ExportReach.Tests.ps1` runs beside it, last. `Journey.ps1` sets a
-recording-only breakpoint on every function in `FunctionsToExport` when it imports the
-module, so a call counts wherever it comes from — a journey, a table, a Command, the module
-itself; the report fails once for each export nothing reached, naming it. Run alone, no
-journey ran, and it is skipped.
+Every function in `FunctionsToExport` must be reached by some test. The full test command reads
+this from the coverage result: an export is reached when at least one command of its own ran,
+whoever called it — a journey, a table, a Command or the module itself. A call to a mock does not
+count. The summary names each export not reached, and the run fails. Running Pester directly does
+not check it.
 
 Pester alone, without pytest or coverage:
 
@@ -247,16 +248,17 @@ Invoke-Pester tests/decisions -Output Detailed             # every decision tabl
 ```
 
 Run alone, a journey or table file passes on its own. Only `.github/orchestrator/test.ps1` is sure to
-run the two reports after every table and journey: it lists them first, sorted by name, and
-the reports last.
+run the state-machine report after every table and journey: it lists them first, sorted by name,
+and the report last.
 `Invoke-Pester tests/journeys` runs the files in file-name order, so a journey whose name sorts
-after a report runs after it, and the report misses it. `$env:JOURNEY_LOG = 1` shows the orchestrator's own
+after the report runs after it, and the report misses it. `$env:JOURNEY_LOG = 1` shows the orchestrator's own
 log lines while a journey runs. The Python tests the journeys and tables replaced stay
 readable in git at commit `b7ba709` (the folders tests/orchestrator and tests/checks); a static rule they
 held that still matters is a check in `.github/checks/`, and one that no longer matters is
 listed under [Not covered yet](#not-covered-yet).
 
-**Never widen `FunctionsToExport` to make a test pass.** That is how an explicit API
+**Never widen `FunctionsToExport` to make a test pass**, and never write a test that calls a
+function for its own sake. Widening is how an explicit API
 list decays back to `'*'`; `check-orchestrator-api.ps1` fails the build if an export goes
 uncalled or a private function is called from outside.
 

@@ -30,17 +30,17 @@
          with the line that installs it (it never installs anything itself).
       3. uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80, always.
       4. When Pester runs, one Pester run: every decision table (tests/decisions/) and
-         every journey (tests/journeys/), sorted by name, then the two reports last, so
-         they read what every one of them did: the state-machine report
-         (tests/journeys/StateMachine.Tests.ps1) checks the label transitions, the
-         export-reach report (tests/journeys/ExportReach.Tests.ps1) that every
-         exported function was reached. Line coverage is measured over the
-         module: .github/orchestrator/Orchestrator.psm1 and its lib/, stages/ and
-         engines/.
+         every journey (tests/journeys/), sorted by name, then the state-machine report
+         (tests/journeys/StateMachine.Tests.ps1) last, so it reads the label transitions
+         every one of them caused. Line coverage is measured over the module:
+         .github/orchestrator/Orchestrator.psm1 and its lib/, stages/ and engines/.
 
-    The Pester run holds three gates:
+    The Pester run holds four gates:
       - Coverage floor: the run fails when the line coverage of the orchestrator module
         is below $CoverageFloor, set once below in this file.
+      - Export reach: the run fails, naming it, for each function in FunctionsToExport
+        of .github/orchestrator/Orchestrator.psd1 that no table or journey reached: the
+        coverage result lists no executed command of that function.
       - Complete state machine: the state-machine report fails, naming it, for each
         designed transition (an AllowedFrom entry of $StateLabels in
         .github/orchestrator/lib/Config.ps1) no table or journey exercised.
@@ -53,8 +53,9 @@
     with one summary line per runner — passed or failed, and how long it took; for
     Pester also the measured line coverage, the floor and why it ran (`ran: <reason>`),
     or `Pester  skipped  <reason>` when it did not — and exits non-zero when a runner
-    that ran failed or the coverage is below the floor. When Pester is skipped, the
-    exit code is pytest's and no floor applies.
+    that ran failed, the coverage is below the floor or an exported function was not
+    reached (one line names each). When Pester is skipped, the exit code is pytest's and
+    neither the floor nor the export reach applies.
 
     Its output ends with one outlier report per runner, pytest then Pester: a heading
     line with the runner's total time, then every test that took longer than the budget
@@ -82,8 +83,8 @@ $CoverageFloor = 83
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 
-# The budget decision of the outlier reports: ConvertFrom-TestBudgetTable, Get-TestBudget,
-# Format-OutlierReport.
+# The report decisions: ConvertFrom-TestBudgetTable, Get-TestBudget, Format-OutlierReport,
+# Get-UnreachedExport.
 . "$PSScriptRoot/TestReport.ps1"
 
 # The template record and the Pester decision: $TemplateRecordPath, Read-TemplateRecord,
@@ -156,26 +157,32 @@ function Test-PesterPassed {
 
 # Pure: the summary — one line per runner, passed or FAILED with its time (Pester also its
 # version, the -Coverage text and why it ran, -PesterReason), a line when the coverage is
-# below -Floor — and the Exit code: 1 when either runner failed or the coverage is below
-# the floor, else 0. A skipped Pester (-PesterRun $false) is one line with its reason, and
+# below -Floor, a line for each exported function no test reached (-UnreachedExports) — and
+# the Exit code: 1 when either runner failed, the coverage is below the floor or an export
+# was not reached, else 0. A skipped Pester (-PesterRun $false) is one line with its reason, and
 # the Exit is pytest's alone.
 function Get-TestSummary {
     param([int]$PytestExit, [double]$PytestTime, [bool]$PesterPassed, [double]$PesterTime,
-        [object]$PesterVersion, [object]$Coverage, [int]$Floor, [bool]$PesterRun = $true, [string]$PesterReason = '')
+        [object]$PesterVersion, [object]$Coverage, [int]$Floor, [bool]$PesterRun = $true, [string]$PesterReason = '',
+        [string[]]$UnreachedExports = @())
     $verdict = { param($ok) if ($ok) { 'passed' } else { 'FAILED' } }
     $pytestLine = 'pytest  {0}  {1:N1}s' -f (& $verdict ($PytestExit -eq 0)), $PytestTime
     if (-not $PesterRun) {
         return [pscustomobject]@{ Lines = @($pytestLine, "Pester  skipped  $PesterReason"); Exit = $(if ($PytestExit -ne 0) { 1 } else { 0 }) }
     }
+    $pesterOk = $PesterPassed -and $Coverage.Covered -and $UnreachedExports.Count -eq 0
     $ran = if ($PesterReason) { "  ran: $PesterReason" } else { '' }
     $lines = @(
         $pytestLine
-        ('Pester  {0}  {1:N1}s  Pester {2}  {3}{4}' -f (& $verdict ($PesterPassed -and $Coverage.Covered)), $PesterTime, $PesterVersion, $Coverage.Text, $ran)
+        ('Pester  {0}  {1:N1}s  Pester {2}  {3}{4}' -f (& $verdict $pesterOk), $PesterTime, $PesterVersion, $Coverage.Text, $ran)
         if (-not $Coverage.Covered) {
             "        line coverage is below the floor of $Floor% (`$CoverageFloor in .github/orchestrator/test.ps1)"
         }
+        foreach ($name in $UnreachedExports) {
+            "        no journey or table reached the exported function $name (FunctionsToExport in .github/orchestrator/Orchestrator.psd1)"
+        }
     )
-    $exit = if ($PytestExit -ne 0 -or -not $PesterPassed -or -not $Coverage.Covered) { 1 } else { 0 }
+    $exit = if ($PytestExit -ne 0 -or -not $pesterOk) { 1 } else { 0 }
     return [pscustomobject]@{ Lines = $lines; Exit = $exit }
 }
 
@@ -225,7 +232,7 @@ Write-Host "Pester $(if ($decision.Run) { 'runs' } else { 'is skipped' }): $($de
 # ── Pester 5 ──────────────────────────────────────────────────────────────────
 $journeys  = Join-Path $root 'tests/journeys'
 $decisions = Join-Path $root 'tests/decisions'
-$reports   = @('StateMachine.Tests.ps1', 'ExportReach.Tests.ps1' | ForEach-Object { Join-Path $journeys $_ })
+$reports   = @(Join-Path $journeys 'StateMachine.Tests.ps1')
 $pester = $null
 if ($decision.Run) {
     $pester = Select-PesterModule -Available @(Get-Module -ListAvailable Pester)
@@ -238,6 +245,7 @@ if ($decision.Run) {
 $pesterPassed = $false
 $pesterTime   = 0
 $coverage     = $null
+$unreached    = @()
 
 Push-Location -LiteralPath $root
 try {
@@ -290,10 +298,9 @@ try {
         $config.CodeCoverage.OutputPath  = $coverageFile
         $config.CodeCoverage.CoveragePercentTarget = 0   # gated below, on line coverage ($CoverageFloor)
 
-        # A fresh record of what the tables and journeys do, read by the reports: the
-        # label transitions, the exported functions reached, the journeys started.
+        # A fresh record of what the tables and journeys do, read by the state-machine
+        # report: the label transitions and the journeys started.
         $global:OrchestratorJourneyTransitions = $null
-        $global:OrchestratorExportReach = $null
         $global:OrchestratorJourneyStarts = 0
         $clock.Restart()
         $result = Invoke-Pester -Configuration $config
@@ -306,6 +313,10 @@ try {
 
         # The coverage gate, on line coverage.
         $coverage = Get-LineCoverage -Result $result -Floor $CoverageFloor
+
+        # The export-reach gate, on the commands the same coverage result lists as executed.
+        $exports   = (Import-PowerShellDataFile -LiteralPath (Join-Path $module 'Orchestrator.psd1')).FunctionsToExport
+        $unreached = @(Get-UnreachedExport -Exports $exports -Executed $result.CodeCoverage.CommandsExecuted)
     }
 } finally {
     Pop-Location
@@ -313,7 +324,8 @@ try {
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 $summary = Get-TestSummary -PytestExit $pytestExit -PytestTime $pytestTime -PesterPassed $pesterPassed -PesterTime $pesterTime `
-    -PesterVersion $(if ($pester) { $pester.Version }) -Coverage $coverage -Floor $CoverageFloor -PesterRun $decision.Run -PesterReason $decision.Reason
+    -PesterVersion $(if ($pester) { $pester.Version }) -Coverage $coverage -Floor $CoverageFloor -PesterRun $decision.Run -PesterReason $decision.Reason `
+    -UnreachedExports $unreached
 Write-Host ''
 Write-Host 'Test summary'
 foreach ($line in $summary.Lines) { Write-Output $line }

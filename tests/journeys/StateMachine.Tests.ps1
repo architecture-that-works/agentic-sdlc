@@ -13,7 +13,7 @@
     exercised: it fails, naming each one no table or journey caused. An entry nothing in
     the orchestrator can cause is removed from the table, never kept on a list of
     exceptions. Run alone ($global:OrchestratorJourneyStarts zero or unset: no journey
-    or table started), it lists them and passes, as the export-reach report skips.
+    or table started), it lists them and passes.
 #>
 
 BeforeDiscovery {
