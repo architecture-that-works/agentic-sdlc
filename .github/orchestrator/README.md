@@ -14,35 +14,42 @@ clone of the template, or of any project created from it, on your own `gh` login
 § The `gh` login, admin on the new repository):
 
 ```bash
-pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> [-Description <text>] [-Private] -Path <folder>
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>] [-Description <text>] [-Private] -Path <folder>
 ```
 
 - **The template** is the repository it runs in when that is a template repository (the
   **Template repository** checkbox in its Settings → General); otherwise it is the template that
   repository was created from, so a project can start the next one.
-- **The new repository** is `<owner>/<name>`. `-Owner` defaults to your login, but the owner
-  must be an organization: the orchestrator signs in as the organization's GitHub App
+- **The new repository** is `<owner>/<name>`. `-Owner` is your own account, the default, or an
+  organization; the orchestrator signs in as that account's GitHub App
   ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)). When GitHub refuses to create it
   under that owner, the command stops with GitHub's message before anything is created. Before it
   creates anything, it stops and says which when `<folder>` is not empty, when the `.env` it
   reads sets only one of `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`, when the template is
-  not a template repository, when the owner is not an organization, or when the name is taken.
-- **The board** of every new project is named once, in the git-ignored `.env` of the repository
-  you run `start.ps1` in (`-Root`, by default that clone): set both `KANBAN_PROJECT_NUMBER` and
-  `KANBAN_PROJECT_OWNER` there and every project you start from it is put on that existing
-  board, with no new board created. With both empty, each new project gets a board of its own,
-  named after the repository. No other `KANBAN_*` value of that `.env` reaches the new project.
+  not a template repository, when the owner is another person's user account or its account type
+  cannot be read, when the name is taken, or when that `.env` names a board of another account
+  than the new repository's owner.
+- **No board on a personal account:** a GitHub App cannot reach a board a user owns, so a project
+  on your own account has none, even when the `.env` names one of that account. Setup says so in
+  one line; the issue list with its labels shows the state.
+- **The board** of every new project in an organization is named once, in the git-ignored `.env` of
+  the repository you run `start.ps1` in (`-Root`, by default that clone): set both
+  `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER` there, the owner being the new repository's
+  (`@me` is your login), and every project you start from it is put on that existing board, with no
+  new board created. With both empty, each new project gets a board of its own, named after the
+  repository. No other `KANBAN_*` value of that `.env` reaches the new project.
 - **What it starts from:** the files of the template's newest release (§ Take a newer template,
   *Versions*), at version `0.1.0` whatever the template's own version is. GitHub creates the
   repository from the template's main; setup then takes back what is not released yet. When the
   template has no release to take, the project starts from its main and setup says so.
 - **The steps, in order:** create the repository from the template (its default branch, one
   commit); clone it into `<folder>`; copy `.env.example` to `.env`, adding the board named above
-  when there is one (again on `-Resume`); run setup (step 3 below);
-  commit what setup wrote and push it to the default branch; run protect (step 4 below); make you
-  a direct admin collaborator of the new repository; name the secrets. The push comes first
-  because protection then requires a pull request for every change, admins included. You are made
-  a direct collaborator so the orchestrator recognises you from your first issue, whether your
+  when there is one (again on `-Resume`); run setup (step 3 below); commit what setup wrote and
+  push it to the default branch; run protect (step 4 below); in an organization, make you a direct
+  admin collaborator of the new repository; name the secrets. The push comes first because
+  protection then requires a pull request for every change, admins included. On your own account
+  GitHub reports you as the owner, so the collaborator step is skipped. In an organization you are
+  made a direct collaborator so the orchestrator recognises you from your first issue, whether your
   membership of the organization is public or private (§ Who the orchestrator acts for). As a
   member of the organization you are added at once, with no invitation; when GitHub refuses, or
   sends an invitation instead, the command stops at that step and names the fix:
@@ -71,7 +78,7 @@ login too: its own git configuration names gh's credential helper (`gh auth git-
 | Scope | Needed for |
 |---|---|
 | `repo` | start, setup and protect: creating the repository, its variables, labels and branch rules |
-| `project` | start and setup: creating the board and its fields |
+| `project` | start and setup in an organization: creating the board and its fields. Not needed on a personal account |
 | `workflow` | start, and pushing what setup wrote: going from the template's main to its newest release may change files in `.github/workflows/`, and GitHub refuses that push without it |
 | `admin:org` | registering or deleting an organization secret or variable (`gh secret set <NAME> --org <org>`, `gh variable set <NAME> --org <org>`); without it GitHub answers 403 |
 | `read:packages` | pulling a private image from GHCR ([`SECURITY.md` § Running the GHCR image locally](../../SECURITY.md#running-the-ghcr-image-locally)) |
@@ -88,7 +95,7 @@ it. Run it in a clone of the template with the repository's own name and owner, 
 folder or your clone of it:
 
 ```bash
-pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> -Owner <org> -Path <folder> -Resume
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>] -Path <folder> -Resume
 ```
 
 It clones the repository when the folder is empty and runs every step after the creation (§ Set
@@ -96,7 +103,8 @@ up the orchestrator). To do the same by hand instead, clone it, then:
 
 1. **Copy `.env.example` to `.env`.** Leave `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`
    empty and setup creates the board; set both to use an existing GitHub Project (v2) as it is.
-   The repository must be an organization's, with the orchestrator's GitHub App installed on it
+   On a personal account leave them empty: it has no board.
+   The orchestrator's GitHub App must be installed on the repository
    ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)). The hand-run Commands below run
    on your own `gh` login.
 2. **Add what it cannot read yet.** The secrets `GH_APP_PRIVATE_KEY` and
@@ -104,27 +112,29 @@ up the orchestrator). To do the same by hand instead, clone it, then:
    to the repository (Settings → Secrets and variables → Actions) only when the repository
    cannot already read it from its organization. Where they live, how a new repository is
    included and how one is replaced: [`SECURITY.md` § Secrets](../../SECURITY.md#secrets).
-3. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login. It
-   asks nothing. When `.env` names no board it creates one titled with the repository's name
-   under the repository's owner, and writes its number and owner to `.env`. On either board it
-   adds the lanes `Backlog`, `Implementing`, `Review` and `Shipped` that the **Status** field
-   lacks. It keeps every other option of that field, and creates any missing Estimate and
-   Priority fields. It writes the IDs to `.env` and to repository variables, provisions the
-   labels (the `agent:*` / `human:*` ones from `$StateLabels`, with their colour and
-   description) and deletes every other label but Dependabot's own (`dependencies` and the
-   labels on Dependabot's pull requests), naming each one it deletes, and sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the
+3. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login. It asks
+   nothing. On a personal account it leaves out the board, its fields and their IDs, says so in one
+   line and does the rest; when it cannot read the owner's account type it stops before any change.
+   In an organization, when `.env` names no board it creates one titled with the repository's name
+   under the repository's owner, and writes its number and owner to `.env`. On either board it adds
+   the lanes `Backlog`, `Implementing`, `Review` and `Shipped` that the **Status** field lacks. It
+   keeps every other option of that field, and creates any missing Estimate and Priority fields. It
+   writes the IDs to `.env` and to repository variables, provisions the labels (the `agent:*` /
+   `human:*` ones from `$StateLabels`, with their colour and description) and deletes every other
+   label but Dependabot's own (`dependencies` and the labels on Dependabot's pull requests), naming
+   each one it deletes, and sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the
    template it also makes the copy the project's own, once. It gives every file the template
    provides the content of the template's newest release, and removes a file that is only on the
    template's unreleased main; a file you added stays. Commit your own changes first: it claims
    nothing while an uncommitted one would be lost, or when a read fails, and names which — run it
-   again then. On top it writes, with the repository's name and
-   description read from GitHub: the name, the description and the version `0.1.0` in
-   `pyproject.toml` and the lock file (so the page at `/` shows the project's name and version), an MIT `LICENSE` in
-   `<name> contributors`, a `README.md` of the project's own, and a `.github/CODEOWNERS` written
-   from `GovernancePaths` for your login. A second run, or a run in the template itself, writes
-   none of them; `.github/checks/check-codeowners.ps1` fails CI when a governance path has no
-   code owner in that file. Commit what it wrote. A login without a scope of § The `gh` login stops it
-   with gh's own message, which names the fix.
+   again then. On top it writes, with the repository's name and description read from GitHub: the
+   name, the description and the version `0.1.0` in `pyproject.toml` and the lock file (so the page
+   at `/` shows the project's name and version), an MIT `LICENSE` in `<name> contributors`, a
+   `README.md` of the project's own, and a `.github/CODEOWNERS` written from `GovernancePaths` for
+   your login. A second run, or a run in the template itself, writes none of them;
+   `.github/checks/check-codeowners.ps1` fails CI when a governance path has no code owner in that
+   file. Commit what it wrote. A login without a scope of § The `gh` login stops it with gh's own
+   message, which names the fix.
 4. **Run `pwsh -NoProfile -File .github/orchestrator/protect.ps1`** on your own `gh` login
    (repository admin rights) — sets the branch rules and the merge settings. The branch rules
    require a code owner's approving review, so GitHub blocks a pull request that changes a
@@ -209,10 +219,11 @@ flowchart LR
 
 ### Estimate and priority
 
-Every issue carries two fields on the board, and refine sets both — for an issue opened by
+Every issue on a board carries two fields, and refine sets both — for an issue opened by
 hand, through intake or by plan alike — whenever one is unset or off its scale. Each scale is
 written once, in [`lib/Config.ps1`](lib/Config.ps1), and read from there by refine, plan and
-setup; nothing else copies the values.
+setup; nothing else copies the values. Without a board (a personal account) refine still sets the
+estimate, kept in the issue alone, and no priority is set.
 
 - **Priority** — `$PriorityScale`: `P1` to `P4`, `P1` the highest. Setup creates the board's
   Priority field with these options; an older option such as `P0` is never offered or set.
@@ -297,7 +308,7 @@ matched again by the `orchestrator.yml` gates), or when its author is the orches
 App. Everyone else — `CONTRIBUTOR` or `NONE`, and any other bot — is never processed (#312).
 GitHub reports the association the public sees: an organization member whose membership is
 private reads as `CONTRIBUTOR`, even the organization's owner. That is why `start.ps1` makes the
-person who starts a project a direct collaborator.
+person who starts a project in an organization a direct collaborator.
 
 **A second person** needs one of these before their issues and comments are processed: be a direct
 collaborator of the repository with write access (Settings → Collaborators, or
@@ -312,7 +323,7 @@ script is for is in the Module Map of [`TEMPLATE.md`](../../TEMPLATE.md#module-m
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
-start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect, owner access; on the board this repository's .env names (KANBAN_PROJECT_NUMBER/OWNER), else a new one
+start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect; in an organization also owner access, and the board this repository's .env names (KANBAN_PROJECT_NUMBER/OWNER) or else a new one
 setup.ps1                              # once, after creating the repository; needs a .env
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label
 orchestrator.ps1 implement [-Issue N]  # one issue in this terminal; without -Issue, pick one an implement run may start from

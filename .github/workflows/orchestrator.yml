@@ -2,11 +2,10 @@ name: Orchestrator
 
 # The orchestrator (.github/orchestrator/), run unattended in AFK mode:
 # Refine → Architect → Plan → Implement → Review → Ship.
-# Signs in as the orchestrator's GitHub App (SECURITY.md § GitHub App), in a repository owned
-# by an organization only. Requires the Actions variable GH_APP_CLIENT_ID and the
-# secrets GH_APP_PRIVATE_KEY and CLAUDE_CODE_OAUTH_TOKEN (SECURITY.md § Secrets).
-# Every job starts with the same two steps: app-route stops a repository on a user account,
-# naming the cause; app-token makes the job's installation token,
+# Signs in as the orchestrator's GitHub App (SECURITY.md § GitHub App). Requires the
+# Actions variable GH_APP_CLIENT_ID and the secrets GH_APP_PRIVATE_KEY and
+# CLAUDE_CODE_OAUTH_TOKEN (SECURITY.md § Secrets).
+# Every job starts with the same step: app-token makes the job's installation token,
 # limited to this repository; only a token step holds the private key. Every later
 # step that calls GitHub takes that token as GH_TOKEN, and nothing reads a stored token. A
 # token lasts an hour and no step renews it. The implement job alone signs in a second time
@@ -199,17 +198,6 @@ jobs:
       KANBAN_ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -283,17 +271,6 @@ jobs:
       KANBAN_ISSUE: ${{ github.event.issue.number }}
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -389,17 +366,6 @@ jobs:
       PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -446,17 +412,6 @@ jobs:
       REVIEW_ID: ${{ inputs.review_id }}
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -510,17 +465,6 @@ jobs:
       TRIGGERED_ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -639,17 +583,6 @@ jobs:
       ISSUE_NUMBER: ${{ inputs.issue_number }}
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -711,17 +644,6 @@ jobs:
       KANBAN_ISSUE: ${{ github.event.issue.number }}
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -780,17 +702,6 @@ jobs:
       PR_MERGED: ${{ github.event.pull_request.merged }}
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -875,17 +786,6 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -931,17 +831,6 @@ jobs:
       cancel-in-progress: false
     steps:
       # The sign-in (SECURITY.md § GitHub App) — see the header.
-      - name: Check the sign-in route
-        id: app-route
-        shell: bash
-        env:
-          OWNER_TYPE: ${{ github.event.repository.owner.type }}
-        run: |
-          if [ -n "$OWNER_TYPE" ] && [ "$OWNER_TYPE" != "Organization" ]; then
-            echo "::error::$GITHUB_REPOSITORY is owned by a user account. The orchestrator signs in as a GitHub App, which needs a repository owned by an organization: transfer the repository to an organization and install the App there (SECURITY.md § GitHub App)."
-            exit 1
-          fi
-
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0

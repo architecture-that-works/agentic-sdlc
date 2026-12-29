@@ -1,8 +1,8 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Bootstrap — make or read the GitHub Project board, map its lanes, and write the ids
-    to .env + GitHub Actions variables.
+    Bootstrap — make or read an organization project's board, map its lanes, write the ids
+    to .env + GitHub Actions variables, and provision the labels.
 
 .DESCRIPTION
     Uses the board KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER in .env name, as it is.
@@ -40,10 +40,15 @@
          none of these.
       6. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
 
+    On a personal account's repository there is no board: a GitHub App cannot reach a board
+    a user owns (SECURITY.md § GitHub App). Setup then skips steps 1 and 2, writes nothing to
+    .env, sets KANBAN_RUNNER_PROFILE as the only variable, says so in one line and does the
+    rest. When it cannot read the owner's account type it stops before any change.
+
     Run once after creating the repository from the template on GitHub; it needs a .env
     (copy .env.example) and nothing typed into it. Running it again is safe.
-    It runs on your own `gh` login (it writes repository variables and may create a
-    board, so the login needs the project scope); the App's private key is an Actions
+    It runs on your own `gh` login (it writes repository variables and, in an organization,
+    may create a board, which needs the project scope); the App's private key is an Actions
     secret only and never belongs in .env (SECURITY.md § Secrets).
 
 .PARAMETER Root
@@ -175,211 +180,227 @@ function Get-BoardEnvPairs {
     }
 }
 
-# Pure: the GitHub Actions repository variables setup sets — the board's number and owner,
-# the Status field, the hosted runner profile, then every .env setting (-EnvPairs) in order.
+# Pure: the GitHub Actions repository variables setup sets — the hosted runner profile and,
+# with a board (-Number above 0), its number and owner, the Status field, then every .env
+# setting (-EnvPairs) in order.
 function Get-RepositoryVariableMap {
-    param([int]$Number, [string]$Owner, [string]$StatusFieldId, [object[]]$EnvPairs = @())
-    $vars = @{
-        KANBAN_PROJECT_NUMBER   = "$Number"
-        KANBAN_PROJECT_OWNER    = $Owner
-        KANBAN_STATUS_FIELD_ID  = $StatusFieldId
-        KANBAN_RUNNER_PROFILE   = 'hosted'
-    }
+    param([int]$Number = 0, [string]$Owner = '', [string]$StatusFieldId = '', [object[]]$EnvPairs = @())
+    $vars = @{ KANBAN_RUNNER_PROFILE = 'hosted' }
+    if ($Number -le 0) { return $vars }
+    $vars['KANBAN_PROJECT_NUMBER']  = "$Number"
+    $vars['KANBAN_PROJECT_OWNER']   = $Owner
+    $vars['KANBAN_STATUS_FIELD_ID'] = $StatusFieldId
     foreach ($pair in $EnvPairs) { $vars[$pair.Key] = $pair.Value }
     return $vars
 }
 
 # ── The board ─────────────────────────────────────────────────────────────────
+# The owner's account type decides, before any change, whether the project has a board
+# (Get-BoardDecision, the decision start.ps1 shares).
 
-$board         = Resolve-BoardChoice -NumberSetting $env:KANBAN_PROJECT_NUMBER -OwnerSetting $env:KANBAN_PROJECT_OWNER
-$ProjectNumber = $board.Number
-$ProjectOwner  = $board.Owner
-$ProjectNodeId = $null
-
-if ($board.Verdict -eq 'owner-only') {
-    Write-Error "KANBAN_PROJECT_OWNER is set in .env but KANBAN_PROJECT_NUMBER is not. Set both to use that board, or remove both and setup creates one."
+$_slug = Split-RepoSlug -Slug "$((Get-OrchestratorContext).Repo)"
+if (-not $_slug) {
+    Write-Error "The repository could not be resolved from the run context, so its owner is unknown."
     exit 1
 }
-if ($board.Verdict -eq 'number-only') {
-    Write-Error "KANBAN_PROJECT_NUMBER is set in .env but KANBAN_PROJECT_OWNER is not. Set both to use that board, or remove both and setup creates one."
+$_boardDecision = Get-BoardDecision -OwnerType (Get-OwnerType -Owner $_slug.Owner)
+if ($_boardDecision -eq 'stop') {
+    Write-Error "Could not read what kind of account $($_slug.Owner) is (gh api users/$($_slug.Owner)), so setup cannot tell whether the project has a board. Nothing was changed; run it again."
     exit 1
 }
 
-if ($board.Verdict -eq 'create') {
-    # No board named: create one titled with the repository's name under its owner, both
-    # from the run context, and record it in .env before anything else can fail, so a
-    # second run uses it instead of creating another.
-    $_slug = Split-RepoSlug -Slug "$((Get-OrchestratorContext).Repo)"
-    if (-not $_slug) {
-        Write-Error "No board is named in .env and the repository could not be resolved from the run context to create one."
-        exit 1
-    }
-    $ProjectOwner = $_slug.Owner
-    $_title       = $_slug.Title
+$_boardVars = @{}
+if ($_boardDecision -eq 'none') {
     Write-Host ""
-    Write-Host "🗂️  No board named in .env — creating '$_title' under $ProjectOwner..." -ForegroundColor Cyan
-    $createdJson = gh project create --owner $ProjectOwner --title $_title --format json 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Error "Failed to create the board: $createdJson"
-        exit 1
-    }
-    $created       = $createdJson | ConvertFrom-Json
-    $ProjectNumber = [int]$created.number
-    $ProjectNodeId = $created.id
-    Set-EnvVar $_EnvPath 'KANBAN_PROJECT_NUMBER' "$ProjectNumber"
-    Set-EnvVar $_EnvPath 'KANBAN_PROJECT_OWNER'  $ProjectOwner
-    Write-Host "  ✅ Created board #$ProjectNumber" -ForegroundColor Green
-}
-
-Write-Host ""
-Write-Host "🔍 Querying project #$ProjectNumber (owner: $ProjectOwner)..." -ForegroundColor Cyan
-
-# ── Fetch field list ──────────────────────────────────────────────────────────
-# The first call on a board named in .env: a login without access to the board stops
-# here, and gh's own message, passed through unchanged, names the missing scope and its fix.
-
-$fieldsJson = gh project field-list $ProjectNumber --owner $ProjectOwner --format json 2>&1 | Out-String
-if ($LASTEXITCODE -ne 0) {
-    Write-Error "Failed to list project fields: $fieldsJson"
-    exit 1
-}
-
-$picks       = Get-BoardFieldPicks -Fields @(($fieldsJson | ConvertFrom-Json).fields)
-$statusField = $picks.Status
-if (-not $statusField) {
-    Write-Error "Project #$ProjectNumber has no single-select field named Status. Every GitHub Project has one; restore it and re-run."
-    exit 1
-}
-Write-Host "  Found field: '$($statusField.name)' (ID: $($statusField.id))" -ForegroundColor Green
-
-# ── Resolve project node ID ───────────────────────────────────────────────────
-if (-not $ProjectNodeId) {
-    Write-Host ""
-    Write-Host "  Resolving project node ID (KANBAN_PROJECT_ID)..." -ForegroundColor Cyan
-    $_projectListJson = gh project list --owner $ProjectOwner --format json 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) {
-        try {
-            $ProjectNodeId = Find-ProjectNodeId -Projects @(($_projectListJson | ConvertFrom-Json).projects) -Number $ProjectNumber
-        } catch {}
-    }
-}
-if ($ProjectNodeId) {
-    Write-Host "  KANBAN_PROJECT_ID: $ProjectNodeId" -ForegroundColor Green
+    Write-Host "ℹ️  $($_slug.Owner) is a personal account, which has no board: the issue list with its labels shows the state." -ForegroundColor Cyan
 } else {
-    Write-Host "  ⚠️  Could not resolve project node ID for #$ProjectNumber — KANBAN_PROJECT_ID will not be set." -ForegroundColor Yellow
-}
+    $board         = Resolve-BoardChoice -NumberSetting $env:KANBAN_PROJECT_NUMBER -OwnerSetting $env:KANBAN_PROJECT_OWNER
+    $ProjectNumber = $board.Number
+    $ProjectOwner  = $board.Owner
+    $ProjectNodeId = $null
 
-$estimateField = $picks.Estimate
-$priorityField = $picks.Priority
-
-# ── Auto-provision missing custom fields ──────────────────────────────────────
-
-# The one definition of each scale (lib/Config.ps1).
-$_priorityScale = @(Get-PriorityScale)
-$_estimateScale = @(Get-EstimateScale)
-
-$_needsRefetch = $false
-
-if (-not $estimateField) {
-    Write-Host "  'Estimate' field not found — creating Number field (values $($_estimateScale -join ','))..." -ForegroundColor Yellow
-    $createOut = gh project field-create $ProjectNumber --owner $ProjectOwner --name "Estimate" --data-type NUMBER 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "  ⚠️  Could not create 'Estimate' field: $($createOut.Trim())" -ForegroundColor Yellow
-    } else {
-        Write-Host "  ✅ Created 'Estimate' Number field." -ForegroundColor Green
-        $_needsRefetch = $true
+    if ($board.Verdict -eq 'owner-only') {
+        Write-Error "KANBAN_PROJECT_OWNER is set in .env but KANBAN_PROJECT_NUMBER is not. Set both to use that board, or remove both and setup creates one."
+        exit 1
     }
-}
-
-if (-not $priorityField) {
-    Write-Host "  'Priority' field not found — creating Single Select field with $($_priorityScale -join ',')..." -ForegroundColor Yellow
-    $createOut = gh project field-create $ProjectNumber --owner $ProjectOwner --name "Priority" --data-type SINGLE_SELECT --single-select-options ($_priorityScale -join ',') 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "  ⚠️  Could not create 'Priority' field: $($createOut.Trim())" -ForegroundColor Yellow
-    } else {
-        Write-Host "  ✅ Created 'Priority' Single Select field with options $($_priorityScale -join ',')." -ForegroundColor Green
-        $_needsRefetch = $true
+    if ($board.Verdict -eq 'number-only') {
+        Write-Error "KANBAN_PROJECT_NUMBER is set in .env but KANBAN_PROJECT_OWNER is not. Set both to use that board, or remove both and setup creates one."
+        exit 1
     }
-}
 
-if ($_needsRefetch) {
-    Write-Host "  Re-fetching field list after provisioning..." -ForegroundColor Cyan
+    if ($board.Verdict -eq 'create') {
+        # No board named: create one titled with the repository's name under its owner, both
+        # from the run context, and record it in .env before anything else can fail, so a
+        # second run uses it instead of creating another.
+        $ProjectOwner = $_slug.Owner
+        $_title       = $_slug.Title
+        Write-Host ""
+        Write-Host "🗂️  No board named in .env — creating '$_title' under $ProjectOwner..." -ForegroundColor Cyan
+        $createdJson = gh project create --owner $ProjectOwner --title $_title --format json 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "Failed to create the board: $createdJson"
+            exit 1
+        }
+        $created       = $createdJson | ConvertFrom-Json
+        $ProjectNumber = [int]$created.number
+        $ProjectNodeId = $created.id
+        Set-EnvVar $_EnvPath 'KANBAN_PROJECT_NUMBER' "$ProjectNumber"
+        Set-EnvVar $_EnvPath 'KANBAN_PROJECT_OWNER'  $ProjectOwner
+        Write-Host "  ✅ Created board #$ProjectNumber" -ForegroundColor Green
+    }
+
+    Write-Host ""
+    Write-Host "🔍 Querying project #$ProjectNumber (owner: $ProjectOwner)..." -ForegroundColor Cyan
+
+    # ── Fetch field list ──────────────────────────────────────────────────────────
+    # The first call on a board named in .env: a login without access to the board stops
+    # here, and gh's own message, passed through unchanged, names the missing scope and its fix.
+
     $fieldsJson = gh project field-list $ProjectNumber --owner $ProjectOwner --format json 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) {
-        $picks         = Get-BoardFieldPicks -Fields @(($fieldsJson | ConvertFrom-Json).fields)
-        $estimateField = $picks.Estimate
-        $priorityField = $picks.Priority
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Failed to list project fields: $fieldsJson"
+        exit 1
     }
-}
 
-if ($estimateField) {
-    Write-Host "  Found field: '$($estimateField.name)' (ID: $($estimateField.id)) — values $($_estimateScale -join ',')" -ForegroundColor Green
-} else {
-    Write-Host "  ⚠️  No 'Estimate' field found — Estimate sync will be skipped." -ForegroundColor Yellow
-}
-if ($priorityField) {
-    Write-Host "  Found field: '$($priorityField.name)' (ID: $($priorityField.id))" -ForegroundColor Green
-    Write-Host "  Priority options:" -ForegroundColor Cyan
-    $priorityField.options | ForEach-Object { Write-Host ("    [{0}] {1}" -f $_.id, $_.name) -ForegroundColor White }
-    Write-Host "  Mapped: only the options on the scale, $($_priorityScale -join ',')." -ForegroundColor DarkGray
-} else {
-    Write-Host "  ⚠️  No 'Priority' field found — Priority sync will be skipped." -ForegroundColor Yellow
-}
+    $picks       = Get-BoardFieldPicks -Fields @(($fieldsJson | ConvertFrom-Json).fields)
+    $statusField = $picks.Status
+    if (-not $statusField) {
+        Write-Error "Project #$ProjectNumber has no single-select field named Status. Every GitHub Project has one; restore it and re-run."
+        exit 1
+    }
+    Write-Host "  Found field: '$($statusField.name)' (ID: $($statusField.id))" -ForegroundColor Green
 
-# ── Lanes ─────────────────────────────────────────────────────────────────────
-# Each lane is the Status option with exactly its name. A lane the board lacks is added;
-# the board's other options are sent back as they are, with their ids, so issues on the
-# board keep their status.
+    # ── Resolve project node ID ───────────────────────────────────────────────────
+    if (-not $ProjectNodeId) {
+        Write-Host ""
+        Write-Host "  Resolving project node ID (KANBAN_PROJECT_ID)..." -ForegroundColor Cyan
+        $_projectListJson = gh project list --owner $ProjectOwner --format json 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0) {
+            try {
+                $ProjectNodeId = Find-ProjectNodeId -Projects @(($_projectListJson | ConvertFrom-Json).projects) -Number $ProjectNumber
+            } catch {}
+        }
+    }
+    if ($ProjectNodeId) {
+        Write-Host "  KANBAN_PROJECT_ID: $ProjectNodeId" -ForegroundColor Green
+    } else {
+        Write-Host "  ⚠️  Could not resolve project node ID for #$ProjectNumber — KANBAN_PROJECT_ID will not be set." -ForegroundColor Yellow
+    }
 
-$Lanes   = Get-LaneVariables
-$options = @($statusField.options)
-$missing = @(Get-MissingLanes -Lanes $Lanes -Options $options)
+    $estimateField = $picks.Estimate
+    $priorityField = $picks.Priority
 
-if ($missing) {
-    Write-Host ""
-    Write-Host "  Adding the lanes the board lacks to Status: $($missing -join ', ')..." -ForegroundColor Yellow
-    $current = Invoke-BoardGraphQL -Variables @{ field = $statusField.id } -Query @'
+    # ── Auto-provision missing custom fields ──────────────────────────────────────
+
+    # The one definition of each scale (lib/Config.ps1).
+    $_priorityScale = @(Get-PriorityScale)
+    $_estimateScale = @(Get-EstimateScale)
+
+    $_needsRefetch = $false
+
+    if (-not $estimateField) {
+        Write-Host "  'Estimate' field not found — creating Number field (values $($_estimateScale -join ','))..." -ForegroundColor Yellow
+        $createOut = gh project field-create $ProjectNumber --owner $ProjectOwner --name "Estimate" --data-type NUMBER 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  ⚠️  Could not create 'Estimate' field: $($createOut.Trim())" -ForegroundColor Yellow
+        } else {
+            Write-Host "  ✅ Created 'Estimate' Number field." -ForegroundColor Green
+            $_needsRefetch = $true
+        }
+    }
+
+    if (-not $priorityField) {
+        Write-Host "  'Priority' field not found — creating Single Select field with $($_priorityScale -join ',')..." -ForegroundColor Yellow
+        $createOut = gh project field-create $ProjectNumber --owner $ProjectOwner --name "Priority" --data-type SINGLE_SELECT --single-select-options ($_priorityScale -join ',') 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  ⚠️  Could not create 'Priority' field: $($createOut.Trim())" -ForegroundColor Yellow
+        } else {
+            Write-Host "  ✅ Created 'Priority' Single Select field with options $($_priorityScale -join ',')." -ForegroundColor Green
+            $_needsRefetch = $true
+        }
+    }
+
+    if ($_needsRefetch) {
+        Write-Host "  Re-fetching field list after provisioning..." -ForegroundColor Cyan
+        $fieldsJson = gh project field-list $ProjectNumber --owner $ProjectOwner --format json 2>&1 | Out-String
+        if ($LASTEXITCODE -eq 0) {
+            $picks         = Get-BoardFieldPicks -Fields @(($fieldsJson | ConvertFrom-Json).fields)
+            $estimateField = $picks.Estimate
+            $priorityField = $picks.Priority
+        }
+    }
+
+    if ($estimateField) {
+        Write-Host "  Found field: '$($estimateField.name)' (ID: $($estimateField.id)) — values $($_estimateScale -join ',')" -ForegroundColor Green
+    } else {
+        Write-Host "  ⚠️  No 'Estimate' field found — Estimate sync will be skipped." -ForegroundColor Yellow
+    }
+    if ($priorityField) {
+        Write-Host "  Found field: '$($priorityField.name)' (ID: $($priorityField.id))" -ForegroundColor Green
+        Write-Host "  Priority options:" -ForegroundColor Cyan
+        $priorityField.options | ForEach-Object { Write-Host ("    [{0}] {1}" -f $_.id, $_.name) -ForegroundColor White }
+        Write-Host "  Mapped: only the options on the scale, $($_priorityScale -join ',')." -ForegroundColor DarkGray
+    } else {
+        Write-Host "  ⚠️  No 'Priority' field found — Priority sync will be skipped." -ForegroundColor Yellow
+    }
+
+    # ── Lanes ─────────────────────────────────────────────────────────────────────
+    # Each lane is the Status option with exactly its name. A lane the board lacks is added;
+    # the board's other options are sent back as they are, with their ids, so issues on the
+    # board keep their status.
+
+    $Lanes   = Get-LaneVariables
+    $options = @($statusField.options)
+    $missing = @(Get-MissingLanes -Lanes $Lanes -Options $options)
+
+    if ($missing) {
+        Write-Host ""
+        Write-Host "  Adding the lanes the board lacks to Status: $($missing -join ', ')..." -ForegroundColor Yellow
+        $current = Invoke-BoardGraphQL -Variables @{ field = $statusField.id } -Query @'
 query($field: ID!) {
   node(id: $field) { ... on ProjectV2SingleSelectField { options { id name color description } } }
 }
 '@
-    $sent = @(Get-StatusOptionsToSend -Current @($current.node.options) -Missing $missing)
-    $updated = Invoke-BoardGraphQL -Variables @{ field = $statusField.id; options = $sent } -Query @'
+        $sent = @(Get-StatusOptionsToSend -Current @($current.node.options) -Missing $missing)
+        $updated = Invoke-BoardGraphQL -Variables @{ field = $statusField.id; options = $sent } -Query @'
 mutation($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]!) {
   updateProjectV2Field(input: { fieldId: $field, singleSelectOptions: $options }) {
     projectV2Field { ... on ProjectV2SingleSelectField { options { id name } } }
   }
 }
 '@
-    $options = @($updated.updateProjectV2Field.projectV2Field.options)
+        $options = @($updated.updateProjectV2Field.projectV2Field.options)
+    }
+
+    $laneMap = Get-LaneIdMap -Lanes $Lanes -Options $options
+    if ($laneMap.Missing) {
+        Write-Error "The Status field of project #$ProjectNumber has no '$($laneMap.Missing)' option after setup added it."
+        exit 1
+    }
+    $laneIds = $laneMap.Ids
+
+    Write-Host ""
+    Write-Host "  Lanes:" -ForegroundColor Cyan
+    foreach ($lane in $Lanes.Keys) { Write-Host ("    {0} [{1}]" -f $lane, $laneIds[$Lanes[$lane]]) -ForegroundColor White }
+
+    # ── Write .env ────────────────────────────────────────────────────────────────
+
+    Write-Host ""
+    Write-Host "  Writing IDs to .env..." -ForegroundColor Cyan
+
+    $_scaleOptions = @(Select-ScaleOptions -Field $priorityField -Scale $_priorityScale)
+    $_envPairs     = @(Get-BoardEnvPairs -StatusFieldId $statusField.id -LaneIds $laneIds -ProjectNodeId $ProjectNodeId `
+            -EstimateField $estimateField -PriorityField $priorityField -ScaleOptions $_scaleOptions)
+    foreach ($pair in $_envPairs) { Set-EnvVar $_EnvPath $pair.Key $pair.Value }
+
+    $_boardVars = @{ Number = $ProjectNumber; Owner = $ProjectOwner; StatusFieldId = $statusField.id; EnvPairs = $_envPairs }
 }
-
-$laneMap = Get-LaneIdMap -Lanes $Lanes -Options $options
-if ($laneMap.Missing) {
-    Write-Error "The Status field of project #$ProjectNumber has no '$($laneMap.Missing)' option after setup added it."
-    exit 1
-}
-$laneIds = $laneMap.Ids
-
-Write-Host ""
-Write-Host "  Lanes:" -ForegroundColor Cyan
-foreach ($lane in $Lanes.Keys) { Write-Host ("    {0} [{1}]" -f $lane, $laneIds[$Lanes[$lane]]) -ForegroundColor White }
-
-# ── Write .env ────────────────────────────────────────────────────────────────
-
-Write-Host ""
-Write-Host "  Writing IDs to .env..." -ForegroundColor Cyan
-
-$_scaleOptions = @(Select-ScaleOptions -Field $priorityField -Scale $_priorityScale)
-$_envPairs     = @(Get-BoardEnvPairs -StatusFieldId $statusField.id -LaneIds $laneIds -ProjectNodeId $ProjectNodeId `
-        -EstimateField $estimateField -PriorityField $priorityField -ScaleOptions $_scaleOptions)
-foreach ($pair in $_envPairs) { Set-EnvVar $_EnvPath $pair.Key $pair.Value }
 
 # ── Set GitHub Actions repository variables ───────────────────────────────────
 
 Write-Host "  Setting GitHub Actions repository variables..." -ForegroundColor Cyan
 
-$ghVars = Get-RepositoryVariableMap -Number $ProjectNumber -Owner $ProjectOwner -StatusFieldId $statusField.id -EnvPairs $_envPairs
+$ghVars = Get-RepositoryVariableMap @_boardVars
 
 foreach ($kv in $ghVars.GetEnumerator()) {
     $out = gh variable set $kv.Key --body $kv.Value 2>&1 | Out-String

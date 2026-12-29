@@ -59,7 +59,7 @@ function Get-EstimateOnScale {
 }
 
 # What the structure call must do. Fields is the project's field values, or $null when
-# they could not be read (gh failed, or the issue is not on the board): then the board is
+# there are none to read (no board, gh failed, or the issue is not on it): then the board is
 # left alone, so known-good manual values are never overwritten and nothing is written to
 # a board the issue is not on. The estimate is still asked for when the carrier records
 # none (CarrierEstimate), and recorded in the carrier only (#564): plan's epic test reads
@@ -297,7 +297,7 @@ function Invoke-Refine {
             $carrierEstimate = Get-CarrierEstimateValue -State (Get-IssueState -IssueNumber $Number)
             $needs = Get-RefineFieldNeeds -Missing $missing -Fields (Get-ProjectFieldValues -IssueNumber $Number) `
                 -EstimateScale $EstimateScale -PriorityScale $PriorityScale -CarrierEstimate $carrierEstimate
-            if ($needs.fieldsUnreadable) {
+            if ($needs.fieldsUnreadable -and (Test-BoardConfigured)) {
                 Write-Log "  ⚠️ Could not read project fields — the board is left alone (any manual values preserved); the estimate goes to the carrier only." -Color Yellow
             }
             # The copy read when the module was imported, never the branch's.

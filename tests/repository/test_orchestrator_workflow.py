@@ -430,22 +430,18 @@ def _steps(job: str) -> list[str]:
 
 
 def test_every_job_signs_in_as_the_app_first():
-    """Every job calls GitHub, so each starts with the route check and the token step:
-    a user-owned repository stops before any token, and the token is made from the App's
-    client id and key by GitHub's own action, pinned to a commit."""
+    """Every job calls GitHub, so each starts with the token step: the token is made from
+    the App's client id and key by GitHub's own action, pinned to a commit."""
     client_id = re.search(r"AppClientIdVariable = '(\w+)'", CONFIG.read_text("utf-8"))
     assert client_id, "AppClientIdVariable not found in Config.ps1"
     for name in JOBS:
         steps = _steps(_job(name))
-        assert "id: app-route" in steps[0], name
-        assert "github.event.repository.owner.type" in steps[0], name
-        assert "secrets." not in steps[0], name
-        assert "id: app-token" in steps[1], name
-        assert TOKEN_ACTION.search(steps[1]), name
-        assert f"client-id: ${{{{ vars.{client_id.group(1)} }}}}" in steps[1], name
-        assert "private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}" in steps[1]
+        assert "id: app-token" in steps[0], name
+        assert TOKEN_ACTION.search(steps[0]), name
+        assert f"client-id: ${{{{ vars.{client_id.group(1)} }}}}" in steps[0], name
+        assert "private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}" in steps[0]
         # No owner or repositories input: the token reaches this repository only.
-        assert "owner:" not in steps[1] and "repositories:" not in steps[1], name
+        assert "owner:" not in steps[0] and "repositories:" not in steps[0], name
 
 
 def _token_steps(job: str) -> list[str]:
@@ -482,7 +478,7 @@ def test_the_implement_job_signs_in_again_after_its_build():
     assert build < again < drain
     assert "id: build" in steps[build]
     first, second = _token_steps(job)
-    assert first == steps[1]
+    assert first == steps[0]
     assert second == steps[again]
     assert "always()" in steps[again]
     assert "steps.resolve.outputs.issue_number != ''" in steps[again]

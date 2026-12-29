@@ -33,8 +33,13 @@ The names are kept once, in `.github/orchestrator/lib/Config.ps1`: the `Secrets`
 
 #### Where they live
 
-The template and its projects belong to one organization (§ GitHub App), which keeps all three
-once:
+On a **personal account** nothing is shared between repositories: each repository gets the two
+secrets and the variable itself (`gh secret set <NAME> --repo <owner>/<name>`,
+`gh variable set GH_APP_CLIENT_ID --repo <owner>/<name> --body <client-id>`). The account makes a
+GitHub App and a Claude token of its own, separate from any organization's, and every one of its
+projects may use them.
+
+An **organization** keeps all three once:
 
 - **Both secrets** are organization secrets shared with all of the organization's repositories:
   `gh secret set <NAME> --org <org> --visibility all`. Without `--visibility`, `gh` shares an
@@ -53,11 +58,11 @@ once:
 
 #### How a new project gets them
 
-A new repository in the organization can read the organization's secrets and variable with no
-step. The project-start Command names only what the repository cannot read yet, repository and
-organization levels both counted: an `Add the Actions secret` or `Add the Actions variable` line
-per name. For each name it does print, add it to the repository. The App must also be installed
-on the repository (§ GitHub App › Install it).
+A new repository in an organization can read the organization's secrets and variable with no step;
+on a personal account you add all three to each new repository. The project-start Command names
+only what the repository cannot read yet, repository and organization levels both counted: an `Add
+the Actions secret` or `Add the Actions variable` line per name. For each name it does print, add
+it to the repository. The App must also be installed on the repository (§ GitHub App › Install it).
 
 #### How a secret is replaced
 
@@ -93,27 +98,33 @@ level takes precedence." So a move takes five steps:
 
 ### GitHub App
 
-The orchestrator's workflows sign in as a GitHub App of the organization's, not as a person.
-In GitHub's words: "Personal access tokens are intended to access GitHub resources on behalf of
-yourself. To access resources on behalf of an organization, or for long-lived integrations, you
-should use a GitHub App." No agent creates or installs the App: the organization's owner does,
-once, for the template and every project. Its private key and client id are Actions settings
-only (§ Secrets) — never in `.env`. The hand-run Commands keep running on your own `gh` login.
+The orchestrator's workflows sign in as a GitHub App, not as a person. The App belongs to the
+account that owns the projects: an organization's, or your own personal account's. In GitHub's
+words: "Personal access tokens are intended to access GitHub resources on behalf of yourself. To
+access resources on behalf of an organization, or for long-lived integrations, you should use a
+GitHub App." No agent creates or installs the App: you, or an owner of the organization, do it once
+for every project of that account. Its private key and client id are Actions settings only (§
+Secrets) — never in `.env`. The hand-run Commands keep running on your own `gh` login.
 
-#### Organizations only
-
-The App is the only sign-in, and it needs a repository owned by an organization: for a board,
-GitHub's documentation recommends "a GitHub App (recommended for organization projects) or a
-personal access token (recommended for user projects)". A repository on a user account is not
-supported: every orchestrator and template-update job stops at its first step with an error
-that names the cause, and the project-start Command refuses a user-account owner before it
-creates anything. **To move such a repository:** transfer it to an organization (Settings →
-General → Transfer ownership), install the App there (below), and give it the key and the
-client id (§ Secrets).
+**The board** is the one difference between the two: a GitHub App cannot reach a board a user
+owns, so a project on a personal account has none, and its issue list with its labels shows the
+state. Everything else the App does is on the repository and works the same.
 
 #### Create it
 
-In the organization: Settings → Developer settings → GitHub Apps → **New GitHub App**.
+Open GitHub's form with the permissions and the webhook choice filled in:
+
+- **On a personal account:**
+  [register the App on your account](https://github.com/settings/apps/new?public=false&webhook_active=false&contents=write&pull_requests=write&issues=write&actions=write&workflows=write).
+- **In an organization:** open this address with `ORGANIZATION` replaced by its name:
+
+  ```text
+  https://github.com/organizations/ORGANIZATION/settings/apps/new?public=false&webhook_active=false&contents=write&pull_requests=write&issues=write&actions=write&workflows=write&organization_projects=write
+  ```
+
+Give it a name and a homepage URL (the template's address will do), and check the form against
+this list before you create it. The same form without the values is under Settings → Developer
+settings → GitHub Apps → **New GitHub App**, in your own settings or the organization's.
 
 - **Webhook:** none — clear **Active**. The App subscribes to no event; the workflows are
   started by GitHub's own events.
@@ -125,7 +136,8 @@ In the organization: Settings → Developer settings → GitHub Apps → **New G
   - Actions — it dispatches its workflow and reads runs, jobs and logs.
   - Workflows — a pull request may change a workflow file.
 - **Metadata:** read.
-- **Organization permission** Projects: read and write — the board.
+- **Organization permission** Projects: read and write — the board. In an organization only; a
+  personal account's App leaves it out.
 - Never Administration.
 
 Its **Client ID** is the value of `GH_APP_CLIENT_ID`. In GitHub's words: "You can find
@@ -133,30 +145,30 @@ your app's IDs on the settings page for your GitHub App."
 
 #### Install it
 
-The App's page → **Install App** → the organization → **All repositories** or **Only select
-repositories**. For a new project:
+The App's page → **Install App** → your account or the organization → **All repositories** or
+**Only select repositories**. For a new project:
 
 - **All repositories:** it covered a repository created later when this was tried (28 December
   2026); GitHub's documentation does not say that it will.
 - **Only select repositories:** you add each new project yourself.
 
 After a project is created, check that the installation lists it (the organization's Settings →
-GitHub Apps → the App → **Configure**), and add it there when it does not.
+GitHub Apps, or on a personal account Settings → Applications → **Installed GitHub Apps**; then
+the App → **Configure**), and add it there when it does not.
 
 #### Its key
 
-The organization's Settings → Developer settings → GitHub Apps → **Edit** next to the App →
-**Credentials** → **Key pairs** → **New key**. In GitHub's words: "You will see a private key in
-PEM format downloaded to your computer." Register it as `GH_APP_PRIVATE_KEY` from that
-file (§ Secrets › How a secret is replaced), then delete the file. **To replace it:** make a
-second key the same way, register it, confirm that the next AFK run succeeds, then, under **Key
-pairs**, click **Delete** to the right of the old key. An App may hold several keys at once, so
-the old one keeps working until it is deleted.
+The organization's Settings, or your own on a personal account → Developer settings → GitHub Apps →
+**Edit** next to the App → **Credentials** → **Key pairs** → **New key**. In GitHub's words: "You
+will see a private key in PEM format downloaded to your computer." Register it as
+`GH_APP_PRIVATE_KEY` from that file (§ Secrets › How a secret is replaced), then delete the file.
+**To replace it:** make a second key the same way, register it, confirm that the next AFK run
+succeeds, then, under **Key pairs**, click **Delete** to the right of the old key. An App may hold
+several keys at once, so the old one keeps working until it is deleted.
 
 #### What each run does
 
-- **Its token:** the first step of every job checks who owns the repository and stops one on a
-  user account (§ Organizations only). The second makes the job's installation token with
+- **Its token:** the first step of every job makes the job's installation token with
   GitHub's own action `actions/create-github-app-token`, pinned to a commit; it stops on an empty
   client id or key with the action's message, which the README's step 6 quotes. The token step
   is the one step that holds the private key, and it limits the token to the repository the run
@@ -196,13 +208,13 @@ the old one keeps working until it is deleted.
 
 #### What the App route accepts
 
-- **The board:** GitHub's documentation does not say whether an installation token limited to
-  one repository reaches the organization's board. The token is limited to the run's repository
-  and the App keeps its organization Projects permission (#496).
+- **The board** (in an organization): GitHub's documentation does not say whether an installation
+  token limited to one repository reaches the organization's board. The token is limited to the
+  run's repository and the App keeps its organization Projects permission (#496).
 - **The template must be public:** the template-update job's token reaches only the project, so
   `update.ps1` fetches the template with no credential: every git credential helper, `gh`'s
   included, is cleared for that one fetch.
-- **One GraphQL budget per organization:** in GitHub's words, an installation's primary limit is
+- **One GraphQL budget per account:** in GitHub's words, an installation's primary limit is
   "5,000 points per hour per installation" — the App's own, no longer shared with a person's
   login, but shared by every project the App is installed on. The orchestrator's GraphQL use is
   kept low for that reason: every issue read, body write and comment goes over REST, which has a
@@ -351,9 +363,9 @@ free. Apply these one-time repository settings before you change the visibility:
 
 ## Private repository on GitHub Free
 
-The orchestrator needs an organization (§ GitHub App), so this is a private repository in an
-organization on GitHub's Free plan. Before you start one, know what it does not get — each is
-free on a public repository, on any plan:
+This is a private repository on GitHub's Free plan, on a personal account or in an organization.
+Before you start one, know what it does not get — each is free on a public repository, on any
+plan:
 
 - **Branch protection and required checks.** GitHub refuses the branch rules, so
   `protect.ps1` warns that there is no branch protection, applies the merge settings and goes
@@ -367,10 +379,17 @@ free on a public repository, on any plan:
   dependency audit does not depend on the plan.
 - **Draft pull requests.** The orchestrator leaves its pull request as it is and logs a warning.
 - **Organization secrets and variables** — see "The plan limit" in § Secrets.
+- **Unlimited Actions use.** The orchestrator's jobs run on GitHub Actions, and a private
+  repository on hosted runners draws on the plan's monthly limit of included Actions minutes,
+  which GitHub states as an amount of money. When it is used up, runs stop until the next month
+  unless the account pays for more. [GitHub's page on Actions
+  billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions) gives the
+  current allowance of each plan.
 
-The organization **Team** plan adds protected branches, required reviewers and code owners for
-private repositories, so `protect.ps1` can apply its branch rules there. Neither Free nor Team
-includes secret scanning for private repositories: on Team it is the paid GitHub Secret
+**GitHub Pro** on a personal account, like the **Team** plan in an organization, adds protected
+branches, required reviewers and code owners for private repositories, so `protect.ps1` can apply
+its branch rules there. None of Free, Pro and Team includes secret scanning for private
+repositories: on Team it is the paid GitHub Secret
 Protection, and dependency review the paid GitHub Code Security.
 
 ---
@@ -379,19 +398,19 @@ Protection, and dependency review the paid GitHub Code Security.
 
 Every agent action can be halted, overridden or rolled back by a human, and every one of these
 steps works from the GitHub mobile app or web UI. The orchestrator acts on its own only within
-fixed bounds: it refines new issues, implements what carries `agent:backlog`, and retries a
-failure at most `MaxRetries` (3, in `lib/Config.ps1`) times per round before stopping on `agent:failed`. It
-acts only on issues opened by, and comments from, the owner and collaborators (`TrustedAuthors`
-in `lib/Config.ps1`, matched by `orchestrator.yml`), and on issues its own GitHub App opened (§ GitHub
+fixed bounds: it refines new issues, implements what carries `agent:backlog`, and retries a failure
+at most `MaxRetries` (3, in `lib/Config.ps1`) times per round before stopping on `agent:failed`. It
+acts only on issues opened by, and comments from, the owner and collaborators (`TrustedAuthors` in
+`lib/Config.ps1`, matched by `orchestrator.yml`), and on issues its own GitHub App opened (§ GitHub
 App): on a public repository a stranger's issue, or another bot's, is never processed (#312), and
 nor is one by any author GitHub reports as `CONTRIBUTOR` or `NONE`. GitHub reports the association
 the public sees, so an organization member whose membership is private reads as `CONTRIBUTOR`:
-`start.ps1` therefore makes a project's creator a direct admin collaborator, and a further person
-needs to be a direct collaborator with write access, or a public member of the organization,
-before the orchestrator acts on their issues and comments ([orchestrator guide § Who the
-orchestrator acts for](.github/orchestrator/README.md#who-the-orchestrator-acts-for)). When the Claude usage allowance is spent
-it stops work on `agent:paused`, and the next orchestrator run (or the hourly job) resumes it once the
-allowance resets (at most 5 hours later).
+`start.ps1` therefore makes the creator of an organization's project a direct admin collaborator,
+and a further person needs to be a direct collaborator with write access, or a public member of the
+organization, before the orchestrator acts on their issues and comments ([orchestrator guide § Who
+the orchestrator acts for](.github/orchestrator/README.md#who-the-orchestrator-acts-for)). When the
+Claude usage allowance is spent it stops work on `agent:paused`, and the next orchestrator run (or
+the hourly job) resumes it once the allowance resets (at most 5 hours later).
 
 An hourly reconciliation pass recovers work that stopped without failing — a lost runner, a
 cancelled job, an Actions timeout. It re-enters only states the agent holds and that nothing

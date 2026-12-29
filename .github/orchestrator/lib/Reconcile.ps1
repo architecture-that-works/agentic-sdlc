@@ -369,7 +369,7 @@ function Complete-UnmergedClose {
 function Complete-TrackedClose {
     param([int]$IssueNumber, [object]$Issue, [switch]$WhatIf)
 
-    $onBoard = (Get-BoardSettings).ProjectNumber -gt 0 -and [bool](Get-ProjectItemId -IssueNumber $IssueNumber)
+    $onBoard = (Test-BoardConfigured) -and [bool](Get-ProjectItemId -IssueNumber $IssueNumber)
     $route   = Get-ClosedIssueRoute -Issue $Issue -OnBoard $onBoard
     if ($route -eq 'leave') { return }
     return Complete-StrayClose -IssueNumber $IssueNumber -Issue $Issue -OnBoard $onBoard -Route $route -WhatIf:$WhatIf
@@ -453,7 +453,7 @@ function Get-ClosedStrayIssue {
         if ($LASTEXITCODE -ne 0) { throw "Could not list the closed issues at ${label}: $($raw.Trim())" }
         foreach ($n in @($raw -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^\d+$' })) { $null = $found.Add([int]$n) }
     }
-    if ((Get-BoardSettings).ProjectNumber -gt 0) {
+    if (Test-BoardConfigured) {
         $items = Get-ClosedStrayBoardItems
         if ($null -ne $items) {
             foreach ($n in @(Select-ClosedStrayNumber -Items @($items))) { $null = $found.Add([int]$n) }

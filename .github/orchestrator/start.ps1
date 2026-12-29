@@ -11,9 +11,9 @@
 
     Before it creates anything it stops, saying which, when the folder is not empty, when
     the .env of -Root sets only one of KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER, when
-    the template is not a template repository, when the owner is not an organization (the
-    orchestrator signs in as a GitHub App; SECURITY.md § GitHub App), or when the name is
-    taken. Then:
+    the template is not a template repository, when the owner is another person's user
+    account or its account type cannot be read, when the name is taken, or when the board
+    that .env names belongs to another account than the new repository's owner. Then:
       create  POST repos/<template>/generate (the default branch only, as one commit),
               and a bounded wait for that branch, since GitHub creates it asynchronously.
       1 clone          git clone of the new repository's clone_url into -Path.
@@ -23,9 +23,10 @@
                        on -Resume), so setup uses that existing board and creates none:
                        every new project started from here lands on one board. With both
                        empty the clone's .env names no board, so setup creates one named
-                       after the repository.
+                       after the repository. On your own account no board is written.
       3 setup          setup.ps1, with the run context pointed at the new repository. It
                        puts the files of the template's newest release into the project.
+                       On your own account it uses no board (SECURITY.md § GitHub App).
                        When it claimed nothing (a read failed, or an uncommitted change
                        would be lost) the start stops here, before the push and protect.
       4 commit and push  what setup wrote, as one commit pushed straight to the default
@@ -38,6 +39,7 @@
                        member whose membership is private as CONTRIBUTOR: without this
                        your issues would be skipped. A member of the organization is
                        added at once, with no invitation; any other answer stops here.
+                       Skipped on your own account, where GitHub reports you as OWNER.
       7 secrets        one line per orchestrator secret and variable the new repository
                        cannot read (its own or its organization's).
     During steps 3–5 the run context names the new repository (GITHUB_REPOSITORY,
@@ -55,16 +57,15 @@
     The new repository's name.
 
 .PARAMETER Owner
-    The organization to create the repository under. Default: your gh login, which is a
-    user account and so stops the start: the orchestrator's GitHub App reaches only an
-    organization's board (SECURITY.md § GitHub App). When GitHub refuses that owner,
-    nothing is created.
+    The owner of the new repository: your own account, which is the default, or an
+    organization. A project on your own account has no board (SECURITY.md § GitHub App).
+    When GitHub refuses that owner, nothing is created.
 
 .PARAMETER Description
     The new repository's description. Empty: setup writes its placeholder.
 
 .PARAMETER Private
-    Create a private repository. Absent: public. In an organization on GitHub's Free plan
+    Create a private repository. Absent: public. On GitHub's Free plan
     GitHub refuses branch protection, so the protect step warns that the repository
     has no branch protection, applies the merge settings, and the start finishes
     (SECURITY.md § Private repository on GitHub Free).
@@ -76,7 +77,8 @@
 .PARAMETER Root
     The repository whose .env is read. Default: the repository this script is in. Its
     KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER, when both are set, name the board every
-    new project is put on (step 2); none of its other KANBAN_* values reach the project.
+    new project is put on (step 2), so that board must belong to the new repository's owner;
+    none of its other KANBAN_* values reach the project.
 
 .PARAMETER Resume
     Finish a start that failed after the repository was created, or a repository made with
@@ -87,7 +89,7 @@
     pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Description 'Acme widgets' -Path ../acme
 
 .EXAMPLE
-    pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Path ../acme
+    pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Path ../acme
 #>
 param(
     [Parameter(Mandatory)][string]$Name,
@@ -163,6 +165,18 @@ function Get-NewProjectBoard {
     }
 }
 
+# Pure: why the named board -Board (Get-NewProjectBoard) stops a start for owner -Owner, or
+# '' when none is named or it is that owner's (case aside, '@me' read as -Login): no
+# sign-in of one account's GitHub App reaches another account's board.
+function Get-BoardOwnerStop {
+    param([object]$Board, [string]$Owner, [string]$Login, [string]$EnvPath = '.env')
+    if (-not $Board.Number) { return '' }
+    $boardOwner = Get-ProjectOwner -Configured $Board.Owner -RepositoryOwner $Login
+    if ($boardOwner -eq $Owner) { return '' }
+    return ("$EnvPath names a board of $boardOwner (KANBAN_PROJECT_OWNER), but the new repository belongs to $Owner — " +
+        "name a board of $Owner, or leave KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER empty")
+}
+
 # Pure: the KANBAN_* names among -Names — this repository's settings, which never reach
 # the new repository's run context.
 function Select-KanbanKeys {
@@ -221,6 +235,8 @@ $Board = Get-NewProjectBoard -Settings $runningSettings -EnvPath $RunningEnv
 if ($Board.Stop) { Stop-Start $Board.Stop }
 $start = Get-ProjectStart -Name $Name -Owner $Owner -Resume:$Resume
 if ($start.Stop) { Stop-Start $start.Stop }
+$boardStop = Get-BoardOwnerStop -Board $Board -Owner $start.Owner -Login $start.Creator -EnvPath $RunningEnv
+if ($boardStop) { Stop-Start $boardStop }
 
 if ($Resume) {
     $repo = $start.Repository
@@ -286,8 +302,9 @@ try {
         else { $null = New-Item -ItemType File -Path $envFile }
     }
     # The board this repository's .env names, written on every run (-Resume too) so a
-    # corrected board takes effect; setup then uses it and creates none.
-    if ($Board.Number) {
+    # corrected board takes effect; setup then uses it and creates none. Never on a user
+    # account, whose project has no board.
+    if ($Board.Number -and $start.Board -eq 'board') {
         Write-Host "📋 Putting $($repo.Slug) on board $($Board.Owner)/$($Board.Number), named in $RunningEnv..." -ForegroundColor Cyan
         Set-EnvVar $envFile 'KANBAN_PROJECT_NUMBER' "$($Board.Number)"
         Set-EnvVar $envFile 'KANBAN_PROJECT_OWNER'  $Board.Owner
@@ -321,14 +338,15 @@ try {
     $Step = @{ Number = 5; Name = 'protect' }
     Invoke-SetupCommand "$PSScriptRoot/protect.ps1"
 
-    # Get-ProjectStart has stopped any owner that is not an organization, so the owner here
-    # is one: on a user's own repository the creator would already read as OWNER.
-    $Step = @{ Number = 6; Name = 'owner access' }
-    $access = Add-ProjectCollaborator -Repo $repo.Slug -Login $start.Creator
-    if (-not $access.Added) {
-        throw ("$($start.Creator) is not a direct collaborator of $($repo.Slug); GitHub shows a private organization " +
-            "member as CONTRIBUTOR and the orchestrator would skip their issues ($($access.Error)). Fix it with: " +
-            "gh api --method PUT repos/$($repo.Slug)/collaborators/$($start.Creator) -f permission=admin, or accept the invitation")
+    # Only in an organization: on your own account GitHub reports you as OWNER already.
+    if ($start.Owner -ne $start.Creator) {
+        $Step = @{ Number = 6; Name = 'owner access' }
+        $access = Add-ProjectCollaborator -Repo $repo.Slug -Login $start.Creator
+        if (-not $access.Added) {
+            throw ("$($start.Creator) is not a direct collaborator of $($repo.Slug); GitHub shows a private organization " +
+                "member as CONTRIBUTOR and the orchestrator would skip their issues ($($access.Error)). Fix it with: " +
+                "gh api --method PUT repos/$($repo.Slug)/collaborators/$($start.Creator) -f permission=admin, or accept the invitation")
+        }
     }
 
     $Step = @{ Number = 7; Name = 'secrets' }

@@ -729,6 +729,36 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'takes an issue from refine to shipped with no board configured, and its log says nothing about one' {
+        Add-FakeIssue -Number 22 -Title 'Describe the journeys in the docs' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3)
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 22 -From refine
+
+        Get-FakeStateLabel 22 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 22)
+        (Get-CarrierState 22).estimate | Should -Be 3
+        @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Refine body')[0].Prompt | Should -Not -Match 'ASSIGN priority'
+
+        $task = if (3 -ge (Get-OrchestratorSetting -Name ImplementLargeFrom)) { 'ImplementLarge' } else { 'ImplementSmall' }
+        Add-ImplementRun -Task $task -Edits (Get-DocsEdit) -Message 'docs(#22): describe the journeys'
+        Add-ReviewVerdict
+        Set-FakeChecks -Conclusions @{ eval = 'skipped' }
+
+        Invoke-Orchestration -IssueNumber 22 -From implement
+
+        Get-FakeStateLabel 22 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 22)
+        (Get-PullRequests)[0].State | Should -Be 'MERGED'
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project *' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.CardReads) | Should -BeNullOrEmpty
+        $log = Get-Content -Raw -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile })
+        $log | Should -Match 'Issue #22 refined'
+        $log | Should -Not -Match '(?i)\bboard\b|\blane\b|project (field|item)|KANBAN_|setup\.ps1'
+        Assert-JourneyClean
+    }
+
     It 'keeps an already-implemented issue closed when the clean-up after its close fails, and leaves the repair to the closed event' {
         Add-FakeIssue -Number 34 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 34) -Labels @('agent:backlog')
         Set-JourneyBoard
