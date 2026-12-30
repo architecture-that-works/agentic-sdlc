@@ -507,7 +507,7 @@ Describe 'Recovery journey' {
                 $item.status | Should -Be 'Review' -Because 'an archived card is never moved'
                 $item.archived_at | Should -Not -BeNullOrEmpty -Because 'an archived card is never restored'
             }
-            @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-edit *' -or $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+            @($global:FakeGitHub.CardEdits) + @($global:FakeGitHub.CardAdds) | Should -BeNullOrEmpty
             Assert-JourneyClean
         }
 
@@ -524,7 +524,7 @@ Describe 'Recovery journey' {
             Get-FakeStateLabel 65 | Should -BeNullOrEmpty -Because (Get-JourneyStory 65)
             @(Get-FakeCommentHeadings 65) | Should -Be @('🤖⏹ Closed without a merge')
             (Get-FakeBoardItem 65).status | Should -Be 'Review'
-            @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-edit *' -or $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+            @($global:FakeGitHub.CardEdits) + @($global:FakeGitHub.CardAdds) | Should -BeNullOrEmpty
             Assert-JourneyClean
         }
     }

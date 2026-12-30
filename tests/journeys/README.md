@@ -203,7 +203,9 @@ GitHub's repository. A journey or table that needs a board states it:
 Set-JourneyBoard puts the fake GitHub's board (its project, Status field and lanes, Estimate
 and Priority) into the environment, as setup leaves it in `.env`; Set-JourneyUserBoard makes
 it a user's board in an unattended run, with the App's token and the board token, and
-Get-JourneyWrongSignIns names every call that carried the wrong one. No test reads or
+Get-JourneyWrongSignIns names every call that carried the wrong one. While `BoardTokenScopes`
+lacks `read:org`, the fake refuses the board token what GitHub refuses it: every `gh project …
+--owner <login>` ("unknown owner type") and a query for an organization's login. No test reads or
 writes this repository's own `.env`.
 `tests/journeys/Journey.ps1` loads the module once per run (only when it is not loaded yet)
 and starts each journey with a fresh set of fakes. `Start-Journey -ChecksTimeoutSeconds 0` lowers
@@ -299,7 +301,7 @@ dropped. A journey or table that covers one removes its line.
 | A failing resume does not stop the run (`test_usage_limit.py`) | The Recovery journey 'goes on with the pass when a paused issue fails to resume' |
 | The answer check: no new reply calls no model; the `since` format (`test_refine.py`) | A Refine journey; the `since` format is dropped — the fake reads it as GitHub does |
 | A held issue (planned, on `human:approval`) never re-enters refine; the attempt loop recovers on a second attempt (`test_refine.py`) | A Refine journey each |
-| An issue missing from the board is added and cached; an unreadable board adds nothing (`test_refine.py`) | A Refine journey on a board stated with Set-JourneyBoard; each issue's own card is read once per process (the fake records every read in `CardReads`), never the whole board, and an archived card (`Add-FakeBoardItem -Archived`) reads as not on the board — the `BoardCard` table and the Recovery journey's closed issues |
+| An issue missing from the board is added and cached; an unreadable board adds nothing (`test_refine.py`) | A Refine journey on a board stated with Set-JourneyBoard; each issue's own card is read once per process (the fake records every read in `CardReads`, every add by the board's and the issue's id in `CardAdds` and every field edit in `CardEdits`), never the whole board, a card on a second board (`Add-FakeBoardItem -Board`) is not its card, and an archived card (`Add-FakeBoardItem -Archived`) reads as not on the board — the `BoardCard` table and the Recovery journey's closed issues |
 | An unreadable author is untrusted (`test_trusted_author.py`) | A Refine journey once the fake GitHub can fail the association read |
 | The architect's file-count gate, the trivial impact, the section upsert, a failed analysis flagged and never reported as safe (`test_architect.py`) | A Refine journey with an analysis that fails; the gate and formatting are dropped as unit tests |
 | The epic's dedupe gate (shared key terms split, a covered requirement holds at `human:decision`, each owner choice), the planner note on a wide blast radius, zero children; key terms, out-of-scope overlap (`test_plan.py`) | A Refine journey each, and the `EpicSplit` table; the key-term and formatting helpers are dropped as unit tests — the epic journey shows the children's shape |

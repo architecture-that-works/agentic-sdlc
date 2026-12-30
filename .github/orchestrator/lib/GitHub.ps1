@@ -2213,44 +2213,81 @@ function Invoke-BoardCall {
     }
 }
 
+# Sends one GraphQL request of the board as a board call and returns { Data; Output;
+# Unavailable }: Data is the answer's data, $null when the call failed, its JSON is malformed
+# or it carries errors, and Output is then the text gh printed, to be shown in the caller's
+# warning. Only what is asked for needs a scope, so a query here selects ids and values and
+# never an owner or a team: the board token has no read:org (#735).
+function Invoke-BoardQuery {
+    param(
+        [Parameter(Mandatory)][string]$QueryStep,
+        [Parameter(Mandatory)][string]$Query,
+        [Parameter(Mandatory)][hashtable]$Variables,
+        [int]$QueryAttempts = $script:GhRetryMaxAttempts
+    )
+    $queryFile = New-TemporaryFile
+    try {
+        @{ query = $Query; variables = $Variables } | ConvertTo-Json -Depth 4 -Compress |
+            Set-Content -LiteralPath $queryFile.FullName -Encoding utf8NoBOM -NoNewline
+        $call = Invoke-BoardCall -BoardStep $QueryStep -BoardAttempts $QueryAttempts -BoardBlock {
+            gh api graphql --input $queryFile.FullName 2>&1 | Out-String
+        }
+    } finally {
+        Remove-Item -LiteralPath $queryFile.FullName -ErrorAction SilentlyContinue
+    }
+    $answer = $null
+    if ($call.ExitCode -eq 0) { try { $answer = $call.Output | ConvertFrom-Json } catch { $answer = $null } }
+    return [pscustomobject]@{
+        Data        = $(if ($answer -and -not $answer.PSObject.Properties['errors']) { $answer.data })
+        Output      = "$($call.Output)".Trim()
+        Unavailable = $call.Unavailable
+    }
+}
+
+# The configured board's node id: KANBAN_PROJECT_ID as setup resolved it, with no call. Only
+# when that is not set is the board looked up by its owner and number, once per process; a
+# lookup that fails or finds no such board warns once, naming setup, and gives $null.
 function Get-ProjectId {
     if ($script:_CachedProjectId) { return $script:_CachedProjectId }
     if ($script:_ProjectIdFailed) { return $null }
 
     if ($env:KANBAN_PROJECT_ID) {
-        # Use the setup-time resolved node ID — avoids a gh project list call every run.
         $script:_CachedProjectId = $env:KANBAN_PROJECT_ID
         return $script:_CachedProjectId
     }
     $owner = Get-ResolvedOwner
     if (-not $owner) { $script:_ProjectIdFailed = $true; return $null }
+    $boardNumber = (Get-BoardSettings).ProjectNumber
     $call = Invoke-BoardCall -BoardStep 'gh project list' -BoardBlock {
-        gh project list --owner $owner --format json --jq `
-            ".projects[] | select(.number == $((Get-BoardSettings).ProjectNumber)) | .id" 2>&1 | Out-String
+        gh project list --owner $owner --format json --jq ".projects[] | select(.number == $boardNumber) | .id" 2>&1 | Out-String
     }
     if ($call.Unavailable) { return $null }
-    if ($call.ExitCode -ne 0) {
-        Write-Log "  ⚠️ gh project list failed: $($call.Output.Trim())" -Color Yellow
+    $found = "$($call.Output)".Trim()
+    if ($call.ExitCode -ne 0 -or -not $found) {
+        $reason = if ($found) { $found } else { "$owner has no board number $boardNumber" }
+        Write-Log "  ⚠️ KANBAN_PROJECT_ID is not set and the board could not be looked up — run: pwsh -NoProfile -File .github/orchestrator/setup.ps1 ($reason)" -Color Yellow
         $script:_ProjectIdFailed = $true
         return $null
     }
-    $script:_CachedProjectId = $call.Output.Trim()
+    $script:_CachedProjectId = $found
     return $script:_CachedProjectId
 }
 
 # The one read of an issue's card on the configured board (#650): GraphQL's
 # issue.projectItems, archived cards left out (GitHub's default includes them), at most
 # 100 — one page, about 1 point, whatever the board's size or the issue's age. REST cannot
-# find one issue's card without its item id, so this read alone stays on GraphQL.
+# find one issue's card without its item id, so this read stays on GraphQL. It gives the
+# issue's node id too, which adding its card needs (Add-IssueToBoard).
 $script:BoardCardQuery = @'
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
+      id
       projectItems(first: 100, includeArchived: false) {
         nodes {
           id
           isArchived
-          project { number owner { ... on Organization { login } ... on User { login } } }
+          project { id }
           fieldValues(first: 50) {
             nodes {
               ... on ProjectV2ItemFieldSingleSelectValue { name field { ... on ProjectV2FieldCommon { id } } }
@@ -2264,17 +2301,14 @@ query($owner: String!, $name: String!, $number: Int!) {
 }
 '@
 
-# Decision: issue's card on the configured -Board (Get-BoardSettings) among the
-# projectItems -Nodes of one GraphQL answer. The one node that is not archived and whose
-# project's number and owner login are the board's gives { onBoard = $true; id; status;
-# estimate; priority }, each value read by the board's field ids ($null when unset); no
-# such node gives { onBoard = $false } — the issue is not on the board.
+# Decision: issue's card on the configured board among the projectItems -Nodes of one GraphQL
+# answer. The one node that is not archived and whose project's id is the board's
+# (-ProjectId) gives { onBoard = $true; id; status; estimate; priority }, each value read by
+# the field ids of -Board (Get-BoardSettings; $null when unset); no such node gives
+# { onBoard = $false } — the issue is not on the board.
 function Select-BoardCard {
-    param([object[]]$Nodes = @(), [Parameter(Mandatory)][object]$Board)
-    $node = @($Nodes | Where-Object {
-        $_ -and -not $_.isArchived -and $_.project -and
-        "$($_.project.number)" -eq "$($Board.ProjectNumber)" -and "$($_.project.owner.login)" -eq "$($Board.ProjectOwner)"
-    }) | Select-Object -First 1
+    param([object[]]$Nodes = @(), [Parameter(Mandatory)][object]$Board, [Parameter(Mandatory)][string]$ProjectId)
+    $node = @($Nodes | Where-Object { $_ -and -not $_.isArchived -and $_.project.id -ceq $ProjectId }) | Select-Object -First 1
     if (-not $node) { return [pscustomobject]@{ onBoard = $false } }
     $values = @($node.fieldValues.nodes | Where-Object { $_ -and $_.field -and $_.field.id })
     $pick = { param($FieldId) if ($FieldId) { $values | Where-Object { $_.field.id -eq $FieldId } | Select-Object -First 1 } }
@@ -2292,39 +2326,31 @@ function Select-BoardCard {
 
 # Issue -IssueNumber's card on the configured board, read once per process and cached by
 # issue number: { onBoard = $true; id; status; estimate; priority }, { onBoard = $false }
-# when it is not on the board, or $null when there is no board or the read failed —
-# never "not on the board". A failed read warns and sets $script:_BoardReadFailed, so
+# when it is not on the board (each as read holds the issue's node id, issueId), or $null when
+# there is no board or the read failed — never "not on the board". A failed read warns and sets $script:_BoardReadFailed, so
 # one outage does not retrigger the 3-attempt retry for every later issue of the process. A
-# board without an accepted sign-in (Invoke-BoardCall) reads as $null too, with no warning here.
+# board without an accepted sign-in (Invoke-BoardCall) or without an id (Get-ProjectId) reads
+# as $null too, with no warning here.
 function Read-BoardCard {
     param([int]$IssueNumber)
     if ($script:_CachedCards.ContainsKey($IssueNumber)) { return $script:_CachedCards[$IssueNumber] }
     if ($script:_BoardReadFailed) { return $null }
     if (-not (Test-BoardConfigured)) { return $null }
-    $board = Get-BoardSettings
-    if (-not (Get-ResolvedOwner)) { $script:_BoardReadFailed = $true; return $null }
+    $projectId = Get-ProjectId
+    if (-not $projectId) { return $null }
 
     $repoOwner, $repoName = "$KanbanRepo" -split '/', 2
-    $request = @{ query = $script:BoardCardQuery; variables = @{ owner = $repoOwner; name = $repoName; number = $IssueNumber } }
-    $file = New-TemporaryFile
-    try {
-        $request | ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath $file.FullName -Encoding utf8NoBOM -NoNewline
-        $call = Invoke-BoardCall -BoardStep 'gh api graphql (board card)' -BoardBlock {
-            gh api graphql --input $file.FullName 2>&1 | Out-String
-        }
-    } finally {
-        Remove-Item -LiteralPath $file.FullName -ErrorAction SilentlyContinue
-    }
-    if ($call.Unavailable) { return $null }
-    $answer = $null
-    if ($call.ExitCode -eq 0) { try { $answer = $call.Output | ConvertFrom-Json } catch { $answer = $null } }
-    $issue = if ($answer -and -not $answer.PSObject.Properties['errors']) { $answer.data.repository.issue }
-    if (-not $issue -or -not $issue.projectItems) {
-        Write-Log "  ⚠️ Could not read the board card of issue #${IssueNumber} — skipping project-board ops this pass: $("$($call.Output)".Trim())" -Color Yellow
+    $read = Invoke-BoardQuery -QueryStep 'gh api graphql (board card)' -Query $script:BoardCardQuery `
+        -Variables @{ owner = $repoOwner; name = $repoName; number = $IssueNumber }
+    if ($read.Unavailable) { return $null }
+    $issue = $read.Data.repository.issue
+    if (-not $issue.id -or -not $issue.projectItems) {
+        Write-Log "  ⚠️ Could not read the board card of issue #${IssueNumber} — skipping project-board ops this pass: $($read.Output)" -Color Yellow
         $script:_BoardReadFailed = $true
         return $null
     }
-    $card = Select-BoardCard -Nodes @($issue.projectItems.nodes) -Board $board
+    $card = Select-BoardCard -Nodes @($issue.projectItems.nodes) -Board (Get-BoardSettings) -ProjectId $projectId
+    $card | Add-Member -NotePropertyName issueId -NotePropertyValue $issue.id
     $script:_CachedCards[$IssueNumber] = $card
     return $card
 }
@@ -2400,6 +2426,33 @@ function Test-LaneCurrent {
     return $Status -eq $LaneName
 }
 
+# Sets one field of a card to -Value, a ProjectV2FieldValue (@{ singleSelectOptionId } or
+# @{ number }), and returns whether it was set; a failed edit warns with -Failure and GitHub's
+# reason. `gh project item-edit` is not used: its answer always asks for the names of teams,
+# which GitHub refuses a token without read:org (#735).
+$script:BoardFieldMutation = @'
+mutation($project: ID!, $item: ID!, $field: ID!, $value: ProjectV2FieldValue!) {
+  updateProjectV2ItemFieldValue(input: { projectId: $project, itemId: $item, fieldId: $field, value: $value }) {
+    projectV2Item { id }
+  }
+}
+'@
+function Set-BoardFieldValue {
+    param(
+        [Parameter(Mandatory)][string]$ProjectId, [Parameter(Mandatory)][string]$ItemId,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$FieldId,   # an unset one is GitHub's to refuse, never a throw
+        [Parameter(Mandatory)][hashtable]$Value,
+        [Parameter(Mandatory)][string]$Step, [Parameter(Mandatory)][string]$Failure,
+        [int]$Attempts = $script:GhRetryMaxAttempts
+    )
+    $edit = Invoke-BoardQuery -QueryStep $Step -Query $script:BoardFieldMutation -QueryAttempts $Attempts `
+        -Variables @{ project = $ProjectId; item = $ItemId; field = $FieldId; value = $Value }
+    if ($edit.Unavailable) { return $false }
+    if ($edit.Data.updateProjectV2ItemFieldValue.projectV2Item.id) { return $true }
+    Write-Log "  ⚠️ ${Failure}: $($edit.Output)" -Color Yellow
+    return $false
+}
+
 function Move-ToLane {
     param([int]$IssueNumber, [string]$OptionId, [string]$LaneName)
     if (-not (Test-BoardConfigured)) { return }
@@ -2418,7 +2471,7 @@ function Move-ToLane {
         return
     }
 
-    # Skip the GraphQL write when the lane is already correct — saves one item-edit
+    # Skip the GraphQL write when the lane is already correct — saves one edit
     # per Set-AgentState call in steady state, and avoids pointless mutations
     # during transient GraphQL outages.
     if (Test-LaneCurrent -Status (Get-ProjectStatus -IssueNumber $IssueNumber) -LaneName $LaneName) {
@@ -2426,14 +2479,8 @@ function Move-ToLane {
         return
     }
 
-    $ghArgs = @('project','item-edit','--id',$itemId,'--field-id',(Get-BoardSettings).StatusFieldId,'--project-id',$projectId,'--single-select-option-id',$OptionId)
-    $call = Invoke-BoardCall -BoardStep 'gh project item-edit' -BoardBlock {
-        gh @ghArgs 2>&1 | Out-String
-    }
-    if ($call.Unavailable) { return }
-    if ($call.ExitCode -ne 0) {
-        Write-Log "  ⚠️ Lane move failed for issue #$IssueNumber → $LaneName : $($call.Output.Trim())" -Color Yellow
-    } else {
+    if (Set-BoardFieldValue -ProjectId $projectId -ItemId $itemId -FieldId (Get-BoardSettings).StatusFieldId `
+            -Value @{ singleSelectOptionId = $OptionId } -Step 'move the card to its lane' -Failure "Lane move failed for issue #$IssueNumber → $LaneName") {
         Write-Log "  Issue #$IssueNumber → $LaneName" -Color DarkGray
         # Reflect the new lane in the card cache so a subsequent same-pass call sees it.
         $cached = $script:_CachedCards[$IssueNumber]
@@ -2461,6 +2508,14 @@ function New-BoardItem {
     }
 }
 
+# The card is added by ids alone — the board's and the issue's, from its card read — so a
+# token needs no scope beyond the board's (#735). GitHub adds a card and sets its field in two
+# calls, and answers the card that is there when the issue is already on the board.
+$script:BoardAddMutation = @'
+mutation($project: ID!, $content: ID!) {
+  addProjectV2ItemById(input: { projectId: $project, contentId: $content }) { item { id } }
+}
+'@
 function Add-IssueToBoard {
     param([int]$IssueNumber)
     $card = Read-BoardCard -IssueNumber $IssueNumber
@@ -2468,19 +2523,13 @@ function Add-IssueToBoard {
     # Board unreadable (not configured, or the card read failed) — never read as "not on
     # the board", so nothing is added.
     if (-not $card) { return $false }
-    $number = (Get-BoardSettings).ProjectNumber
-    $owner = Get-ResolvedOwner
-    if (-not $owner) { return $false }
 
-    $url = "https://github.com/$KanbanRepo/issues/$IssueNumber"
-    $call = Invoke-BoardCall -BoardStep 'gh project item-add' -BoardBlock {
-        gh project item-add $number --owner $owner --url $url --format json 2>&1 | Out-String
-    }
-    if ($call.Unavailable) { return $false }
-    $itemId = $null
-    if ($call.ExitCode -eq 0) { try { $itemId = ($call.Output.Trim() | ConvertFrom-Json).id } catch {} }
+    $add = Invoke-BoardQuery -QueryStep 'add the issue to the board' -Query $script:BoardAddMutation `
+        -Variables @{ project = (Get-ProjectId); content = $card.issueId }
+    if ($add.Unavailable) { return $false }
+    $itemId = $add.Data.addProjectV2ItemById.item.id
     if (-not $itemId) {
-        Write-Log "  ⚠️ Could not add issue #$IssueNumber to the project board: $($call.Output.Trim())" -Color Yellow
+        Write-Log "  ⚠️ Could not add issue #$IssueNumber to the project board: $($add.Output)" -Color Yellow
         return $false
     }
     $script:_CachedCards[$IssueNumber] = New-BoardItem -ItemId $itemId
@@ -2537,13 +2586,8 @@ function Set-ProjectEstimate {
     $itemId    = Get-ProjectItemId -IssueNumber $IssueNumber
     $projectId = Get-ProjectId
     if (-not $itemId -or -not $projectId) { return }
-    $call = Invoke-BoardCall -BoardStep 'set the Estimate field' -BoardAttempts 1 -BoardBlock {
-        gh project item-edit --id $itemId --field-id $fieldId --project-id $projectId --number $Estimate 2>&1 | Out-String
-    }
-    if ($call.Unavailable) { return }
-    if ($call.ExitCode -ne 0) {
-        Write-Log "  ⚠️ Could not set Estimate field: $($call.Output.Trim())" -Color Yellow
-    } else {
+    if (Set-BoardFieldValue -ProjectId $projectId -ItemId $itemId -FieldId $fieldId -Value @{ number = $Estimate } `
+            -Step 'set the Estimate field' -Failure 'Could not set Estimate field' -Attempts 1) {
         Write-Log "  Project field Estimate = $Estimate" -Color DarkGray
     }
 }
@@ -2564,13 +2608,8 @@ function Set-ProjectPriority {
     $itemId    = Get-ProjectItemId -IssueNumber $IssueNumber
     $projectId = Get-ProjectId
     if (-not $itemId -or -not $projectId) { return }
-    $call = Invoke-BoardCall -BoardStep 'set the Priority field' -BoardAttempts 1 -BoardBlock {
-        gh project item-edit --id $itemId --field-id $fieldId --project-id $projectId --single-select-option-id $optionId 2>&1 | Out-String
-    }
-    if ($call.Unavailable) { return }
-    if ($call.ExitCode -ne 0) {
-        Write-Log "  ⚠️ Could not set Priority field: $($call.Output.Trim())" -Color Yellow
-    } else {
+    if (Set-BoardFieldValue -ProjectId $projectId -ItemId $itemId -FieldId $fieldId -Value @{ singleSelectOptionId = $optionId } `
+            -Step 'set the Priority field' -Failure 'Could not set Priority field' -Attempts 1) {
         Write-Log "  Project field Priority = $Priority" -Color DarkGray
     }
 }

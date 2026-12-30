@@ -159,6 +159,8 @@ Describe 'Refine journey' {
         Set-JourneyBoard
         foreach ($i in 1..200) { Add-FakeBoardItem -Issue (1000 + $i) }
         Add-FakeIssue -Number 12 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        # It stands on another board too, listed first: only the configured board's card is its card.
+        Add-FakeBoardItem -Issue 12 -Status 'Shipped' -Estimate 8 -Priority 'P4' -Board 'PROJECT_OTHER'
         Add-FakeBoardItem -Issue 12
         Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3 -Priority 'P2')
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
@@ -171,9 +173,11 @@ Describe 'Refine journey' {
         $item = Get-FakeBoardItem 12
         $item.estimate | Should -Be 3 -Because 'the issue is read as on the board, so refine sets its Estimate'
         $item.priority | Should -Be 'P2'
-        $global:FakeGitHub.Board.Count | Should -Be 201
+        $other = $global:FakeGitHub.Board | Where-Object project -eq 'PROJECT_OTHER'
+        "$($other.status) $($other.estimate) $($other.priority)" | Should -Be 'Shipped 8 P4' -Because 'the other board is left alone'
+        $global:FakeGitHub.Board.Count | Should -Be 202
         # Read as on the board: never added again, nor moved to Backlog as a newly added item is.
-        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.CardAdds) | Should -BeNullOrEmpty
         @($global:FakeGitHub.Changes | Where-Object { $_ -eq 'board item ITEM_12 Status = Backlog' }) | Should -BeNullOrEmpty
         # Its own card, read once for the whole run (#650): the board's size never reaches the read.
         @($global:FakeGitHub.CardReads) | Should -Be @(12)
@@ -197,18 +201,19 @@ Describe 'Refine journey' {
         $item.estimate | Should -Be 3
         $item.priority | Should -Be 'P2'
         $global:FakeGitHub.Board.Count | Should -Be 251
-        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-add *' }).Count | Should -Be 1 -Because 'an issue not on the board is added once'
+        @($global:FakeGitHub.CardAdds).Count | Should -Be 1 -Because 'an issue not on the board is added once'
         # One card read: the card added is remembered for the rest of the run (#650).
         @($global:FakeGitHub.CardReads) | Should -Be @(15)
         @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-list*' -or $_ -match 'projectsV2/\d+/items' }) | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 
-    It 'on a user''s board <Case>' -ForEach @(
-        @{ Case = 'adds the issue and sets its lane, estimate and priority with the board token alone'; NoToken = $false }
-        @{ Case = 'refines the issue without a board token, leaves the board alone and warns once';     NoToken = $true }
+    It 'on <Case>' -ForEach @(
+        @{ Case = 'a user''s board adds the issue and sets its lane, estimate and priority with the board token alone'; User = $true; Token = 'board-token' }
+        @{ Case = 'a user''s board without a board token refines the issue, leaves the board alone and warns once';     User = $true; Token = '' }
+        @{ Case = 'an organization''s board adds the issue and sets its lane, estimate and priority with the App''s sign-in'; User = $false; Token = 'app-token' }
     ) {
-        Set-JourneyUserBoard -NoToken:$NoToken
+        if ($User) { Set-JourneyUserBoard -NoToken:(-not $Token) } else { Set-JourneyBoard; $env:GITHUB_ACTIONS = 'true'; $env:GH_TOKEN = 'app-token' }
         Add-FakeIssue -Number 16 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3 -Priority 'P2')
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
@@ -220,14 +225,80 @@ Describe 'Refine journey' {
         Get-FakeStateLabel 16 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 16)
         (Get-CarrierState 16).estimate | Should -Be 3
         $item = Get-FakeBoardItem 16
-        if ($NoToken) {
+        if (-not $Token) {
             $item | Should -BeNullOrEmpty
             @(Get-JourneyBoardWarnings) | Should -HaveCount 1
             Get-Content -Raw -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile }) | Should -Not -Match 'Could not read project fields'
         } else {
             "$($item.status) $($item.estimate) $($item.priority)" | Should -Be 'Backlog 3 P2'
-            Get-JourneyWrongSignIns | Should -BeNullOrEmpty
+            @($global:FakeGitHub.CardReads) | Should -Be @(16)
+            @($global:FakeGitHub.CardAdds) | Should -HaveCount 1
+            @($global:FakeGitHub.SignIns | Where-Object { $_.Board -and $_.Token -ne $Token }) | Should -BeNullOrEmpty
+            @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project *' }) | Should -BeNullOrEmpty -Because 'no board call names the owner'
+            if ($User) { Get-JourneyWrongSignIns | Should -BeNullOrEmpty }
         }
+        Assert-JourneyClean
+    }
+
+    It 'without the board''s id <Case>' -ForEach @(
+        @{ Case = 'finds an organization''s board by its number and adds the issue';   User = $false; Number = '5'; Lookups = 1; Reason = '' }
+        @{ Case = 'names setup once when GitHub refuses the lookup of a user''s board'; User = $true;  Number = '5'; Lookups = 3; Reason = 'unknown owner type' }
+        @{ Case = 'names setup once when the owner has no board of that number';       User = $false; Number = '6'; Lookups = 1; Reason = 'no board' }
+    ) {
+        if ($User) { Set-JourneyUserBoard } else { Set-JourneyBoard }
+        $env:KANBAN_PROJECT_ID = $null
+        $env:KANBAN_PROJECT_NUMBER = $Number
+        Add-FakeIssue -Number 17 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3 -Priority 'P2')
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 17 -From refine
+
+        Get-FakeStateLabel 17 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 17)
+        # Looked up once for the whole run, a refused lookup with its attempts.
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project list *' }) | Should -HaveCount $Lookups
+        $warnings = @(Get-Content -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile }) | Where-Object { $_ -match 'setup\.ps1' })
+        $item = Get-FakeBoardItem 17
+        if ($Reason) {
+            $warnings | Should -HaveCount 1
+            $warnings[0] | Should -Match $Reason
+            @($global:FakeGitHub.CardReads) + @($global:FakeGitHub.CardAdds) | Should -BeNullOrEmpty
+        } else {
+            $warnings | Should -BeNullOrEmpty
+            "$($item.status) $($item.estimate) $($item.priority)" | Should -Be 'Backlog 3 P2'
+        }
+        Assert-JourneyClean
+    }
+
+    It 'refines an issue whose card GitHub refuses to add <Case>, with one warning per failed add that gives its reason' -ForEach @(
+        @{ Case = 'to a board it does not know'; Reason = "Could not resolve to a node with the global id of 'PROJECT_GONE'"; Retried = $true
+           Refuse = { $env:KANBAN_PROJECT_ID = 'PROJECT_GONE' } }
+        # After the card read, every GraphQL call answers with errors and gh's exit code 0.
+        @{ Case = 'in an answer that holds errors'; Reason = 'The board is full'; Retried = $false
+           Refuse = { Set-FakeGhFailure -Match 'api graphql' -After 1 -Times 99 -Exit 0 -Message '{"data":{"addProjectV2ItemById":{"item":{"id":"ITEM_18"}}},"errors":[{"message":"The board is full"}]}' } }
+    ) {
+        Set-JourneyUserBoard
+        & $Refuse
+        Add-FakeIssue -Number 18 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3 -Priority 'P2')
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 18 -From refine
+
+        Get-FakeStateLabel 18 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 18)
+        $global:FakeGitHub.Board | Should -BeNullOrEmpty
+        $attempts = if ($Retried) { & (Get-Module Orchestrator) { $script:GhRetryMaxAttempts } } else { 1 }
+        # Every GraphQL call but the one card read is an attempt to add the card.
+        @($global:FakeGitHub.CardReads) | Should -Be @(18)
+        $adds = @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh api graphql *' }).Count - 1
+        $warnings = @(Get-Content -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile }) | Where-Object { $_ -match 'Could not add issue #18' })
+        $warnings.Count | Should -BeGreaterThan 0
+        $warnings.Count | Should -Be ($adds / $attempts)
+        $warnings | ForEach-Object { $_ | Should -Match $Reason }
         Assert-JourneyClean
     }
 
@@ -1073,7 +1144,7 @@ Describe 'Refine journey' {
         # move and field write is skipped, and nothing is added to a board it could not read.
         $attempts = & (Get-Module Orchestrator) { $script:GhRetryMaxAttempts }
         $global:FakeGitHub.CardReads.Count | Should -Be $attempts
-        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-edit *' -or $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.CardEdits) + @($global:FakeGitHub.CardAdds) | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 
