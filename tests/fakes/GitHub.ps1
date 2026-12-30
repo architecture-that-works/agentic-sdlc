@@ -94,6 +94,12 @@
     where it would otherwise read as an outsider (CONTRIBUTOR, NONE, …) — a private
     organization member is such an outsider until made one.
 
+    A settings change (PATCH repos/<slug>) is answered with the repository as changed. Two
+    switches, off by default, make GitHub disagree with that: with OutdatedRepoReads every
+    read after an accepted change serves the settings from before the first one, and
+    SettingsAnswer (setting → value) makes the answer to a change that sends that setting
+    show this value, while the repository keeps the one sent.
+
     The orchestrator reads and writes issues and comments over REST only (#645): an issue
     (GET issues/<n>: title, body, state as REST words it, label names), its body (PATCH
     issues/<n> with a JSON --input) and a comment on an issue or a pull request's
@@ -256,6 +262,8 @@ function New-FakeGitHub {
         UnpinnedChecks = @()          # check names a protection PUT leaves open to any source (app_id $null)
         RefuseSecretScanning = $false # a public repository refuses it too (a private one always does)
         RefuseProtection = $false     # every repository refuses the branch protection PUT
+        OutdatedRepoReads = $false    # a repository read after a settings PATCH serves the settings from before it
+        SettingsAnswer = @{}          # setting → the value the answer to a PATCH sending it shows, instead of the one sent
         RefuseCollaborator = $false   # every repository refuses the direct collaborator PUT
         Collaborators  = [ordered]@{} # direct collaborators: login → permission
         Variables      = [ordered]@{} # Actions repository variables
@@ -1380,15 +1388,26 @@ function Invoke-FakeGhRoute {
             if ($path -match '^repos/([^/]+/[^/]+)$' -and -not $jq) {
                 $record = Get-FakeRepoRecord -Slug $Matches[1]
                 if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
-                if ($method -eq 'GET') { return ($record.RepoSettings | ConvertTo-Json -Depth 6 -Compress) }
+                if ($method -eq 'GET') {
+                    if ($record.Contains('OutdatedSettings')) { return $record.OutdatedSettings }
+                    return ($record.RepoSettings | ConvertTo-Json -Depth 6 -Compress)
+                }
                 if ($method -eq 'PATCH' -and $Flags['--input']) {
                     $patch = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json -AsHashtable
                     if ($patch.Contains('security_and_analysis') -and ($record.RepoSettings.visibility -ne 'public' -or $fake.RefuseSecretScanning)) {
                         Stop-FakeGh 1 'gh: Advanced security has not been purchased (HTTP 422)'
                     }
+                    # Kept as text, so this change and later ones cannot alter it.
+                    if ($fake.OutdatedRepoReads -and -not $record.Contains('OutdatedSettings')) {
+                        $record.OutdatedSettings = $record.RepoSettings | ConvertTo-Json -Depth 6 -Compress
+                    }
                     foreach ($k in $patch.Keys) { $record.RepoSettings[$k] = $patch[$k] }
                     $fake.Changes.Add("repository settings: $(@($patch.Keys) -join ', ')")
-                    return ($record.RepoSettings | ConvertTo-Json -Depth 6 -Compress)
+                    $answer = $record.RepoSettings | ConvertTo-Json -Depth 6 | ConvertFrom-Json -AsHashtable
+                    foreach ($k in $patch.Keys) {
+                        if ($fake.SettingsAnswer.ContainsKey($k)) { $answer[$k] = $fake.SettingsAnswer[$k] }
+                    }
+                    return ($answer | ConvertTo-Json -Depth 6 -Compress)
                 }
                 throw 'unknown'
             }

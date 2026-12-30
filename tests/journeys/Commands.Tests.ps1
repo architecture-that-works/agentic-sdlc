@@ -1736,6 +1736,31 @@ Describe 'Command journey: protect' {
         Assert-FakeGitHubClean
     }
 
+    It 'verifies the settings from GitHub''s answer to each change, not from an outdated read' {
+        $script:repo = Start-Journey -Name 'Commands: protect outdated read'
+        $global:FakeGitHub.OutdatedRepoReads = $true
+
+        $run = Invoke-Command protect -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        @([regex]::Matches($run.Output, '✅ Merge setting ')).Count | Should -Be 7 -Because $run.Output
+        $run.Output | Should -Match '✅ Secret scanning enabled'
+        $run.Output | Should -Match '✅ Push protection enabled'
+        $run.Output | Should -Not -Match '⚠️  (Merge setting|Secret scanning|Push protection)'
+        Assert-FakeGitHubClean
+    }
+
+    It 'warns when GitHub''s answer to the change holds another value than the wanted one' {
+        $script:repo = Start-Journey -Name 'Commands: protect differing answer'
+        $global:FakeGitHub.SettingsAnswer = @{ allow_merge_commit = $true }
+
+        $run = Invoke-Command protect -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because 'verification warns, it does not fail the Command'
+        $run.Output | Should -Match '⚠️  Merge setting allow_merge_commit: true \(wanted false\)\.'
+        Assert-FakeGitHubClean
+    }
+
     It 'pins a required check left open to any source, and verifies all of them pinned' {
         $script:repo = Start-Journey -Name 'Commands: protect unpinned'
         $required = @(Get-OrchestratorSetting -Name RequiredChecks)
