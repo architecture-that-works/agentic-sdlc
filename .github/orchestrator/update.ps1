@@ -99,8 +99,8 @@
     default branch does not hold it.
 
 .PARAMETER Root
-    The repository root whose .env and git repository are used. Default: the repository
-    this script is in.
+    The root of the repository this Command acts on, from any folder: its .env and git
+    repository are used. Default: the repository this script is in.
 
 .PARAMETER RecordOnly
     Write only the template record of the template commit the checked-out branch took.
@@ -127,7 +127,8 @@ param([string]$Root = '', [switch]$RecordOnly, [string]$Version = '')
 
 $ErrorActionPreference = 'Stop'
 
-$_Root = if ($Root) { (Resolve-Path -LiteralPath $Root).ProviderPath } else { (Resolve-Path "$PSScriptRoot\..\..").ProviderPath }
+. "$PSScriptRoot\TargetFolder.ps1"
+$_Root = Set-TargetFolder -Root $Root
 
 . "$PSScriptRoot\Settings.ps1"
 Import-Settings -Root $_Root
@@ -436,7 +437,9 @@ function Get-NoticedBody {
 
 # The protected paths of the version whose tree is at -Dir that the CODEOWNERS file there
 # leaves without a code owner. That tree's own module answers, in a process of its own: this
-# one has the project's current path list loaded. A version that cannot answer gives none.
+# one has the project's current path list loaded. It runs in that tree, because a version
+# before #736 finds its repository from the current folder when it is imported. A version
+# that cannot answer gives none.
 function Read-UncoveredPaths {
     param([Parameter(Mandatory)][string]$Dir)
     $ask = {
@@ -445,7 +448,10 @@ function Read-UncoveredPaths {
         Import-Module $Manifest
         Get-UncoveredGovernancePaths -Text ([IO.File]::ReadAllText($File))
     }
-    $out  = @(& pwsh -NoProfile -Command $ask -args (Join-Path $Dir '.github/orchestrator/Orchestrator.psd1'), (Join-Path $Dir '.github/CODEOWNERS') 2>&1)
+    Push-Location -LiteralPath $Dir
+    try {
+        $out = @(& pwsh -NoProfile -Command $ask -args (Join-Path $Dir '.github/orchestrator/Orchestrator.psd1'), (Join-Path $Dir '.github/CODEOWNERS') 2>&1)
+    } finally { Pop-Location }
     $exit = $LASTEXITCODE
     $global:LASTEXITCODE = 0
     if ($exit -ne 0) {

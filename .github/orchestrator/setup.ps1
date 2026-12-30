@@ -54,7 +54,8 @@
     secret only and never belongs in .env (SECURITY.md § Secrets).
 
 .PARAMETER Root
-    The repository root whose .env is read and written, and whose project files and
+    The root of the repository this Command acts on, from any folder: its labels and
+    variables are set, its .env is read and written, and its project files and
     .github/CODEOWNERS are written. Default: the repository this script is in.
 
 .EXAMPLE
@@ -64,8 +65,8 @@ param([string]$Root = '')
 
 $ErrorActionPreference = 'Stop'
 
-# This script is two levels below the repo root (.github/orchestrator/).
-$_Root    = if ($Root) { $Root } else { (Resolve-Path "$PSScriptRoot\..\..").ProviderPath }
+. "$PSScriptRoot\TargetFolder.ps1"
+$_Root    = Set-TargetFolder -Root $Root
 $_EnvPath = Join-Path $_Root '.env'
 
 # ── Load .env ─────────────────────────────────────────────────────────────────
@@ -200,7 +201,8 @@ function Get-RepositoryVariableMap {
 # The board .env names, whatever the owner's account type. With none named the type decides,
 # before any change, whether setup creates one (Resolve-BoardChoice).
 
-$_slug = Split-RepoSlug -Slug "$((Get-OrchestratorContext).Repo)"
+$_Repo = (Get-OrchestratorContext).Repo
+$_slug = Split-RepoSlug -Slug "$_Repo"
 if (-not $_slug) {
     Write-Error "The repository could not be resolved from the run context, so its owner is unknown."
     exit 1
@@ -405,7 +407,7 @@ Write-Host "  Setting GitHub Actions repository variables..." -ForegroundColor C
 $ghVars = Get-RepositoryVariableMap @_boardVars
 
 foreach ($kv in $ghVars.GetEnumerator()) {
-    $out = gh variable set $kv.Key --body $kv.Value 2>&1 | Out-String
+    $out = gh variable set $kv.Key --repo $_Repo --body $kv.Value 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
         Write-Host "  ⚠️ Could not set GH variable '$($kv.Key)': $($out.Trim())" -ForegroundColor Yellow
     } else {
@@ -418,9 +420,7 @@ foreach ($kv in $ghVars.GetEnumerator()) {
 Write-Host ""
 Write-Host "🏷️  Provisioning labels..." -ForegroundColor Cyan
 
-$_LabelRepo = (Get-OrchestratorContext).Repo
-
-if (-not $_LabelRepo) {
+if (-not $_Repo) {
     Write-Host "  ⚠️  Could not resolve repo — skipping label provisioning." -ForegroundColor Yellow
 } else {
     # The label set is the state labels, from $StateLabels (lib/Config.ps1) with their
@@ -431,7 +431,7 @@ if (-not $_LabelRepo) {
         $out = gh label create $lbl.Name `
             --color $lbl.Color `
             --description $lbl.Description `
-            --repo $_LabelRepo `
+            --repo $_Repo `
             --force 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) {
             Write-Host "  ⚠️  Failed to create label '$($lbl.Name)': $($out.Trim())" -ForegroundColor Yellow
@@ -442,9 +442,9 @@ if (-not $_LabelRepo) {
 
     # Every other label goes, read over REST by name. Dependabot's are kept: a failed read
     # of its pull requests deletes nothing, so none of its labels is removed by mistake.
-    $_names = @(gh api "repos/$_LabelRepo/labels" --paginate --jq '.[].name' 2>&1)
+    $_names = @(gh api "repos/$_Repo/labels" --paginate --jq '.[].name' 2>&1)
     $_namesOk = $LASTEXITCODE -eq 0
-    $_dependabot = @(gh api "repos/$_LabelRepo/pulls?state=all&per_page=100" --paginate --jq '.[] | select(.user.login == "dependabot[bot]") | .labels[].name' 2>&1)
+    $_dependabot = @(gh api "repos/$_Repo/pulls?state=all&per_page=100" --paginate --jq '.[] | select(.user.login == "dependabot[bot]") | .labels[].name' 2>&1)
     $_dependabotOk = $LASTEXITCODE -eq 0
     if (-not $_namesOk) {
         Write-Host "  ⚠️  Could not read the repository's labels — deleting none: $(($_names -join ' ').Trim())" -ForegroundColor Yellow
@@ -454,7 +454,7 @@ if (-not $_LabelRepo) {
         $_stray = @(Get-StrayLabels -Names @($_names | Where-Object { $_ -is [string] }) -DependabotLabels @($_dependabot | Where-Object { $_ -is [string] }))
         if (-not $_stray) { Write-Host "  No label outside the set — nothing deleted." -ForegroundColor DarkGray }
         foreach ($name in $_stray) {
-            $out = gh api --method DELETE "repos/$_LabelRepo/labels/$([uri]::EscapeDataString($name))" 2>&1 | Out-String
+            $out = gh api --method DELETE "repos/$_Repo/labels/$([uri]::EscapeDataString($name))" 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "  ⚠️  Failed to delete label '$name': $($out.Trim())" -ForegroundColor Yellow
             } else {

@@ -49,7 +49,9 @@ pwsh -NoProfile -File .github/orchestrator/test.ps1 -Full    # Pester whatever t
 It runs `uv run pytest --cov=src --cov-report=term-missing --cov-fail-under=80` first.
 It ends with one line per runner: passed or failed, how long it took, and for Pester the
 measured line coverage, the floor and why it ran (`ran: <reason>`) — or
-`Pester  skipped  <reason>` — and exits non-zero when a runner that ran failed.
+`Pester  skipped  <reason>` — and exits non-zero when a runner that ran failed. After Pester's
+line it prints one line for each skipped Pester test with the reason for the skip; a skip never
+changes the exit code.
 
 ### When Pester runs
 

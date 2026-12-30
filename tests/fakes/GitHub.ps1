@@ -78,8 +78,9 @@
     CreatableOwners (default: the login) and refused, creating nothing, under another; a
     board `project create --owner <org>` makes is that owner's (an organization unless it
     is the login). The repository, branch, protection and
-    secret-listing reads answer per slug (404 for an unknown one); `gh variable set`
-    takes the repository of the current location's origin, `gh label create` its --repo.
+    secret-listing reads answer per slug (404 for an unknown one). `gh variable set` and
+    `gh label create` take their --repo; without it they act, as `gh repo view` does, on the
+    repository of the current location's origin, and fail as gh does where there is none.
     An owner is a user account when it is the login, an organization otherwise, unless
     OwnerTypes names it (the `users/<owner>` read start.ps1 and setup.ps1 make); an entry
     of '' makes that read fail (HTTP 502).
@@ -93,6 +94,12 @@
     comment by a direct collaborator of the repository the read names reads COLLABORATOR,
     where it would otherwise read as an outsider (CONTRIBUTOR, NONE, …) — a private
     organization member is such an outsider until made one.
+
+    A settings change (PATCH repos/<slug>) is answered with the repository as changed. Two
+    switches, off by default, make GitHub disagree with that: with OutdatedRepoReads every
+    read after an accepted change serves the settings from before the first one, and
+    SettingsAnswer (setting → value) makes the answer to a change that sends that setting
+    show this value, while the repository keeps the one sent.
 
     The orchestrator reads and writes issues and comments over REST only (#645): an issue
     (GET issues/<n>: title, body, state as REST words it, label names), its body (PATCH
@@ -112,6 +119,13 @@
     user's: from then on a board call made with any token but BoardToken is refused, as
     GitHub refuses an App there; one with no GH_TOKEN is a person's own login and is answered.
     `gh api --include user` answers with the scopes BoardTokenScopes in its header (#721).
+    While those lack read:org, a board call made with BoardToken is refused what GitHub
+    refuses it (#735): `gh project … --owner <login>` ends with gh's "unknown owner type", and
+    a GraphQL query that selects an organization's login with a missing-scope answer. A
+    person's own login and the App's sign-in are not refused so.
+    An issue may stand on a second board (Add-FakeBoardItem -Board). The run writes the board
+    by ids over GraphQL: CardAdds records every request to add a card, CardEdits every request
+    to set a card's field, answered or refused.
     Set-FakeSignInEnd ends a token's hour in the middle of a run (#703): GitHub refuses it
     from a chosen call of that token on.
 
@@ -141,6 +155,9 @@ $global:FakeGhJq = @{
     # A template's releases, every page (Read-TemplateVersion, #690).
     Releases    = '.[] | {tag_name, draft, prerelease, html_url} | @json'
     VariableNames = '.variables[].name'
+    # The run context's last resort (Resolve-RepoSlug, Resolve-DefaultBranch).
+    RepoName    = '.nameWithOwner'
+    RepoBranch  = '.defaultBranchRef.name'
     Number      = '.number'
     ChildState  = '{state, state_reason, title}'
     Labels      = 'map(.name) | .[]'
@@ -249,6 +266,8 @@ function New-FakeGitHub {
         UnpinnedChecks = @()          # check names a protection PUT leaves open to any source (app_id $null)
         RefuseSecretScanning = $false # a public repository refuses it too (a private one always does)
         RefuseProtection = $false     # every repository refuses the branch protection PUT
+        OutdatedRepoReads = $false    # a repository read after a settings PATCH serves the settings from before it
+        SettingsAnswer = @{}          # setting → the value the answer to a PATCH sending it shows, instead of the one sent
         RefuseCollaborator = $false   # every repository refuses the direct collaborator PUT
         Collaborators  = [ordered]@{} # direct collaborators: login → permission
         Variables      = [ordered]@{} # Actions repository variables
@@ -267,6 +286,8 @@ function New-FakeGitHub {
         BoardToken     = ''           # the one token a user's board accepts (Set-FakeUserBoard)
         BoardTokenScopes = @('project', 'repo')   # the scopes GitHub reports for a token (X-Oauth-Scopes); $null = no such header
         CardReads      = [System.Collections.Generic.List[int]]::new()      # the issue of every board card read (GraphQL)
+        CardAdds       = [System.Collections.Generic.List[object]]::new()   # every addProjectV2ItemById: { Project; Content }
+        CardEdits      = [System.Collections.Generic.List[object]]::new()   # every updateProjectV2ItemFieldValue: { Project; Item; Field }
         Changes        = [System.Collections.Generic.List[string]]::new()
         Unknown        = [System.Collections.Generic.List[string]]::new()
         Transitions    = [System.Collections.Generic.List[object]]::new()
@@ -431,11 +452,14 @@ function Get-FakeBoardSettings {
 
 # Puts an issue on the board as it already stands there: its lane, estimate and priority.
 # -NoStatus leaves the item without a Status; -Archived archives its card (archived_at set),
-# which GitHub keeps but the board no longer shows.
+# which GitHub keeps but the board no longer shows. -Board puts the card on another board, by
+# that board's id, as a card with an id of its own.
 function Add-FakeBoardItem {
-    param([Parameter(Mandatory)][int]$Issue, [string]$Status = 'Backlog', $Estimate = $null, [string]$Priority = $null, [switch]$NoStatus, [switch]$Archived)
+    param([Parameter(Mandatory)][int]$Issue, [string]$Status = 'Backlog', $Estimate = $null, [string]$Priority = $null, [switch]$NoStatus, [switch]$Archived,
+          [string]$Board = $global:FakeGitHub.Project.Id)
     $item = [pscustomobject]@{
-        id = "ITEM_$Issue"; content = [pscustomobject]@{ number = $Issue; repository = $global:FakeGitHub.Repo }
+        id = $(if ($Board -eq $global:FakeGitHub.Project.Id) { "ITEM_$Issue" } else { "ITEM_${Issue}_$Board" }); project = $Board
+        content = [pscustomobject]@{ number = $Issue; repository = $global:FakeGitHub.Repo }
         estimate = $Estimate; priority = $Priority
         archived_at = $(if ($Archived) { '2026-12-01T00:00:00Z' } else { $null })
     }
@@ -443,10 +467,11 @@ function Add-FakeBoardItem {
     $global:FakeGitHub.Board.Add($item)
 }
 
-# The board item of an issue: { id; status; estimate; priority } ($null when not on the board).
+# The item of an issue on the configured board: { id; status; estimate; priority } ($null when
+# not on it, whatever other board it is on).
 function Get-FakeBoardItem {
     param([Parameter(Mandatory)][int]$Issue)
-    return @($global:FakeGitHub.Board | Where-Object { $_.content.number -eq $Issue }) | Select-Object -First 1
+    return @($global:FakeGitHub.Board | Where-Object { $_.content.number -eq $Issue -and $_.project -eq $global:FakeGitHub.Project.Id }) | Select-Object -First 1
 }
 
 # An issue as the owner opened it. Its last activity (updated_at) is now, unless
@@ -490,7 +515,7 @@ function Add-FakeIssue {
     if ($IdleMinutes -gt 0) { Set-FakeIssueIdle -Number $Number -Minutes $IdleMinutes }
     if ($Estimate -gt 0 -or $Priority) {
         $global:FakeGitHub.Board.Add([pscustomobject]@{
-            id = "ITEM_$Number"; content = [pscustomobject]@{ number = $Number; repository = $global:FakeGitHub.Repo }
+            id = "ITEM_$Number"; project = $global:FakeGitHub.Project.Id; content = [pscustomobject]@{ number = $Number; repository = $global:FakeGitHub.Repo }
             status = 'Backlog'; estimate = $(if ($Estimate -gt 0) { $Estimate } else { $null }); priority = $(if ($Priority) { $Priority } else { $null })
             archived_at = $null
         })
@@ -938,15 +963,14 @@ function Get-FakeRepoRecord {
 }
 
 # The repository gh resolves without --repo: the one whose remote is the origin of the
-# current location, else the journey's own.
+# current location, else the journey's own. With no origin there, gh fails.
 function Get-FakeLocalRepo {
     $origin = "$(git remote get-url origin 2>$null)".Trim()
     $global:LASTEXITCODE = 0
+    if (-not $origin) { Stop-FakeGh 1 'no git remotes found' }
     $full = { param($p) [IO.Path]::GetFullPath($p).TrimEnd('/', '\') }
-    if ($origin) {
-        foreach ($record in $global:FakeGitHub.Repos.Values) {
-            if ($record.Remote -and (& $full $record.Remote) -eq (& $full $origin)) { return $record }
-        }
+    foreach ($record in $global:FakeGitHub.Repos.Values) {
+        if ($record.Remote -and (& $full $record.Remote) -eq (& $full $origin)) { return $record }
     }
     return $global:FakeGitHub
 }
@@ -1088,11 +1112,11 @@ function Select-FakeJqField {
     return "$($Object.($Matches[1]))"
 }
 
-# ── The board's two reads ─────────────────────────────────────────────────────
+# ── The board's two reads and two writes ──────────────────────────────────────
 
-# The GraphQL answer for one issue's projectItems: its cards on the board, each with the
-# board's number and owner and its field values by field id — an archived card only when
-# the query asks for archived items too (GitHub's default). Every card read, refused or
+# The GraphQL answer for one issue's projectItems: the issue's node id (Get-FakeNodeId) and
+# its cards on every board, each with its board's id and its field values by field id — an
+# archived card only when the query asks for archived items too (GitHub's default). Every card read, refused or
 # answered, is recorded in CardReads by issue number. RefuseBoard fails it.
 function Get-FakeBoardCardAnswer {
     param([Parameter(Mandatory)]$Request)
@@ -1115,12 +1139,59 @@ function Get-FakeBoardCardAnswer {
             })
             [ordered]@{
                 id = $item.id; isArchived = [bool]$item.archived_at
-                project = @{ number = $p.Number; owner = @{ login = $p.Owner } }
+                project = @{ id = $item.project }
                 fieldValues = @{ nodes = $values }
             }
         }
     })
-    return (@{ data = @{ repository = @{ issue = @{ projectItems = @{ nodes = $nodes } } } } } | ConvertTo-Json -Depth 10 -Compress)
+    return (@{ data = @{ repository = @{ issue = @{ id = (Get-FakeNodeId -Issue $number); projectItems = @{ nodes = $nodes } } } } } | ConvertTo-Json -Depth 10 -Compress)
+}
+
+# The GraphQL node id of an issue.
+function Get-FakeNodeId {
+    param([Parameter(Mandatory)][int]$Issue)
+    return "I_$Issue"
+}
+
+# addProjectV2ItemById: the issue's card on the board, both named by id — a new one, or the
+# one that is there already, as GitHub answers. An unknown board or issue id fails.
+function Add-FakeBoardCard {
+    param([Parameter(Mandatory)]$Variables)
+    $fake = $global:FakeGitHub
+    $fake.CardAdds.Add([pscustomobject]@{ Project = $Variables.project; Content = $Variables.content })
+    $n = @($fake.Issues.Values | Where-Object { (Get-FakeNodeId -Issue $_.Number) -eq $Variables.content }).Number
+    foreach ($unknown in @(if ($Variables.project -ne $fake.Project.Id) { $Variables.project }; if (-not $n) { $Variables.content })) {
+        Stop-FakeGh 1 "gh: Could not resolve to a node with the global id of '$unknown'"
+    }
+    if (-not (Get-FakeBoardItem -Issue $n)) {
+        Add-FakeBoardItem -Issue $n -NoStatus
+        $fake.Changes.Add("#${n}: added to the board")
+    }
+    return (@{ data = @{ addProjectV2ItemById = @{ item = @{ id = (Get-FakeBoardItem -Issue $n).id } } } } | ConvertTo-Json -Depth 5 -Compress)
+}
+
+# updateProjectV2ItemFieldValue: sets one field of a card, the board, card and field named by
+# id, to a number or to an option by its id.
+function Set-FakeBoardCardField {
+    param([Parameter(Mandatory)]$Variables)
+    $fake = $global:FakeGitHub
+    $fake.CardEdits.Add([pscustomobject]@{ Project = $Variables.project; Item = $Variables.item; Field = $Variables.field })
+    $item  = @($fake.Board | Where-Object { $_.id -eq $Variables.item -and $_.project -eq $Variables.project }) | Select-Object -First 1
+    $field = @($fake.Project.Fields | Where-Object id -eq $Variables.field) | Select-Object -First 1
+    if ($Variables.project -ne $fake.Project.Id -or -not $item -or -not $field) {
+        Stop-FakeGh 1 "gh: Could not resolve to a node (board $($Variables.project), item $($Variables.item), field $($Variables.field))"
+    }
+    if ($null -ne $Variables.value.number) {
+        $value = [int]$Variables.value.number
+    } else {
+        $option = @($field.options | Where-Object id -eq $Variables.value.singleSelectOptionId) | Select-Object -First 1
+        if (-not $option) { Stop-FakeGh 1 "gh: '$($Variables.value.singleSelectOptionId)' is not an option of $($field.name)" }
+        $value = $option.name
+    }
+    $key = switch ($field.name) { 'Status' { 'status' } 'Estimate' { 'estimate' } 'Priority' { 'priority' } default { throw 'unknown' } }
+    $item | Add-Member -NotePropertyName $key -NotePropertyValue $value -Force
+    $fake.Changes.Add("board item $($item.id) $($field.name) = $value")
+    return (@{ data = @{ updateProjectV2ItemFieldValue = @{ projectV2Item = @{ id = $item.id } } } } | ConvertTo-Json -Depth 5 -Compress)
 }
 
 # The REST listing of the board's items (GET orgs/<owner>/projectsV2/<n>/items, or
@@ -1135,7 +1206,7 @@ function Get-FakeBoardItemListing {
     if ($fake.RefuseBoard) { Stop-FakeGh 1 'gh: Bad Gateway (HTTP 502)' }
     if (-not $fake.Project -or $fake.Project.Owner -ne $Owner -or $fake.Project.Number -ne $Number -or
         ($Account -eq 'users') -ne ((Get-FakeOwnerType -Owner $Owner) -eq 'User')) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
-    $items = @($fake.Board)
+    $items = @($fake.Board | Where-Object project -eq $fake.Project.Id)
     foreach ($term in @("$($Query['q'])" -split '\s+' | Where-Object { $_ })) {
         $items = @(switch -Regex ($term) {
             '^repo:(.+)$'    { $repo = $Matches[1]; $items | Where-Object { $_.content.repository -eq $repo } }
@@ -1206,6 +1277,12 @@ function Invoke-FakeGh {
         if ($board -and $fake.BoardToken -and $env:GH_TOKEN -and $env:GH_TOKEN -ne $fake.BoardToken) {
             Stop-FakeGh 1 "GraphQL: Could not resolve to a ProjectV2 with the number $($fake.Project.Number). (user.projectV2)"
         }
+        if ($board -and $fake.BoardToken -and $env:GH_TOKEN -eq $fake.BoardToken -and 'read:org' -notin $fake.BoardTokenScopes) {
+            if ($pos[0] -eq 'project' -and $flags['--owner']) { Stop-FakeGh 1 'unknown owner type' }
+            if ($flags['--input'] -and (Get-Content -LiteralPath $flags['--input'] -Raw) -match '\.\.\. on Organization \{[^}]*\blogin\b') {
+                Stop-FakeGh 1 "gh: Your token has not been granted the required scopes to execute this query. The 'login' field requires one of the following scopes: ['read:org']."
+            }
+        }
         $out = Invoke-FakeGhRoute -Pos $pos -Flags $flags
         # --include: the response's status line and headers come first, as gh prints them.
         $scopes = if ($null -ne $fake.BoardTokenScopes) { "X-Oauth-Scopes: $($fake.BoardTokenScopes -join ', ')`n" } else { '' }
@@ -1258,14 +1335,20 @@ function Invoke-FakeGhRoute {
         '^auth status$' { return "github.com`n  ✓ Logged in to github.com account $($fake.Login) (fake)" }
 
         '^api graphql$' {
-            # One issue's card on the board (issue.projectItems), and the Status field's two
-            # Projects v2 calls setup makes: read its options with their colour and
+            # One issue's cards (issue.projectItems), the add of a card and the edit of its
+            # field by ids, and the Status field's two Projects v2 calls setup makes: read its options with their colour and
             # description, and replace them (options sent with an id keep it, a new one gets
             # a fresh id).
             if (-not $Flags['--input']) { throw 'unknown' }
             $request = Read-FakeBodyFile -Path $Flags['--input'] | ConvertFrom-Json
             if ($request.query -match '^\s*query\b' -and $request.query -match '\bprojectItems\(') {
                 return Get-FakeBoardCardAnswer -Request $request
+            }
+            if ($request.query -match '^\s*mutation\b' -and $request.query -match '\baddProjectV2ItemById\(') {
+                return Add-FakeBoardCard -Variables $request.variables
+            }
+            if ($request.query -match '^\s*mutation\b' -and $request.query -match '\bupdateProjectV2ItemFieldValue\(') {
+                return Set-FakeBoardCardField -Variables $request.variables
             }
             $field   = @($fake.Project.Fields | Where-Object id -eq $request.variables.field) | Select-Object -First 1
             if (-not $field) { Stop-FakeGh 1 "gh: Could not resolve to a node with the global id of '$($request.variables.field)'" }
@@ -1308,15 +1391,26 @@ function Invoke-FakeGhRoute {
             if ($path -match '^repos/([^/]+/[^/]+)$' -and -not $jq) {
                 $record = Get-FakeRepoRecord -Slug $Matches[1]
                 if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
-                if ($method -eq 'GET') { return ($record.RepoSettings | ConvertTo-Json -Depth 6 -Compress) }
+                if ($method -eq 'GET') {
+                    if ($record.Contains('OutdatedSettings')) { return $record.OutdatedSettings }
+                    return ($record.RepoSettings | ConvertTo-Json -Depth 6 -Compress)
+                }
                 if ($method -eq 'PATCH' -and $Flags['--input']) {
                     $patch = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json -AsHashtable
                     if ($patch.Contains('security_and_analysis') -and ($record.RepoSettings.visibility -ne 'public' -or $fake.RefuseSecretScanning)) {
                         Stop-FakeGh 1 'gh: Advanced security has not been purchased (HTTP 422)'
                     }
+                    # Kept as text, so this change and later ones cannot alter it.
+                    if ($fake.OutdatedRepoReads -and -not $record.Contains('OutdatedSettings')) {
+                        $record.OutdatedSettings = $record.RepoSettings | ConvertTo-Json -Depth 6 -Compress
+                    }
                     foreach ($k in $patch.Keys) { $record.RepoSettings[$k] = $patch[$k] }
                     $fake.Changes.Add("repository settings: $(@($patch.Keys) -join ', ')")
-                    return ($record.RepoSettings | ConvertTo-Json -Depth 6 -Compress)
+                    $answer = $record.RepoSettings | ConvertTo-Json -Depth 6 | ConvertFrom-Json -AsHashtable
+                    foreach ($k in $patch.Keys) {
+                        if ($fake.SettingsAnswer.ContainsKey($k)) { $answer[$k] = $fake.SettingsAnswer[$k] }
+                    }
+                    return ($answer | ConvertTo-Json -Depth 6 -Compress)
                 }
                 throw 'unknown'
             }
@@ -1850,7 +1944,10 @@ function Invoke-FakeGhRoute {
 
         '^project list$' {
             $p = $fake.Project
-            if ($jq) { return "$($p.Id)" }
+            if ($jq) {
+                if ($jq -notmatch '^\.projects\[\] \| select\(\.number == (\d+)\) \| \.id$') { throw 'unknown' }
+                return $(if ($p -and $p.Number -eq [int]$Matches[1]) { $p.Id } else { '' })
+            }
             $projects = @(if ($p) { @{ number = $p.Number; id = $p.Id; title = $p.Title } })
             return (@{ projects = $projects; totalCount = $projects.Count } | ConvertTo-Json -Depth 4 -Compress)
         }
@@ -1896,34 +1993,12 @@ function Invoke-FakeGhRoute {
             $fake.Changes.Add("board field $name created")
             return ''
         }
-        '^project item-add$' {
-            if ($Flags['--url'] -notmatch '/issues/(\d+)$') { throw 'unknown' }
-            $n = [int]$Matches[1]
-            # As GitHub's add-item: an issue already on the board answers its existing item.
-            $existing = Get-FakeBoardItem -Issue $n
-            if ($existing) { return ($existing | Select-Object id | ConvertTo-Json -Compress) }
-            $item = [pscustomobject]@{ id = "ITEM_$n"; content = [pscustomobject]@{ number = $n; repository = $fake.Repo }; estimate = $null; priority = $null; archived_at = $null }
-            $fake.Board.Add($item)
-            $fake.Changes.Add("#${n}: added to the board")
-            return ($item | Select-Object id | ConvertTo-Json -Compress)
-        }
-        '^project item-edit$' {
-            $item  = @($fake.Board | Where-Object id -eq $Flags['--id']) | Select-Object -First 1
-            $field = @($fake.Project.Fields | Where-Object id -eq $Flags['--field-id']) | Select-Object -First 1
-            if (-not $item -or -not $field) { Stop-FakeGh 1 "gh: Could not resolve to a node (item $($Flags['--id']), field $($Flags['--field-id']))" }
-            if ($null -ne $Flags['--number']) {
-                $value = [int]$Flags['--number']
-            } else {
-                $option = @($field.options | Where-Object id -eq $Flags['--single-select-option-id']) | Select-Object -First 1
-                if (-not $option) { Stop-FakeGh 1 "gh: '$($Flags['--single-select-option-id'])' is not an option of $($field.name)" }
-                $value = $option.name
-            }
-            $key = switch ($field.name) { 'Status' { 'status' } 'Estimate' { 'estimate' } 'Priority' { 'priority' } default { throw 'unknown' } }
-            $item | Add-Member -NotePropertyName $key -NotePropertyValue $value -Force
-            $fake.Changes.Add("board item $($item.id) $($field.name) = $value")
-            return ''
-        }
 
+        '^repo view$' {
+            if ($jq -notin $global:FakeGhJq.RepoName, $global:FakeGhJq.RepoBranch) { throw 'unknown' }
+            $record = Get-FakeLocalRepo
+            return $(if ($jq -eq $global:FakeGhJq.RepoName) { $record.Repo } else { $record.DefaultBranch })
+        }
         '^variable set$' {
             if ($null -eq $Flags['--body']) { throw 'unknown' }
             $record = if ($Flags['--repo']) { Get-FakeRepoRecord -Slug $Flags['--repo'] } else { Get-FakeLocalRepo }

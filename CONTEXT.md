@@ -46,7 +46,7 @@ For each kind of work, read these files before opening anything else. If an unex
 | `src/utils/` change | `src/utils/m_*.py`, the tests of the behaviour in `tests/app/` |
 | ADR addition (this project's application) | `docs/adr/ADR-000-template-architecture-decision.md` (the blank form) |
 | new `src/<domain>/` | `CONTEXT.md` Module Map (extend first), `AGENTS.md` Rules, then proceed |
-| dependency / config | `pyproject.toml`, `uv.lock`, `.devcontainer/`, `Dockerfile`, tests/repository/test_dockerfile.py |
+| dependency / config | `pyproject.toml`, `uv.lock`, `.devcontainer/`, `Dockerfile`, tests/repository/test_dockerfile.py, `.github/dependabot.yml` |
 
 ## Out of Scope
 

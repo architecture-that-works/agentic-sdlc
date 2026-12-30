@@ -2,8 +2,8 @@
 <#
     Decision table — an issue's card on the configured board, and the closed strays of the
     board's REST listing (#650). Select-BoardCard picks, among the projectItems of one
-    GraphQL answer, the one card that is not archived and whose project's number and owner
-    login are the board's, and reads its Status, Estimate and Priority by the board's
+    GraphQL answer, the one card that is not archived and whose project's id is the
+    board's, and reads its Status, Estimate and Priority by the board's
     field ids; no such card reads as "not on the board" ({ onBoard = $false }), apart from
     a read that failed ($null, Read-BoardCard). Select-ClosedStrayNumber drops, from the
     REST items, every archived card and every item that is not an issue.
@@ -20,13 +20,12 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
 
     $script:Board = [pscustomobject]@{
-        ProjectNumber = 5; ProjectOwner = 'octo'
         StatusFieldId = 'FIELD_status'; EstimateFieldId = 'FIELD_estimate'; PriorityFieldId = 'FIELD_priority'
     }
 
     # One projectItems node as GraphQL gives it: its card id, its project, its field values.
     function New-CardNode {
-        param([string]$Id, [int]$Number = 5, [string]$Owner = 'octo', [bool]$Archived = $false,
+        param([string]$Id, [string]$Project = 'PROJECT_FAKE', [bool]$Archived = $false,
               [string]$Status = 'Review', $Estimate = 3, [string]$Priority = 'P2', [string]$StatusField = 'FIELD_status')
         $values = @(
             if ($Status)   { [pscustomobject]@{ name = $Status; field = [pscustomobject]@{ id = $StatusField } } }
@@ -37,7 +36,7 @@ BeforeAll {
         )
         return [pscustomobject]@{
             id = $Id; isArchived = $Archived
-            project = [pscustomobject]@{ number = $Number; owner = [pscustomobject]@{ login = $Owner } }
+            project = [pscustomobject]@{ id = $Project }
             fieldValues = [pscustomobject]@{ nodes = $values }
         }
     }
@@ -46,7 +45,7 @@ BeforeAll {
         param([object[]]$Nodes)
         InModuleScope Orchestrator -Parameters @{ Nodes = $Nodes; Board = $script:Board } {
             param($Nodes, $Board)
-            Select-BoardCard -Nodes $Nodes -Board $Board
+            Select-BoardCard -Nodes $Nodes -Board $Board -ProjectId 'PROJECT_FAKE'
         }
     }
 }
@@ -66,17 +65,17 @@ Describe 'Decision: an issue''s card on the configured board' {
     It '<Case> → not on the board' -ForEach @(
         @{ Case = 'no card at all';                 Nodes = { @() } }
         @{ Case = 'an archived card';               Nodes = { @(New-CardNode -Id 'ITEM_12' -Archived $true) } }
-        @{ Case = 'a card on another project';      Nodes = { @(New-CardNode -Id 'ITEM_12' -Number 6) } }
-        @{ Case = 'a card on another owner''s board'; Nodes = { @(New-CardNode -Id 'ITEM_12' -Owner 'other') } }
+        @{ Case = 'a card on another board';        Nodes = { @(New-CardNode -Id 'ITEM_12' -Project 'PROJECT_OTHER') } }
+        @{ Case = 'a card that names no board';     Nodes = { @(New-CardNode -Id 'ITEM_12' -Project '') } }
     ) {
         $card = Invoke-SelectBoardCard -Nodes (& $Nodes)
         $card.onBoard | Should -BeFalse
         $card.PSObject.Properties['id'] | Should -BeNullOrEmpty
     }
 
-    It 'picks the configured board''s card past another project''s and an archived one' {
+    It 'picks the configured board''s card of an issue on two boards, past the other board''s and an archived one' {
         $card = Invoke-SelectBoardCard -Nodes @(
-            New-CardNode -Id 'ITEM_other' -Number 6 -Status 'Done'
+            New-CardNode -Id 'ITEM_other' -Project 'PROJECT_OTHER' -Status 'Done'
             New-CardNode -Id 'ITEM_old' -Archived $true -Status 'Shipped'
             New-CardNode -Id 'ITEM_12' -Status 'Implementing'
         )
