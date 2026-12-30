@@ -54,7 +54,9 @@ which journey follows which path is in the Module Map and the Issue-Type → Fil
 
 A Command journey runs one of the Commands a person runs by hand, in-process with the call
 operator and its `-Root` pointing at the journey's temporary repository, so it reads and
-writes that repository's `.env` and code-owners file, never this one's.
+writes that repository's `.env` and code-owners file, never this one's. One journey starts
+a Command in a PowerShell process of its own, from a folder outside any repository, with no `-Root`,
+no `GITHUB_REPOSITORY` and the module not imported yet, as a person starts it.
 
 **The update from the newest version.** A project updates with the Command of the release it
 took earlier, so one journey in `Commands.Tests.ps1`, 'a project on the newest version takes
@@ -166,7 +168,8 @@ the fake engine, for the engine adapter's own tables only.
   and comments are read and written over REST only, and `BodyWrites` keeps every body write in
   order. `RefuseGraphql` fails every GraphQL call — `gh issue`, `gh pr`, `gh project`, `gh repo
   view`, `gh api graphql`, the board's included — while REST still answers: the App's GraphQL
-  limit used up. A `gh` call it does not know fails the test and names the call.
+  limit used up. A call that names no repository acts on the one of the current folder's `origin`,
+  and fails as `gh` does in a folder with none. A `gh` call it does not know fails the test and names the call.
 - **The fake engine** replaces `Invoke-EngineTask` and replays what each Task is scripted to
   return, in order: an outcome, a reply, a checked answer (a call with a schema that finishes
   without one ends on `no_answer`, as the adapter's does; a spent allowance is the outcome

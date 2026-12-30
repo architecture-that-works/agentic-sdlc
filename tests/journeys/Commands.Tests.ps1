@@ -37,6 +37,8 @@
     journey's temporary repository (-Root), and the journey asserts what the owner sees:
     the issues and the board, the files the Command wrote, the repository's settings,
     the lines it printed and its exit code. No Command reads this repository's own .env.
+    With no GITHUB_REPOSITORY, setup, protect, update and start act on the repository they
+    belong to or -Root names, from outside any repository and from inside another one.
 #>
 
 BeforeAll {
@@ -62,37 +64,52 @@ BeforeAll {
     # and must stay as it is. The process stands today's fake GitHub in front of gh, seeded
     # with the journey's; what the Command did to it comes back into the journey's. Returns
     # what Invoke-Command does, with RequiredChecks as that tree's module has them.
+    # With -From the Command runs as a person starts it in that folder: no -Root, no
+    # GITHUB_REPOSITORY or GITHUB_DEFAULT_BRANCH, and the module not imported yet.
+    # `orchestrator refine` then runs from -RefineFrom in the same process: Refine is its
+    # output, ModuleRepo the repository the module holds after it.
     function Invoke-OwnCommand {
-        param([Parameter(Mandatory)][string]$Name)
+        param([Parameter(Mandatory)][string]$Name, [string]$From = '', [string]$RefineFrom = '')
         $folder = Join-Path $script:repo.Root "command-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         $null = New-Item -ItemType Directory -Path $folder
         $file = @{ Script = (Join-Path $folder 'run.ps1'); State = (Join-Path $folder 'state.json'); Result = (Join-Path $folder 'result.json') }
         $fake = $global:FakeGitHub
         $state = @{}
-        foreach ($key in 'Remote', 'Journey', 'Login', 'RepoSettings', 'TemplateRuns', 'TemplateReleases', 'PullRequests') { $state[$key] = $fake[$key] }
+        foreach ($key in 'Repo', 'DefaultBranch', 'Remote', 'Journey', 'Login', 'RepoSettings', 'TemplateRuns', 'TemplateReleases', 'PullRequests') { $state[$key] = $fake[$key] }
         Set-Content -LiteralPath $file.State -Value ($state | ConvertTo-Json -Depth 8) -Encoding utf8NoBOM
         Set-Content -LiteralPath $file.Script -Encoding utf8NoBOM -Value @'
-param([string]$Name, [string]$Root, [string]$Fake, [string]$State, [string]$Result)
+param([string]$Name, [string]$Root, [string]$Fake, [string]$State, [string]$Result, [string]$From = '', [string]$RefineFrom = '')
 $ErrorActionPreference = 'Stop'
 $script:Commands = Join-Path $Root '.github/orchestrator'
 Import-Module (Join-Path $script:Commands 'Orchestrator.psd1') -DisableNameChecking -Global
 . $Fake
 $start = Get-Content -LiteralPath $State -Raw | ConvertFrom-Json -AsHashtable
 $github = New-FakeGitHub -Remote $start.Remote -Journey $start.Journey -Login $start.Login
-foreach ($key in 'RepoSettings', 'TemplateRuns', 'TemplateReleases') { $github[$key] = $start[$key] }
+foreach ($key in 'Repo', 'DefaultBranch', 'RepoSettings', 'TemplateRuns', 'TemplateReleases') { $github[$key] = $start[$key] }
 foreach ($pr in $start.PullRequests) { $github.PullRequests.Add([pscustomobject]$pr) }
 Install-FakeGitHub -NoPester
 function Invoke-Command {
 __INVOKE_COMMAND__
 }
-$run = Invoke-Command $Name -Arguments @{ Root = $Root }
+$refine = $null
+if ($From) {
+    Remove-Module Orchestrator
+    $env:GITHUB_REPOSITORY = $env:GITHUB_DEFAULT_BRANCH = $null
+    Set-Location -LiteralPath $From
+    $run = Invoke-Command $Name
+    Set-Location -LiteralPath $RefineFrom
+    $refine = Invoke-Command orchestrator -Arguments @{ Mode = 'refine' }
+} else {
+    $run = Invoke-Command $Name -Arguments @{ Root = $Root }
+}
 $answer = @{
+    Refine = "$($refine.Output)"; ModuleRepo = & (Get-Module Orchestrator) { $KanbanRepo }
     Exit = $run.Exit; Output = $run.Output; Error = $run.Error; RequiredChecks = @($github.RequiredChecks)
     PullRequests = @($github.PullRequests); Changes = @($github.Changes); Unknown = @($github.Unknown)
 }
 Set-Content -LiteralPath $Result -Value ($answer | ConvertTo-Json -Depth 8) -Encoding utf8NoBOM
 '@.Replace('__INVOKE_COMMAND__', "${function:Invoke-Command}")
-        $out = & pwsh -NoProfile -File $file.Script -Name $Name -Root $script:repo.Work -Fake (Join-Path $PSScriptRoot '../fakes/GitHub.ps1') -State $file.State -Result $file.Result 2>&1 | Out-String
+        $out = & pwsh -NoProfile -File $file.Script -Name $Name -Root $script:repo.Work -Fake (Join-Path $PSScriptRoot '../fakes/GitHub.ps1') -State $file.State -Result $file.Result -From $From -RefineFrom $RefineFrom 2>&1 | Out-String
         $global:LASTEXITCODE = 0
         if (-not (Test-Path -LiteralPath $file.Result)) { throw "The $Name Command of the copy did not run to its end:`n$out" }
         $answer = Get-Content -LiteralPath $file.Result -Raw | ConvertFrom-Json
@@ -100,7 +117,37 @@ Set-Content -LiteralPath $Result -Value ($answer | ConvertTo-Json -Depth 8) -Enc
         foreach ($pr in $answer.PullRequests) { $fake.PullRequests.Add($pr) }
         foreach ($change in $answer.Changes) { $fake.Changes.Add($change) }
         foreach ($call in $answer.Unknown) { $fake.Unknown.Add($call) }
-        return $answer | Select-Object Exit, Output, Error, RequiredChecks
+        return $answer | Select-Object Exit, Output, Error, RequiredChecks, Refine, ModuleRepo
+    }
+
+    # Leaves the journey's repository named by its own origin only: no GITHUB_REPOSITORY or
+    # GITHUB_DEFAULT_BRANCH (Stop-Journey puts them back), the fake GitHub's slug the one
+    # that origin gives, and origin/HEAD on `trunk`. Beside it stands another repository, with an
+    # origin and a record of its own. Returns { Slug; Outside, a folder in no repository;
+    # Other, the other one's folder; OtherSlug; OtherRecord }.
+    function Clear-NamedRepository {
+        $git = {
+            param([string]$Dir, [string[]]$GitArgs)
+            $out = & git -C $Dir @GitArgs 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed in ${Dir}: $($out | Out-String)" }
+        }
+        $origin = $script:repo.Remote.Replace('\', '/')
+        & $git $script:repo.Work @('remote', 'set-url', 'origin', $origin)
+        & $git $script:repo.Work @('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+        $slug = & (Get-Module Orchestrator) { param($Url) Get-SlugFromRemoteUrl -Url $Url } $origin
+        $global:FakeGitHub.Repo = $slug
+        $env:GITHUB_REPOSITORY = $env:GITHUB_DEFAULT_BRANCH = $null
+
+        $other       = Join-Path $script:repo.Root 'other'
+        $otherRemote = "$($script:repo.Root.Replace('\', '/'))/other-org/other.git"
+        $null = New-Item -ItemType Directory -Path $other
+        & $git $other @('init', '--quiet', '-b', 'main')
+        & $git $other @('remote', 'add', 'origin', $otherRemote)
+        & $git $other @('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        return [pscustomobject]@{
+            Slug = $slug; Outside = $script:repo.Root; Other = $other; OtherSlug = 'other-org/other'
+            OtherRecord = Add-FakeRepository -Slug 'other-org/other' -Remote $otherRemote
+        }
     }
 
     # One commit on the template's -Branch (its default branch in the journey), and the push
@@ -1199,10 +1246,14 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         # The project's file covers every path protected so far, in CRLF; its last line has no line ending.
         $covered = @(Get-OrchestratorSetting -Name GovernancePaths | ForEach-Object { "$($_ -replace '/\*$', '/') @someone" })
         $owners = (@('# Ours') + $covered + '.github/ @octo-owner @acme/team' + 'docs/adr/ @someone') -join "`r`n"
+        # The version taken knows no target folder, like one older than #736.
+        $config = Get-ConfigWithNewPath
+        $config | Should -Match 'KANBAN_TARGET_FOLDER'
         $null = Start-ProjectBehindTemplate -Name 'Projects: a newly protected path' -TemplateFiles @{
-            '.github/orchestrator/lib/Config.ps1' = Get-ConfigWithNewPath
+            '.github/orchestrator/lib/Config.ps1' = $config.Replace('KANBAN_TARGET_FOLDER', 'KANBAN_UNKNOWN_KEY')
         } -ProjectFiles @{ '.github/CODEOWNERS' = $owners }
         $mainBefore = Get-RemoteHead -Repo $script:repo -Branch $script:repo.Branch
+        $place = Clear-NamedRepository
 
         $run = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
 
@@ -1221,9 +1272,10 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         @(git -C $script:repo.Work status --porcelain) | Should -BeNullOrEmpty -Because 'the caller''s checkout is left as it was'
         @($global:FakeGitHub.Calls | Where-Object { $_ -match 'protection' }) | Should -BeNullOrEmpty -Because 'branch protection is not touched'
 
-        # A second run recomputes the same line and pushes nothing.
+        # A second run, from outside any repository, recomputes the same line and pushes nothing.
         $head = Get-RemoteHead -Repo $script:repo -Branch 'template-update'
-        $again = Invoke-Command update -Arguments @{ Root = $script:repo.Work }
+        Push-Location -LiteralPath $place.Outside
+        try { $again = Invoke-Command update -Arguments @{ Root = $script:repo.Work } } finally { Pop-Location }
 
         $again.Exit | Should -Be 0 -Because $again.Output
         Get-RemoteHead -Repo $script:repo -Branch 'template-update' | Should -Be $head
@@ -2404,6 +2456,77 @@ Describe 'Command journey: start' {
         $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
         $again.Exit | Should -Be 0 -Because $again.Output
         Get-CloneHelpers $folder | Should -Be @('', '!gh auth git-credential')
+        Assert-FakeGitHubClean
+    }
+}
+
+Describe 'Command journey: the repository a Command acts on' {
+    AfterEach { Stop-Journey $script:repo }
+
+    It '<Command>, run from <From>, acts on the repository -Root names' -ForEach @(
+        @{ Command = 'setup'; From = 'inside another repository'; Exit = 0; Says = 'Setup complete'
+           Check = {
+               foreach ($key in 'KANBAN_RUNNER_PROFILE', 'KANBAN_PROJECT_NUMBER') { $global:FakeGitHub.Variables[$key] | Should -Not -BeNullOrEmpty }
+               @($global:FakeGitHub.RepoLabels.Keys) | Should -Contain 'agent:backlog'
+           } }
+        @{ Command = 'protect'; From = 'outside any repository'; Root = 'work'; Exit = 0; Says = "in '<slug>'"
+           Check = {
+               $global:FakeGitHub.Protection | Should -Not -BeNullOrEmpty
+               $global:FakeGitHub.RepoSettings.allow_merge_commit | Should -BeFalse
+           } }
+        @{ Command = 'update'; From = 'inside another repository'; Exit = 0; Says = '<slug> was not created from a template' }
+        @{ Command = 'start'; From = 'inside another repository'; Arguments = @{ Name = 'acme'; Path = 'acme' }; Exit = 1; Says = '<slug> is not a template repository' }
+    ) {
+        $script:repo = Start-Journey -Name "Commands: $Command from $From" -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $place = Clear-NamedRepository
+        $settings = $place.OtherRecord.RepoSettings | ConvertTo-Json -Depth 6
+        $arguments = @{ Root = $(if ($_.Root) { $_.Root } else { $script:repo.Work }) } + $(if ($_.Arguments) { $_.Arguments } else { @{} })
+
+        Push-Location -LiteralPath $(if ($From -eq 'outside any repository') { $place.Outside } else { $place.Other })
+        try {
+            $run = Invoke-Command $Command -Arguments $arguments
+            $context = Get-OrchestratorContext
+        } finally { Pop-Location }
+
+        $run.Exit | Should -Be $_.Exit -Because $run.Output
+        $run.Output | Should -Match ([regex]::Escape($Says.Replace('<slug>', $place.Slug)))
+        $context.Repo | Should -Be $place.Slug
+        $context.DefaultBranch | Should -Be 'trunk'
+        if ($Check) { & $Check }
+        $place.OtherRecord.Variables.Count | Should -Be 0
+        $place.OtherRecord.RepoLabels.Count | Should -Be 0
+        $place.OtherRecord.Protection | Should -BeNullOrEmpty
+        $place.OtherRecord.RepoSettings | ConvertTo-Json -Depth 6 | Should -Be $settings
+        Assert-FakeGitHubClean
+    }
+
+    It 'stops before any write, naming the folder it looked in, when -Root holds no repository' {
+        $script:repo = Start-Journey -Name 'Commands: no repository at -Root'
+        $place = Clear-NamedRepository
+        $empty = Join-Path $script:repo.Root 'empty'
+        $null = New-Item -ItemType Directory -Path $empty
+
+        Push-Location -LiteralPath $place.Other
+        try { $run = Invoke-Command protect -Arguments @{ Root = '../empty' } } finally { Pop-Location }
+
+        $run.Exit | Should -Be 1
+        $run.Error | Should -Match ([regex]::Escape($empty))
+        $run.Error | Should -Match 'GITHUB_REPOSITORY'
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
+    }
+
+    It 'without -Root acts on the repository that holds it, and a later orchestrator run follows its own folder' {
+        $script:repo = Start-Journey -Name 'Commands: no -Root' -Template
+        $place = Clear-NamedRepository
+
+        $run = Invoke-OwnCommand protect -From $place.Outside -RefineFrom $place.Other
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $run.Output | Should -Match ([regex]::Escape("in '$($place.Slug)'"))
+        $global:FakeGitHub.Changes | Should -Contain 'branch protection of main'
+        $run.Refine | Should -Match 'nothing to refine'
+        $run.ModuleRepo | Should -Be $place.OtherSlug
         Assert-FakeGitHubClean
     }
 }

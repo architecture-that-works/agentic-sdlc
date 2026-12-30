@@ -5,7 +5,7 @@
     template, cloned, set up, its setup commit pushed, and its protect step run.
 
 .DESCRIPTION
-    The template is the repository this is run in when that one is a template repository,
+    The template is the repository of -Root when that one is a template repository,
     otherwise the template it was created from (its template_repository), so a project
     can start the next project. The new repository is <Owner>/<Name>.
 
@@ -77,7 +77,8 @@
     clone, made over HTTPS or SSH; its origin is left as it is.
 
 .PARAMETER Root
-    The repository whose .env is read. Default: the repository this script is in. Its
+    The repository this Command acts on, from any folder — the template, or a project created
+    from it — and whose .env is read. Default: the repository this script is in. Its
     KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER, when both are set, name the board every
     new project is put on (step 2), so that board must belong to the new repository's owner;
     none of its other KANBAN_* values reach the project.
@@ -106,7 +107,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\Settings.ps1"
-Import-Settings -Root $Root
+. "$PSScriptRoot\TargetFolder.ps1"
+$TargetFolder = Set-TargetFolder -Root $Root
+Import-Settings -Root $TargetFolder
 
 # The run context gives the template's slug; the REST reads and the creation are the module's.
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
@@ -244,7 +247,7 @@ $folderStop = Get-FolderStop -Resume:$Resume -Empty (Test-EmptyFolder $Folder) -
 if ($folderStop) { Stop-Start $folderStop }
 # The board for the new project is read from this repository's .env file itself, not from
 # the process environment, which the run strips of every KANBAN_* value.
-$RunningEnv = [System.IO.Path]::GetFullPath((Join-Path $(if ($Root) { $Root } else { Join-Path $PSScriptRoot '../..' }) '.env'))
+$RunningEnv = Join-Path $TargetFolder '.env'
 $Board = Get-NewProjectBoard -Settings @(Read-SettingsFile $RunningEnv) -EnvPath $RunningEnv
 if ($Board.Stop) { Stop-Start $Board.Stop }
 $start = Get-ProjectStart -Name $Name -Owner $Owner -Resume:$Resume

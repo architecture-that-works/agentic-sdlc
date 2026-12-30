@@ -78,8 +78,9 @@
     CreatableOwners (default: the login) and refused, creating nothing, under another; a
     board `project create --owner <org>` makes is that owner's (an organization unless it
     is the login). The repository, branch, protection and
-    secret-listing reads answer per slug (404 for an unknown one); `gh variable set`
-    takes the repository of the current location's origin, `gh label create` its --repo.
+    secret-listing reads answer per slug (404 for an unknown one). `gh variable set` and
+    `gh label create` take their --repo; without it they act, as `gh repo view` does, on the
+    repository of the current location's origin, and fail as gh does where there is none.
     An owner is a user account when it is the login, an organization otherwise, unless
     OwnerTypes names it (the `users/<owner>` read start.ps1 and setup.ps1 make); an entry
     of '' makes that read fail (HTTP 502).
@@ -154,6 +155,9 @@ $global:FakeGhJq = @{
     # A template's releases, every page (Read-TemplateVersion, #690).
     Releases    = '.[] | {tag_name, draft, prerelease, html_url} | @json'
     VariableNames = '.variables[].name'
+    # The run context's last resort (Resolve-RepoSlug, Resolve-DefaultBranch).
+    RepoName    = '.nameWithOwner'
+    RepoBranch  = '.defaultBranchRef.name'
     Number      = '.number'
     ChildState  = '{state, state_reason, title}'
     Labels      = 'map(.name) | .[]'
@@ -959,15 +963,14 @@ function Get-FakeRepoRecord {
 }
 
 # The repository gh resolves without --repo: the one whose remote is the origin of the
-# current location, else the journey's own.
+# current location, else the journey's own. With no origin there, gh fails.
 function Get-FakeLocalRepo {
     $origin = "$(git remote get-url origin 2>$null)".Trim()
     $global:LASTEXITCODE = 0
+    if (-not $origin) { Stop-FakeGh 1 'no git remotes found' }
     $full = { param($p) [IO.Path]::GetFullPath($p).TrimEnd('/', '\') }
-    if ($origin) {
-        foreach ($record in $global:FakeGitHub.Repos.Values) {
-            if ($record.Remote -and (& $full $record.Remote) -eq (& $full $origin)) { return $record }
-        }
+    foreach ($record in $global:FakeGitHub.Repos.Values) {
+        if ($record.Remote -and (& $full $record.Remote) -eq (& $full $origin)) { return $record }
     }
     return $global:FakeGitHub
 }
@@ -1991,6 +1994,11 @@ function Invoke-FakeGhRoute {
             return ''
         }
 
+        '^repo view$' {
+            if ($jq -notin $global:FakeGhJq.RepoName, $global:FakeGhJq.RepoBranch) { throw 'unknown' }
+            $record = Get-FakeLocalRepo
+            return $(if ($jq -eq $global:FakeGhJq.RepoName) { $record.Repo } else { $record.DefaultBranch })
+        }
         '^variable set$' {
             if ($null -eq $Flags['--body']) { throw 'unknown' }
             $record = if ($Flags['--repo']) { Get-FakeRepoRecord -Slug $Flags['--repo'] } else { Get-FakeLocalRepo }
