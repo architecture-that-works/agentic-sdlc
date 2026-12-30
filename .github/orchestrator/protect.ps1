@@ -56,7 +56,8 @@
               gh api repos/{owner}/{repo}   (merge settings: allow_squash_merge, …)
 
 .PARAMETER Root
-    The repository root whose .env is read. Default: the repository this script is in.
+    The root of the repository this Command acts on, from any folder, whose .env and
+    .github/CODEOWNERS are read. Default: the repository this script is in.
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/protect.ps1
@@ -66,7 +67,9 @@ param([string]$Root = '')
 $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\Settings.ps1"
-Import-Settings -Root $Root
+. "$PSScriptRoot\TargetFolder.ps1"
+$TargetFolder = Set-TargetFolder -Root $Root
+Import-Settings -Root $TargetFolder
 
 # The required check names live once, in the orchestrator config (RequiredChecks, #373):
 # ship waits for the same list on the commit it pushed.
@@ -355,9 +358,8 @@ Write-Findings @(Get-MergeSettingFindings -Want $MergeSettings -Settings $RepoSe
 Write-Findings @(Get-SecretScanningFindings -Settings $RepoSettings)
 
 # The code owners: a governance path .github/CODEOWNERS leaves without an owner merges with
-# no review. Root as Import-Settings resolves it: -Root, else this script's repository.
-$CodeOwnersRoot = if ($Root) { $Root } else { Join-Path $PSScriptRoot '../..' }
-$CodeOwnersPath = Join-Path $CodeOwnersRoot '.github/CODEOWNERS'
+# no review.
+$CodeOwnersPath = Join-Path $TargetFolder '.github/CODEOWNERS'
 $CodeOwnersText = if (Test-Path -LiteralPath $CodeOwnersPath -PathType Leaf) { Get-Content -LiteralPath $CodeOwnersPath -Raw } else { '' }
 Write-Findings @(Get-CodeOwnersFindings -Uncovered @(Get-UncoveredGovernancePaths -Text $CodeOwnersText))
 

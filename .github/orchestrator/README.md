@@ -30,7 +30,7 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>]
   cannot be read, when the name is taken, or when that `.env` names a board of another account
   than the new repository's owner.
 - **The board** of every new project is named once, in the git-ignored `.env` of
-  the repository you run `start.ps1` in (`-Root`, by default that clone): set both
+  the repository `start.ps1` belongs to, or the one `-Root` names: set both
   `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER` there, the owner being the new repository's
   (`@me` is your login), and every project you start from it is put on that existing board, with no
   new board created. With both empty, each new project in an organization gets a board of its own,
@@ -349,6 +349,10 @@ update.ps1                             # take a newer template as a pull request
 test.ps1                               # no arguments
 audit.ps1                              # no arguments; the dependency audit, as CI's audit job runs it
 ```
+
+`start.ps1`, `setup.ps1`, `protect.ps1` and `update.ps1` act on the repository they belong to, or
+the one `-Root` names, from any folder. `orchestrator.ps1` acts on the repository of the folder you
+run it in. `GITHUB_REPOSITORY`, when set, wins for all of them.
 
 The cloud backfill — refine every open issue with no `agent:*` label, on GitHub, then walk
 away — is one command:

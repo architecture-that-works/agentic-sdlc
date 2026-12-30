@@ -12,7 +12,8 @@
     setting, edit it where it is defined. Reads the board's
     settings from the environment when they are used (Get-BoardSettings), resolves
     the repo slug and default branch WITHOUT GraphQL when they are read
-    (Resolve-RepoSlug, Resolve-DefaultBranch), and exposes
+    (Resolve-RepoSlug, Resolve-DefaultBranch, asked from the target folder a Command
+    states, else the current location), and exposes
     Get-OrchestratorContext — the per-run object (issue, repo, branch, runtime)
     hydrated from the KANBAN_* env transport. Loaded by Orchestrator.psm1 right
     after lib/EngineConfig.ps1.
@@ -817,22 +818,39 @@ function Get-StageOutcome {
 # Resolve the repo slug WITHOUT a GraphQL call. `gh repo view` hits the GraphQL
 # API, which throttles independently of REST (5000 pts/hr each). When GraphQL is
 # exhausted this returned an empty string, silently breaking every downstream
-# `gh ... --repo ''` call. Prefer the GHA env var, then the git remote of the current
-# location; fall back to gh repo view only if both are absent, to spare the shared
+# `gh ... --repo ''` call. Prefer the GHA env var, then the git remote of the target
+# folder; fall back to gh repo view only if both are absent, to spare the shared
 # GraphQL budget. Read when called: the run context calls it on every read, so a
 # Command that points GITHUB_REPOSITORY at another repository (start.ps1) is followed.
 function Resolve-RepoSlug {
     $slug = $env:GITHUB_REPOSITORY
     if (-not $slug) {
-        $slug = Get-SlugFromRemoteUrl -Url (git remote get-url origin 2>$null)
-        if (-not $slug) {
-            $slug = gh repo view --json nameWithOwner --jq '.nameWithOwner' 2>$null   # last resort — one GraphQL call
-        }
+        $folder = Get-TargetFolder
+        $slug = Get-SlugFromRemoteUrl -Url (git -C $folder remote get-url origin 2>$null)
+        if (-not $slug) { $slug = Read-GhRepoView -Folder $folder -Field nameWithOwner -Jq '.nameWithOwner' }
     }
     if (-not $slug) {
-        throw "Cannot resolve the repository slug — set GITHUB_REPOSITORY, add a git 'origin' remote, or check 'gh auth status'."
+        throw "Cannot resolve the repository slug: looked in $folder — set GITHUB_REPOSITORY, add a git 'origin' remote, or check 'gh auth status'."
     }
     return "$slug".Trim()
+}
+
+# The folder whose repository the run context names: the one a Command stated
+# (Set-TargetFolder, TargetFolder.ps1), else the current location, as for a workflow run
+# and the hand-run orchestrator. Read on every call, never cached.
+function Get-TargetFolder {
+    if ($env:KANBAN_TARGET_FOLDER) { return $env:KANBAN_TARGET_FOLDER }
+    return (Get-Location).ProviderPath
+}
+
+# One field of the repository gh finds from -Folder, '' when it finds none. The last
+# resort: one GraphQL call. `gh repo view` has no folder option, so it runs there.
+function Read-GhRepoView {
+    param([string]$Folder, [string]$Field, [string]$Jq)
+    Push-Location -LiteralPath $Folder
+    try { $value = gh repo view --json $Field --jq $Jq 2>$null } finally { Pop-Location }
+    if ($LASTEXITCODE -ne 0) { return '' }
+    return "$value"
 }
 
 # The owner/name a git remote URL ends in (a decision), with any .git dropped; '' when
@@ -848,23 +866,22 @@ function Get-SlugFromRemoteUrl {
 #   2. local origin/HEAD symref (written by `git clone`)
 #   3. `git ls-remote --symref` (git protocol, NOT the GraphQL API)
 #   4. `gh repo view` (last resort, one GraphQL call)
-# Read when called, like Resolve-RepoSlug.
+# 2–4 are asked from the target folder. Read when called, like Resolve-RepoSlug.
 function Resolve-DefaultBranch {
     $branch = $env:GITHUB_DEFAULT_BRANCH
+    $folder = Get-TargetFolder
     if (-not $branch) {
-        $symref = git symbolic-ref --short refs/remotes/origin/HEAD 2>$null
+        $symref = git -C $folder symbolic-ref --short refs/remotes/origin/HEAD 2>$null
         if ($LASTEXITCODE -eq 0 -and $symref) {
             $branch = Get-BranchFromOriginHead -SymRef $symref
         }
     }
     if (-not $branch) {
-        $branch = Get-HeadBranchFromLsRemote -Lines @(git ls-remote --symref origin HEAD 2>$null)
+        $branch = Get-HeadBranchFromLsRemote -Lines @(git -C $folder ls-remote --symref origin HEAD 2>$null)
     }
+    if (-not $branch) { $branch = Read-GhRepoView -Folder $folder -Field defaultBranchRef -Jq '.defaultBranchRef.name' }
     if (-not $branch) {
-        $branch = gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name' 2>$null
-    }
-    if (-not $branch) {
-        throw "Cannot resolve the default branch — set GITHUB_DEFAULT_BRANCH, configure an 'origin' remote, or check 'gh auth status'."
+        throw "Cannot resolve the default branch: looked in $folder — set GITHUB_DEFAULT_BRANCH, configure an 'origin' remote, or check 'gh auth status'."
     }
     return "$branch".Trim()
 }

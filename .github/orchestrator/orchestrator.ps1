@@ -25,7 +25,8 @@
                  -WhatIf reports the verdict for every issue and changes nothing.
 
     It reads <Root>/.env through Settings.ps1 before it imports the module, takes the
-    repository from Get-OrchestratorContext, and sets no label itself: the orchestrator
+    repository from Get-OrchestratorContext — the current folder's, where the stages do
+    their git work, unless GITHUB_REPOSITORY names it — and sets no label itself: the orchestrator
     sets every state label.
 
     The cloud backfill — refine every open issue with no agent:* label, on GitHub —
@@ -64,6 +65,12 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Settings.ps1"
 Import-Settings -Root $Root
+# A target folder an earlier Command left in this session is not this one's: the stages work
+# in the current folder, and the module fixes its repository when it is imported.
+if ($env:KANBAN_TARGET_FOLDER) {
+    Remove-Item -LiteralPath 'Env:KANBAN_TARGET_FOLDER'
+    Remove-Module Orchestrator -ErrorAction SilentlyContinue
+}
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 $KanbanRepo = (Get-OrchestratorContext).Repo
 
