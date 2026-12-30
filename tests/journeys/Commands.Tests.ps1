@@ -20,10 +20,12 @@
     a tag without a release or unreleased work after it, writes the template record with it, and changes nothing when no
     version passed or the project's record is already at or past it. With -RecordOnly, on a branch
     an older copy of it made with no record, it writes the record of the commit that
-    branch took. One journey runs in the template only: a project on the newest version — the
+    branch took. One journey runs in the template only — it is skipped in a project (a template
+    record is present) and in a copy setup has not claimed yet: a project on the newest version — the
     highest version tag in this clone's history — takes the code under test with that
     version's own Commands, on that version's own module in a process of its own, and the
-    update branch passes the same gates.
+    update branch passes the same gates. Such a copy is told from the template by its root
+    commits, which its own rows show on small repositories.
 
     The full test run (test.ps1) runs as a child process with a pytest stand-in: once in a
     temporary repository of its own, where the template-update pull request, whose template
@@ -724,12 +726,44 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         # With none it throws, naming the command that fetches the tags. No CI run or release
         # is read: that takes the network.
         function Get-NewestVersion {
-            $tags = @(git -C $PSScriptRoot show-ref --tags -d)
+            param([string]$Root = $PSScriptRoot)
+            $tags = @(git -C $Root show-ref --tags -d)
             $global:LASTEXITCODE = 0   # show-ref exits 1 when there is no tag
-            $newest = Select-TemplateVersion -Versions @(ConvertFrom-TagLines -Lines $tags) -BranchCommits @(git -C $PSScriptRoot rev-list HEAD) -Passed { $true }
+            $newest = Select-TemplateVersion -Versions @(ConvertFrom-TagLines -Lines $tags) -BranchCommits @(git -C $Root rev-list HEAD) -Passed { $true }
             if ($newest) { return $newest }
-            $fetch = if ("$(git -C $PSScriptRoot rev-parse --is-shallow-repository)".Trim() -eq 'true') { 'git fetch --unshallow --tags origin' } else { 'git fetch --tags origin' }
+            $fetch = if ("$(git -C $Root rev-parse --is-shallow-repository)".Trim() -eq 'true') { 'git fetch --unshallow --tags origin' } else { 'git fetch --tags origin' }
             throw "This clone has no version tag (v<major>.<minor>.<patch>) in the history of HEAD, so the update from the newest version cannot be tested. Fetch the tags: $fetch"
+        }
+
+        # This file, as the template's repository holds it.
+        $script:JourneyFile = 'tests/journeys/Commands.Tests.ps1'
+
+        # Pure: whether a clone is a copy of the template, as GitHub makes one: a single
+        # commit with no parent that already holds the whole template, this journey
+        # included, while the template's own history began before it. Every root commit
+        # must hold it. A shallow clone, whose oldest commit only looks like a root, or no
+        # root read, is never a copy: in doubt the journey runs, or fails.
+        function Test-UnclaimedCopy {
+            param([bool]$Shallow, [bool[]]$RootsHoldJourney = @())
+            return -not $Shallow -and $RootsHoldJourney.Count -gt 0 -and $RootsHoldJourney -notcontains $false
+        }
+
+        # Test-UnclaimedCopy on what local git says of the repository at -Root; $false
+        # when a read fails.
+        function Test-UnclaimedCopyClone {
+            param([string]$Root = $PSScriptRoot)
+            $shallow = "$(git -C $Root rev-parse --is-shallow-repository 2>$null)".Trim()
+            $failed = $LASTEXITCODE -ne 0
+            $commits = @(git -C $Root rev-list --max-parents=0 HEAD 2>$null)
+            $failed = $failed -or $LASTEXITCODE -ne 0
+            $held = @(foreach ($commit in $commits) {
+                $found = @(git -C $Root ls-tree --full-tree --name-only $commit -- $script:JourneyFile 2>$null)
+                $failed = $failed -or $LASTEXITCODE -ne 0
+                $found.Count -gt 0
+            })
+            $global:LASTEXITCODE = 0
+            if ($failed) { return $false }
+            return Test-UnclaimedCopy -Shallow ($shallow -cne 'false') -RootsHoldJourney $held
         }
 
         # The jobs of the CI workflow under test, read by the repository tests' own reader.
@@ -1572,6 +1606,10 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             Set-ItResult -Skipped -Because 'this repository is a project: the version tags here are its own, not the template''s'
             return
         }
+        if (Test-UnclaimedCopyClone) {
+            Set-ItResult -Skipped -Because 'this repository is a copy of the template without a template record: setup has not claimed it yet, and the template''s version tags are not in it'
+            return
+        }
         $newest = Get-NewestVersion
 
         # The project, set up from the newest version by that version's own Command.
@@ -1613,6 +1651,38 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $failed = @(Invoke-ProjectGates -Folder $script:repo.Work | Where-Object Exit -ne 0 | ForEach-Object { "$($_.Name) exits $($_.Exit) on the update branch:`n$($_.Output)" })
         $failed -join "`n" | Should -BeNullOrEmpty -Because "a project on $($newest.Version) must take the code under test with every gate green and no commit by a person"
         Assert-FakeGitHubClean
+    }
+
+    It '<Case> is a copy of the template: <Copy>' -ForEach @(
+        @{ Case = 'the one commit GitHub makes'; History = 'generated'; Copy = $true }
+        @{ Case = 'that copy after a second commit'; History = 'generated, then a commit'; Copy = $true }
+        @{ Case = 'a history whose root commit lacks the journey file'; History = 'file added later'; Copy = $false; Fetch = 'git fetch --tags origin' }
+        @{ Case = 'a shallow clone of that history'; History = 'shallow'; Copy = $false; Fetch = 'git fetch --unshallow --tags origin' }
+    ) {
+        $journey = @{ $script:JourneyFile = "# the journey`n" }
+        $files = @{ 'README.md' = "# Sandbox`n" }
+        if ($History -like 'generated*') { $files += $journey }
+        $script:repo = Start-Journey -Name "Projects: $Case" -Files $files
+        $root = $script:repo.Remote
+        if ($History -like 'generated*') {
+            $root = New-GeneratedRemote -From $root -Branch $script:repo.Branch -Into (Join-Path $script:repo.Root 'generated.git')
+            if ($History -eq 'generated, then a commit') {
+                $generated = [pscustomobject]@{ Root = $script:repo.Root; Remote = $root; Branch = $script:repo.Branch }
+                $null = Push-RemoteCommit -Repo $generated -Files @{ 'docs/more.md' = "# More`n" }
+            }
+        } else {
+            $null = Push-RemoteCommit -Repo $script:repo -Files $journey
+            if ($History -eq 'shallow') {
+                # From a file:// address: git ignores --depth on a plain local path.
+                $root = Join-Path $script:repo.Root 'shallow'
+                $out = & git clone --quiet --depth 1 ([uri]::new($script:repo.Remote)).AbsoluteUri $root 2>&1
+                $LASTEXITCODE | Should -Be 0 -Because ($out | Out-String)
+            }
+        }
+
+        Test-UnclaimedCopyClone -Root $root | Should -Be $Copy
+        # Where the journey is not skipped, a clone without a version tag still fails.
+        if ($Fetch) { { Get-NewestVersion -Root $root } | Should -Throw "*has no version tag*Fetch the tags: $Fetch" }
     }
 }
 

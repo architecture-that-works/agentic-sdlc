@@ -52,7 +52,9 @@
     line, so a difference between a machine and the runner shows in the output. It ends
     with one summary line per runner — passed or failed, and how long it took; for
     Pester also the measured line coverage, the floor and why it ran (`ran: <reason>`),
-    or `Pester  skipped  <reason>` when it did not — and exits non-zero when a runner
+    or `Pester  skipped  <reason>` when it did not. After Pester's line comes one line for
+    each skipped Pester test, with its name and the reason for the skip, both read from
+    Pester's result object; a skipped test never changes the exit code. The command exits non-zero when a runner
     that ran failed, the coverage is below the floor or an exported function was not
     reached (one line names each). When Pester is skipped, the exit code is pytest's and
     neither the floor nor the export reach applies.
@@ -84,7 +86,7 @@ $CoverageFloor = 83
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 
 # The report decisions: ConvertFrom-TestBudgetTable, Get-TestBudget, Format-OutlierReport,
-# Get-UnreachedExport.
+# Get-UnreachedExport, Format-SkippedTest.
 . "$PSScriptRoot/TestReport.ps1"
 
 # The template record and the Pester decision: $TemplateRecordPath, Read-TemplateRecord,
@@ -157,14 +159,15 @@ function Test-PesterPassed {
 
 # Pure: the summary — one line per runner, passed or FAILED with its time (Pester also its
 # version, the -Coverage text and why it ran, -PesterReason), a line when the coverage is
-# below -Floor, a line for each exported function no test reached (-UnreachedExports) — and
+# below -Floor, a line for each exported function no test reached (-UnreachedExports), with
+# the -SkippedLines of Pester's skipped tests directly after its line — and
 # the Exit code: 1 when either runner failed, the coverage is below the floor or an export
 # was not reached, else 0. A skipped Pester (-PesterRun $false) is one line with its reason, and
 # the Exit is pytest's alone.
 function Get-TestSummary {
     param([int]$PytestExit, [double]$PytestTime, [bool]$PesterPassed, [double]$PesterTime,
         [object]$PesterVersion, [object]$Coverage, [int]$Floor, [bool]$PesterRun = $true, [string]$PesterReason = '',
-        [string[]]$UnreachedExports = @())
+        [string[]]$UnreachedExports = @(), [string[]]$SkippedLines = @())
     $verdict = { param($ok) if ($ok) { 'passed' } else { 'FAILED' } }
     $pytestLine = 'pytest  {0}  {1:N1}s' -f (& $verdict ($PytestExit -eq 0)), $PytestTime
     if (-not $PesterRun) {
@@ -175,6 +178,7 @@ function Get-TestSummary {
     $lines = @(
         $pytestLine
         ('Pester  {0}  {1:N1}s  Pester {2}  {3}{4}' -f (& $verdict $pesterOk), $PesterTime, $PesterVersion, $Coverage.Text, $ran)
+        $SkippedLines
         if (-not $Coverage.Covered) {
             "        line coverage is below the floor of $Floor% (`$CoverageFloor in .github/orchestrator/test.ps1)"
         }
@@ -246,6 +250,7 @@ $pesterPassed = $false
 $pesterTime   = 0
 $coverage     = $null
 $unreached    = @()
+$skipped      = @()
 
 Push-Location -LiteralPath $root
 try {
@@ -307,6 +312,7 @@ try {
         $pesterTime = $clock.Elapsed.TotalSeconds
         Remove-Item -LiteralPath $coverageFile -ErrorAction SilentlyContinue
         $pesterPassed = Test-PesterPassed -Result $result
+        $skipped = @(Format-SkippedTest -Result $result)
 
         # Each executed test's time from the result object, budgeted by the folder of its file.
         $pesterTests = @(Get-PesterTestTimes -Result $result -Root $root -Budgets $budgets)
@@ -325,7 +331,7 @@ try {
 # ── Summary ───────────────────────────────────────────────────────────────────
 $summary = Get-TestSummary -PytestExit $pytestExit -PytestTime $pytestTime -PesterPassed $pesterPassed -PesterTime $pesterTime `
     -PesterVersion $(if ($pester) { $pester.Version }) -Coverage $coverage -Floor $CoverageFloor -PesterRun $decision.Run -PesterReason $decision.Reason `
-    -UnreachedExports $unreached
+    -UnreachedExports $unreached -SkippedLines $skipped
 Write-Host ''
 Write-Host 'Test summary'
 foreach ($line in $summary.Lines) { Write-Output $line }

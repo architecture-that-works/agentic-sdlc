@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 <#
-    The report decisions of the full test run — which tests its outlier reports name, and
-    which exported functions no test reached — dot-sourced by test.ps1 and called by their
+    The report decisions of the full test run — which tests its outlier reports name, which
+    exported functions no test reached, and what its summary says of skipped tests — dot-sourced by test.ps1 and called by their
     decision table (tests/decisions/TestBudget.Tests.ps1). Pure: no file, no console, no
     runner. The per-test budgets are stated once, in the Test budgets table of
     tests/journeys/README.md; test.ps1 reads that file and hands its lines in.
@@ -62,4 +62,17 @@ function Get-UnreachedExport {
     param([string[]]$Exports = @(), [object[]]$Executed = @())
     $reached = @($Executed | ForEach-Object { $_.Function } | Sort-Object -Unique)
     return @($Exports | Where-Object { $_ -notin $reached })
+}
+
+# One summary line for each skipped test of a Pester result, with its name and the reason
+# given for the skip, both read from the result object; none when no test was skipped or
+# there is no result.
+function Format-SkippedTest {
+    param([object]$Result)
+    if (-not $Result) { return @() }
+    return @($Result.Skipped | Where-Object { $_ } | ForEach-Object {
+        $record = @($_.ErrorRecord) | Select-Object -First 1
+        $reason = if ($record) { $record.Exception.Message } else { 'no reason given' }
+        "        skipped $($_.ExpandedPath): $reason"
+    })
 }

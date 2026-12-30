@@ -1,10 +1,10 @@
 #Requires -Version 7.0
 <#
     Decision table — the full test run's report decisions (.github/orchestrator/TestReport.ps1,
-    dot-sourced by test.ps1): which tests its outlier reports name, and which exported
-    functions no test reached. Each row hands the pure functions in-memory input: the lines
-    of a guide, a test's runner and file, a runner's measured tests, or the exports and the
-    commands the coverage result lists as executed, and asserts what they produce. The
+    dot-sourced by test.ps1): which tests its outlier reports name, which exported
+    functions no test reached, and what its summary says of skipped tests. Each row hands the pure functions in-memory input: the lines
+    of a guide, a test's runner and file, a runner's measured tests, the exports and the
+    commands the coverage result lists as executed, or a result's skipped tests, and asserts what they produce. The
     budgets here are made up for the row; the real ones are stated once, in the Test budgets
     table of tests/journeys/README.md, and no row repeats them. The decisions are not in the
     module, so the table needs neither the module nor the fakes.
@@ -92,5 +92,25 @@ Describe 'Decision: which exported functions no test reached' {
         if ($null -ne $Ran) { $executed = @($Ran | ForEach-Object { [pscustomobject]@{ Function = $_ } }) }
         $unreached = @(Get-UnreachedExport -Exports @('Get-Gamma', 'Get-Alpha', 'Get-Beta') -Executed $executed)
         $unreached -join '|' | Should -BeExactly $Expect
+    }
+}
+
+Describe 'Decision: what the summary says of skipped tests' {
+    It '<Case> gives "<Expect>"' -ForEach @(
+        @{ Case = 'a skipped test with a reason'; Skipped = @(@{ Path = 'A.b'; Reason = 'is skipped, because why' })
+           Expect = '        skipped A.b: is skipped, because why' }
+        @{ Case = 'a skipped test with no error record'; Skipped = @(@{ Path = 'A.b' })
+           Expect = '        skipped A.b: no reason given' }
+        @{ Case = 'a result with no skipped test'; Skipped = @(); Expect = '' }
+        @{ Case = 'no result'; Skipped = $null; Expect = '' }
+    ) {
+        $result = $null
+        if ($null -ne $Skipped) {
+            $result = [pscustomobject]@{ Skipped = @($Skipped | ForEach-Object {
+                $record = @(if ($_.Reason) { [pscustomobject]@{ Exception = [Exception]::new($_.Reason) } })
+                [pscustomobject]@{ ExpandedPath = $_.Path; ErrorRecord = $record }
+            }) }
+        }
+        @(Format-SkippedTest -Result $result) -join '|' | Should -BeExactly $Expect
     }
 }

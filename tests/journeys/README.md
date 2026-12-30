@@ -73,6 +73,12 @@ version's `RequiredChecks` names must still be a job of `ci.yml`.
   and has them.
 - In a project (a template record is present) the journey is skipped: the version tags there are
   the project's own.
+- In a copy of the template that setup has not claimed yet it is skipped too: GitHub's first
+  commit starts CI there, and a copy gets none of the template's tags. Such a copy is known from
+  local git alone: the clone is not shallow, and every commit with no parent in the history of
+  HEAD already holds `Commands.Tests.ps1`, which the template's own history began without. In the
+  template itself, and in any shallow clone, a missing tag still fails the journey with the fetch
+  command.
 - The fake GitHub keeps answering the calls the newest version's Commands make, also after
   today's Commands change theirs.
 - A required job is retired in two releases: first release a version whose `RequiredChecks` no
