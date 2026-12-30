@@ -682,7 +682,7 @@ Describe 'Build journey' {
         (Get-FakeBoardItem 35).status | Should -Be 'Shipped'
         $global:FakeGitHub.Board.Count | Should -Be 201
         # Read as on the board: never added again, nor moved to Backlog as a newly added item is.
-        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.CardAdds) | Should -BeNullOrEmpty
         @($global:FakeGitHub.Changes | Where-Object { $_ -eq 'board item ITEM_35 Status = Backlog' }) | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
@@ -724,7 +724,7 @@ Describe 'Build journey' {
         # Only its own card is read, once per process; no call lists the board, and it is never added.
         @($global:FakeGitHub.CardReads) | Should -Be @(21, 21)
         @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-list*' -or $_ -match 'projectsV2/\d+/items' }) | Should -BeNullOrEmpty
-        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project item-add *' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.CardAdds) | Should -BeNullOrEmpty
         $global:FakeGitHub.Board.Count | Should -Be 250
         Assert-JourneyClean
     }
@@ -766,7 +766,7 @@ Describe 'Build journey' {
         @{ Case = 'lacks a needed scope';  NoToken = $false; BoardCalls = 1
            Break = { $global:FakeGitHub.BoardTokenScopes = @('repo'); $global:FakeGitHub.RefuseBoard = $true } }
         @{ Case = 'expires during the run'; NoToken = $false; BoardCalls = 3
-           Break = { Set-FakeSignInEnd -Token 'board-token' -Match 'project item-edit' -After 1 } }
+           Break = { Set-FakeSignInEnd -Token 'board-token' -Match 'api graphql' -After 2 } }
     ) {
         Set-JourneyUserBoard -NoToken:$NoToken
         Add-FakeIssue -Number 24 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 24) -Labels @('agent:backlog')

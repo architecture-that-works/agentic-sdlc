@@ -29,7 +29,9 @@
     Projects v2 calls are not checked. The board's list of closed strays is read over REST
     (`gh api orgs/<owner>/projectsV2/<n>/items`, or `users/<owner>/…`, with a `q` filter); one issue's card is read
     over GraphQL (`issue.projectItems`, about 1 point) only because REST cannot find an
-    issue's card without its item id; the `gh project` writes have no REST equivalent.
+    issue's card without its item id. A card is added and its fields are set by raw GraphQL
+    mutations (`addProjectV2ItemById`, `updateProjectV2ItemFieldValue`) that select ids only,
+    so the board token needs no `read:org`; setup's `gh project` writes run on a person's login.
     Scans the orchestrator, the Commands, the workflows and the skill scripts; comments
     are skipped, and a call split over lines with backtick continuations is read as one
     line, reported at the line it starts on. Exits 0 when every rule holds; exits 1 with one line per violation.
