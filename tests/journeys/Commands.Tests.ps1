@@ -750,7 +750,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
 
         # Test-UnclaimedCopy on what local git says of the repository at -Root; $false
         # when a read fails.
-        function Test-TemplateCopy {
+        function Test-UnclaimedCopyClone {
             param([string]$Root = $PSScriptRoot)
             $shallow = "$(git -C $Root rev-parse --is-shallow-repository 2>$null)".Trim()
             $failed = $LASTEXITCODE -ne 0
@@ -1606,7 +1606,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             Set-ItResult -Skipped -Because 'this repository is a project: the version tags here are its own, not the template''s'
             return
         }
-        if (Test-TemplateCopy) {
+        if (Test-UnclaimedCopyClone) {
             Set-ItResult -Skipped -Because 'this repository is a copy of the template without a template record: setup has not claimed it yet, and the template''s version tags are not in it'
             return
         }
@@ -1680,7 +1680,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             }
         }
 
-        Test-TemplateCopy -Root $root | Should -Be $Copy
+        Test-UnclaimedCopyClone -Root $root | Should -Be $Copy
         # Where the journey is not skipped, a clone without a version tag still fails.
         if ($Fetch) { { Get-NewestVersion -Root $root } | Should -Throw "*has no version tag*Fetch the tags: $Fetch" }
     }
