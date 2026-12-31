@@ -15,10 +15,6 @@
           "type": "string",
           "description": "Who raised the question: \"refine\" for the questioning."
         },
-        "decided_by": {
-          "type": ["string", "null"],
-          "description": "Who decided the question: \"refine\" for a question the codebase answered; null or absent for an open question."
-        },
         "decision": {
           "type": "string",
           "description": "For a decided question, the answer with the evidence that settles it, summarised by symbol or file, never by line number (\"<answer> — evidence: <summary>\"). For an open question, the recommended answer, the owner's option A (\"<option> — because <reason>\")."
