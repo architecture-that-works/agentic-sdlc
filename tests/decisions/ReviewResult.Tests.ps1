@@ -25,6 +25,8 @@ Describe 'Decision: how the review ends' {
         @{ Case = 'an issue without checkboxes, one unproven'; Criteria = @(); Proof = 'not_proven'; Expect = 'not_proven'; Fault = 'Criterion C1' }
         @{ Case = 'an only proof that passes on the old code'; Proof = @(@{ test = 'tests/app/test_a.py::test_a[x]' }); Old = @('tests/app/test_a.py::test_a'); Expect = 'not_proven'; Fault = 'only proof also passes on the old code*tests/app/test_a.py::test_a' }
         @{ Case = 'the same proof by its bare name';           Proof = @(@{ test = 'test_a' }); Old = @('tests/app/test_a.py::test_a'); Expect = 'not_proven'; Fault = 'test_a' }
+        @{ Case = 'the same proof by its absolute path';       Proof = @(@{ test = '/home/runner/work/repo/repo/tests/app/test_a.py::test_a' }); Old = @('tests/app/test_a.py::test_a'); Expect = 'not_proven'; Fault = 'test_a' }
+        @{ Case = 'the same proof by a ./ path';               Proof = @(@{ test = './tests/app/test_a.py::test_a' }); Old = @('tests/app/test_a.py::test_a'); Expect = 'not_proven'; Fault = 'test_a' }
         @{ Case = 'the same name in another file';             Proof = @(@{ test = 'tests/app/test_b.py::test_a' }); Old = @('tests/app/test_a.py::test_a'); Expect = 'approved' }
         @{ Case = 'a test named like the file';                Proof = @(@{ test = 'tests/app/test_a.py::test_b' }); Old = @('tests/app/test_a.py::test_a'); Expect = 'approved' }
         @{ Case = 'another class of the same file';            Proof = @(@{ test = 'tests/app/test_a.py::TestB::test_a' }); Old = @('tests/app/test_a.py::TestA::test_a'); Expect = 'approved' }

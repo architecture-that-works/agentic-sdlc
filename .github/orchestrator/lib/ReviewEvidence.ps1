@@ -126,9 +126,10 @@ function Get-WeakenedTests {
 # Makes commit -Sha readable in this clone, fetching it from origin when it is not there.
 function Confirm-ReviewCommit {
     param([Parameter(Mandatory)][string]$Sha)
-    git cat-file -e "$Sha^{commit}" 2>&1 | Out-Null
+    $root = Get-WorkTreeRoot
+    git -C $root cat-file -e "$Sha^{commit}" 2>&1 | Out-Null
     if ($LASTEXITCODE -eq 0) { return }
-    $out = git fetch --quiet origin $Sha 2>&1 | Out-String
+    $out = git -C $root fetch --quiet origin $Sha 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { Stop-Stage -Outcome failed -Message "The review could not fetch the reviewed commit ${Sha}: $($out.Trim())" }
 }
 

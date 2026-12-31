@@ -219,6 +219,19 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'reviews a commit someone else pushed, which this clone has not fetched' {
+        $pr = Add-HeldPullRequest -Repo $repo -Number 48 -Title 'Name the journeys in the glossary' -Row '| Journey | A test |'
+        (Get-FakeIssueRecord -Number 48).Labels = [System.Collections.Generic.List[string]]@('agent:implementing')
+        git -C $repo.Work cat-file -e "$($pr.HeadSha)^{commit}" 2>&1 | Out-Null
+        $LASTEXITCODE | Should -Not -Be 0 -Because 'the commit must be missing for this case'
+        Add-ReviewVerdict
+
+        & (Get-Module Orchestrator) { param($n) Invoke-Review -IssueNumber 48 -PRNumber $n } $pr.Number
+
+        (Get-CarrierState 48).review_approval.sha | Should -Be $pr.HeadSha
+        Assert-JourneyClean
+    }
+
     It 'merges nothing when a change that is hard to undo cannot be recorded' {
         Add-FakeIssue -Number 47 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 47) -Labels @('agent:backlog')
         Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#47): describe the journeys'

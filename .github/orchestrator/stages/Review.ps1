@@ -184,12 +184,13 @@ not proven or an item not accounted for goes back to implement.
 
 # Decision: test -Proof, as the review names it, is the old-code pass -Pass
 # (`<file>::<class>::<test>`): it names that function, whatever case in `[…]`, and no other
-# file or class. A bare function name matches in any file.
+# file or class. The file may be a shorter tail of the path or a longer form of it (`./`,
+# absolute). A bare function name matches in any file.
 function Test-ProofIsOldCodePass {
     param([string]$Proof, [string]$Pass)
     $parts = $Pass -split '::'
     $file  = [regex]::Match($Proof, '[^\s`]+\.py\b').Value
-    if ($file -and $file -ne $parts[0] -and -not $parts[0].EndsWith("/$file")) { return $false }
+    if ($file -and $file -ne $parts[0] -and -not $parts[0].EndsWith("/$file") -and -not $file.EndsWith("/$($parts[0])")) { return $false }
     $rest  = ($Proof -replace '[^\s`]+\.py\b', '') -replace '(?s)\[.*$', ''
     $class = [regex]::Match($rest, '(\w+)::\w+\W*$').Groups[1].Value
     if ($class -and $class -ne $(if ($parts.Count -gt 2) { $parts[-2] } else { '' })) { return $false }
@@ -397,6 +398,7 @@ function Invoke-Review {
     $comments      = @(Get-OwnerComments -IssueNumber $IssueNumber -WithPR)
 
     # The evidence, gathered before the model runs: the lists the answer is decided on.
+    Confirm-ReviewCommit -Sha $headSha
     $headings = @(Get-IssueHeadings)
     $evidence = @{
         Criteria      = @(Get-IssueCriteria -Body $issue.body -Headings $headings)
