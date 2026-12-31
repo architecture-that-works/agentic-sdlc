@@ -1,6 +1,6 @@
 {
   "title": "Refine questioning answer",
-  "description": "The answer of refine's questioning on one issue: the Agent Brief written to the issue body, the questions the codebase answered, the questions only the owner can answer, and the proposed glossary changes.",
+  "description": "The answer of refine's questioning on one issue: the Agent Brief written to the issue body, the questions refine decided, the questions the owner decides (the refine skill's Rule 1), and the proposed glossary changes.",
   "type": "object",
   "definitions": {
     "question": {
@@ -17,7 +17,7 @@
         },
         "decided_by": {
           "type": ["string", "null"],
-          "description": "Who decided the question: \"refine\" for a question the codebase answered; null or absent for an open question."
+          "description": "Who decided the question: \"refine\" for a question refine decided; null or absent for an open question."
         },
         "decision": {
           "type": "string",
@@ -72,12 +72,12 @@
     "open_questions": {
       "type": "array",
       "items": { "$ref": "#/definitions/question" },
-      "description": "The questions that need the owner's judgement (taste, policy, strategy, trade-offs) or that the issue or a constraint reserves for the owner. Each carries a recommendation and two alternatives. Empty when the codebase resolves every branch."
+      "description": "The choices that the exception in the refine skill's Rule 1 gives the owner. Each carries a recommendation and two alternatives. Empty when it gives the owner none."
     },
     "decided_questions": {
       "type": "array",
       "items": { "$ref": "#/definitions/question" },
-      "description": "The questions the codebase answered, each with its evidence."
+      "description": "The questions refine decided under the refine skill's Rule 1, each with its evidence."
     },
     "glossary_diffs": {
       "type": "array",

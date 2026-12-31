@@ -24,7 +24,11 @@ its stored cases:
   issue, in one `pwsh` call through the module. Every tool the case expects was called; every
   open question has a recommendation and two alternatives; the agent brief names no source
   file (no `.py` or `.ps1` name, no `:<line>` reference); a case with
-  `expected_in_open_question` has an open question that names that value.
+  `expected_in_open_question` has an open question that names that value, and one with
+  `unexpected_in_open_question_pattern` has no open question whose text matches that regex
+  (case-insensitive; the recommendation and alternatives are not read). A case with `context`
+  runs in a temporary project copy that holds what the prompt reads, with that text as its
+  `CONTEXT.md`; the repository's own file is never changed.
 - **Implement** runs the implement skill on a finished mini-task. The closing note, read the
   way the implement stage reads it (the checked lists of the engine function's `Answer`, under
   `.agents/skills/implement/answer.schema.json`), holds all three lists, the list `follow_ups`

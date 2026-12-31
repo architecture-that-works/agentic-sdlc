@@ -27,7 +27,8 @@ Before opening any file:
    asking any question.
 
 **Gate:** Never ask the human what the codebase already says. If the answer is in a file, read
-the file.
+the file. Which choices are the owner's is the exception in Rule 1 ([SKILL.md](SKILL.md)
+§ The Questioning Protocol).
 
 ### Phase 2 — Domain language alignment
 
