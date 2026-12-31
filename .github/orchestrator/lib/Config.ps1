@@ -46,7 +46,7 @@ function Read-StageSchemas {
     param([Parameter(Mandatory)][string]$SkillsRoot)
     $files = [ordered]@{
         'implement/Answer'   = 'implement/answer.schema.json'      # the closing note
-        'review/Answer'      = 'review/answer.schema.json'         # the verdict
+        'review/Answer'      = 'review/answer.schema.json'         # the verdict and the lists the merge is decided from
         'plan/Answer'        = 'plan/answer.schema.json'           # the plan
         'plan/Dedupe'        = 'plan/dedupe.schema.json'           # the dedupe judgement (#564)
         'plan/Prd'           = 'plan/prd.schema.json'              # the epic's Lean PRD and children
@@ -208,6 +208,10 @@ $OrchestratorConfig = @{
     # Command waits this long in total, asking this often, for its default branch.
     NewRepositoryTimeoutSeconds = 60
     NewRepositoryPollSeconds    = 2
+
+    # The review's comparison with the old code (lib/ReviewEvidence.ps1): how long the
+    # changed application tests may run on the default branch's source.
+    OldCodeTestTimeoutSeconds = 300
 
     # Orchestrator behaviour
     MaxRetries = 3    # failed attempts per round (implement, review, CI, refine) before agent:failed
@@ -518,7 +522,7 @@ $StateLabels = [ordered]@{
         OnComment   = 'revise'
         StartsRun   = 'refine'
         Color       = 'd4c5f9'
-        Description = 'Green PR waiting for your merge — set when a change touches governance files'
+        Description = 'Green PR waiting for your merge — protected files, a hard-to-undo change, or your own hold'
     }
 }
 

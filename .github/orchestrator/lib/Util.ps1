@@ -300,6 +300,25 @@ function Get-IssueSectionLines {
     return $ranges.ToArray()
 }
 
+# Pure: the acceptance criteria of a body as text, one per checkbox item in order — the
+# items of the template's checkbox section, a wrapped item joined into one line, the
+# placeholder left out. Empty when the body has no such section or no checkbox in it.
+function Get-IssueCriteria {
+    param([string]$Body = '', [Parameter(Mandatory)][object[]]$Headings)
+    $lines    = @("$Body" -split "`n" | ForEach-Object { $_.TrimEnd("`r") })
+    $checkbox = @($Headings | Where-Object { $_.Style -eq 'checkbox' } | ForEach-Object { $_.Name })
+    $items    = [System.Collections.Generic.List[string]]::new()
+    foreach ($range in @(Get-IssueSectionLines -Body $Body -Headings $Headings | Where-Object { $_.Name -in $checkbox })) {
+        $open = $false
+        for ($i = $range.Start; $i -le $range.End; $i++) {
+            if ($lines[$i] -match '^\s*[-*] \[[ xX]\]\s+(.+)$') { $items.Add($Matches[1].Trim()); $open = $true }
+            elseif ($open -and $lines[$i] -match '^\s+(\S.*)$') { $items[$items.Count - 1] += " $($Matches[1].Trim())" }
+            else { $open = $false }
+        }
+    }
+    return @($items | Where-Object { $_ -ne $KanbanHeadingPlaceholder })
+}
+
 # ── The pull request template — the one place a PR's sections are written (#375) ──
 # Invoke-CommitAndPR fills it from the round's facts on every round. A section is a
 # `## <Name>` line; the names below say which fact goes under which section, and are

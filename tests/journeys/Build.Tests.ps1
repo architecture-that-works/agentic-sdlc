@@ -102,15 +102,150 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 14 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 14) -Labels @('agent:backlog')
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test |') } -Message 'docs(#14): name the journeys in the glossary'
         $global:BuildRepo = $repo
-        Add-ReviewVerdict -During { $null = Push-RemoteCommit -Repo $global:BuildRepo -Files @{ 'docs/other.md' = "# Other`n" } }
+        $entry = @{ kind = 'a feature is removed that no criterion asks to remove'; description = 'The old glossary row is gone.' }
+        Add-ReviewVerdict -NeedsOwner $entry -During { $null = Push-RemoteCommit -Repo $global:BuildRepo -Files @{ 'docs/other.md' = "# Other`n" } }
 
         Invoke-Orchestration -IssueNumber 14 -From implement
 
         Get-FakeStateLabel 14 | Should -Be 'human:approval' -Because (Get-JourneyStory 14)
         $branch = 'feature/14-name-journeys-glossary'
         @(Get-RemoteCommits $repo -Branch $branch)[0] | Should -Be "chore(#14): merge main into $branch"
-        (Get-CarrierState 14).review_approval.sha | Should -Be (Get-RemoteHead $repo -Branch $branch)
+        $approval = (Get-CarrierState 14).review_approval
+        $approval.sha | Should -Be (Get-RemoteHead $repo -Branch $branch)
+        @($approval.needs_owner.description) | Should -Be @($entry.description)
+        # One hold comment gives every reason.
+        $held = (Get-FakeComments 14)[-1].Body
+        $held | Should -Match 'it changes governance files'
+        $held | Should -Match ([regex]::Escape("**$($entry.kind)** — $($entry.description)"))
         Assert-JourneyClean
+    }
+
+    It 'sends back a change whose new test also passes on the old code, naming the test, and merges the attempt that proves it' {
+        # The one journey that runs the changed tests on the old code for real. uv takes this
+        # repository's environment, so none is built.
+        Stop-Journey $script:repo
+        $files = (Get-JourneyFiles) + @{ 'src/greeting.py' = "def greet():`n    return 'Hello'`n"; 'tests/app/test_greeting.py' = "def test_old():`n    assert True`n" }
+        $script:repo = Start-Journey -Name "Build: $($____Pester.CurrentTest.Name)" -Files $files -RealOldCodeRun
+        $project = $env:UV_PROJECT
+        $env:UV_PROJECT = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+        try {
+            Add-FakeIssue -Number 43 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 43) -Labels @('agent:backlog')
+            $named = "from src.naming import greet_by_name`n`n`ndef test_named():`n    assert greet_by_name('Ada') == 'Hello Ada'`n"
+            $source = "def greet_by_name(name):`n    return f'Hello {name}'`n"
+            Add-ImplementRun -Message 'feat(#43): greet by name' -Edits @{
+                'src/naming.py' = $source
+                'tests/app/test_greeting.py' = "from src.greeting import greet`n`n`ndef test_greets():`n    assert greet()`n`n`ndef test_old():`n    assert True`n"
+            }
+            $weak = 'tests/app/test_greeting.py::test_greets'
+            Add-ReviewVerdict -Proof @{ test = $weak }
+            # A module only the branch has: it must not be found on the old code.
+            Add-ImplementRun -Message 'test(#43): prove the name' -Edits @{ 'tests/app/test_naming.py' = $named }
+            Add-ReviewVerdict -Proof @{ test = 'tests/app/test_naming.py::test_named' }
+
+            Invoke-Orchestration -IssueNumber 43 -From implement
+        } finally { $env:UV_PROJECT = $project }
+
+        Get-FakeStateLabel 43 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 43)
+        $prompts = @(Get-FakeEngineCalls -Task Review | ForEach-Object Prompt)
+        # test_old was not touched, so it is not run; the branch's own module is not on the old code.
+        foreach ($prompt in $prompts) {
+            $prompt | Should -Match "ALSO PASS ON THE OLD CODE.*\n- $([regex]::Escape($weak))\n\n"
+        }
+        $back = @(Get-FakeComments 43 | Where-Object { $_.Body.StartsWith('🤖❌ Review Not Proven') })
+        $back.Count | Should -Be 1
+        $back[0].Body | Should -Match ([regex]::Escape($weak))
+        (Get-FakeEngineCalls -Task ImplementSmall)[1].Prompt | Should -Match 'Review Not Proven'
+        $max = Get-OrchestratorSetting -Name MaxRetries
+        @(Get-FakeCommentHeadings 43 | Where-Object { $_ -like "🤖🔁 Attempt 1/$max failed at **review***" }).Count | Should -Be 1
+        # The comparison leaves no worktree behind.
+        @(git -C $repo.Work worktree list).Count | Should -Be 1
+        Assert-JourneyClean
+    }
+
+    It 'sends back a change that removes a test without a reason, and merges it with one' {
+        Stop-Journey $script:repo
+        $script:repo = Start-Journey -Name "Build: $($____Pester.CurrentTest.Name)" -Files ((Get-JourneyFiles) + @{ 'tests/app/test_page.py' = "def test_page():`n    pass`n`n`ndef test_stays():`n    pass`n" })
+        Add-FakeIssue -Number 44 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 44) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits @{ 'tests/app/test_page.py' = "def test_stays():`n    pass`n" } -Message 'test(#44): drop the page test'
+        Add-ReviewVerdict
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#44): say why the page test is gone'
+        Add-ReviewVerdict -Accounted @{ id = 'W1'; reason = 'The page it tested is gone.' }
+
+        Invoke-Orchestration -IssueNumber 44 -From implement
+
+        Get-FakeStateLabel 44 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 44)
+        (Get-FakeEngineCalls -Task Review)[0].Prompt | Should -Match 'W1 — removed test `test_page` \(tests/app/test_page\.py:1\)'
+        $back = @(Get-FakeComments 44 | Where-Object { $_.Body.StartsWith('🤖❌ Review Not Proven') })
+        $back.Count | Should -Be 1
+        $back[0].Body | Should -Match 'W1 has no accepted reason: removed test `test_page`'
+        Assert-JourneyClean
+    }
+
+    It 'holds a change that deletes stored data, saying why' {
+        Add-FakeIssue -Number 45 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 45) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#45): describe the journeys'
+        $entry = @{ kind = 'stored data is deleted or can no longer be read'; description = 'Orders older than a year are dropped.' }
+        Add-ReviewVerdict -NeedsOwner $entry
+
+        Invoke-Orchestration -IssueNumber 45 -From implement
+
+        Get-FakeStateLabel 45 | Should -Be 'human:approval' -Because (Get-JourneyStory 45)
+        (Get-PullRequests)[0].State | Should -Be 'OPEN'
+        $line = [regex]::Escape("**$($entry.kind)** — $($entry.description)")
+        (Get-FakeComments 45)[-1].Body | Should -Match "it makes a change that is hard to undo[\s\S]*$line"
+        $approved = @(Get-FakeComments 45 | Where-Object { $_.Body.StartsWith('🤖✅ Review Approved') })[0].Body
+        $approved | Should -Match 'held for the owner'
+        $approved | Should -Not -Match 'Proceeding to merge'
+        Assert-JourneyClean
+    }
+
+    It 'gives the review what the owner decided, and merges a refactor that adds no test' {
+        Add-FakeIssue -Number 46 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 46 -Goal 'An agent goal.') -Labels @('agent:backlog')
+        Add-FakeComment -Issue 46 -Body 'Yes, delete the old orders.' -AuthorAssociation OWNER
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'refactor(#46): describe the journeys'
+        Add-ReviewVerdict -AsksUnchanged
+
+        Invoke-Orchestration -IssueNumber 46 -From implement
+
+        Get-FakeStateLabel 46 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 46)
+        $prompt  = (Get-FakeEngineCalls -Task Review)[0].Prompt
+        $prompt | Should -Match 'C1 — A request with a name gets a greeting with that name\.'
+        $decided = ($prompt -split 'WHAT THE OWNER DECIDED', 2)[1]
+        $decided | Should -Match 'Yes, delete the old orders\.'
+        $decided | Should -Match 'The greeting names the visitor'
+        $decided | Should -Not -Match 'An agent goal'
+        $prompt | Should -Match 'ADDED SILENCED CHECKS.*\nnone\n'
+        $prompt | Should -Match 'ALSO PASS ON THE OLD CODE.*\nnone\n'
+        Assert-JourneyClean
+    }
+
+    It 'reviews a commit someone else pushed, which this clone has not fetched' {
+        $pr = Add-HeldPullRequest -Repo $repo -Number 48 -Title 'Name the journeys in the glossary' -Row '| Journey | A test |'
+        (Get-FakeIssueRecord -Number 48).Labels = [System.Collections.Generic.List[string]]@('agent:implementing')
+        git -C $repo.Work cat-file -e "$($pr.HeadSha)^{commit}" 2>&1 | Out-Null
+        $LASTEXITCODE | Should -Not -Be 0 -Because 'the commit must be missing for this case'
+        Add-ReviewVerdict
+
+        & (Get-Module Orchestrator) { param($n) Invoke-Review -IssueNumber 48 -PRNumber $n } $pr.Number
+
+        (Get-CarrierState 48).review_approval.sha | Should -Be $pr.HeadSha
+        Assert-JourneyClean
+    }
+
+    It 'merges nothing when a change that is hard to undo cannot be recorded' {
+        Add-FakeIssue -Number 47 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 47) -Labels @('agent:backlog')
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#47): describe the journeys'
+        Add-ReviewVerdict -NeedsOwner @{ kind = 'access, sign-in or permissions change'; description = 'Every visitor may edit.' } -During {
+            $issue = Get-FakeIssueRecord -Number 47
+            $issue.Body = $issue.Body -replace '"issue_number"', 'not json'
+        }
+
+        Invoke-Orchestration -IssueNumber 47 -From implement
+
+        (Get-PullRequests)[0].State | Should -Be 'OPEN'
+        Get-FakeStateLabel 47 | Should -Be 'agent:failed' -Because (Get-JourneyStory 47)
+        (Get-FakeComments 47)[-1].Body | Should -Match 'Every visitor may edit\.'
+        @(Get-FakeCommentHeadings 47 | Where-Object { $_ -like '🤖✅ Review Approved*' }) | Should -BeNullOrEmpty
     }
 
     It 'implements, reviews and merges a change inside the writable paths once its required checks pass' {

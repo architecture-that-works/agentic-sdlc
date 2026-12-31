@@ -18,7 +18,7 @@ Labels, the board lanes and the label chart are in
 [the orchestrator guide](.github/orchestrator/README.md) § How the orchestrator works. Each stage
 is a skill in `.agents/skills/` and a stage file in `.github/orchestrator/stages/`.
 
-![An issue moves left to right across the board. You open it on a laptop or a phone, in GitHub or Claude. The agent refines, builds, reviews and ships it by itself. It stops for you when questions are open, after three failed tries, or when protected files are touched.](.github/assets/issue-flow.svg)
+![An issue moves left to right across the board. You open it on a laptop or a phone, in GitHub or Claude. The agent refines, builds, reviews and ships it by itself. It stops for you when questions are open, after three failed tries, when protected files are touched, or when a change is hard to undo.](.github/assets/issue-flow.svg)
 
 ## What's in the box
 
@@ -83,16 +83,20 @@ attempts the issue is labelled `agent:failed` and waits for your comment.
 
 ### 5. Review
 
-Judges the pull request against the issue: requirements, constraints, tests. **Writes:** its
-verdict on the issue, as a 🤖✅ Review Approved or 🤖❌ Review Rejected comment. A rejection counts as a failed attempt and goes back to
-implement. **Waits:** never.
+Judges the pull request against the issue: requirements, constraints, tests. An approval counts
+only when every acceptance criterion is proven and every removed test or silenced check has a
+reason; a new test that also passes on the old code proves nothing. **Writes:** its verdict on
+the issue, as a 🤖✅ Review Approved, 🤖❌ Review Rejected or 🤖❌ Review Not Proven comment. The last
+two count as a failed attempt and go back to implement. **Waits:** never.
 
 ### 6. Ship
 
 Waits for CI on the pull request, then squash-merges it and closes the issue as
 `agent:shipped`. **Waits:** when the change touches a governance file or a path outside what the
-agent may merge alone, ship holds the green pull request, labels the issue `human:approval`
-and posts a 🤖⏸ comment naming the files. You then do one of three things: merge the pull request,
+agent may merge alone, or the review found something in it that is hard to undo and that you did
+not decide (stored data deleted, something sent or paid, access changed, a feature removed), ship
+holds the green pull request, labels the issue `human:approval` and posts a 🤖⏸ comment naming
+the files and the changes. You then do one of three things: merge the pull request,
 and the issue ships; comment on the issue, and a revision round changes that same pull request;
 or close the pull request to reject it, and the issue goes to `agent:failed`, where your next
 comment starts a new round.

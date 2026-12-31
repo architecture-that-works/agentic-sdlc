@@ -162,7 +162,7 @@ $global:FakeGhJq = @{
     ChildState  = '{state, state_reason, title}'
     Labels      = 'map(.name) | .[]'
     # Read-Issue's one REST answer: the fields every stage reads.
-    Issue       = '{title: .title, body: .body, state: .state, labels: [.labels[].name]}'
+    Issue       = '{title: .title, body: .body, state: .state, labels: [.labels[].name], login: .user.login, type: .user.type, association: .author_association}'
     Owner       = '.[] | {login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body} | @json'
     Bodies      = 'map(.body) | .[]'
     Issues      = '.[] | select(.pull_request == null) | .number'
@@ -1553,11 +1553,15 @@ function Invoke-FakeGhRoute {
                 }
                 throw 'unknown'
             }
-            # An issue as Read-Issue reads it: title, body, REST's lowercase state, label names.
+            # An issue as Read-Issue reads it: title, body, REST's lowercase state, label names, its author.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Issue) {
                 $issue = $fake.Issues[$Matches[1]]
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
-                return ([ordered]@{ title = $issue.Title; body = $issue.Body; state = "$($issue.State)".ToLowerInvariant(); labels = @($issue.Labels) } | ConvertTo-Json -Depth 4 -Compress)
+                return ([ordered]@{
+                    title = $issue.Title; body = $issue.Body; state = "$($issue.State)".ToLowerInvariant(); labels = @($issue.Labels)
+                    login = $issue.Login; type = $issue.Type
+                    association = Get-FakeAssociation -Record $record -Login $issue.Login -Association $issue.AuthorAssociation
+                } | ConvertTo-Json -Depth 4 -Compress)
             }
             # The issue body written whole (Write-IssueBody), the request a JSON file.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'PATCH' -and $Flags['--input'] -and -not $jq) {

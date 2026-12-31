@@ -68,6 +68,22 @@ Looks good. Checked: both callers, the three tests through the public interface,
 signal history (5 passed).
 ```
 
+Its lists, beside the report — both criteria proven by a test, the one listed item accounted for,
+nothing for the owner:
+
+```json
+"criteria": [
+  {"id": "C1", "criterion": "total includes tax", "asks_unchanged": false,
+   "proof": [{"test": "tests/test_orders.py::test_order_total_includes_tax"}]},
+  {"id": "C2", "criterion": "an empty order totals 0.0", "asks_unchanged": false,
+   "proof": [{"test": "tests/test_orders.py::test_empty_order_totals_zero"}]}
+],
+"accounted": [
+  {"id": "W1", "reason": "test_order_total_with_no_items mocked the calculator; test_empty_order_totals_zero covers the case without the mock."}
+],
+"needs_owner": []
+```
+
 ---
 
 ## Example 2: Clean Approval
@@ -90,7 +106,8 @@ Looks good. Checked: the one caller of Settings, extra="ignore" still set, the t
 ```
 
 A suggestion like this never changes the verdict; a rejected report names only what must be
-fixed. The orchestrator proceeds to `ship`.
+fixed. The one criterion is proven by its test and nothing was listed, so the orchestrator
+proceeds to `ship`.
 
 ---
 

@@ -6,19 +6,27 @@
 .DESCRIPTION
     Orchestrator library — loaded by Orchestrator.psm1; Invoke-Review is called by Orchestrator.psm1.
 
-    Retrieves the PR diff and the linked issue's acceptance criteria, asks
-    the engine to review the implementation, and posts the verdict as a
-    comment on both the PR and the issue.
+    Retrieves the PR diff and the linked issue's acceptance criteria, gathers what the
+    review is given beside them (lib/ReviewEvidence.ps1: the weakened tests, and the
+    changed tests that also pass on the old code), asks the engine to review the
+    implementation, and posts the result as a comment on both the PR and the issue.
 
     The answer is checked by the engine against .agents/skills/review/answer.schema.json.
+    An approval counts only when its lists prove it (Get-ReviewRunResult): every criterion
+    of the issue proven, every weakened test accounted for.
     How the review ends is a stage outcome ($StageOutcomes, lib/Config.ps1):
-    verdict approved → the approved commit recorded in the carrier (review_approval, #703);
-                       returns Outcome 'done'; label agent:reviewing, Review lane.
+    verdict approved and proven → the approved commit and its needs_owner entries recorded
+                       in the carrier (review_approval, #703, #742); returns Outcome 'done';
+                       label agent:reviewing, Review lane. Ship holds one with entries.
+                       Entries that cannot be recorded end on 'blocked': nothing merges.
+    verdict approved, not proven → post what is not proven and the report; no approval
+                       recorded; label agent:implementing; ends on 'failed'.
     verdict rejected → post the report; label agent:implementing; ends on 'failed' —
                        the orchestrator records the attempt and retries.
     turn budget spent → ends on 'turns_spent' — the round fails at once.
     allowance spent   → ends on 'usage_limit' — the orchestrator pauses the issue.
     No checked answer → ends on 'failed'; the orchestrator records a failed attempt.
+    evidence that cannot be gathered → ends on 'failed' before the engine is called.
     head commit or patch unreadable → ends on 'read_failed' before the engine is called;
                        nothing is decided and the label stays.
 #>
@@ -85,13 +93,48 @@ function Get-ReviewSignalSection {
     return ''
 }
 
-# Decision: the review prompt. The PR description carries the implementing agent's placement
+# Decision: the evidence section of the review's prompt: the issue's criteria (-Criteria,
+# numbered C1, C2, … in their order), the weakened tests (-Weakened, Get-WeakenedTests), the
+# changed tests that also pass on the old code (-OldCodePasses, Get-OldCodePasses) and what
+# the owner decided (-OwnerDecisions, Format-OwnerDecisionRule). An empty list says none.
+function Format-ReviewEvidence {
+    param([string[]]$Criteria = @(), [object[]]$Weakened = @(), [string[]]$OldCodePasses = @(), [string]$OwnerDecisions = '')
+    $list = { param($lines) if (@($lines).Count -gt 0) { @($lines) -join "`n" } else { 'none' } }
+    $number = 0
+    $numbered = @($Criteria | Where-Object { $_ } | ForEach-Object { $number++; "C$number — $_" })
+    $weak     = @($Weakened | Where-Object { $_ } | ForEach-Object { "$($_.Id) — $(Format-WeakenedTest -Item $_)" })
+    $passes   = @($OldCodePasses | Where-Object { $_ } | ForEach-Object { "- $_" })
+    $owner    = if ($OwnerDecisions.Trim()) { $OwnerDecisions.Trim() } else { 'none' }
+    return @"
+ACCEPTANCE CRITERIA (answer each one in ``criteria`` under its id):
+$(& $list $numbered)
+
+REMOVED TESTS AND ADDED SILENCED CHECKS (account for each one in ``accounted`` under its id):
+$(& $list $weak)
+
+NEW OR EDITED TESTS THAT ALSO PASS ON THE OLD CODE (run by the orchestrator on the default branch's src/; such a test does not prove that the change works):
+$(& $list $passes)
+
+WHAT THE OWNER DECIDED (for ``needs_owner``, only this section counts as the owner's decision — not the rest of the issue, the brief, the plan or the pull request):
+$owner
+"@
+}
+
+# Decision: one weakened-test item (Get-WeakenedTests) in words, without its id.
+function Format-WeakenedTest {
+    param([Parameter(Mandatory)]$Item)
+    $where = "$($Item.File):$($Item.Line)"
+    if ($Item.Kind -eq 'removed test') { return "removed test ``$($Item.Text)`` ($where)" }
+    return "$($Item.Kind), added at ${where}: ``$($Item.Text)``"
+}
+
+# Decision: the review prompt. -Evidence is Format-ReviewEvidence's text. The PR description carries the implementing agent's placement
 # deviations (its `Placement deviation:` items under Issues discovered), which review accepts or
 # rejects against Architecture Impact § Placement.
 function Get-ReviewPrompt {
     param(
         [string]$IssueTitle, [string]$IssueBody, [string]$OwnerComments,
-        [string]$PRDescription, [string]$Diff, [string]$SignalSection
+        [string]$PRDescription, [string]$Diff, [string]$Evidence, [string]$SignalSection
     )
     return @"
 You are performing a strict code review for a pull request in this repository.
@@ -106,6 +149,8 @@ $($PRDescription.Trim())
 
 PR DIFF:
 $Diff
+
+$Evidence
 $SignalSection
 
 REVIEW INSTRUCTIONS:
@@ -125,18 +170,81 @@ Test and check results come from the signal history (look for robot emoji Tests 
   a listed deviation's reason holds.
 - Lint and format are CI's job — report no style findings.
 
-Your answer has two fields, checked against the skill's answer.schema.json:
+Your answer has five fields, checked against the skill's answer.schema.json:
 - ``verdict``: ``approved`` or ``rejected``, by the skill's verdict rule.
 - ``report``: the review in markdown, in the shape of the skill's § Step 4 — Report. A rejected
   report opens by naming every finding that must be fixed (for example ``Fix 1 and 3.``).
+- ``criteria``: every acceptance criterion above with its proof, or ``not_proven``.
+- ``accounted``: every listed removed test and silenced check whose reason you accept.
+- ``needs_owner``: every deliberate change that is hard to undo and that the owner did not decide.
+The orchestrator decides from the lists, never from the report: an approval with a criterion
+not proven or an item not accounted for goes back to implement.
 "@
 }
 
-# Decision: what an engine run means for the review — { Name; Message }. Name is usage_limit,
-# turns_spent, no_answer, failed, invalid_verdict, approved or rejected.
+# Decision: test -Proof, as the review names it, is the old-code pass -Pass
+# (`<file>::<class>::<test>`): it names that function, whatever case in `[…]`, and no other
+# file or class. The file may be a shorter tail of the path or a longer form of it (`./`,
+# absolute). A bare function name matches in any file.
+function Test-ProofIsOldCodePass {
+    param([string]$Proof, [string]$Pass)
+    $parts = $Pass -split '::'
+    $file  = [regex]::Match($Proof, '[^\s`]+\.py\b').Value
+    if ($file -and $file -ne $parts[0] -and -not $parts[0].EndsWith("/$file") -and -not $file.EndsWith("/$($parts[0])")) { return $false }
+    $rest  = ($Proof -replace '[^\s`]+\.py\b', '') -replace '(?s)\[.*$', ''
+    $class = [regex]::Match($rest, '(\w+)::\w+\W*$').Groups[1].Value
+    if ($class -and $class -ne $(if ($parts.Count -gt 2) { $parts[-2] } else { '' })) { return $false }
+    return $rest -match "(?<!\w)$([regex]::Escape($parts[-1]))(?!\w)"
+}
+
+# Decision: what an approval leaves unproven, one line per fault, none when it is proven. A
+# criterion of the issue (-Criteria, C1, C2, … in order) is at fault when the answer leaves
+# it out, says not_proven or gives no readable proof, or when every proof is a test that
+# also passes on the old code (-OldCodePasses) and the criterion does not ask for behaviour
+# to stay the same. A weakened test (-Weakened) is at fault when `accounted` gives it no
+# reason. An issue without criteria leaves only the listed ones to judge.
+function Get-ReviewFaults {
+    param($Answer, [string[]]$Criteria = @(), [object[]]$Weakened = @(), [string[]]$OldCodePasses = @())
+    $entries = @($Answer.criteria | Where-Object { $_ })
+    $number  = 0
+    foreach ($criterion in @($Criteria | Where-Object { $_ })) {
+        $number++
+        if ("C$number" -notin @($entries | ForEach-Object { "$($_.id)".Trim() })) {
+            "Criterion C$number is not in the review's answer: $criterion"
+        }
+    }
+    foreach ($entry in $entries) {
+        $name   = "Criterion $($entry.id)"
+        $proofs = @($entry.proof | Where-Object { $_ })
+        $read   = @($proofs | Where-Object { $_ -isnot [string] -and ("$($_.test)".Trim() -or ("$($_.file)".Trim() -and $_.line)) })
+        if ($proofs.Count -eq 0 -or $read.Count -ne $proofs.Count) {
+            "$name is not proven: $($entry.criterion)"
+            continue
+        }
+        if ($entry.asks_unchanged -eq $true) { continue }
+        $old = @($read | Where-Object {
+            $test = "$($_.test)"
+            $test -and @($OldCodePasses | Where-Object { $_ -and (Test-ProofIsOldCodePass -Proof $test -Pass $_) }).Count -gt 0
+        } | ForEach-Object { "``$($_.test)``" })
+        if ($old.Count -eq $read.Count) {
+            "$name is not proven — its only proof also passes on the old code, so it does not show that the change works: $($old -join ', ') ($($entry.criterion))"
+        }
+    }
+    $accounted = @($Answer.accounted | Where-Object { $_ -and "$($_.reason)".Trim() } | ForEach-Object { "$($_.id)".Trim() })
+    foreach ($item in @($Weakened | Where-Object { $_ -and $_.Id -notin $accounted })) {
+        "$($item.Id) has no accepted reason: $(Format-WeakenedTest -Item $item)"
+    }
+}
+
+# Decision: what an engine run means for the review — { Name; Message; Faults; NeedsOwner }.
+# Name is usage_limit, turns_spent, no_answer, failed, invalid_verdict, approved, rejected or
+# not_proven: an approval with Faults (Get-ReviewFaults, from -Criteria, -Weakened and
+# -OldCodePasses). NeedsOwner holds a proven approval's needs_owner entries: ship holds it.
 function Get-ReviewRunResult {
-    param([string]$Outcome, [string]$Cause, $Answer, [int]$ChangedFileCount)
-    $result = { param($name, $message = '') [pscustomobject]@{ Name = $name; Message = $message } }
+    param([string]$Outcome, [string]$Cause, $Answer, [int]$ChangedFileCount,
+          [string[]]$Criteria = @(), [object[]]$Weakened = @(), [string[]]$OldCodePasses = @())
+    $result = { param($name, $message = '', $faults = @(), $needsOwner = @())
+        [pscustomobject]@{ Name = $name; Message = $message; Faults = @($faults); NeedsOwner = @($needsOwner) } }
     if ($Outcome -eq 'usage_limit') { return & $result 'usage_limit' }
     if ($Outcome -eq 'max_turns') {
         # The same review on the same budget would end the same way: the round fails.
@@ -147,36 +255,65 @@ function Get-ReviewRunResult {
     if ($Answer.verdict -notin 'approved', 'rejected') {
         return & $result 'invalid_verdict' "Review produced no checked answer: verdict '$($Answer.verdict)' is not approved or rejected"
     }
-    return & $result $Answer.verdict
+    foreach ($list in 'criteria', 'accounted', 'needs_owner') {
+        if ($null -eq $Answer.$list) { return & $result 'invalid_verdict' "Review produced no checked answer: '$list' is not a list" }
+    }
+    if ($Answer.verdict -eq 'rejected') { return & $result 'rejected' }
+    $faults = @(Get-ReviewFaults -Answer $Answer -Criteria $Criteria -Weakened $Weakened -OldCodePasses $OldCodePasses)
+    if ($faults.Count -gt 0) { return & $result 'not_proven' '' $faults }
+    return & $result 'approved' '' @() @($Answer.needs_owner | Where-Object { $_ })
 }
 
-# Decision: the review's comments — { IssueComment; PRComment }.
+# Decision: needs_owner entries as list lines, for the review's and the hold's comment.
+function Format-NeedsOwner {
+    param([object[]]$Entries = @())
+    return Format-NoteItems -Items @($Entries | Where-Object { $_ } | ForEach-Object { "**$($_.kind)** — $($_.description)" })
+}
+
+# Decision: the review's comments — { IssueComment; PRComment } — for -Result, its name
+# approved, rejected or not_proven (Get-ReviewRunResult).
 function Get-ReviewComments {
-    param([bool]$Approved, [string]$Report, [int]$IssueNumber)
-    if ($Approved) {
-        return [pscustomobject]@{
-            IssueComment = "🤖✅ Review Approved`n`n$Report`n`n*Proceeding to merge.*"
-            PRComment    = "🤖✅ Review Approved — see issue #${IssueNumber}."
+    param([Parameter(Mandatory)]$Result, [string]$Report, [int]$IssueNumber)
+    switch ($Result.Name) {
+        'approved' {
+            $next = if (@($Result.NeedsOwner).Count -gt 0) {
+                "This change is hard to undo, so it will be held for the owner once its checks pass:`n`n$(Format-NeedsOwner -Entries $Result.NeedsOwner)"
+            } else { '*Proceeding to merge.*' }
+            return [pscustomobject]@{
+                IssueComment = "🤖✅ Review Approved`n`n$Report`n`n$next"
+                PRComment    = "🤖✅ Review Approved — see issue #${IssueNumber}."
+            }
         }
-    }
-    return [pscustomobject]@{
-        IssueComment = "🤖❌ Review Rejected`n`n$Report`n`n*Returning to Implementing for fixes.*"
-        PRComment    = "🤖❌ Review Rejected — see issue #${IssueNumber} for details."
+        'not_proven' {
+            return [pscustomobject]@{
+                IssueComment = "🤖❌ Review Not Proven`n`nThe review approved this change, but it is not proven. Fix each of these:`n`n" +
+                    "$(Format-NoteItems -Items $Result.Faults)`n`nThe review's report:`n`n$Report`n`n*Returning to Implementing for fixes.*"
+                PRComment    = "🤖❌ Review Not Proven — see issue #${IssueNumber} for details."
+            }
+        }
+        default {
+            return [pscustomobject]@{
+                IssueComment = "🤖❌ Review Rejected`n`n$Report`n`n*Returning to Implementing for fixes.*"
+                PRComment    = "🤖❌ Review Rejected — see issue #${IssueNumber} for details."
+            }
+        }
     }
 }
 
 # ── The approval record (#703) ────────────────────────────────────────────────
 # Which commit of which pull request the review approved: the carrier's review_approval,
-# { pr; sha; at }. The drain reads it to finish an approved pull request whose build
+# { pr; sha; at; needs_owner }, the last the changes ship holds for the owner (#742). The
+# drain reads it to finish an approved pull request whose build
 # outlasted its sign-in; the comments never say it to code.
 
 # Decision: the carrier with the approval of PR -PRNumber at commit -Sha recorded at -Now
-# (ISO-8601 UTC), as a copy.
+# (ISO-8601 UTC) with its needs_owner entries -NeedsOwner, as a copy.
 function New-ApprovalRecordState {
     param([Parameter(Mandatory)][pscustomobject]$State, [Parameter(Mandatory)][int]$PRNumber,
-          [Parameter(Mandatory)][string]$Sha, [Parameter(Mandatory)][datetime]$Now)
+          [Parameter(Mandatory)][string]$Sha, [Parameter(Mandatory)][datetime]$Now, [object[]]$NeedsOwner = @())
     $state  = $State.PSObject.Copy()
-    $record = [pscustomobject]@{ pr = $PRNumber; sha = $Sha; at = (ConvertTo-UtcTime -Value $Now).ToString('o') }
+    $record = [pscustomobject]@{ pr = $PRNumber; sha = $Sha; at = (ConvertTo-UtcTime -Value $Now).ToString('o')
+        needs_owner = @($NeedsOwner | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ kind = "$($_.kind)"; description = "$($_.description)" } }) }
     $state | Add-Member -NotePropertyName review_approval -NotePropertyValue $record -Force
     return $state
 }
@@ -200,6 +337,29 @@ function Test-ApprovalRecorded {
         "$($record.pr)" -eq "$PRNumber" -and "$($record.sha)" -eq $Sha)
 }
 
+# Decision: the needs_owner entries of PR -PRNumber's approval record, whichever commit it
+# names; none for another pull request's record, no record or one without the field.
+function Get-ApprovalNeedsOwner {
+    param($State, [int]$PRNumber)
+    $record = if ($State) { $State.review_approval } else { $null }
+    if ($null -eq $record -or "$($record.pr)" -ne "$PRNumber") { return @() }
+    return @($record.needs_owner | Where-Object { $_ })
+}
+
+# What the owner decided in the issue (Format-OwnerDecisionRule), from the issue, its owner
+# comments and its carrier. A split parent's answers come from the parent's own carrier,
+# never from the copy in this body: an agent can write that section into an issue it proposes.
+function Read-OwnerDecisions {
+    param([Parameter(Mandatory)]$Issue, [object[]]$Comments = @(), $State, [Parameter(Mandatory)][object[]]$Headings)
+    $inherited = ''
+    if ($Issue.body.Contains($KanbanInheritedBeginMarker) -and $Issue.body -match '(?m)^Parent: #(\d+)\s*$') {
+        $parent    = [int]$Matches[1]
+        $inherited = Format-InheritedDecisions -Decided @((Get-IssueState -IssueNumber $parent).decided_questions) -ParentNumber $parent
+    }
+    return Format-OwnerDecisionRule -Comments $Comments -Decided @($State.decided_questions) -Inherited $inherited `
+        -Body $Issue.body -Headings $Headings -PersonOpened (Test-PersonOpenedIssue -Issue $Issue -AppSlug (Get-AppSlug))
+}
+
 function Invoke-Review {
     param([int]$IssueNumber = 0, [int]$PRNumber = 0)
 
@@ -218,7 +378,8 @@ function Invoke-Review {
     $sp = Get-IssueEstimate -IssueNumber $IssueNumber
     Write-Log "▶ Review — issue #$IssueNumber / PR #$PRNumber  SP=$sp" -Color Cyan
     # An earlier approval ends before the label moves: this review may reject the same commit.
-    $cleared = Get-ApprovalRemoval -State (Get-IssueState -IssueNumber $IssueNumber)
+    $before  = Get-IssueState -IssueNumber $IssueNumber
+    $cleared = Get-ApprovalRemoval -State $before
     if ($cleared) { Set-PlanningState -IssueNumber $IssueNumber -State $cleared }
     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:reviewing'
     Add-Comment -Number $IssueNumber -Body "· reviewing PR #$PRNumber"
@@ -234,9 +395,19 @@ function Invoke-Review {
 
     # Signal history — includes 🤖✅ Tests Passing output and any prior rejections; read before owner comments.
     $signal        = (Get-SignalComments -IssueNumber $IssueNumber) -join "`n---`n"
-    $ownerComments = "$(Format-OwnerComments -IssueNumber $IssueNumber)"
-    $prompt = Get-ReviewPrompt -IssueTitle $issue.title -IssueBody $issue.body -OwnerComments $ownerComments `
-        -PRDescription $prDescription -Diff $diff -SignalSection (Get-ReviewSignalSection -Signal $signal)
+    $comments      = @(Get-OwnerComments -IssueNumber $IssueNumber -WithPR)
+
+    # The evidence, gathered before the model runs: the lists the answer is decided on.
+    Confirm-ReviewCommit -Sha $headSha
+    $headings = @(Get-IssueHeadings)
+    $evidence = @{
+        Criteria      = @(Get-IssueCriteria -Body $issue.body -Headings $headings)
+        Weakened      = @(Read-WeakenedTests -Patch $diff -Sha $headSha)
+        OldCodePasses = @(Read-OldCodePasses -Patch $diff -Sha $headSha)
+    }
+    $decisions = Read-OwnerDecisions -Issue $issue -Comments $comments -State $before -Headings $headings
+    $prompt = Get-ReviewPrompt -IssueTitle $issue.title -IssueBody $issue.body -OwnerComments (Format-OwnerCommentBlock -Comments $comments) `
+        -PRDescription $prDescription -Diff $diff -Evidence (Format-ReviewEvidence @evidence -OwnerDecisions $decisions) -SignalSection (Get-ReviewSignalSection -Signal $signal)
 
     # The copy read when the module was imported, never the branch's (#565).
     $schema = Get-StageSchema -Stage review -Name Answer
@@ -244,7 +415,7 @@ function Invoke-Review {
     $run = Invoke-EngineTask -Task 'Review' -Prompt $prompt -Label 'Review' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $budget.MaxTurns -Schema $schema
     $result = Get-ReviewRunResult -Outcome "$($run.Outcome)" -Cause "$($run.Cause)" -Answer $run.Answer `
-        -ChangedFileCount $budget.ChangedFileCount
+        -ChangedFileCount $budget.ChangedFileCount @evidence
     switch ($result.Name) {
         'usage_limit' { Stop-StageOnUsageLimit -Run $run -Label 'Review' }
         'turns_spent' { Stop-Stage -Outcome turns_spent -Message $result.Message }
@@ -254,15 +425,18 @@ function Invoke-Review {
     if ($result.Name -eq 'approved') {
         $state = Get-IssueState -IssueNumber $IssueNumber
         if ($state) {
-            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $headSha -Now (Get-Date))
+            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $headSha -Now (Get-Date) -NeedsOwner $result.NeedsOwner)
+        } elseif ($result.NeedsOwner.Count -gt 0) {
+            # Unrecorded, ship would not see them and merge a change that waits for the owner.
+            Stop-Stage -Outcome blocked -Message "The review of PR #$PRNumber found a change that is hard to undo, and the state of issue #$IssueNumber could not be loaded to record it — nothing was merged." `
+                -OwnerMessage "🤖❌ Not merged — needs you`n`nPR #$PRNumber makes a change that is hard to undo, and this issue's AGENT-STATE block could not be read to record it, so nothing was merged:`n`n$(Format-NeedsOwner -Entries $result.NeedsOwner)"
         } else {
             Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — the approval is not recorded." -Color Yellow
         }
     }
-    $comments = Get-ReviewComments -Approved ($result.Name -eq 'approved') -Report $run.Answer.report `
-        -IssueNumber $IssueNumber
-    Add-Comment -Number $IssueNumber -Body $comments.IssueComment
-    gh pr review $PRNumber --comment --body $comments.PRComment 2>&1 | Out-Null
+    $answered = Get-ReviewComments -Result $result -Report $run.Answer.report -IssueNumber $IssueNumber
+    Add-Comment -Number $IssueNumber -Body $answered.IssueComment
+    gh pr review $PRNumber --comment --body $answered.PRComment 2>&1 | Out-Null
 
     if ($result.Name -eq 'rejected') {
         Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
@@ -271,6 +445,12 @@ function Invoke-Review {
         Stop-Stage -Outcome failed -Message 'Review rejected the implementation — the latest 🤖❌ Review Rejected comment lists what to fix.'
     }
 
-    Write-Log "✅ Review APPROVED — PR #$PRNumber — proceeding to merge." -Color Green
+    if ($result.Name -eq 'not_proven') {
+        Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
+        Write-Log "❌ Review approved without proof — issue #$IssueNumber returned to Implementing." -Color Red
+        Stop-Stage -Outcome failed -Message 'Review approved a change that is not proven — the latest 🤖❌ Review Not Proven comment lists what is missing.'
+    }
+
+    Write-Log "✅ Review APPROVED — PR #$PRNumber — proceeding to ship." -Color Green
     return [pscustomobject]@{ Outcome = 'done' }
 }

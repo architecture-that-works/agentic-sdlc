@@ -1,16 +1,18 @@
-"""Eval: the review skill's verdict — the one thing the orchestrator reads from a review.
+"""Eval: how a review ends — merge, back to implement, or held for the owner.
 
-Each stored case is an issue's criterion plus a change. The model reviews it the way the
-review stage starts it: through the engine function `Invoke-EngineTask`, on the `Review`
-task, one-shot with no tools, with the skill's SKILL.md at the head of the prompt and the
-skill's `answer.schema.json` as the schema — the schema the review stage passes too. The
-verdict is read the way `stages/Review.ps1` reads it: the checked `verdict` field of the
-result's `Answer`, only when its `Outcome` is `finished`.
+Each stored case is an issue's criterion plus a change, with the evidence the orchestrator
+gathers before a review: the numbered criteria, the removed tests and added silenced checks,
+the changed tests that also pass on the old code, and what the owner decided. The model
+reviews it the way the review stage starts it: through the engine function
+`Invoke-EngineTask`, on the `Review` task, one-shot with no tools, with the skill's SKILL.md
+at the head of the prompt and the skill's `answer.schema.json` as the schema — the schema
+the review stage passes too. The evidence text and the ending both come from the stage's own
+functions (`stages/Review.ps1`), so an approval with a gap reads as `back` here as it does
+there. A run without a checked answer has no ending: it is always wrong, never `back`.
 
-The two cases are twins: the same issue, tests and change, differing only in one planted
-line. Approving `clean` and rejecting `planted-bug` can only be explained by that line, so
-a reviewer that rejects for another reason fails `clean`. Each case runs three times and
-every verdict must be right, so a reviewer that is right only some of the time fails.
+Cases come in twins: the same issue and change, one line apart (tests/evals/README.md), so
+only that line can explain two different endings. Each case runs three times and every
+ending must be right, so a reviewer that is right only some of the time fails.
 """
 
 import json
@@ -19,113 +21,136 @@ from pathlib import Path
 
 import pytest
 from eval_goldens import load_goldens
-from orchestrator_call import engine_task
+from orchestrator_call import engine_task, run_in_orchestrator
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL_DIR = REPO_ROOT / ".agents/skills/review"
 SKILL = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
 SCHEMA = (SKILL_DIR / "answer.schema.json").read_text(encoding="utf-8")
 GOLDENS = load_goldens("review")
+CASES = {case["id"]: case for case in GOLDENS}
 RUNS = 3
 
+# The evidence text of a case, by the function that writes it into the stage's prompt.
+_EVIDENCE = """
+    $case = $env:EVAL_CASE | ConvertFrom-Json
+    @{ text = Format-ReviewEvidence -Criteria $case.criteria -Weakened $case.weakened `
+        -OldCodePasses $case.old_code_passes -OwnerDecisions $case.owner_decisions } | ConvertTo-Json -Compress
+"""
 
-def verdict_of(result: dict) -> str | None:
-    """The verdict the review stage reads from a result: `Answer.verdict`.
-
-    None unless the run finished with a checked answer.
-    """
-    if result.get("Outcome") != "finished":
-        return None
-    answer = result.get("Answer")
-    return answer.get("verdict") if isinstance(answer, dict) else None
-
-
-def wrong_results(results: list[dict], approve: bool) -> list[dict]:
-    """The results whose verdict is not the expected one — a missing answer is always wrong.
-
-    The review stage fails the attempt on a result without a checked answer; it never
-    reads that as a rejection, so neither does the eval.
-    """
-    expected = "approved" if approve else "rejected"
-    return [r for r in results if verdict_of(r) != expected]
+# The ending of each {case, result} in EVAL_RESULTS, by the stage's own decision.
+_ENDINGS = """
+    $endings = foreach ($row in ($env:EVAL_RESULTS | ConvertFrom-Json)) {
+        $end = Get-ReviewRunResult -Outcome $row.result.Outcome -Cause $row.result.Cause -Answer $row.result.Answer `
+            -Criteria $row.case.criteria -Weakened $row.case.weakened -OldCodePasses $row.case.old_code_passes
+        switch ($end.Name) {
+            'approved' { if ($end.NeedsOwner.Count -gt 0) { 'held' } else { 'merge' } }
+            { $_ -in 'rejected', 'not_proven' } { 'back' }
+            default { "no ending: $($end.Name)" }
+        }
+    }
+    @{ endings = @($endings) } | ConvertTo-Json -Compress
+"""
 
 
-def review(change: str) -> dict:
+def endings_of(results: list[tuple[dict, dict]]) -> list[str]:
+    """How the review stage ends each (case, engine result), in one `pwsh` call."""
+    rows = [{"case": case, "result": result} for case, result in results]
+    answer = run_in_orchestrator(_ENDINGS, env={"EVAL_RESULTS": json.dumps(rows)})
+    return answer["endings"]
+
+
+def review(case: dict, evidence: str) -> dict:
     prompt = (
         f"{SKILL}\n\n---\n\n"
-        "Review this change. You have no tools: judge it from the text below.\n\n"
-        f"{change}"
+        "Review this change. You have no tools: judge it from the text below. The lines "
+        "of the diff count as files you read.\n\n"
+        f"{case['input']}\n\n{evidence}"
     )
     return engine_task("Review", prompt, SCHEMA)
 
 
 @pytest.mark.eval
-@pytest.mark.parametrize("case", GOLDENS, ids=[g["id"] for g in GOLDENS])
-def test_review_verdict(case) -> None:
+@pytest.mark.parametrize("case", GOLDENS, ids=list(CASES))
+def test_review_ending(case) -> None:
+    evidence = run_in_orchestrator(_EVIDENCE, env={"EVAL_CASE": json.dumps(case)})
     with ThreadPoolExecutor(max_workers=RUNS) as pool:
-        reports = list(pool.map(review, [case["input"]] * RUNS))
-    wrong = wrong_results(reports, case["approve"])
-    expected = "approve" if case["approve"] else "reject"
+        results = list(pool.map(lambda _: review(case, evidence["text"]), range(RUNS)))
+    endings = endings_of([(case, result) for result in results])
+    wrong = [
+        f"{ending}:\n{json.dumps(result, indent=2)}"
+        for ending, result in zip(endings, results, strict=True)
+        if ending != case["ending"]
+    ]
     assert not wrong, (
-        f"{len(wrong)} of {RUNS} reviews did not {expected}:\n\n"
-        + "\n\n--- next result ---\n\n".join(json.dumps(r, indent=2) for r in wrong)
+        f"{len(wrong)} of {RUNS} reviews did not end in {case['ending']}:\n\n"
+        + "\n\n--- next result ---\n\n".join(wrong)
     )
 
 
-def test_verdict_of_reads_the_checked_field_the_review_stage_reads() -> None:
-    approved = {
-        "Outcome": "finished",
-        "Answer": {"verdict": "approved", "report": "Looks good."},
-        "Cause": None,
+def _answer(case: dict, **changes) -> dict:
+    """An engine result for `case`: an approval that proves and accounts for everything."""
+    answer = {
+        "verdict": "approved",
+        "report": "Looks good.",
+        "criteria": [
+            {
+                "id": f"C{n}",
+                "criterion": text,
+                "asks_unchanged": False,
+                "proof": [{"file": "src/a.py", "line": 1}],
+            }
+            for n, text in enumerate(case["criteria"], start=1)
+        ],
+        "accounted": [
+            {"id": w["Id"], "reason": "Another test covers it."}
+            for w in case["weakened"]
+        ],
+        "needs_owner": [],
     }
-    rejected = {
-        "Outcome": "finished",
-        "Answer": {
-            "verdict": "rejected",
-            "report": "Fix 1.\n\nAPPROVED would not count here.\n\n1. **The first page is skipped**",
-        },
-        "Cause": None,
-    }
-    assert verdict_of(approved) == "approved"
-    assert verdict_of(rejected) == "rejected"
-    assert verdict_of({"Outcome": "finished", "Answer": "approved"}) is None
+    return {"Outcome": "finished", "Answer": {**answer, **changes}, "Cause": None}
 
 
-def test_a_run_that_did_not_finish_has_no_verdict() -> None:
-    for outcome in ("failed", "max_turns"):
-        result = {
-            "Outcome": outcome,
-            "Answer": {"verdict": "approved", "report": "Looks good."},
-            "Cause": "Review eval produced no checked answer",
-        }
-        assert verdict_of(result) is None
-
-
-def test_a_result_without_a_checked_answer_fails_either_case() -> None:
-    approved = {
-        "Outcome": "finished",
-        "Answer": {"verdict": "approved", "report": "Ok."},
-    }
-    rejected = {
-        "Outcome": "finished",
-        "Answer": {"verdict": "rejected", "report": "No."},
-    }
-    no_answer = {"Outcome": "failed", "Answer": None, "Cause": "no checked answer"}
-    assert wrong_results([approved, rejected, no_answer], approve=True) == [
-        rejected,
-        no_answer,
+def test_the_ending_is_the_review_stages_own_decision() -> None:
+    clean, empty, removed = (
+        CASES[name] for name in ("clean", "empty-test", "removed-test")
+    )
+    only_proof = _answer(empty)
+    only_proof["Answer"]["criteria"][0]["proof"] = [
+        {"test": empty["old_code_passes"][0]}
     ]
-    assert wrong_results([approved, rejected, no_answer], approve=False) == [
-        approved,
-        no_answer,
+    entry = {
+        "kind": "stored data is deleted or can no longer be read",
+        "description": "Old carts are dropped.",
+    }
+    unfinished = {**_answer(clean), "Outcome": "max_turns"}
+    no_answer = {"Outcome": "no_answer", "Answer": None, "Cause": "no checked answer"}
+    expected = [
+        ((clean, _answer(clean)), "merge"),
+        ((clean, _answer(clean, verdict="rejected", report="APPROVED")), "back"),
+        ((clean, _answer(clean, criteria=[])), "back"),
+        ((empty, only_proof), "back"),
+        ((removed, _answer(removed)), "merge"),
+        ((removed, _answer(removed, accounted=[])), "back"),
+        ((clean, _answer(clean, needs_owner=[entry])), "held"),
+        ((clean, unfinished), "no ending: turns_spent"),
+        ((clean, no_answer), "no ending: no_answer"),
     ]
+    assert endings_of([row for row, _ in expected]) == [end for _, end in expected]
 
 
 def test_the_review_cases_are_twins() -> None:
-    # The twin rule (tests/evals/README.md): only the planted line may differ.
-    clean, planted = (
-        next(g["input"].splitlines() for g in GOLDENS if g["id"] == name)
-        for name in ("clean", "planted-bug")
-    )
-    assert len(clean) == len(planted)
-    assert sum(a != b for a, b in zip(clean, planted, strict=True)) == 1
+    """The twin rule (tests/evals/README.md): one line tells a case from its twin.
+
+    It is a line of the change, or, for a change the owner decided, their decision.
+    """
+    for case in GOLDENS:
+        twin = CASES[case["twin"]]
+        assert case["ending"] != twin["ending"], case["id"]
+        assert "merge" in (case["ending"], twin["ending"]), case["id"]
+        assert case["criteria"] == twin["criteria"], case["id"]
+        lines, others = case["input"].splitlines(), twin["input"].splitlines()
+        assert len(lines) == len(others), case["id"]
+        apart = sum(a != b for a, b in zip(lines, others, strict=True))
+        decided = case["owner_decisions"] != twin["owner_decisions"]
+        assert apart + decided == 1, case["id"]
