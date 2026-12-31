@@ -168,6 +168,11 @@ def test_a_change_to_the_engine_settings_fires_every_eval() -> None:
     assert fired == {"commit", "refine", "review", "implement"}
 
 
+def test_a_change_to_the_review_stage_fires_the_review_eval() -> None:
+    """The review eval reads each ending through the stage's own decision (#742)."""
+    assert _eval_targets_fired([".github/orchestrator/stages/Review.ps1"]) == {"review"}
+
+
 def _orchestrator_jobs() -> dict[str, str]:
     """Every job of orchestrator.yml by name, comment lines dropped."""
     text = (ROOT / ".github" / "workflows" / "orchestrator.yml").read_text(

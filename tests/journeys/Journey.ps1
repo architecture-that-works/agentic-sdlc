@@ -67,6 +67,9 @@ if (-not (Get-Module Orchestrator)) {
 #                          a real run; without it the stand-in runs in the test's own
 #                          process (Install-FakeTestCommand). One journey keeps the real
 #                          process, so that command line stays tested.
+#   -RealOldCodeRun        the review's comparison of changed application tests with the old
+#                          code runs pytest for real; without it a stand-in answers that no
+#                          such test passes there (Install-FakeOldCodeRun)
 #   -NoRepo                no git repository (-Files and -TestExit unused): the fakes and
 #                          the cleared settings only, for a decision table's row that
 #                          runs no round (the fake GitHub's comments in memory, the
@@ -86,6 +89,7 @@ function Start-Journey {
         [switch]$Template,
         [string]$TemplateCommit = '',
         [switch]$RealTestProcess,
+        [switch]$RealOldCodeRun,
         [switch]$NoRepo
     )
     $global:OrchestratorJourneyStarts = 1 + [int]$global:OrchestratorJourneyStarts
@@ -97,6 +101,7 @@ function Start-Journey {
     $global:FakeTestCommandInProcess = $false
     if ($RealTestProcess) { $global:OrchestratorRealTestProcessJourneys = 1 + [int]$global:OrchestratorRealTestProcessJourneys }
     elseif (-not $NoRepo) { Install-FakeTestCommand }
+    if (-not $RealOldCodeRun) { Install-FakeOldCodeRun }
     # The orchestrator's console log stays in its log file (in the repo's folder);
     # the run's output is Pester's. $env:JOURNEY_LOG shows it. A plain function in the
     # module's own scope, not a Pester mock (far cheaper per call); Stop-Journey removes it.
@@ -128,6 +133,7 @@ function Stop-Journey {
     param($Repo)
     if (-not $Repo) { return }
     Uninstall-FakeGitHub
+    Uninstall-FakeOldCodeRun
     & (Get-Module Orchestrator) { Remove-Item -LiteralPath 'function:script:Write-Host' -Force -ErrorAction SilentlyContinue }
     foreach ($n in @([System.Environment]::GetEnvironmentVariables('Process').Keys | Where-Object { "$_" -like 'KANBAN_*' })) {
         [System.Environment]::SetEnvironmentVariable($n, $null)
@@ -136,6 +142,25 @@ function Stop-Journey {
     Reset-JourneyBoardCache
     Set-OrchestratorSetting -Name RequiredChecksTimeoutSeconds -Value $Repo.ChecksTimeout
     if ($Repo.Remote) { Remove-FakeRepo -Repo $Repo } else { Remove-JourneyLogFolder -Folder $Repo }
+}
+
+# Puts a plain function in front of the module's one run of the changed tests on the old
+# code (Invoke-OldCodeTests): pytest's "no test collected", so no test is named. Everything
+# around the run stays the orchestrator's own. Uninstall-FakeOldCodeRun puts it back.
+function Install-FakeOldCodeRun {
+    & (Get-Module Orchestrator) {
+        if ($script:_RealOldCodeTests) { return }
+        $script:_RealOldCodeTests = ${function:Invoke-OldCodeTests}
+        ${function:script:Invoke-OldCodeTests} = { param($Sha, $Files) [pscustomobject]@{ ExitCode = 5; Report = ''; Output = ''; Failure = '' } }
+    }
+}
+
+function Uninstall-FakeOldCodeRun {
+    & (Get-Module Orchestrator) {
+        if (-not $script:_RealOldCodeTests) { return }
+        ${function:script:Invoke-OldCodeTests} = $script:_RealOldCodeTests
+        $script:_RealOldCodeTests = $null
+    }
 }
 
 # A temporary folder for the orchestrator's log and lock, for a start with no repository
@@ -470,14 +495,23 @@ function Invoke-BuildRound {
     return @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -like "feature/$Number-*" })[0]
 }
 
-# The review's checked answer. -During goes to the fake engine as it is.
+# The review's checked answer (.agents/skills/review/answer.schema.json). By default its one
+# criterion, C1 of New-IssueBody, is proven by a line read, nothing is accounted for and
+# nothing waits for the owner. -During goes to the fake engine as it is.
 function Add-ReviewVerdict {
     param(
         [ValidateSet('approved', 'rejected')][string]$Verdict = 'approved',
         [string]$Report = 'Every acceptance criterion is met.',
+        [object[]]$Proof = @(@{ file = 'README.md'; line = 1 }),
+        [switch]$AsksUnchanged,
+        [object[]]$Accounted = @(),
+        [object[]]$NeedsOwner = @(),
         [scriptblock]$During = $null
     )
-    Add-EngineResult -Task Review -Answer @{ verdict = $Verdict; report = $Report } -During $During
+    Add-EngineResult -Task Review -During $During -Answer @{
+        verdict = $Verdict; report = $Report; accounted = @($Accounted); needs_owner = @($NeedsOwner)
+        criteria = @(@{ id = 'C1'; criterion = 'A request with a name gets a greeting with that name.'; asks_unchanged = [bool]$AsksUnchanged; proof = @($Proof) })
+    }
 }
 
 # A queued issue held for the owner: one implement → review → ship run through the

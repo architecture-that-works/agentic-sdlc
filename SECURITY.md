@@ -281,7 +281,13 @@ change to almost anything; only a human decides what reaches the default branch.
   outside `GovernancePaths`, both in `$OrchestratorConfig` in
   `.github/orchestrator/lib/Config.ps1`. In practice that is `src/`, `tests/`, `docs/`
   (excluding `docs/adr/`), `pyproject.toml` and `uv.lock` — application code, its tests and
-  its dependencies.
+  its dependencies. The review must also have proven every acceptance criterion, and found
+  nothing that is hard to undo.
+- **A change that is hard to undo is held too**, whatever its paths: stored data deleted or made
+  unreadable, something sent, published or paid outside the project, access changed, or a feature
+  removed that no criterion asks to remove — unless the owner decided it in their own words. The
+  review names it in a checked field, ship holds the PR at `human:approval`, and a record that
+  cannot be read holds it as well (guide: `.github/orchestrator/README.md` § What merges without you).
 - **Everything else is a proposal.** `Invoke-CommitAndPR` commits it like any other change, and
   `Invoke-Ship` then holds the PR at `human:approval` with every out-of-allowlist and
   governance file listed, each with its diffstat, and anything that alters the agent's own
@@ -458,7 +464,7 @@ in the orchestrator decides it.
 | Everything, immediately | Actions → Orchestrator → **⋯ → Disable workflow** (`gh workflow disable orchestrator.yml`). Nothing runs — not refine, not implement, not comment handling — until re-enabled. |
 | The current run | Actions → the running Orchestrator run → **Cancel workflow** (`gh run cancel <run-id>`). The feature branch and any open PR are kept. **Temporary:** the issue keeps its agent-held label, so the hourly reconciliation re-enters it within the hour — cancel to interrupt, not to stop. |
 | An issue from being processed | Close it; reopen it to release it. The orchestrator only processes open issues. |
-| An issue from auto-merging | Nothing, for governance changes: a PR touching agent instructions, CI, the orchestrator, ADRs, security docs or skills (`GovernancePaths` in `lib/Config.ps1`) is always held, green, for a human to merge, and the issue is labelled `human:approval`. To hold any other issue, add `human:approval` yourself before ship — it is kept even when a later state replaces the label (`approval_required` in the issue). |
+| An issue from auto-merging | Nothing, for governance changes: a PR touching agent instructions, CI, the orchestrator, ADRs, security docs or skills (`GovernancePaths` in `lib/Config.ps1`) is always held, green, for a human to merge, and the issue is labelled `human:approval`; so is a change the review finds hard to undo. To hold any other issue, add `human:approval` yourself before ship — it is kept even when a later state replaces the label (`approval_required` in the issue). |
 
 A cancelled run leaves the issue on `agent:implementing` or `agent:reviewing`. The hourly
 reconciliation pass re-enters it on its own within the hour, so cancelling is safe to do and

@@ -225,16 +225,6 @@ function Format-PlanChildBody {
     return Format-ChildIssue -Headings $Headings -Sections $sections -Footer $footer
 }
 
-# Decision: a decided record is the owner's when its decided_by is neither refine nor empty
-# (#667). Only two writers set it: the questioning ('refine') and the answer check (the
-# commenter's login). The one copy of that test.
-function Test-OwnerDecision {
-    param($Record)
-    if (-not $Record -or -not $Record.PSObject.Properties['decided_by']) { return $false }
-    $by = "$($Record.decided_by)".Trim()
-    return [bool]$by -and $by -ne 'refine'
-}
-
 # Decision: the parent's owner decisions as the section plan writes into every child of a
 # split (#667) — '' when the owner decided nothing, else the INHERITED-DECISIONS block: one
 # intro line, then `- <text> → <decision> (#<parent>)` per owner decision in carrier order,

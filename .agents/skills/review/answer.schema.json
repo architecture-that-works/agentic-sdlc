@@ -1,18 +1,109 @@
 {
   "title": "Review answer",
-  "description": "The review's answer: the verdict the orchestrator reads, and the report posted to the issue.",
+  "description": "The review's answer: the verdict, the report posted to the issue, and three lists the orchestrator decides from. An approval merges only when every criterion is proven and every listed item is accounted for; one with a needs_owner entry waits for the owner.",
   "type": "object",
   "properties": {
     "verdict": {
       "type": "string",
       "enum": ["approved", "rejected"],
-      "description": "approved proceeds to ship; rejected returns the issue to implement."
+      "description": "approved proceeds to ship when the lists below allow it; rejected returns the issue to implement."
     },
     "report": {
       "type": "string",
       "description": "The review in markdown, in the shape of the review skill's Step 4. A rejected report opens by naming every finding that must be fixed, e.g. 'Fix 1 and 3.'"
+    },
+    "criteria": {
+      "type": "array",
+      "description": "One entry per acceptance criterion of the issue, none left out: a criterion missing here counts as not proven.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The criterion's id as the review was given it, e.g. C1; numbered C1, C2, … in the issue's order when none was given."
+          },
+          "criterion": {
+            "type": "string",
+            "description": "The criterion, in the issue's words."
+          },
+          "asks_unchanged": {
+            "type": "boolean",
+            "description": "True only when the criterion itself asks for behaviour to stay the same, as a refactor's does. Only then may a test that also passes on the old code be its sole proof."
+          },
+          "proof": {
+            "description": "What proves the criterion: 'not_proven', or a list of one or more proofs.",
+            "oneOf": [
+              { "type": "string", "enum": ["not_proven"] },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "test": {
+                          "type": "string",
+                          "description": "One test that fails when the criterion is not met, as '<path>::<name>'."
+                        }
+                      },
+                      "required": ["test"],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "file": { "type": "string", "description": "A file you read, relative to the repository root. Never a test that also passes on the old code: name that as a test." },
+                        "line": { "type": "integer", "minimum": 1, "description": "The line that meets or enforces the criterion." }
+                      },
+                      "required": ["file", "line"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        "required": ["id", "criterion", "asks_unchanged", "proof"],
+        "additionalProperties": false
+      }
+    },
+    "accounted": {
+      "type": "array",
+      "description": "One entry per listed item (a removed test or an added silenced check) whose reason you found and accept. Leave an item out when you find no good reason; empty when nothing was listed.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "The item's id as the review was given it, e.g. W1." },
+          "reason": { "type": "string", "minLength": 1, "description": "Why the item is right, in one line." }
+        },
+        "required": ["id", "reason"],
+        "additionalProperties": false
+      }
+    },
+    "needs_owner": {
+      "type": "array",
+      "description": "Each deliberate change that is hard to undo and that the owner did not decide. Never a design choice, and never a change the owner decided. Empty when there is none.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "stored data is deleted or can no longer be read",
+              "something is sent, published or paid outside the project",
+              "access, sign-in or permissions change",
+              "a feature is removed that no criterion asks to remove"
+            ]
+          },
+          "description": { "type": "string", "minLength": 1, "description": "What changes and what cannot be undone, in one line the owner understands." }
+        },
+        "required": ["kind", "description"],
+        "additionalProperties": false
+      }
     }
   },
-  "required": ["verdict", "report"],
+  "required": ["verdict", "report", "criteria", "accounted", "needs_owner"],
   "additionalProperties": false
 }

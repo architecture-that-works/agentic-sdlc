@@ -11,8 +11,9 @@
     default branch into the branch (Update-Branch — a conflict ends the attempt and
     the next one settles it at implement), waits for every required check to pass
     on the commit it pushed (or, with KANBAN_LOCAL_CI, runs it locally and always holds
-    the PR — #314), and then either holds a PR that touches a governance file
-    (human:approval) or squash-merges it and deletes the branch
+    the PR — #314), and then either holds a PR that touches a governance file or a path
+    outside the allowlist, or that the review found hard to undo (human:approval), or
+    squash-merges it and deletes the branch
     (Complete-Ship). Complete-HeldPR reconciles the issue on every feature-branch PR
     close (orchestrator.yml, pull_request closed) — merged ships it, closed-unmerged fails it —
     skipping only an issue already agent:shipped, so a direct `gh pr merge` that
@@ -483,11 +484,13 @@ function Get-CITimeoutReport {
 # Whether ship holds the PR for the owner, and why. A PR that touches a governance
 # file or a file outside the agent write allowlist is held; so is one the owner held
 # (the human:approval label, or — once a later state replaced it — the carrier's
-# approval_required, Set-AgentState #225), and one whose CI ran locally.
-# Returns { Hold, Reason, HeldFiles }: Reason is the sentence the hold comment
-# gives; HeldFiles the proposals it lists (empty when none are held).
+# approval_required, Set-AgentState #225), one whose CI ran locally, and one whose approval
+# record names a change that is hard to undo (-NeedsOwner, Get-ApprovalNeedsOwner) or could
+# not be read at all (no -State): such an entry is never lost silently (#742).
+# Returns { Hold, Reason, HeldFiles, NeedsOwner }: Reason is the sentence the hold comment
+# gives; HeldFiles the proposals and NeedsOwner the entries it lists (empty when none).
 function Get-HoldDecision {
-    param([string[]]$Governance, [string[]]$Proposed, [object[]]$Labels, [object]$State, [bool]$LocalCi)
+    param([string[]]$Governance, [string[]]$Proposed, [object[]]$Labels, [object]$State, [bool]$LocalCi, [object[]]$NeedsOwner = @())
     $governance = @($Governance)
     $proposed   = @($Proposed)
     $manual     = (Test-HasLabel -Labels $Labels -Label 'human:approval') -or
@@ -499,25 +502,35 @@ function Get-HoldDecision {
         'it changes files outside the agent write allowlist'
     } elseif ($governance.Count -gt 0) {
         'it changes governance files'
+    } elseif (@($NeedsOwner).Count -gt 0) {
+        'it makes a change that is hard to undo'
+    } elseif ($null -eq $State) {
+        'the review''s record could not be read from the issue, so a change that is hard to undo may be in it.'
     } elseif ($LocalCi) {
         'its CI ran locally (``KANBAN_LOCAL_CI``) — the merge is yours.'
     } else { 'this issue is labelled ``human:approval``.' }
     return [pscustomobject]@{
-        Hold      = [bool]($held.Count -gt 0 -or $manual -or $LocalCi)
-        Reason    = $reason
-        HeldFiles = $held
+        Hold       = [bool]($held.Count -gt 0 -or $manual -or $LocalCi -or @($NeedsOwner).Count -gt 0 -or $null -eq $State)
+        Reason     = $reason
+        HeldFiles  = $held
+        NeedsOwner = @($NeedsOwner)
     }
 }
 
 # The '🤖⏸ Held for human approval' comment. With held files it lists them
-# (Format-HeldFiles, with -Diffstat) after the reason.
+# (Format-HeldFiles, with -Diffstat) after the reason, and with -NeedsOwner each change that
+# is hard to undo, by kind: every reason stands in the one comment.
 function Format-HoldComment {
-    param([int]$PRNumber, [string]$Sha, [string]$Reason, [string[]]$HeldFiles, [hashtable]$Diffstat, [bool]$LocalCi)
+    param([int]$PRNumber, [string]$Sha, [string]$Reason, [string[]]$HeldFiles, [hashtable]$Diffstat, [bool]$LocalCi, [object[]]$NeedsOwner = @())
     $held = @($HeldFiles)
+    $hard = @($NeedsOwner | Where-Object { $_ })
     $why  = if ($held.Count -gt 0) {
         "$Reason — these are proposals for you to approve:`n`n" + (Format-HeldFiles -Files $held -Diffstat $Diffstat)
     } else { $Reason }
-    if ($LocalCi -and $held.Count -gt 0) { $why += "`n`nIts CI ran locally (``KANBAN_LOCAL_CI``)." }
+    if ($hard.Count -gt 0) {
+        $why += $(if ($held.Count -gt 0) { "`n`nIt also makes a change that is hard to undo" }) + " — this is yours to decide:`n`n" + (Format-NeedsOwner -Entries $hard)
+    }
+    if ($LocalCi -and ($held.Count -gt 0 -or $hard.Count -gt 0)) { $why += "`n`nIts CI ran locally (``KANBAN_LOCAL_CI``)." }
     return ("$KanbanHoldHeading`n`nPR #$PRNumber is green on commit $Sha and self-reviewed, but " +
         "$why`n`n**Comment on this issue to change the PR; close the PR to reject it.** Approve and merge PR #$PRNumber to accept. " +
         "The agent reads the issue, not PR review comments. Nothing reaches the default branch until you merge.`n`n" +
@@ -578,7 +591,7 @@ function Invoke-ShipBranchUpdate {
     if ($update.Merged) {
         $state = Get-IssueState -IssueNumber $IssueNumber
         if (Test-ApprovalRecorded -State $state -PRNumber $PRNumber -Sha $before) {
-            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $sha -Now (Get-Date))
+            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $sha -Now (Get-Date) -NeedsOwner @(Get-ApprovalNeedsOwner -State $state -PRNumber $PRNumber))
         }
     }
     return $sha
@@ -707,7 +720,8 @@ function Invoke-ShipHold {
     $proposed   = @(Get-UnwritablePaths -Paths $paths)
     $state      = Get-IssueState -IssueNumber $IssueNumber
     $labels     = @(Get-IssueLabel -IssueNumber $IssueNumber)
-    $decision   = Get-HoldDecision -Governance $governance -Proposed $proposed -Labels $labels -State $state -LocalCi $LocalCi
+    $decision   = Get-HoldDecision -Governance $governance -Proposed $proposed -Labels $labels -State $state -LocalCi $LocalCi `
+        -NeedsOwner @(Get-ApprovalNeedsOwner -State $state -PRNumber $PRNumber)
     if (-not $decision.Hold) { return $false }
 
     $null = Set-PRReady -PRNumber $PRNumber
@@ -717,8 +731,8 @@ function Invoke-ShipHold {
         Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — the hold is not recorded, so a repeated ship announces it again." -Color Yellow
     }
     Submit-OwnerHandover -IssueNumber $IssueNumber -Label 'human:approval' -State $hold `
-        -Body (Format-HoldComment -PRNumber $PRNumber -Sha $Sha -Reason $decision.Reason -HeldFiles $decision.HeldFiles -Diffstat $stat -LocalCi $LocalCi)
-    Write-Log "⏸ Issue #$IssueNumber held for human approval — $($governance.Count) governance, $($proposed.Count) proposed file(s)." -Color Yellow
+        -Body (Format-HoldComment -PRNumber $PRNumber -Sha $Sha -Reason $decision.Reason -HeldFiles $decision.HeldFiles -Diffstat $stat -LocalCi $LocalCi -NeedsOwner $decision.NeedsOwner)
+    Write-Log "⏸ Issue #$IssueNumber held for human approval — $($governance.Count) governance, $($proposed.Count) proposed file(s), $($decision.NeedsOwner.Count) hard to undo." -Color Yellow
     return $true
 }
 

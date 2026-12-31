@@ -216,6 +216,9 @@ Get-JourneyWrongSignIns names every call that carried the wrong one. While `Boar
 lacks `read:org`, the fake refuses the board token what GitHub refuses it: every `gh project …
 --owner <login>` ("unknown owner type") and a query for an organization's login. No test reads or
 writes this repository's own `.env`.
+Before the review the orchestrator runs changed application tests on the old code. A journey gets a
+stand-in for that one run, which names no test; `Start-Journey -RealOldCodeRun` keeps the real one,
+for the Build journey that tests it.
 `tests/journeys/Journey.ps1` loads the module once per run (only when it is not loaded yet)
 and starts each journey with a fresh set of fakes. `Start-Journey -ChecksTimeoutSeconds 0` lowers
 ship's ceiling on the wait for the required checks for that journey, so "not passed at the
@@ -230,7 +233,7 @@ It 'holds a change to a governance file for the owner' {
     Add-FakeIssue -Number 12 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 12) -Labels 'agent:backlog'
     Add-EngineResult -Task ImplementSmall -Edits @{ 'CONTEXT.md' = '...' } -Answer (New-ClosingNote -Implemented 'Named the journeys')
     Add-EngineResult -Task CommitMessage -Reply 'docs(#12): name the journeys'
-    Add-EngineResult -Task Review -Answer @{ verdict = 'approved'; report = 'ok' }
+    Add-ReviewVerdict    # approved, its one criterion proven
     Invoke-Orchestration -IssueNumber 12 -From implement
     Get-FakeStateLabel 12 | Should -Be 'human:approval'
     Assert-JourneyClean

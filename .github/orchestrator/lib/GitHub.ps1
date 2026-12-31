@@ -185,10 +185,10 @@ function Update-BodySection {
 }
 
 # The issue fields every stage reads, as one REST answer (GET repos/<repo>/issues/<n>).
-$KanbanIssueJq = '{title: .title, body: .body, state: .state, labels: [.labels[].name]}'
+$KanbanIssueJq = '{title: .title, body: .body, state: .state, labels: [.labels[].name], login: .user.login, type: .user.type, association: .author_association}'
 
-# The one reader of an issue, shared by every stage: { title; body; state; labels[] } over
-# REST — never GraphQL, whose limit every project of the App shares (#645). state is REST's
+# The one reader of an issue, shared by every stage: { title; body; state; labels[]; login;
+# type; association } — the last three its author's fields — over REST — never GraphQL, whose limit every project of the App shares (#645). state is REST's
 # lowercase 'open' or 'closed', labels their names, a missing body ''. Read through
 # Invoke-GhRead, so a read that still fails after its retries throws read_failed; an
 # answer that is not JSON, or has no title or state, throws read_failed too. It never
@@ -209,6 +209,9 @@ function Read-Issue {
         body   = "$($issue.body)"
         state  = "$($issue.state)"
         labels = @($issue.labels | Where-Object { $_ } | ForEach-Object { "$_" })
+        login       = "$($issue.login)"
+        type        = "$($issue.type)"
+        association = "$($issue.association)"
     }
 }
 
@@ -626,6 +629,52 @@ function Test-OwnerAuthor {
     param([Parameter(Mandatory)]$Comment, [string]$AppSlug = '')
     return (Test-TrustedPerson -Type "$($Comment.type)" -Association "$($Comment.association)") -and
         -not (Test-OrchestratorAuthor -Login "$($Comment.login)" -Type "$($Comment.type)" -Association "$($Comment.association)" -Body "$($Comment.body)" -AppSlug $AppSlug)
+}
+
+# Decision: a decided record is the owner's when its decided_by is neither refine nor empty
+# (#667). Only two writers set it: the questioning ('refine') and the answer check (the
+# commenter's login). The one copy of that test.
+function Test-OwnerDecision {
+    param($Record)
+    if (-not $Record -or -not $Record.PSObject.Properties['decided_by']) { return $false }
+    $by = "$($Record.decided_by)".Trim()
+    return [bool]$by -and $by -ne 'refine'
+}
+
+# Decision: a person with write access opened the issue (-Issue: Read-Issue's fields), and
+# not the orchestrator: neither its App nor, run by hand on a person's login, New-AgentIssue,
+# whose `Parent: #<n>` line ends every issue it opens.
+function Test-PersonOpenedIssue {
+    param([Parameter(Mandatory)]$Issue, [string]$AppSlug = '')
+    return (Test-OwnerAuthor -Comment $Issue -AppSlug $AppSlug) -and "$($Issue.body)" -notmatch '(?m)^Parent: #\d+\s*$'
+}
+
+# Decision: the one rule of what the owner decided in an issue, as the text the review is
+# given: only the owner's own words. Their comments (-Comments, Select-OwnerComments), the
+# answers recorded under their name (-Decided, the carrier's decided_questions), the
+# parent's owner answers (-Inherited, Format-InheritedDecisions) and, only when a person
+# opened the issue (-PersonOpened), its numbered and checkbox sections: the requirements
+# and the acceptance criteria. Never what refine decided, the brief, the plan, or an issue
+# the orchestrator opened: an agent would then write the permission for its own change.
+# 'none' when the owner decided nothing.
+function Format-OwnerDecisionRule {
+    param([object[]]$Comments = @(), [object[]]$Decided = @(), [string]$Inherited = '',
+          [string]$Body = '', [Parameter(Mandatory)][object[]]$Headings, [bool]$PersonOpened)
+    $parts = [System.Collections.Generic.List[string]]::new()
+    if ($PersonOpened) {
+        $lines  = @("$Body" -split "`n" | ForEach-Object { $_.TrimEnd("`r") })
+        $listed = @($Headings | Where-Object { $_.Style -in 'numbered', 'checkbox' } | ForEach-Object { $_.Name })
+        foreach ($range in @(Get-IssueSectionLines -Body $Body -Headings $Headings | Where-Object { $_.Name -in $listed -and $_.End -ge $_.Start })) {
+            $text = ($lines[$range.Start..$range.End] -join "`n").Trim()
+            if ($text -and $text -notlike "*$KanbanHeadingPlaceholder*") { $parts.Add("$($range.Name), in the issue the owner opened:`n$text") }
+        }
+    }
+    $answers = @($Decided | Where-Object { Test-OwnerDecision -Record $_ } | ForEach-Object { "- $($_.text) → $($_.decision)" })
+    if ($answers.Count -gt 0) { $parts.Add("Answers of the owner:`n$($answers -join "`n")") }
+    if ($Inherited.Trim()) { $parts.Add($Inherited.Trim()) }
+    foreach ($c in @($Comments | Where-Object { $_ })) { $parts.Add("Comment of the owner:$(Format-FeedbackWhere -Entry $c)`n$($c.body)") }
+    if ($parts.Count -eq 0) { return 'none' }
+    return $parts -join "`n`n"
 }
 
 # Decision: the owner's comments (Test-OwnerAuthor) among -Comments, each as

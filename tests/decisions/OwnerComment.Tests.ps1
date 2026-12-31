@@ -18,7 +18,9 @@
     its path:line, its suggestion verbatim; an Approve, a bot's review and an outsider's
     review start nothing and post nothing. On the other labels the outcome is the issue
     comment's. Every row's record stays on the issue, and the PR gets at most one line.
-    Last, which pull request's feedback belongs to an issue at all (Resolve-PRIssue).
+    Then which pull request's feedback belongs to an issue at all (Resolve-PRIssue). Last,
+    what counts as the owner's decision when the review judges a change that is hard to undo
+    (Format-OwnerDecisionRule, #742): by who opened the issue and under whose name an answer is.
 
     A held pull request is starting material, written straight into the fake GitHub and
     the remote (Add-HeldPullRequest): no row runs an implement, review or ship round. The
@@ -317,5 +319,32 @@ Describe 'Decision: which pull request feedback counts' {
         @{ Entry = [pscustomobject]@{ body = 'x'; path = 'a.md'; line = $null }; Header = "`na.md" }
     ) {
         & $Mod { param($e) Format-FeedbackWhere -Entry $e } $Entry | Should -Be $Header
+    }
+}
+
+Describe 'Decision: what the owner decided in an issue' {
+    BeforeAll {
+        $script:Body = "**Goal**: Tidy the shop.`n**Requirements**:`n1. Drop the old orders.`n**Acceptance Criteria**:`n- [ ] The old orders are gone.`n`n<!-- AGENT-BRIEF:BEGIN -->`nThe brief drops the carts.`n<!-- AGENT-BRIEF:END -->"
+    }
+    It '<Case> → <Counts>' -ForEach @(
+        @{ Case = 'an issue a person opened';                     Counts = 'Drop the old orders', 'The old orders are gone'; Not = 'drops the carts', 'Tidy the shop' }
+        @{ Case = 'an issue the App opened';                      Login = 'agent[bot]'; Type = 'Bot'; Association = 'NONE'; Counts = 'none' }
+        @{ Case = 'an issue a hand-run orchestrator opened';      Tail = "`n`nParent: #7"; Counts = 'none' }
+        @{ Case = 'an issue an outsider opened';                  Association = 'CONTRIBUTOR'; Counts = 'none' }
+        @{ Case = 'an answer under the owner''s name';            Type = 'Bot'; Decided = 'octo'; Counts = 'Which orders? → The old ones' }
+        @{ Case = 'an answer refine gave itself';                 Type = 'Bot'; Decided = 'refine'; Counts = 'none' }
+        @{ Case = 'an owner answer inherited from the parent';    Type = 'Bot'; Inherited = '- Which orders? → The old ones (#7)'; Counts = 'The old ones (#7)' }
+        @{ Case = 'a comment of the owner';                       Type = 'Bot'; Comment = 'Delete them all.'; Counts = 'Delete them all.' }
+    ) {
+        $text = & (Get-Module Orchestrator) { param($r, $body)
+            $issue = [pscustomobject]@{ body = "$body$($r.Tail)"; login = "$(if ($r.Login) { $r.Login } else { 'octo' })"
+                type = "$(if ($r.Type) { $r.Type } else { 'User' })"; association = "$(if ($r.Association) { $r.Association } else { 'OWNER' })" }
+            Format-OwnerDecisionRule -Body $issue.body -Headings (Get-IssueHeadings) -PersonOpened (Test-PersonOpenedIssue -Issue $issue -AppSlug 'agent') `
+                -Decided @(if ($r.Decided) { [pscustomobject]@{ text = 'Which orders?'; decision = 'The old ones'; decided_by = $r.Decided } }) `
+                -Inherited "$($r.Inherited)" -Comments @(if ($r.Comment) { [pscustomobject]@{ login = 'octo'; body = $r.Comment } })
+        } $____Pester.CurrentTest.Data $script:Body
+        if ($Counts -eq 'none') { $text | Should -Be 'none' }
+        foreach ($part in @($Counts)) { $text.Contains($part) | Should -BeTrue -Because $text }
+        foreach ($part in @($Not | Where-Object { $_ })) { $text.Contains($part) | Should -BeFalse -Because $text }
     }
 }

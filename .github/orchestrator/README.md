@@ -175,7 +175,7 @@ flowchart LR
 | no label | refining it (starts when the issue is opened) | nothing |
 | `human:decision` | waiting on questions listed in the issue, each with a recommended answer (A), two alternatives (B, C) and "other" | reply in a comment: `ok` accepts every recommendation; `1B`, `2C` or `2: your own words` answer one question |
 | `agent:backlog` → `agent:implementing` → `agent:reviewing` | building, reviewing and shipping it — `agent:backlog` starts it | nothing; comments you add are passed to the agent |
-| `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) — set by ship, replacing `agent:reviewing` | approve and merge the PR — the issue then ships on its own; or comment on the issue or the PR, or review the PR (§ Feedback on a pull request) — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
+| `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) or files outside the agent's write allowlist, or is hard to undo (§ What merges without you) — set by ship, replacing `agent:reviewing` | approve and merge the PR — the issue then ships on its own; or comment on the issue or the PR, or review the PR (§ Feedback on a pull request) — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
 | `agent:failed` | stopped after 3 failed attempts, each listed in the issue's **Attempts** section | fix it hands-on or explain what to change, then comment — any comment (e.g. `retry`) starts a new round of 3 attempts |
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
 | `agent:split` | not building it: the issue was split into child issues, and the children are built instead (§ After a split) | nothing; work on the children |
@@ -194,7 +194,7 @@ flowchart LR
   been quiet for `StuckAfterMinutes`, at `human:decision`, `human:approval` or `agent:failed`
   alike, up to `MaxReconcile` times, then `agent:failed` with a message. In a rare case a
   message arrives twice; it never stays away.
-- **Failures retry themselves.** Test failures, review rejections, red CI (with its log) and
+- **Failures retry themselves.** Test failures, review rejections, approvals that are not proven, red CI (with its log) and
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.
 - **Labels are the orchestrator's, not yours.** Write issues without labels. Refine sets
@@ -279,6 +279,28 @@ owner comment on issue n, routed by the same rules as a comment on the issue (#5
   holds no secret and no checkout: it only dispatches the orchestrator (`stage=feedback`) on the
   default branch, which checks the review again over GitHub's API before it routes it. A PR
   conversation comment always runs the default branch's workflow.
+
+### What merges without you
+
+A green pull request merges by itself only when its changes are proven and nothing in it waits for
+you. The orchestrator decides both from the lists in the review's checked answer
+(`.agents/skills/review/answer.schema.json`), never from the words of its report.
+
+- **Before the review** it gathers what a reviewer cannot see in the diff: every test the change
+  removes and every silenced check it adds (`noqa`, `type: ignore`, a skipped test), and which of
+  the changed tests under `tests/app/` also pass on the default branch's `src/`. A comparison that
+  cannot be made fails the attempt; `OldCodeTestTimeoutSeconds` in `lib/Config.ps1` is its limit.
+- **An approval goes back to implement** (`🤖❌ Review Not Proven`, one failed attempt) when an
+  acceptance criterion has no proof or is left out, when its only proof is a test that also passes
+  on the old code — unless the criterion asks for behaviour to stay the same — or when a listed
+  test or check has no reason. The comment names each one.
+- **An approval is held at `human:approval`** when the change is hard to undo: stored data is
+  deleted or can no longer be read; something is sent, published or paid outside the project;
+  access, sign-in or permissions change; or a feature goes that no criterion asks to remove. The
+  hold comment names it beside any protected file.
+- **What you decided is not asked twice.** Your comments, your answers, and the requirements and
+  criteria of an issue you opened count as your decision. What an agent wrote does not: refine's own
+  decisions, the brief, the plan, or an issue the orchestrator opened.
 
 ### After a split
 
