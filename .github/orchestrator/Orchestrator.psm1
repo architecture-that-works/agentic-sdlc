@@ -22,6 +22,8 @@
         TemplateVersion what a template version is and which one a project takes — pure,
                        shared with update.ps1 — for the shared read and setup's claim
         lib/GitHub     labels, lanes, comments, board, issue-body carrier sections
+        lib/ReviewEvidence what the review is given beside the patch: weakened tests, and
+                       the changed tests that also pass on the old code
         lib/Reconcile  re-entry (Restart-Issue) and the hourly check over stuck states
         engines/       the adapter the Engine setting names (engines/Claude.ps1 for
                        'claude'): Invoke-EngineTask, the one function that starts a
@@ -42,6 +44,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\TemplateRecord.ps1"
 . "$PSScriptRoot\TemplateVersion.ps1"
 . "$PSScriptRoot\lib\GitHub.ps1"
+. "$PSScriptRoot\lib\ReviewEvidence.ps1"
 
 # engines — the adapter of the engine the Engine setting names. The setting is
 # lowercase ('claude') and the file PascalCase (Claude.ps1), and the runners' file

@@ -7,7 +7,7 @@
     temporary repository and asserts the headings in order, or the error that names the
     file. Then refine's heading gate, Add-MissingIssueHeadings: one row per body, the
     body it comes back as. Last, Get-IssueSectionLines: one row per body, the line range
-    of each list section. All are private, so each row calls them in the module's scope.
+    of each list section, and Get-IssueCriteria: the checkbox items of its criteria. All are private, so each row calls them in the module's scope.
 #>
 
 BeforeAll {
@@ -158,5 +158,17 @@ Describe 'Decision: where each list section of a body sits' {
         $ranges = @(& (Get-Module Orchestrator) { param($b, $h) Get-IssueSectionLines -Body $b -Headings $h } $Body $script:Sections)
 
         (($ranges | ForEach-Object { "$($_.Name)=$($_.Start)..$($_.End)" }) -join '; ') | Should -Be $Expected
+    }
+}
+
+Describe 'Decision: the acceptance criteria of an issue body' {
+    It '<Case>' -ForEach @(
+        @{ Case = 'each checkbox item, ticked or not, a wrapped one joined'; Expect = @('It greets', 'It logs every visit')
+           Body = "**Requirements**:`n1. Greet`n**Acceptance Criteria**:`n- [ ] It greets`n- [x] It logs`n  every visit`n`n<!-- AGENT-STATE:BEGIN -->`n- [ ] not a criterion" }
+        @{ Case = 'none when the section has no checkbox'; Expect = @(); Body = "**Acceptance Criteria**:`nIt greets" }
+        @{ Case = 'none when only the placeholder stands there'; Expect = @(); Body = "**Acceptance Criteria**:`n- [ ] _(not yet stated)_" }
+        @{ Case = 'none when the body has no such section'; Expect = @(); Body = "Please greet.`n- [ ] a task" }
+    ) {
+        & (Get-Module Orchestrator) { param($b) Get-IssueCriteria -Body $b -Headings (Get-IssueHeadings) } $Body | Should -Be $Expect
     }
 }

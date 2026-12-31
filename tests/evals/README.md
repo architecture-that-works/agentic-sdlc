@@ -16,10 +16,11 @@ against fixed cases. Neither repeats the other.
 **What each eval checks** — there is one per stage that has a checked outcome, each with
 its stored cases:
 
-- **Review** runs the review skill on an issue plus a change, three times per case. The
-  verdict, read the way the review stage reads it (the checked `verdict` field of the engine
-  function's `Answer`, under `.agents/skills/review/answer.schema.json`), is right in all
-  three runs: approve `clean`, reject `planted-bug`.
+- **Review** runs the review skill on an issue plus a change, with the evidence the orchestrator
+  gathers before a review, three times per case. Its ending is right in all three runs: `merge`,
+  `back` (to implement) or `held` (for the owner). The evidence text and the ending come from the
+  review stage's own functions (`.github/orchestrator/stages/Review.ps1`), on the checked answer
+  under `.agents/skills/review/answer.schema.json`, so an approval with a gap reads as `back`.
 - **Refine** runs refine's questioning (`Invoke-Questioning -Trace`) on an under-specified
   issue, in one `pwsh` call through the module. Every tool the case expects was called; every
   open question has a recommendation and two alternatives; the agent brief names no source
@@ -53,11 +54,15 @@ the engine-task time limit, so it runs on the `Refine` task's model and the
 Never write a model ID, the CLI's name or a CLI flag in `tests/evals/`. Without `pwsh`,
 an eval fails rather than skips: a skipped gate reports green.
 
-**Review cases come in twins.** A case with a defect is added together with a clean twin
-that differs only in the defect — the same issue, tests and change, one line apart
-(`test_the_review_cases_are_twins` holds the rule). Approving one and rejecting the other
-can only be explained by that line. A new pair comes from a change a reviewer really got
-wrong, not from an invented one.
+**Review cases come in twins.** A planted case is added together with a clean twin (its `twin`
+field) that differs only in what is planted — the same issue and change, one line apart
+(`test_the_review_cases_are_twins` holds the rule). Two different endings can only be
+explained by that line. An evidence field differs only where that line causes it; the one
+exception is a change the owner decided, whose twin is the same change without the decision.
+Planted cases may share a twin. One planted case stands for each way a change can fail to be
+proven: a criterion not met, a test that proves nothing, a test removed without a reason, stored
+data made unreadable, unchecked input from a user (#742). Any further pair comes from a change a
+reviewer really got wrong, not from an invented one.
 
 **Adding an eval**
 

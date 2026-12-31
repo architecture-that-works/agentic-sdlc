@@ -9,7 +9,7 @@ description: Use when validating a pull request, running the fix loop on review 
 
 Prevents defects, architectural drift and bloat from reaching `main`. Review a change like the senior developer who will be paged when it breaks: read the connected code, not only the diff; report only findings with a concrete case; propose the smallest fix. Order of importance: correct, safe, holds under load, tested, fast, lean. Lean still matters — every extra line must be read, tested and fixed later. Implement and review share one standard — `.agents/skills/implement/REFERENCE.md` § Coding Principles. Review catches what breaks them or the correctness bar; it never undoes a choice made by them.
 
-**Primary artifact:** A verdict a busy human understands in one read, with numbered findings that each carry their own fix — all resolved or escalated before `ship`.
+**Primary artifact:** A verdict a busy human understands in one read, with numbered findings that each carry their own fix — all resolved or escalated before `ship` — and the lists that prove it: a change merges without a person only on proof.
 
 See [REFERENCE.md](REFERENCE.md) for the finding categories and their severities, the verdict
 rule, the fix loop and escalation. See [EXAMPLES.md](EXAMPLES.md) for worked reviews (a BLOCK
@@ -38,12 +38,13 @@ fixed in one round, a clean approval, escalation after three rejections).
 - `TEMPLATE.md` § Architectural Constraints (inherited) and `CONTEXT.md` (the project's own) — the constraints for Senior Architect enforcement
 - Blast-radius report from `architect` (if available)
 - The issue's Architecture Impact § Placement and § Purpose risks (from `architect`) and the PR description's `Placement deviation:` items under Issues discovered (from `implement`'s answer) — the placement check in Step 2
+- The evidence the orchestrator gathered: the numbered acceptance criteria (`C1`…), the removed tests and added silenced checks (`W1`…), the new or edited tests that also pass on the old code, and what the owner decided. By hand, read them from the diff and the issue yourself
 - The `### Docs read` list in the issue's Implementation Plan — the docs practices the change follows
 
 ## Primary Outputs
 
-- Review answer: two fields, defined by [answer.schema.json](answer.schema.json) — `verdict` (`approved` or `rejected`) and `report` (markdown: numbered three-part findings, most important first)
-- In the orchestrator: `approved` proceeds to `ship`; `rejected` returns the issue to `implement` with the findings; a run that gives no valid answer is a failed attempt, never a rejection
+- Review answer: five fields, defined by [answer.schema.json](answer.schema.json) — `verdict` (`approved` or `rejected`), `report` (markdown: numbered three-part findings, most important first) and the lists `criteria`, `accounted` and `needs_owner` (Step 4)
+- In the orchestrator: `approved` proceeds to `ship` when every criterion is proven and every listed item accounted for, and otherwise returns the issue to `implement`; `ship` holds an approval with a `needs_owner` entry for the owner; `rejected` returns the issue to `implement` with the findings; a run that gives no valid answer is a failed attempt, never a rejection
 - Escalation when the rejection budget is spent (the issue lands on `agent:failed`)
 
 ## Core Pattern
@@ -59,7 +60,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 ### Step 2 — Look for, in this order
 
 1. **Bug** — wrong result, crash, missed edge case (empty, zero, last item, rounding, time zones), a caller broken by the change, a fix in one caller while the shared function stays broken.
-2. **Risk** — security (injection, weak randomness, secrets, missing checks on input from users), data loss (errors swallowed, writes in the wrong order, no transaction).
+2. **Risk** — security (injection, weak randomness, secrets, missing checks on input from users), data loss through a defect (errors swallowed, writes in the wrong order, no transaction). A deliberate change that is hard to undo is not a finding: it is a `needs_owner` entry (Step 4).
 3. **Scale** — fine for one user, wrong for many: check-then-write races, work repeated by every process, lists that only grow, a query per item, O(n²) on big input.
 4. **Missing test** — risky new logic (a branch, a parser, money, security, data writes, a bug fix) with no test that fails when it breaks. One good test, not coverage.
 5. **Speed** — big slowdowns are problems; small wins are suggestions.
@@ -77,9 +78,15 @@ Plus the governance checks — the constraints in `TEMPLATE.md` and `CONTEXT.md`
 - Propose the smallest fix that works. Prefer fixes that delete code. Never add layers, frameworks or config the problem does not need.
 - No style taste, no "consider", no vague worries. Lint and format belong to the `ruff` gate.
 
-### Step 4 — Report
+### Step 4 — Prove, then report
 
-The answer has two fields ([answer.schema.json](answer.schema.json)); the engine checks it, and the orchestrator reads only `verdict`:
+The answer has five fields ([answer.schema.json](answer.schema.json)); the engine checks it, and the orchestrator decides from `verdict` and the three lists, never from the report's words. Fill the lists whatever the verdict:
+
+- `criteria` — every acceptance criterion under its id, with what proves it: a named test that fails when the criterion is not met, or a file and line you read that meets or enforces it (a setting, a check, a document). Write `not_proven` when you found neither; never name a proof you did not read. A test on the list of tests that also pass on the old code proves nothing new: look for another proof, and when there is none, name the test as it is or write `not_proven`. Never cite its lines, or the lines it was meant to test, as a file proof instead. Only a criterion that itself asks for behaviour to stay the same (`asks_unchanged`) is proven by such a test.
+- `accounted` — each listed removed test or added silenced check whose reason you accept, in one line: the behaviour is gone because a criterion removes it, another test covers it (name it), the tool is wrong on that line. Look for the reason in the diff, the issue and the pull request. No good reason: leave it out, and make it a finding.
+- `needs_owner` — each deliberate change that is hard to undo, by the kinds the schema lists. Ask: once this has run, can a revert bring back what was there? Leave out what the owner decided, by the section that says so; a design choice; and a defect, which is a finding. Data lost by mistake is BLOCK; data the change means to delete, or can no longer read, is an entry, and does not by itself reject the change.
+
+And the two fields people read:
 
 - `verdict` — `approved` or `rejected`, by the verdict rule below.
 - `report` — the review in markdown, posted to the issue as written.
@@ -128,6 +135,9 @@ Severity is the reviewer's internal rule for the verdict and the findings it nam
 **Context sensitivity:** Low for individual commit reviews. High for the fix loop — each round should start from a compact context to avoid compounding drift.
 
 ## Common Mistakes
+
+**An approval with a gap.**
+An approval that leaves a criterion out, or an item without a reason, goes back to `implement` like a rejection. When something is not proven, reject and say in a finding what proof is missing.
 
 **Reviewing stale diff.**
 Always review the current diff, not an earlier snapshot. A fix may have already resolved the finding.

@@ -19,11 +19,13 @@ Any of:
   a caller broken by a changed signature or return value, a fix applied in one caller while the
   shared function stays broken
 - **Risk:** injection, weak randomness, a hardcoded secret or credential (any literal string),
-  missing checks on input from users or other trust boundaries, data loss (errors swallowed,
-  writes in the wrong order, no transaction)
+  missing checks on input from users or other trust boundaries, data loss through a defect
+  (errors swallowed, writes in the wrong order, no transaction). A deliberate change that is hard
+  to undo is a `needs_owner` entry, not a finding (SKILL § Step 4)
 - **Scale:** breaks at the expected load — a check-then-write race, state that must be shared
   but is per-process, lists or caches that only grow, a query per item on a big input
-- An acceptance criterion in the linked issue not met, or listed under `Left undone:`
+- An acceptance criterion in the linked issue not met, not proven, or listed under `Left undone:`
+- A removed test or an added silenced check with no good reason
 - Governance (automatic elevation, see below): violates a `TEMPLATE.md` or `CONTEXT.md` Architectural
   Constraint; introduces a circular dependency (`architect` report); mocks an internal
   collaborator; adds a `src/<domain>/` without a Module Map row; adds an unpinned or unvetted
@@ -94,8 +96,16 @@ initial severity. Constraints established in `refine` are not negotiable.
 | Only findings on what the issue did not ask for (SKILL § Step 4) | `approved` | `What this change does:`; they stay unnamed findings or proposed follow-ups |
 | None | `approved` | `What this change does:`, then `Looks good.` |
 
-The two fields are defined once, in [answer.schema.json](answer.schema.json); the review
+The five fields are defined once, in [answer.schema.json](answer.schema.json); the review
 stage and the review eval both pass it to the engine, which checks the answer.
+
+What an `approved` verdict leads to is decided from the lists (`stages/Review.ps1`):
+
+| `criteria`, `accounted` | `needs_owner` | Ending |
+|---|---|---|
+| A criterion `not_proven`, left out, or proven only by a test that also passes on the old code; or a listed item left out | any | back to `implement`, a failed attempt |
+| All proven and accounted for | an entry | held at `human:approval`, the entry named |
+| All proven and accounted for | empty | merged, unless `ship` holds it for another reason |
 
 A waiver is one line inside the finding — `Waived: the fix is a new module for a two-line
 gain` — never a silent drop.
@@ -106,7 +116,8 @@ gain` — never a silent drop.
 
 The loop is the orchestrator's implement ↔ review bounce; there is no separate fixer agent.
 
-1. `rejected` posts the report to the issue as a signal comment and sets `agent:implementing`.
+1. `rejected` posts the report to the issue as a signal comment and sets `agent:implementing`;
+   so does an approval that is not proven, with a comment that names each gap.
    A run that ends without a valid answer is a failed attempt, not a rejection.
 2. `implement` reads the signal history, fixes the root cause once (`implement` § Before you
    write), runs the suite, pushes.
