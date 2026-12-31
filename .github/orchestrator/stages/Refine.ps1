@@ -807,15 +807,18 @@ You MUST obey these rules from .agents/skills/refine/SKILL.md:
            the owner's when it is costly to change later or a user sees it: how
            stored data is named, laid out or structured; the names and shape of
            a command, page or file the user works with; which outside service or
-           package is used. Such a left-open choice counts as answered, and is
-           not asked again, when the issue, an ADR, `CONTEXT.md` or an
-           Architectural Constraint settles it, or when the project's existing
-           code already does the same kind of thing one way: follow that and
-           record it in `decided_questions[]` with the evidence. Ask only when
-           the choice is new or would depart from the pattern. Put every choice
-           you ask in `open_questions[]` with your recommendation; the evidence
-           goes there. Every other choice stays with you, and a choice inside
-           the code that no user sees is never a question.
+           package is used. So is a choice that needs the owner's judgement on
+           taste, policy, strategy or deadlines, also when it falls outside
+           those three groups: for example what counts as the owner's decision,
+           or when a new mode takes effect. Such a left-open choice counts as
+           answered, and is not asked again, when the issue, an ADR,
+           `CONTEXT.md` or an Architectural Constraint settles it, or when the
+           project's existing code already does the same kind of thing one way:
+           follow that and record it in `decided_questions[]` with the evidence.
+           Ask only when the choice is new or would depart from the pattern. Put
+           every choice you ask in `open_questions[]` with your recommendation;
+           the evidence goes there. Every other choice stays with you, and a
+           choice inside the code that no user sees is never a question.
 
   Rule 2 — ALWAYS RECOMMEND, WITH ALTERNATIVES. Every open question carries
            your recommended answer in `decision` ("<option> — because <reason>")
