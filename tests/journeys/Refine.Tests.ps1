@@ -1309,7 +1309,7 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
-    It 'plans with read-only tools on the plan turn budget, writes the checked plan, and posts the proposal note for its paths outside the writable ones' {
+    It 'plans with read-only tools on the plan turn budget, writes the checked plan, and posts the proposal note for its paths that wait' {
         $outside = '.github/workflows/orchestrator.yml'
         @(Get-OrchestratorSetting -Name WritablePaths | Where-Object { $outside -like $_ }) | Should -BeNullOrEmpty -Because "the journey needs a path outside WritablePaths"
         Add-FakeIssue -Number 14 -Title 'Run the orchestrator on a schedule' -Body (New-IssueBody)
@@ -1332,12 +1332,33 @@ Describe 'Refine journey' {
         $call[0].Schema | Should -Be $schema
         (Get-FakeIssue 14).Body | Should -Match ([regex]::Escape("## Implementation Plan`n`n$plan"))
         $headings = Get-FakeCommentHeadings 14
-        $headings | Should -Contain '🤖 Proposal — this plan changes files outside the agent write allowlist'
+        $headings | Should -Contain '🤖 Proposal — this plan changes files that wait for your approval'
         @($headings | Where-Object { $_ -like '🤖⏸*' }) | Should -BeNullOrEmpty
         $note = @(Get-FakeComments 14 | Where-Object { $_.Body -like '🤖 Proposal*' })[0].Body
-        $note | Should -Match ([regex]::Escape("- ``$outside``"))
+        $note | Should -Match ([regex]::Escape("- ``$outside`` — protected in every mode"))
         $note | Should -Not -Match 'src/main\.py'
         @((Get-CarrierState 14).proposed_paths) | Should -Be @($outside)
+        Assert-JourneyClean
+    }
+
+    It 'announces in the proposal note only what the merge mode <Mode> makes ship hold' -ForEach @(
+        @{ Mode = 'auto';   Waits = @('.github/workflows/ci.yml') }
+        @{ Mode = 'manual'; Waits = @('src/main.py', 'README.md', '.github/workflows/ci.yml') }
+    ) {
+        $env:MERGE_MODE = $Mode
+        Add-FakeIssue -Number 16 -Title 'Run the orchestrator on a schedule' -Body (New-IssueBody)
+        Add-RefineEstimate
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer -Paths @('src/main.py', 'README.md', '.github/workflows/ci.yml'))
+
+        $null = Invoke-Orchestration -IssueNumber 16 -From refine
+
+        Get-FakeStateLabel 16 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 16)
+        @((Get-CarrierState 16).proposed_paths) | Should -Be $Waits
+        $note = @(Get-FakeComments 16 | Where-Object { $_.Body -like '🤖 Proposal*' })[0].Body
+        @([regex]::Matches($note, '(?m)^- `(.+?)`') | ForEach-Object { $_.Groups[1].Value }) | Should -Be $Waits
+        $note -match '`MERGE_MODE` is `manual`' | Should -Be ($Mode -eq 'manual')
         Assert-JourneyClean
     }
 

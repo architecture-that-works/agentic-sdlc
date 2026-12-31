@@ -2068,6 +2068,31 @@ function Invoke-GhWrite {
     return $out
 }
 
+# The text of file -Path at -Ref (a branch or a commit) over REST, $null when the file does
+# not exist there: GitHub's 404 is an answer, read from the HTTP status line and never asked
+# again. Any other failure throws read_failed after Invoke-GhRetry's attempts, and so does an
+# answer without a 200: a file that was not read never passes as an absent or an empty one.
+function Read-RepositoryFile {
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Ref)
+    $step = "read $Path at $Ref"
+    $url  = "repos/$KanbanRepo/contents/$($Path)?ref=$([uri]::EscapeDataString($Ref))"
+    $read = @{ Out = @() }
+    $null = Invoke-GhRetry -Description $step -StopWhen { (Get-HttpStatus -Output ($read.Out -join "`n")) -eq 404 } -Block {
+        $read.Out = @(gh api --include -H 'Accept: application/vnd.github.raw+json' $url 2>&1)
+        $read.Out
+    }
+    $failed = $LASTEXITCODE -ne 0
+    $global:LASTEXITCODE = 0
+    $status = Get-HttpStatus -Output ($read.Out -join "`n")
+    if ($failed -and $status -eq 404) { return $null }
+    if ($failed -or $status -ne 200) {
+        Stop-Stage -Outcome read_failed -Message "Could not $step after $script:GhRetryMaxAttempts attempts:`n$(($read.Out -join "`n").Trim())"
+    }
+    # The headers end at the first empty line; gh's error-stream text is never the file's.
+    $text = @($read.Out | Where-Object { $_ -is [string] }) -join "`n"
+    return ($text -split '\r?\n\r?\n', 2)[1]
+}
+
 # ── A second sign-in (#665) ───────────────────────────────────────────────────
 # The implement job signs in again after its build step (orchestrator.yml app-token-save).
 # Its last step asks GitHub whether the first token is still accepted, and pushes with the
@@ -2699,21 +2724,68 @@ function Format-CodeOwnersLines {
     return $lines
 }
 
+# Decision: the lines of -Text (a CODEOWNERS file's text) as { Pattern; Owners }, in file
+# order. Comment lines and text after ` #` are not read, `\ ` is a space inside a pattern, and
+# a line GitHub does not support (a pattern with `!` in front, `[ ]` or `\#`) is skipped.
+function ConvertFrom-CodeOwnersText {
+    param([string]$Text = '')
+    foreach ($line in @($Text -split '\r?\n')) {
+        $body = ($line -replace '(^|\s)#.*$', '').Trim()
+        if (-not $body) { continue }
+        $tokens = @($body -split '(?<!\\)\s+')
+        if ($tokens[0] -match '^!|[\[\]]|\\#') { continue }
+        [pscustomobject]@{ Pattern = $tokens[0]; Owners = @($tokens | Select-Object -Skip 1) }
+    }
+}
+
 # Decision: the owners -Text (a CODEOWNERS file's text) gives -Entry, none when it has no
 # owner. As GitHub reads the file, the last line whose pattern covers the entry decides it,
 # also when that line names no owner. A line covers an entry when its pattern, a leading `/`
 # dropped, is the entry's pattern, a folder (`dir/`) above it, or the catch-all `*` / `**`.
-# Comment lines and text after ` #` are not read.
 function Get-LastMatchOwners {
     param([string]$Text = '', [Parameter(Mandatory)][string]$Entry)
     $want = ConvertTo-CodeOwnersPattern -Entry $Entry
     $owners = @()
-    foreach ($line in @($Text -split '\r?\n')) {
-        $body = ($line -replace '(^|\s)#.*$', '').Trim()
-        if (-not $body) { continue }
-        $tokens = @($body -split '\s+')
-        $p = $tokens[0].TrimStart('/')
-        if ($p -in @('*', '**') -or $p -eq $want -or ($p.EndsWith('/') -and $want.StartsWith($p))) { $owners = @($tokens | Select-Object -Skip 1) }
+    foreach ($line in @(ConvertFrom-CodeOwnersText -Text $Text)) {
+        $p = $line.Pattern.TrimStart('/')
+        if ($p -in @('*', '**') -or $p -eq $want -or ($p.EndsWith('/') -and $want.StartsWith($p))) { $owners = $line.Owners }
+    }
+    return $owners
+}
+
+# Decision: the regular expression of one CODEOWNERS pattern, by GitHub's rules (gitignore's,
+# case-sensitive). A `/` in front or inside anchors it to the root; without one it matches at
+# any depth. `dir/` covers everything below the folder and `dir/*` its direct children only;
+# any other pattern covers the path it names and, when that is a folder, everything below it.
+function ConvertTo-CodeOwnersRegex {
+    param([Parameter(Mandatory)][string]$Pattern)
+    $body = $Pattern.Trim('/')
+    if (-not $body) { return '(?!)' }   # `/` alone matches nothing
+    $start = if ($Pattern.TrimEnd('/').Contains('/')) { '^' } else { '^(?:.*/)?' }
+    $end   = if ($Pattern.EndsWith('/')) { '/.+$' } elseif (($body -split '/')[-1] -eq '*') { '$' } else { '(?:/.*)?$' }
+    $middle = [regex]::Replace($body, '^\*\*/|/\*\*/|/\*\*$|\*\*|\*|\?|\\.|[^*?\\/]+|.', {
+        param($token)
+        switch -CaseSensitive ($token.Value) {
+            '**/'   { '(?:.*/)?' }
+            '/**/'  { '/(?:.*/)?' }
+            '/**'   { '/.+' }
+            '**'    { '.*' }
+            '*'     { '[^/]*' }
+            '?'     { '[^/]' }
+            default { [regex]::Escape(($_ -replace '^\\(.)', '$1')) }
+        }
+    })
+    return "$start$middle$end"
+}
+
+# Decision: the owners -Text (a CODEOWNERS file's text) gives the changed file -Path, none
+# when it has none. As in Get-LastMatchOwners the last matching line decides, also when it
+# names no owner; here each pattern is matched as GitHub matches a real path.
+function Get-PathOwners {
+    param([string]$Text = '', [Parameter(Mandatory)][string]$Path)
+    $owners = @()
+    foreach ($line in @(ConvertFrom-CodeOwnersText -Text $Text)) {
+        if ($Path -cmatch (ConvertTo-CodeOwnersRegex -Pattern $line.Pattern)) { $owners = $line.Owners }
     }
     return $owners
 }

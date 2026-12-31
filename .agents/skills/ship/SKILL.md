@@ -135,8 +135,9 @@ git commit -m "docs: record Module Map rows and deferrals for #<issue>"
 git push   # to the feature branch — the PR carries it
 ```
 
-These files are governance paths, so a PR that touches them is held at `human:approval` for
-the owner's merge.
+`TEMPLATE.md` waits for the owner's merge in every merge mode; `CONTEXT.md` and
+`.out-of-scope.md` wait in `controlled` (the default) and `manual`, and merge without the owner in
+`auto` (`.github/orchestrator/README.md` § What merges without you).
 
 ## Quick Reference
 

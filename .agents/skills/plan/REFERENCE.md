@@ -93,8 +93,9 @@ radius is wide or questions are open.
 - The implementation touches only bounded contexts the agent is authorised to modify
 - No external credentials or approvals are required
 
-A merge the owner must approve is never planned: ship holds the PR at `human:approval` when its
-diff touches governance files or paths outside `WritablePaths`.
+A merge the owner must approve is never planned: ship holds the PR at `human:approval` when the
+project's merge mode or a protected change keeps it for the owner (`.github/orchestrator/README.md`
+§ What merges without you).
 
 ### Issue body template
 

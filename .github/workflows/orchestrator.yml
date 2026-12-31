@@ -229,6 +229,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}
+          MERGE_MODE: ${{ vars.MERGE_MODE }}
           GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
@@ -303,6 +304,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}
+          MERGE_MODE: ${{ vars.MERGE_MODE }}
           GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
@@ -446,6 +448,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}
+          MERGE_MODE: ${{ vars.MERGE_MODE }}
           GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
@@ -535,6 +538,7 @@ jobs:
           KANBAN_ISSUE: ${{ steps.resolve.outputs.issue_number }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}
+          MERGE_MODE: ${{ vars.MERGE_MODE }}
           GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
@@ -566,6 +570,7 @@ jobs:
           FIRST_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_TOKEN: ${{ steps.app-token-save.outputs.token }}
           GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}
+          MERGE_MODE: ${{ vars.MERGE_MODE }}
           GH_APP_SLUG: ${{ steps.app-token-save.outputs.app-slug }}
         run: |
           # Goes on with a build that outlasted its sign-in: saves its work and restarts it, or
@@ -577,7 +582,7 @@ jobs:
 
   # ── Ship (manual) — merge one issue's PR ─────────────────────────────────────
   # The orchestrator ships in-process after review approves; this is the owner's manual
-  # override, so dispatching it is the approval. The governance hold still applies.
+  # override of the wait for a review. Every hold still applies, the merge mode's included.
   ship:
     name: Ship an issue's PR
     if: github.event_name == 'workflow_dispatch' && inputs.stage == 'ship'
@@ -623,6 +628,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}
+          MERGE_MODE: ${{ vars.MERGE_MODE }}
           GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |

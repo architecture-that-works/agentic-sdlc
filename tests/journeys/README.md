@@ -229,7 +229,7 @@ the orchestrator, never from a copy:
 BeforeAll   { . (Join-Path $PSScriptRoot 'Journey.ps1') }
 BeforeEach  { $script:repo = Start-Journey -Name 'Build: held for the owner' }
 AfterEach   { Stop-Journey $script:repo }
-It 'holds a change to a governance file for the owner' {
+It 'holds a change to the glossary for the owner' {
     Add-FakeIssue -Number 12 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 12) -Labels 'agent:backlog'
     Add-EngineResult -Task ImplementSmall -Edits @{ 'CONTEXT.md' = '...' } -Answer (New-ClosingNote -Implemented 'Named the journeys')
     Add-EngineResult -Task CommitMessage -Reply 'docs(#12): name the journeys'

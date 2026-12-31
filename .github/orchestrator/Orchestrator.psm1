@@ -22,6 +22,8 @@
         TemplateVersion what a template version is and which one a project takes — pure,
                        shared with update.ps1 — for the shared read and setup's claim
         lib/GitHub     labels, lanes, comments, board, issue-body carrier sections
+        lib/MergeRules what merges without the owner: the merge mode, and what it makes
+                       of a changed path and of a changed project manifest
         lib/ReviewEvidence what the review is given beside the patch: weakened tests, and
                        the changed tests that also pass on the old code
         lib/Reconcile  re-entry (Restart-Issue) and the hourly check over stuck states
@@ -44,6 +46,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\TemplateRecord.ps1"
 . "$PSScriptRoot\TemplateVersion.ps1"
 . "$PSScriptRoot\lib\GitHub.ps1"
+. "$PSScriptRoot\lib\MergeRules.ps1"
 . "$PSScriptRoot\lib\ReviewEvidence.ps1"
 
 # engines — the adapter of the engine the Engine setting names. The setting is

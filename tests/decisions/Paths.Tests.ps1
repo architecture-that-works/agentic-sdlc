@@ -1,13 +1,15 @@
 #Requires -Version 7.0
 <#
-    Decision table — what happens to a path the agent changes: merged without the owner
-    (inside WritablePaths, outside GovernancePaths), held for the owner (a governance
-    file, or a proposal outside WritablePaths), never staged (the secrets denylist), or
-    reverted (the retired ISSUES.md, never an implement run's stand-in for follow-ups).
-    One row per class of path and per boundary, named in the row (an exact name or a glob
-    of a list, a near-miss of the denylist); each row calls the decision, Get-PathClass,
-    in the module's scope on one path of its class, and asserts what it is. The Build
-    journey carries each outcome end to end: the label, the hold comment, the denylist
+    Decision table — what happens to what the agent changes (#743). A changed path, by the
+    merge mode: merged without the owner, held for the reasons named, never staged (the
+    secrets denylist), or reverted (the retired ISSUES.md, never an implement run's stand-in
+    for follow-ups). One row per class of path and per boundary, named in the row (an exact
+    name or a glob of a list, a near-miss of the denylist); each row calls the decision,
+    Get-PathHold, in the module's scope on one path of its class. A row with no Mode has none
+    set. Below it: the merge mode a raw value sets (Get-MergeMode), what a changed
+    pyproject.toml or uv.lock adds (Compare-ProjectManifest, each text through ship's one
+    TOML reader), and the hold decision over all of it (Get-HoldDecision). The Build
+    journey carries the outcomes end to end: the label, the hold comment, the denylist
     comment, and what reached the default branch.
 
     The paths lists are written once, in lib/Config.ps1 ($OrchestratorConfig); the rows
@@ -17,51 +19,77 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
 
-    # What -Path is, as Get-PathClass decides it: its Governance, Proposal, Denied and Backlog flags.
+    # What the raw merge mode -Mode makes of -Path, with -CodeOwners the default branch's
+    # CODEOWNERS text: the reasons it waits, in one line, or 'merged'.
     function Get-PathOutcome {
-        param([Parameter(Mandatory)][string]$Path)
-        return InModuleScope Orchestrator -Parameters @{ Path = $Path } { param($Path) Get-PathClass -Path $Path }
+        param([Parameter(Mandatory)][string]$Path, [string]$Mode = '', [string]$CodeOwners = '')
+        $hold = InModuleScope Orchestrator -Parameters @{ Path = $Path; Mode = $Mode; Owners = $CodeOwners } {
+            param($Path, $Mode, $Owners)
+            Get-PathHold -Paths $Path -Mode (Get-MergeMode -Raw $Mode).Mode -CodeOwners $Owners
+        }
+        $hold.Waits | Should -Be ($hold.Reasons.Count -gt 0)
+        if (-not $hold.Waits) { return 'merged' }
+        return "held: $($hold.Reasons -join ', ')"
     }
 }
 
 Describe 'Decision: a changed path' {
-    It '<Class> (<Path>) is <Outcome>' -ForEach @(
+    It '<Class> (<Path>) in mode "<Mode>" is <Outcome>' -ForEach @(
         @{ Class = 'a path under a writable folder';                      Path = 'src/greeting.py';                         Outcome = 'merged' }
         @{ Class = 'a writable file by name';                             Path = 'pyproject.toml';                          Outcome = 'merged' }
         @{ Class = 'a markdown file whose name holds a denylist word';    Path = 'docs/secrets-management.md';              Outcome = 'merged' }
-        @{ Class = 'a writable governance file by name';                  Path = 'CONTEXT.md';                              Outcome = 'held as a governance file' }
-        @{ Class = 'a governance folder inside a writable folder';        Path = 'docs/adr/ADR-002-secrets-management.md';  Outcome = 'held as a governance file' }
-        @{ Class = 'a path outside every list';                           Path = 'README.md';                               Outcome = 'held as a proposal' }
-        @{ Class = 'a governance file by name outside the writable paths'; Path = 'TEMPLATE.md';                            Outcome = 'held as both' }
-        @{ Class = 'a path nested under a governance folder outside the writable paths'; Path = '.github/orchestrator/lib/Config.ps1'; Outcome = 'held as both' }
-        @{ Class = 'the accepted-advisories list, a governance file outside the writable paths'; Path = '.github/audit-accepted.txt'; Outcome = 'held as both' }
+        @{ Class = 'a controlled file by name';                           Path = 'CONTEXT.md';                              Outcome = 'held: controlled' }
+        @{ Class = 'the out-of-scope ledger';                             Path = '.out-of-scope.md';                        Outcome = 'held: controlled' }
+        @{ Class = 'a controlled folder inside a writable folder';        Path = 'docs/adr/ADR-002-secrets-management.md';  Outcome = 'held: controlled' }
+        @{ Class = 'a path outside every list';                           Path = 'README.md';                               Outcome = 'held: outside' }
+        @{ Class = 'a governance file by name outside the writable paths'; Path = 'TEMPLATE.md';                            Outcome = 'held: fixed, outside' }
+        @{ Class = 'a path nested under a governance folder outside the writable paths'; Path = '.github/orchestrator/lib/Config.ps1'; Outcome = 'held: fixed, outside' }
+        @{ Class = 'the accepted-advisories list, a governance file outside the writable paths'; Path = '.github/audit-accepted.txt'; Outcome = 'held: fixed, outside' }
+        @{ Class = 'a backlog file below the root';                       Path = 'docs/ISSUES.md';                          Outcome = 'merged' }
+        @{ Class = 'a path the project gave a code owner';                Path = 'src/db/001.sql';  CodeOwners = '*.sql @a'; Outcome = 'held: owner' }
+
+        @{ Mode = 'auto'; Class = 'application code';                     Path = 'src/greeting.py';                         Outcome = 'merged' }
+        @{ Mode = 'auto'; Class = 'the README';                           Path = 'README.md';                               Outcome = 'merged' }
+        @{ Mode = 'auto'; Class = 'the context document';                 Path = 'CONTEXT.md';                              Outcome = 'merged' }
+        @{ Mode = 'auto'; Class = 'the out-of-scope ledger';              Path = '.out-of-scope.md';                        Outcome = 'merged' }
+        @{ Mode = 'auto'; Class = 'a decision record';                    Path = 'docs/adr/ADR-001-storage.md';             Outcome = 'merged' }
+        @{ Mode = 'auto'; Class = 'the settings example';                 Path = '.env.example';                            Outcome = 'merged' }
+        @{ Mode = 'auto'; Class = 'a path the project gave a code owner'; Path = 'src/db/001.sql';  CodeOwners = '*.sql @a'; Outcome = 'held: owner' }
+        @{ Mode = 'auto'; Class = 'a denylisted file';                    Path = 'src/.env.local';                          Outcome = 'held: denied' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = 'AGENTS.md';                               Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = 'CLAUDE.md';                               Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = 'TEMPLATE.md';                             Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = 'SECURITY.md';                             Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.mcp.json';                               Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.claude/settings.json';                   Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/CODEOWNERS';                      Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/allowed-web-domains.txt';         Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/audit-accepted.txt';              Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/workflows/ci.yml';                Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/orchestrator/lib/Config.ps1';     Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/checks/check-references.ps1';     Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.agents/skills/plan/SKILL.md';            Outcome = 'held: fixed' }
+
+        @{ Mode = 'manual'; Class = 'application code';                   Path = 'src/greeting.py';                         Outcome = 'held: manual' }
+        @{ Mode = 'manual'; Class = 'the context document';               Path = 'CONTEXT.md';                              Outcome = 'held: manual' }
+        @{ Mode = 'manual'; Class = 'a path the project gave a code owner'; Path = 'src/db/001.sql'; CodeOwners = '*.sql @a'; Outcome = 'held: owner, manual' }
+        @{ Mode = 'Auto'; Class = 'a wrong value holds';                  Path = 'src/greeting.py';                         Outcome = 'held: manual' }
+    ) {
+        Get-PathOutcome -Path $Path -Mode "$Mode" -CodeOwners "$CodeOwners" | Should -BeExactly $Outcome
+    }
+
+    It '<Class> (<Path>) is <Outcome>' -ForEach @(
         @{ Class = 'a denylisted name';                                   Path = '.env';                                    Outcome = 'never staged' }
+        @{ Class = 'a settings file of one environment';                  Path = '.env.local';                              Outcome = 'never staged' }
+        @{ Class = 'the settings example';                                Path = '.env.example';                            Outcome = 'staged' }
         @{ Class = 'a key or certificate extension';                      Path = 'config/deploy.key';                       Outcome = 'never staged' }
         @{ Class = 'a name holding a denylist word, not markdown';        Path = 'config/secrets.json';                     Outcome = 'never staged' }
         @{ Class = 'the retired backlog file';                            Path = 'ISSUES.md';                               Outcome = 'reverted' }
-        @{ Class = 'a backlog file below the root';                       Path = 'docs/ISSUES.md';                          Outcome = 'merged' }
     ) {
-        $expected = @{
-            'merged'                    = @{ Governance = $false; Proposal = $false; Denied = $false; Backlog = $false }
-            'held as a governance file' = @{ Governance = $true;  Proposal = $false; Denied = $false; Backlog = $false }
-            'held as a proposal'        = @{ Governance = $false; Proposal = $true;  Denied = $false; Backlog = $false }
-            'held as both'              = @{ Governance = $true;  Proposal = $true;  Denied = $false; Backlog = $false }
-        }[$Outcome]
+        $class = InModuleScope Orchestrator -Parameters @{ Path = $Path } { param($Path) Get-PathClass -Path $Path }
 
-        $class = Get-PathOutcome -Path $Path
-
-        $because = "Get-PathClass said $($class | ConvertTo-Json -Compress)"
-        if ($Outcome -eq 'never staged') {
-            # Never staged, so what ship would make of it does not arise.
-            $class.Denied | Should -BeTrue -Because $because
-        } elseif ($Outcome -eq 'reverted') {
-            # Reverted before staging, so what ship would make of it does not arise either.
-            $class.Backlog | Should -BeTrue -Because $because
-        } else {
-            foreach ($flag in 'Governance', 'Proposal', 'Denied', 'Backlog') {
-                $class.$flag | Should -Be $expected[$flag] -Because "$flag — $because"
-            }
-        }
+        $found = if ($class.Denied) { 'never staged' } elseif ($class.Backlog) { 'reverted' } else { 'staged' }
+        $found | Should -Be $Outcome
     }
 
     It 'holds every path as a proposal when the allowlist is empty' {
@@ -69,10 +97,128 @@ Describe 'Decision: a changed path' {
         try {
             Set-OrchestratorSetting -Name WritablePaths -Value @()
             foreach ($path in 'docs/decisions.md', 'src/greeting.py', 'pyproject.toml') {
-                (Get-PathOutcome -Path $path).Proposal | Should -BeTrue -Because "$path is outside an empty allowlist"
+                Get-PathOutcome -Path $path | Should -Be 'held: outside' -Because "$path is outside an empty allowlist"
             }
         } finally {
             Set-OrchestratorSetting -Name WritablePaths -Value $saved
         }
+    }
+}
+
+Describe 'Decision: the merge mode' {
+    It 'MERGE_MODE "<Raw>" → <Mode>, invalid "<Invalid>"' -ForEach @(
+        @{ Raw = '';             Mode = 'controlled'; Invalid = '' }
+        @{ Raw = '  ';           Mode = 'controlled'; Invalid = '' }
+        @{ Raw = 'manual';       Mode = 'manual';     Invalid = '' }
+        @{ Raw = 'controlled';   Mode = 'controlled'; Invalid = '' }
+        @{ Raw = " auto`n";      Mode = 'auto';       Invalid = '' }
+        @{ Raw = 'Auto';         Mode = 'manual';     Invalid = 'Auto' }
+        @{ Raw = 'automatic';    Mode = 'manual';     Invalid = 'automatic' }
+    ) {
+        $found = InModuleScope Orchestrator -Parameters @{ Raw = $Raw } { param($Raw) Get-MergeMode -Raw $Raw }
+
+        $found.Mode    | Should -BeExactly $Mode
+        $found.Invalid | Should -BeExactly $Invalid
+    }
+}
+
+Describe 'Decision: a changed project manifest' {
+    BeforeAll {
+        # Both files as TOML texts of one side; $null is a file that does not exist.
+        $script:Manifest = @'
+[project]
+name = "sandbox"
+dependencies = ["httpx>=0.28"]
+
+[build-system]
+requires = ["hatchling"]
+
+[tool.ruff]
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F"]
+'@
+        $script:Lock = "[[package]]`nname = `"httpx`"`nversion = `"0.28.0`"`n`n[[package]]`nname = `"idna`"`nversion = `"3.1`"`n"
+        # One side's two texts as ship reads them.
+        function Read-Side {
+            param([string]$Manifest, $Lock)
+            return InModuleScope Orchestrator -Parameters @{ Manifest = $Manifest; Lock = $Lock } {
+                param($Manifest, $Lock)
+                @{ Manifest = ConvertFrom-TomlText -Text $Manifest; Lock = ConvertFrom-TomlText -Text $Lock }
+            }
+        }
+        $script:Base = Read-Side -Manifest $script:Manifest -Lock $script:Lock
+    }
+
+    It '<Case> → packages: <Packages>; tools: <Tools>; not parsed: <Unparsable>' -ForEach @(
+        @{ Case = 'a new direct package, its name normalised'; From = '"httpx>=0.28"'; To = '"httpx>=0.28", "Left_Pad[all]>=1"'; Packages = 'left-pad' }
+        @{ Case = 'a new optional package';     Append = "`n[project.optional-dependencies]`nvalues = [`"rich`"]`n"; Packages = 'rich' }
+        @{ Case = 'a new group package, beside an included group'; Append = "`n[dependency-groups]`ndev = [`"pytest`", {include-group = `"docs`"}]`ndocs = []`n"; Packages = 'pytest' }
+        @{ Case = 'a new build package';        From = '"hatchling"'; To = '"hatchling", "cython"'; Packages = 'cython' }
+        @{ Case = 'a package new in the lock file alone'; LockAppend = "`n[[package]]`nname = `"sniffio`"`nversion = `"1.0`"`n"; Packages = 'sniffio' }
+        @{ Case = 'an indirect package now declared too'; From = '"httpx>=0.28"'; To = '"httpx>=0.28", "idna"' }
+        @{ Case = 'a version bump';             From = 'httpx>=0.28'; To = 'httpx>=0.29'; LockFrom = '0.28.0'; LockTo = '0.29.0' }
+        @{ Case = 'a removed package';          From = '"httpx>=0.28"'; To = '' }
+        @{ Case = 'an added tool table';        Append = "`n[tool.pyright]`n"; Tools = 'pyright' }
+        @{ Case = 'a changed value in a nested tool table'; From = '"E", "F"'; To = '"E"'; Tools = 'ruff' }
+        @{ Case = 'a tool key named like a table property'; Append = "`n[tool.x]`nKeys = 1`nsafe = false`n"; Tools = 'x' }
+        @{ Case = 'a removed tool value';       From = 'line-length = 88'; To = ''; Tools = 'ruff' }
+        @{ Case = 'a comment and new formatting only'; From = '["E", "F"]'; To = "[`n  `"E`", # errors`n  `"F`",`n]" }
+        @{ Case = 'the project version';        From = 'name = "sandbox"'; To = "name = `"sandbox`"`nversion = `"1.0`"" }
+        @{ Case = 'a manifest that is not TOML'; Append = "`n[tool.ruff`n"; Unparsable = 'pyproject.toml' }
+        @{ Case = 'a lock file that is not TOML'; LockAppend = "`n<<<<<<<`n"; Unparsable = 'uv.lock' }
+        @{ Case = 'a removed lock file';        NoLock = $true }
+    ) {
+        $manifest = $script:Manifest
+        $lock     = $script:Lock
+        if ($From)     { $manifest = $manifest.Replace($From, $To) }
+        if ($LockFrom) { $lock = $lock.Replace($LockFrom, $LockTo) }
+        $manifest = "$manifest$Append"
+        $lock     = if ($NoLock) { $null } else { "$lock$LockAppend" }
+        "$manifest$lock" | Should -Not -BeExactly "$($script:Manifest)$($script:Lock)" -Because 'the row changes something'
+        $head = Read-Side -Manifest $manifest -Lock $lock
+
+        $found = InModuleScope Orchestrator -Parameters @{ Base = $script:Base; Head = $head } { param($Base, $Head) Compare-ProjectManifest -Base $Base -Head $Head }
+
+        $found.Unparsable -join ' ' | Should -BeExactly "$Unparsable"
+        if ($Unparsable) { return }
+        $found.AddedPackages -join ' ' | Should -BeExactly "$Packages"
+        $found.ChangedTools -join ' '  | Should -BeExactly "$Tools"
+    }
+}
+
+Describe 'Decision: whether ship holds a pull request' {
+    It '<Case> → <Reasons>' -ForEach @(
+        @{ Case = 'nothing to hold' }
+        @{ Case = 'nothing to hold in auto';         Mode = 'auto'; Path = 'README.md' }
+        @{ Case = 'manual, with no path listed';     Mode = 'manual'; Reasons = 'mode'; Says = '`MERGE_MODE` is `manual`' }
+        @{ Case = 'a wrong value';                   Mode = 'Auto'; Path = 'src/a.py'; Reasons = 'mode, files'; Says = '`MERGE_MODE` is set to `Auto`, which is none of `manual`, `controlled`, `auto`', '- `src/a.py`' }
+        @{ Case = 'a path that waits';               Path = 'README.md'; Reasons = 'files'; Says = '- `README.md` — +1 -0 — outside the paths that merge in `controlled`' }
+        @{ Case = 'the rules file, the agent''s own boundary'; Mode = 'auto'; Path = '.github/orchestrator/lib/MergeRules.ps1'; Reasons = 'files'; Says = 'changes the agent''s own boundary' }
+        @{ Case = 'an added package';                Mode = 'auto'; Manifest = @{ AddedPackages = @('rich'); ChangedTools = @(); Unparsable = @() }; Reasons = 'packages'; Says = '- `rich`' }
+        @{ Case = 'a changed tool table';            Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedTools = @('ruff'); Unparsable = @() }; Reasons = 'tools'; Says = '- `[tool.ruff]`' }
+        @{ Case = 'a manifest that is not parsed';   Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedTools = @(); Unparsable = @('uv.lock') }; Reasons = 'manifest'; Says = 'could not be parsed: `uv.lock`' }
+        @{ Case = 'a manifest with no finding';      Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedTools = @(); Unparsable = @() } }
+        @{ Case = 'the owner''s label';              Mode = 'auto'; Labels = @('human:approval'); Reasons = 'label'; Says = 'labelled `human:approval`' }
+        @{ Case = 'an earlier hold in the carrier';  Mode = 'auto'; State = @{ approval_required = $true }; Reasons = 'label' }
+        @{ Case = 'local CI';                        Mode = 'auto'; LocalCi = $true; Reasons = 'local_ci'; Says = 'Its CI ran locally' }
+    ) {
+        # Read from the row itself: a value it leaves out is empty, whatever the caller's scope holds.
+        $row = @{ Mode = "$($_.Mode)"; Path = "$($_.Path)"; Manifest = $_.Manifest; Labels = $_.Labels; LocalCi = [bool]$_.LocalCi
+            State = @{ issue_number = 1 } + $(if ($_.State) { $_.State } else { @{} }) }
+
+        $found = InModuleScope Orchestrator -Parameters @{ Row = $row } {
+            param($Row)
+            $facts = @{ Mode = Get-MergeMode -Raw $Row.Mode; Manifest = $Row.Manifest }
+            $facts.Paths = @(Get-PathHold -Paths $Row.Path -Mode $facts.Mode.Mode)
+            $decision = Get-HoldDecision @facts -Labels $Row.Labels -State ([pscustomobject]$Row.State) -LocalCi $Row.LocalCi
+            @{ Hold = $decision.Hold; Reasons = $decision.Reasons
+               Body = Format-HoldComment @facts -PRNumber 2 -Sha 'abc' -Reasons $decision.Reasons -Diffstat @{ 'README.md' = '+1 -0' } }
+        }
+
+        $found.Reasons -join ', ' | Should -BeExactly "$Reasons"
+        $found.Hold | Should -Be ([bool]$Reasons)
+        foreach ($text in @($Says | Where-Object { $_ })) { $found.Body.Contains($text) | Should -BeTrue -Because "'$text' in: $($found.Body)" }
     }
 }
