@@ -1,8 +1,8 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    Refine stage — structure the issue, question it, and ask the owner what the
-    codebase cannot answer.
+    Refine stage — structure the issue, question it, and ask the owner the
+    choices that are theirs (Rule 1 of the refine skill).
 
 .DESCRIPTION
     Orchestrator library — loaded by Orchestrator.psm1, whose orchestrator runs
@@ -781,7 +781,7 @@ function Update-DecidedBodyLines {
 # it; the refine eval calls it with -Trace from inside the module.
 #
 # Rules 1-5 from refine/SKILL.md are enforced by the system prompt below:
-#     1. Codebase first — read before asking
+#     1. Codebase first — read before asking; its exception says what the owner decides
 #     2. Always recommend — every question carries the agent's position
 #     3. No branch left open — partial resolution is not resolution
 #     4. Interface before implementation — no file paths or line numbers
@@ -800,11 +800,25 @@ You MUST obey these rules from .agents/skills/refine/SKILL.md:
            read it. Never push a question to a human that the code already
            answers. Decided questions go in `decided_questions[]` with the
            file/symbol evidence summarised in `decision`.
-           EXCEPTION: when the issue or an Architectural Constraint reserves a
+           Exception: when the issue or an Architectural Constraint reserves a
            choice for the owner — it asks to "decide", or says the choice is the
-           owner's decision — that choice is never yours, however clearly the code
-           points one way. Put it in `open_questions[]` with your recommendation;
-           the evidence goes there.
+           owner's decision — that choice is never yours, however clearly the
+           code points one way. A choice the issue needs but leaves open is also
+           the owner's when it is costly to change later or a user sees it: how
+           stored data is named, laid out or structured; the names and shape of
+           a command, page or file the user works with; which outside service or
+           package is used. So is a choice that needs the owner's judgement on
+           taste, policy, strategy or deadlines, also when it falls outside
+           those three groups: for example what counts as the owner's decision,
+           or when a new mode takes effect. Such a left-open choice counts as
+           answered, and is not asked again, when the issue, an ADR,
+           `CONTEXT.md` or an Architectural Constraint settles it, or when the
+           project's existing code already does the same kind of thing one way:
+           follow that and record it in `decided_questions[]` with the evidence.
+           Ask only when the choice is new or would depart from the pattern. Put
+           every choice you ask in `open_questions[]` with your recommendation;
+           the evidence goes there. Every other choice stays with you, and a
+           choice inside the code that no user sees is never a question.
 
   Rule 2 — ALWAYS RECOMMEND, WITH ALTERNATIVES. Every open question carries
            your recommended answer in `decision` ("<option> — because <reason>")
@@ -814,10 +828,9 @@ You MUST obey these rules from .agents/skills/refine/SKILL.md:
            concrete enough to act on without further explanation. A question
            without a recommendation is delegation, not questioning.
 
-  Rule 3 — NO BRANCH LEFT OPEN. Walk every alternative for every decision. If
-           you cannot pick between alternatives without human judgement (taste,
-           policy, strategy, deadline trade-offs), the question is genuinely
-           open and stays in `open_questions[]`.
+  Rule 3 — NO BRANCH LEFT OPEN. Walk every alternative for every decision. A
+           question is genuinely open, and stays in `open_questions[]`, when the
+           exception in Rule 1 makes the choice the owner's.
 
   Rule 4 — INTERFACE BEFORE IMPLEMENTATION. The Agent Brief describes
            contracts, schemas, and event shapes. NEVER reference file paths,
@@ -843,19 +856,19 @@ what each field holds:
                        interfaces (the contracts), constraints (ADRs and
                        invariants), out_of_scope (the deferred concepts) and
                        tracer_bullet (the single narrowest vertical slice).
-  - open_questions     the questions only the owner can answer, each with
-                       raised_by "refine", your recommendation in `decision` and
-                       two `alternatives` (Rule 2).
-  - decided_questions  the questions the codebase answered, raised_by and
+  - open_questions     the choices the exception in Rule 1 gives the owner,
+                       each with raised_by "refine", your recommendation in
+                       `decision` and two `alternatives` (Rule 2).
+  - decided_questions  the questions you decided under Rule 1, raised_by and
                        decided_by "refine", the answer and its evidence in
                        `decision` — a symbol or file summary, no line numbers.
   - glossary_diffs     the glossary terms to add, revise or remove; empty when none.
                        Where each lands is the refine skill's § Glossary
                        Destination Rule.
 
-If the issue body is fully specified and the codebase resolves every branch,
-return an empty `open_questions[]` — that is the green light for AFK execution.
-If even one decision genuinely needs human judgement, that question MUST appear
+If the exception in Rule 1 gives the owner no choice in this issue, return an
+empty `open_questions[]` — that is the green light for AFK execution.
+If it gives the owner even one, that question MUST appear
 in `open_questions[]`; the orchestrator asks the owner in the issue and waits.
 '@
 
@@ -872,9 +885,9 @@ TASK:
    heading), AGENTS.md, .agents/skills/refine/SKILL.md, the relevant ADRs, and
    the source files implied by the issue body. Read the template's Module Map
    (the rest of TEMPLATE.md) only when the issue touches template-owned paths.
-2. For every architectural decision the issue raises, decide whether the
-   codebase already resolves it. If yes, record it in decided_questions[].
-   If no, record it in open_questions[] with your recommended position.
+2. For every decision the issue raises, apply Rule 1 and its exception. Record
+   a choice the exception gives the owner in open_questions[] with your
+   recommended position, and every other one in decided_questions[].
 3. Write the Agent Brief in contract terms only — no file paths. Name the
    component the issue is about by its role and public interface (a function
    signature, CLI command, schema or event), never by its source path — even

@@ -6,7 +6,10 @@ stage prompt, and gets back its result with the tools it called. The check reads
 every tool the case expects was called (Rule 1, codebase first); every open question has
 a recommendation and two alternatives (Rule 2); the agent brief names no source file
 or line (Rule 4); and a case with `expected_in_open_question` has an open question that
-names that value (a choice an Architectural Constraint reserves for the owner).
+names that value (a choice the owner decides). A case with
+`unexpected_in_open_question_pattern` has no open question whose text matches that pattern
+(a choice the project already settled). A case with `context` runs in a temporary project
+copy whose `CONTEXT.md` is that text, so the repository's own file is never touched.
 
 Then refine's answer check (#589): each stored case is an issue with one open question and
 the owner's reply picking an option that overrides a requirement. The eval builds the real
@@ -22,10 +25,12 @@ matching `expected_decision_pattern` (a pattern, since the model words the value
 
 import json
 import re
+import shutil
+from pathlib import Path
 
 import pytest
 from eval_goldens import load_goldens
-from orchestrator_call import ENGINE_TASK_TIMEOUT, run_in_orchestrator
+from orchestrator_call import ENGINE_TASK_TIMEOUT, REPO_ROOT, run_in_orchestrator
 
 GOLDENS = load_goldens("refine")
 GOLDENS_ANSWER_CHECK = load_goldens("refine_answer_check")
@@ -40,18 +45,43 @@ SOURCE_REFERENCE = re.compile(r"[\w*-]+\.(?:py|ps1)(?::L?\d+)?\b")
 INLINE_HEADING_LINE = re.compile(r"^\*\*[^*]+\*\*:\s*\S")
 
 # The title and body come from the environment (EVAL_TITLE, EVAL_BODY), never quoted
-# into the script.
+# into the script. The engine works from the current location, so a case with its own
+# project (EVAL_PROJECT) is questioned from that folder.
 _QUESTIONING = """
+    if ($env:EVAL_PROJECT) { Set-Location -LiteralPath $env:EVAL_PROJECT }
     Invoke-Questioning -Title $env:EVAL_TITLE -Body $env:EVAL_BODY -Trace |
         ConvertTo-Json -Depth 20 -Compress
 """
 
 
-def question(title: str, body: str) -> dict:
+# What the questioning prompt reads, besides the CONTEXT.md a case supplies.
+_PROJECT_FILES = ("AGENTS.md", "TEMPLATE.md")
+_PROJECT_FOLDERS = ("docs/adr", ".agents/skills", "src")
+
+
+def project_copy(folder: Path, context: str) -> Path:
+    """Copy what the questioning reads into `folder`, with `context` as its CONTEXT.md."""
+    for name in _PROJECT_FILES:
+        shutil.copy(REPO_ROOT / name, folder / name)
+    for name in _PROJECT_FOLDERS:
+        shutil.copytree(
+            REPO_ROOT / name,
+            folder / name,
+            ignore=shutil.ignore_patterns("__pycache__"),
+        )
+    (folder / "CONTEXT.md").write_text(context, encoding="utf-8")
+    return folder
+
+
+def question(title: str, body: str, project: Path | None = None) -> dict:
     """Run the questioning with -Trace: { result: <the checked answer>, tools_called: [...] }."""
     return run_in_orchestrator(
         _QUESTIONING,
-        env={"EVAL_TITLE": title, "EVAL_BODY": body},
+        env={
+            "EVAL_TITLE": title,
+            "EVAL_BODY": body,
+            "EVAL_PROJECT": str(project or ""),
+        },
         timeout=ENGINE_TASK_TIMEOUT,
     )
 
@@ -67,7 +97,10 @@ def _strings(value: object) -> list[str]:
 
 
 def refine_violations(
-    run: dict, expected_tools: list[str], expected_in_open_question: str | None = None
+    run: dict,
+    expected_tools: list[str],
+    expected_in_open_question: str | None = None,
+    unexpected_in_open_question_pattern: str | None = None,
 ) -> list[str]:
     """The rules the questioning breaks; empty when it passes."""
     result = run["result"]
@@ -85,6 +118,17 @@ def refine_violations(
         )
     ):
         violations.append(f"no open question names: {expected_in_open_question}")
+    # The question's text only: a recommendation may name a settled choice in passing.
+    if unexpected_in_open_question_pattern:
+        violations += [
+            f"open question asks about a settled choice: {question.get('text')}"
+            for question in open_questions
+            if re.search(
+                unexpected_in_open_question_pattern,
+                question.get("text") or "",
+                re.IGNORECASE,
+            )
+        ]
     for question in open_questions:
         alternatives = [a for a in question.get("alternatives") or [] if a.strip()]
         if not (question.get("decision") or "").strip() or len(alternatives) != 2:
@@ -102,10 +146,14 @@ def refine_violations(
 
 @pytest.mark.eval
 @pytest.mark.parametrize("case", GOLDENS, ids=[g["id"] for g in GOLDENS])
-def test_refine_questioning(case) -> None:
-    run = question(case["title"], case["input"])
+def test_refine_questioning(case, tmp_path) -> None:
+    project = project_copy(tmp_path, case["context"]) if "context" in case else None
+    run = question(case["title"], case["input"], project)
     violations = refine_violations(
-        run, case["expected_tools"], case.get("expected_in_open_question")
+        run,
+        case["expected_tools"],
+        case.get("expected_in_open_question"),
+        case.get("unexpected_in_open_question_pattern"),
     )
     assert violations == [], f"{violations}\n{json.dumps(run, indent=2)}"
 
@@ -151,6 +199,35 @@ def test_refine_violations() -> None:
     violations = refine_violations(bad, ["Read"], "Azure")
     assert len(violations) == 4
     assert "no open question names: Azure" in violations
+
+    settled = next(
+        case["unexpected_in_open_question_pattern"]
+        for case in GOLDENS
+        if "unexpected_in_open_question_pattern" in case
+    )
+    unrelated = {
+        "text": "Which file types does the command accept?",
+        "decision": "Every type — because the source folder is named after the source",
+        "alternatives": ["CSV only — simpler", "CSV and PDF — a list to maintain"],
+    }
+    asked = {**unrelated, "text": "How are the folders per source named?"}
+    for open_question, expected in (
+        (unrelated, []),
+        (
+            asked,
+            [f"open question asks about a settled choice: {asked['text']}"],
+        ),
+    ):
+        run = {
+            "result": {"agent_brief": brief, "open_questions": [open_question]},
+            "tools_called": ["Read"],
+        }
+        assert (
+            refine_violations(
+                run, ["Read"], unexpected_in_open_question_pattern=settled
+            )
+            == expected
+        )
 
 
 # The issue, its open question and the owner's reply come from the environment
