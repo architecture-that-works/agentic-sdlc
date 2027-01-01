@@ -62,7 +62,7 @@ fixed in one round, a clean approval, an approval with one finding on each list,
 1. **Bug** — wrong result, crash, missed edge case (empty, zero, last item, rounding, time zones), a caller broken by the change, a fix in one caller while the shared function stays broken.
 2. **Risk** — security (injection, weak randomness, secrets, missing checks on input from users), data loss through a defect (errors swallowed, writes in the wrong order, no transaction). A deliberate change that is hard to undo is not a finding: it is a `needs_owner` entry (Step 4).
 3. **Scale** — fine for one user, wrong for many: check-then-write races, work repeated by every process, lists that only grow, a query per item, O(n²) on big input.
-4. **Missing test** — risky new logic (a branch, a parser, money, security, data writes, a bug fix) with no test that fails when it breaks. One good test, not coverage. Its case is behaviour that an acceptance criterion or a `fixed` item asks for and no test proves. Where that is proven, one more test of the same code (another branch, a stricter assertion) is not a finding, for data and security too: that someone may break the code later is not a wrong result.
+4. **Missing test** — a numbered acceptance criterion (`C1`…) or a `fixed` item that asks for behaviour, and no test that fails when that behaviour is missing. One such test is enough for each. A branch, an input or an older data format that this test does not reach is not a missing test, for stored data and security too: read that code instead. When it gives a wrong result, that is a bug or a risk; when it is right, there is no finding. This is about tests never written: a test the change removes needs a good reason in `accounted` (Step 4).
 5. **Speed** — a big slowdown is a problem; a small one is a finding only with a concrete case.
 6. **Lean** — code that breaks the shared coding principles (`.agents/skills/implement/REFERENCE.md` § Coding Principles): dead code, a helper the repo already has (name the path), stdlib doing the same, an abstraction with one implementation, near-copies that must change together, a function doing several unrelated jobs, a new test that duplicates a class an existing test covers or a new test file where a row would do (`.agents/skills/implement/REFERENCE.md` § Test Strategy). Simpler code chosen by those rules is not lean debt.
 7. **Decision mixed with I/O** — every function the PR adds or changes is a pure decision, a thin edge or a composing edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4). The Case names the decision and the I/O call that share a function; the Fix names the pure function to extract.
@@ -76,6 +76,7 @@ Plus the governance checks — the constraints in `TEMPLATE.md` and `CONTEXT.md`
 - Every finding needs a concrete case: "this input or situation leads to this wrong result". No case, no finding.
 - Re-read the lines and confirm: the caller exists, the value can really be empty, the code really is unused (grep the whole tree, tests and fixtures included).
 - Never overrule a choice `implement` made by the shared rules: simpler code, a declared `Left undone:` that no criterion requires. A finding that asks for more code than the rules require is not a finding.
+- A finding whose Fix only adds a test names the criterion or `fixed` item that no test proves (Step 2, missing test). When each has such a test, drop the finding. "Without this branch the tests would still pass" is not a case: the branch is there.
 - Propose the smallest fix that works. Prefer fixes that delete code. Never add layers, frameworks or config the problem does not need.
 - No style taste, no "consider", no vague worries. Lint and format belong to the `ruff` gate.
 
@@ -133,7 +134,7 @@ Severity is the reviewer's internal rule for the verdict and the findings it nam
 | Severity | Holds | Gate | Resolution |
 |---|---|---|---|
 | BLOCK | bug, security, data loss, breaks at the expected load, a `TEMPLATE.md` or `CONTEXT.md` constraint, an unmet criterion, logic placed against Architecture Impact § Placement or a file given a second purpose (no accepted deviation), a `fixed` item without its fix, a real fault listed as `note` | Merge prohibited | `implement` fixes it, or escalate |
-| WARN | risky code without a test, real slowness, duplication, mixed jobs, code that should not exist | Fix, or waive with a one-line reason | Fix, or waiver inside the finding |
+| WARN | a missing test (Step 2), real slowness, duplication, mixed jobs, code that should not exist | Fix, or waive with a one-line reason | Fix, or waiver inside the finding |
 | INFO | a small fault with a concrete case that is neither of the above | No gate | `fix_now` or `follow_ups`; taste is not reported |
 | Budget spent (3 rejections) | — | Merge prohibited | `agent:failed`; a human takes over |
 

@@ -1735,8 +1735,8 @@ function Add-Comment {
 }
 
 # ── Opening an issue (#536) ───────────────────────────────────────────────────
-# Every issue an agent's work leads to — plan's child issues and implement's follow-ups —
-# is opened here, by the orchestrator, never by an agent. One REST call with a title and
+# Every issue an agent's work leads to — plan's child issues and the follow-ups of implement
+# and review — is opened here, by the orchestrator, never by an agent. One REST call with a title and
 # a body only: no label, so the new issue enters the flow like any other and refine runs
 # on open. The body ends with the `Parent: #<n>` line that links it to its parent.
 #
