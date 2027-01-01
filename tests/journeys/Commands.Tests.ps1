@@ -732,7 +732,7 @@ Describe 'Command journey: setup' {
 
         $run.Exit | Should -Be 1
         $board = "octo/$($global:FakeGitHub.Project.Number)"
-        $run.Error | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Board $board"))
+        $run.Error | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Root $($script:repo.Work) -Board $board"))
         $global:FakeGitHub.RepoLabels.Count | Should -Be 0
 
         $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work; Board = $board }
@@ -2407,6 +2407,34 @@ Describe 'Command journey: start' {
         $again.Exit | Should -Be 0 -Because $again.Output
         $global:FakeGitHub.Repos['acme-org/acme'].Variables['KANBAN_PROJECT_NUMBER'] | Should -Be '5'
         @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 0
+        Assert-FakeGitHubClean
+    }
+
+    It 'names the new repository''s folder in the setup command that records a created board, and -Resume then uses that board' {
+        $script:repo = Start-TemplateJourney -Name 'Commands: start cannot record its board'
+        $global:FakeGitHub.CreatableOwners = @('owner', 'acme-org')
+        $folder = Join-Path $script:repo.Root 'acme site'
+        Set-FakeGhFailure -Match 'variable set KANBAN_PROJECT_NUMBER ' -Times 3
+
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 1
+        $board = "acme-org/$($global:FakeGitHub.Project.Number)"
+        $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Root '$folder' -Board $board"))
+        $run.Output | Should -Match ([regex]::Escape("-Path '$folder' -Resume"))
+
+        # The clone's origin names the new repository to a person's run; here the session does.
+        $template = $env:GITHUB_REPOSITORY
+        $env:GITHUB_REPOSITORY = 'acme-org/acme'
+        $setup = Invoke-Command setup -Arguments @{ Root = $folder; Board = $board }
+        $env:GITHUB_REPOSITORY = $template
+        $setup.Exit | Should -Be 0 -Because $setup.Output
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        "acme-org/$($global:FakeGitHub.Repos['acme-org/acme'].Variables['KANBAN_PROJECT_NUMBER'])" | Should -Be $board
+        $global:FakeGitHub.Variables.Contains('KANBAN_PROJECT_NUMBER') | Should -BeFalse -Because 'the template is untouched'
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 1
         Assert-FakeGitHubClean
     }
 

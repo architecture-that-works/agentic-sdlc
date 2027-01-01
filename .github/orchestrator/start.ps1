@@ -118,14 +118,12 @@ if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.
 # ── Decisions ─────────────────────────────────────────────────────────────────
 
 # Pure: the command that finishes a failed start — this Command with -Resume, the same
-# -Name, -Owner and -Board (as a shell takes it) only when given, and the folder quoted when
-# it holds a space or quote.
+# -Name, -Owner and -Board (as a shell takes it) only when given, and the folder.
 function Get-ResumeCommand {
     param([string]$Name, [string]$Owner = '', [string]$Board = '', [string]$Folder)
-    $shown = if ($Folder -match "[\s'`"]") { "'$($Folder.Replace("'", "''"))'" } else { $Folder }
     $given = if ($Owner) { " -Owner $Owner" } else { '' }
     if ($Board) { $given += " -Board $Board" }
-    return "pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name $Name$given -Path $shown -Resume"
+    return "pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name $Name$given -Path $(ConvertTo-FolderArgument $Folder) -Resume"
 }
 
 # Pure: why the folder stops a start before anything is created — a folder that is not

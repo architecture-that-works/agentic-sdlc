@@ -218,14 +218,15 @@ if ($choice.Verdict -eq 'unknown') {
 }
 
 # Sets the variables of board -Owner/-Number, in order. Stops at the first that is not saved,
-# naming the command that finishes the job on that same board.
+# naming the command that finishes the job on that same board and repository: without -Root it
+# would act on the repository this script is in, which for a start is the template.
 function Save-BoardVariables([System.Collections.IDictionary]$Variables, [string]$Owner, [int]$Number) {
     foreach ($name in $Variables.Keys) {
         try { Set-RepositoryVariable -Repo $_Repo -Name $name -Value "$($Variables[$name])" }
         catch {
             $argument = (ConvertFrom-BoardText -Text "$Owner/$Number").Argument
             Write-Error ("$($_.Exception.Message)`nThe board $Owner/$Number exists, but its variables are not all saved. Finish with: " +
-                "pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Board $argument (or start.ps1 with -Resume and the same -Board)")
+                "pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Root $(ConvertTo-FolderArgument $_Root) -Board $argument`nIn a start, run that before its start.ps1 command with -Resume, which then uses this board.")
         }
         Write-Host "  ✅ $name = $($Variables[$name])" -ForegroundColor DarkGray
     }
