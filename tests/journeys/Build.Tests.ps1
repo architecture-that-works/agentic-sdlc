@@ -232,6 +232,22 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'reads the pull request description without what gh prints on standard error' {
+        $pr = Add-HeldPullRequest -Repo $repo -Number 48 -Title 'Name the journeys in the glossary' -Row '| Journey | A test |'
+        (Get-FakeIssueRecord -Number 48).Labels = [System.Collections.Generic.List[string]]@('agent:implementing')
+        $global:FakeGitHub.PrViewWarning = 'A new release of gh is available. Closes #999'
+        Add-ReviewVerdict
+
+        & (Get-Module Orchestrator) { param($n) Invoke-Review -PRNumber $n } $pr.Number
+
+        # The issue is looked up in the description too.
+        (Get-CarrierState 48).review_approval.sha | Should -Be $pr.HeadSha
+        $prompt = (Get-FakeEngineCalls -Task Review)[-1].Prompt
+        $prompt | Should -Match ([regex]::Escape((Get-FakePullRequest -Number $pr.Number).Body.Trim()))
+        $prompt | Should -Not -Match 'A new release of gh|#999'
+        Assert-JourneyClean
+    }
+
     It 'merges nothing when a change that is hard to undo cannot be recorded' {
         Add-FakeIssue -Number 47 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 47) -Labels @('agent:backlog')
         Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#47): describe the journeys'

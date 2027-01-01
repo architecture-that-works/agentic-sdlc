@@ -278,7 +278,7 @@ if ($board.Verdict -eq 'none') {
     if (-not $ProjectNodeId) {
         Write-Host ""
         Write-Host "  Resolving project node ID (KANBAN_PROJECT_ID)..." -ForegroundColor Cyan
-        $_projectListJson = gh project list --owner $ProjectOwner --format json 2>&1 | Out-String
+        $_projectListJson = gh project list --owner $ProjectOwner --limit 200 --format json 2>&1 | Out-String
         if ($LASTEXITCODE -eq 0) {
             try {
                 $ProjectNodeId = Find-ProjectNodeId -Projects @(($_projectListJson | ConvertFrom-Json).projects) -Number $ProjectNumber
@@ -420,46 +420,42 @@ foreach ($kv in $ghVars.GetEnumerator()) {
 Write-Host ""
 Write-Host "🏷️  Provisioning labels..." -ForegroundColor Cyan
 
-if (-not $_Repo) {
-    Write-Host "  ⚠️  Could not resolve repo — skipping label provisioning." -ForegroundColor Yellow
-} else {
-    # The label set is the state labels, from $StateLabels (lib/Config.ps1) with their
-    # colour and description: setup creates them, then deletes every other label but
-    # Dependabot's own. Issues are written without labels (#536).
-    $BaseLabels = @(Get-StateLabelTable | ForEach-Object { @{ Name = $_.Name; Color = $_.Color; Description = $_.Description } })
-    foreach ($lbl in $BaseLabels) {
-        $out = gh label create $lbl.Name `
-            --color $lbl.Color `
-            --description $lbl.Description `
-            --repo $_Repo `
-            --force 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "  ⚠️  Failed to create label '$($lbl.Name)': $($out.Trim())" -ForegroundColor Yellow
-        } else {
-            Write-Host "  ✅ Label '$($lbl.Name)'" -ForegroundColor DarkGray
-        }
-    }
-
-    # Every other label goes, read over REST by name. Dependabot's are kept: a failed read
-    # of its pull requests deletes nothing, so none of its labels is removed by mistake.
-    $_names = @(gh api "repos/$_Repo/labels" --paginate --jq '.[].name' 2>&1)
-    $_namesOk = $LASTEXITCODE -eq 0
-    $_dependabot = @(gh api "repos/$_Repo/pulls?state=all&per_page=100" --paginate --jq '.[] | select(.user.login == "dependabot[bot]") | .labels[].name' 2>&1)
-    $_dependabotOk = $LASTEXITCODE -eq 0
-    if (-not $_namesOk) {
-        Write-Host "  ⚠️  Could not read the repository's labels — deleting none: $(($_names -join ' ').Trim())" -ForegroundColor Yellow
-    } elseif (-not $_dependabotOk) {
-        Write-Host "  ⚠️  Could not read Dependabot's pull requests — deleting no label: $(($_dependabot -join ' ').Trim())" -ForegroundColor Yellow
+# The label set is the state labels, from $StateLabels (lib/Config.ps1) with their
+# colour and description: setup creates them, then deletes every other label but
+# Dependabot's own. Issues are written without labels (#536).
+$BaseLabels = @(Get-StateLabelTable | ForEach-Object { @{ Name = $_.Name; Color = $_.Color; Description = $_.Description } })
+foreach ($lbl in $BaseLabels) {
+    $out = gh label create $lbl.Name `
+        --color $lbl.Color `
+        --description $lbl.Description `
+        --repo $_Repo `
+        --force 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  ⚠️  Failed to create label '$($lbl.Name)': $($out.Trim())" -ForegroundColor Yellow
     } else {
-        $_stray = @(Get-StrayLabels -Names @($_names | Where-Object { $_ -is [string] }) -DependabotLabels @($_dependabot | Where-Object { $_ -is [string] }))
-        if (-not $_stray) { Write-Host "  No label outside the set — nothing deleted." -ForegroundColor DarkGray }
-        foreach ($name in $_stray) {
-            $out = gh api --method DELETE "repos/$_Repo/labels/$([uri]::EscapeDataString($name))" 2>&1 | Out-String
-            if ($LASTEXITCODE -ne 0) {
-                Write-Host "  ⚠️  Failed to delete label '$name': $($out.Trim())" -ForegroundColor Yellow
-            } else {
-                Write-Host "  🗑️  Deleted label '$name'" -ForegroundColor DarkGray
-            }
+        Write-Host "  ✅ Label '$($lbl.Name)'" -ForegroundColor DarkGray
+    }
+}
+
+# Every other label goes, read over REST by name. Dependabot's are kept: a failed read
+# of its pull requests deletes nothing, so none of its labels is removed by mistake.
+$_names = @(gh api "repos/$_Repo/labels" --paginate --jq '.[].name' 2>&1)
+$_namesOk = $LASTEXITCODE -eq 0
+$_dependabot = @(gh api "repos/$_Repo/pulls?state=all&per_page=100" --paginate --jq '.[] | select(.user.login == "dependabot[bot]") | .labels[].name' 2>&1)
+$_dependabotOk = $LASTEXITCODE -eq 0
+if (-not $_namesOk) {
+    Write-Host "  ⚠️  Could not read the repository's labels — deleting none: $(($_names -join ' ').Trim())" -ForegroundColor Yellow
+} elseif (-not $_dependabotOk) {
+    Write-Host "  ⚠️  Could not read Dependabot's pull requests — deleting no label: $(($_dependabot -join ' ').Trim())" -ForegroundColor Yellow
+} else {
+    $_stray = @(Get-StrayLabels -Names @($_names | Where-Object { $_ -is [string] }) -DependabotLabels @($_dependabot | Where-Object { $_ -is [string] }))
+    if (-not $_stray) { Write-Host "  No label outside the set — nothing deleted." -ForegroundColor DarkGray }
+    foreach ($name in $_stray) {
+        $out = gh api --method DELETE "repos/$_Repo/labels/$([uri]::EscapeDataString($name))" 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  ⚠️  Failed to delete label '$name': $($out.Trim())" -ForegroundColor Yellow
+        } else {
+            Write-Host "  🗑️  Deleted label '$name'" -ForegroundColor DarkGray
         }
     }
 }

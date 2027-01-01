@@ -78,7 +78,11 @@ Describe 'Decision: an issue is closed' {
 
             $row = Complete-ClosedIssue -IssueNumber 90
 
+            $row | Should -HaveCount 1 -Because 'the lane move''s result is no part of the answer'
             $row.Action | Should -Be 'closed-cleared'
+            $moved = if ($Lane -eq 'Shipped') { '' } else { ', Shipped lane' }
+            Get-Content -Raw -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile }) |
+                Should -Match "#90 closed without a merge — labels cleared$moved\." -Because 'the line names the lane only when this run moved the card'
             Assert-ClosedWithoutMerge -Number 90 -Words $Words -By 'board-keeper'
             (Get-FakeIssue 90).Labels | Should -Contain 'enhancement' -Because 'only the state labels are the orchestrator''s'
 

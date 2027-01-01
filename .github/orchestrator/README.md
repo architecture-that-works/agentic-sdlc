@@ -58,7 +58,7 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>]
   command with `-Resume`, the same `-Path` and the same `-Owner` when you gave one. Every step is safe to run again, so it changes
   nothing that is already done. It never deletes the repository it created. It also stops at
   setup, before the push and the protection, when setup claimed nothing (a read failed, or an
-  uncommitted change would be lost): fix the cause setup named, then `-Resume` finishes the job.
+  uncommitted change or a file git does not track would be lost): fix the cause setup named, then `-Resume` finishes the job.
 - **It ends** with one line for each secret and variable the orchestrator needs and the new
   repository cannot read yet: `Add the Actions secret <NAME> to <owner>/<name> — SECURITY.md §
   Secrets`, or `Add the Actions variable <NAME> to <owner>/<name> — SECURITY.md § GitHub App`.
@@ -128,8 +128,9 @@ up the orchestrator). To do the same by hand instead, clone it, then:
    template it also makes the copy the project's own, once. It gives every file the template
    provides the content of the template's newest release, and removes a file that is only on the
    template's unreleased main; a file you added stays. Commit your own changes first: it claims
-   nothing while an uncommitted one would be lost, or when a read fails, and names which — run it
-   again then. On top it writes, with the repository's name and description read from GitHub: the
+   nothing while an uncommitted one, or a file git does not track (an ignored one too), would be
+   lost, or when a read fails, and names which — run it again then. It names each file before it
+   removes it. On top it writes, with the repository's name and description read from GitHub: the
    name, the description and the version `0.1.0` in `pyproject.toml` and the lock file (so the page
    at `/` shows the project's name and version), an MIT `LICENSE` in `<name> contributors`, a
    `README.md` of the project's own, and a `.github/CODEOWNERS` written from `GovernancePaths` for

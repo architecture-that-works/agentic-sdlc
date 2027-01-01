@@ -1398,7 +1398,7 @@ function Set-AgentState {
     $transition = Get-StateTransition -Label $Label -Current $current
 
     if ($transition.Kind -eq 'same') {
-        if ($laneId -and $laneName) { Move-ToLane -IssueNumber $IssueNumber -OptionId $laneId -LaneName $laneName }
+        if ($laneId -and $laneName) { $null = Move-ToLane -IssueNumber $IssueNumber -OptionId $laneId -LaneName $laneName }
         return
     }
     if ($transition.Kind -eq 'not-allowed') { throw $transition.Message }
@@ -1411,7 +1411,7 @@ function Set-AgentState {
     if ($transition.Add) { Set-IssueLabel -Number $IssueNumber -Add $transition.Add }
 
     if ($laneId -and $laneName) {
-        Move-ToLane -IssueNumber $IssueNumber -OptionId $laneId -LaneName $laneName
+        $null = Move-ToLane -IssueNumber $IssueNumber -OptionId $laneId -LaneName $laneName
     }
 }
 
@@ -2333,7 +2333,7 @@ function Get-ProjectId {
     if (-not $owner) { $script:_ProjectIdFailed = $true; return $null }
     $boardNumber = (Get-BoardSettings).ProjectNumber
     $call = Invoke-BoardCall -BoardStep 'gh project list' -BoardBlock {
-        gh project list --owner $owner --format json --jq ".projects[] | select(.number == $boardNumber) | .id" 2>&1 | Out-String
+        gh project list --owner $owner --limit 200 --format json --jq ".projects[] | select(.number == $boardNumber) | .id" 2>&1 | Out-String
     }
     if ($call.Unavailable) { return $null }
     $found = "$($call.Output)".Trim()
@@ -2527,22 +2527,24 @@ function Set-BoardFieldValue {
     return $false
 }
 
+# Moves the issue's card to lane -LaneName and returns whether this call moved it: $false when
+# the move was skipped, failed, or had nothing to do because the card is there already.
 function Move-ToLane {
     param([int]$IssueNumber, [string]$OptionId, [string]$LaneName)
-    if (-not (Test-BoardConfigured)) { return }
+    if (-not (Test-BoardConfigured)) { return $false }
     if (-not $OptionId) {
         Write-Log "  Lane option ID not configured for '$LaneName' — skipping. Run: pwsh -NoProfile -File .github/orchestrator/setup.ps1" -Color Yellow
-        return
+        return $false
     }
     $itemId    = Get-ProjectItemId -IssueNumber $IssueNumber
     if (-not $itemId -and (Add-IssueToBoard -IssueNumber $IssueNumber)) {
         $itemId = Get-ProjectItemId -IssueNumber $IssueNumber
     }
     $projectId = Get-ProjectId
-    if (Test-BoardUnavailable) { return }
+    if (Test-BoardUnavailable) { return $false }
     if (-not $itemId -or -not $projectId) {
         Write-Log "  Could not resolve project item for issue #$IssueNumber — skipping lane move." -Color Yellow
-        return
+        return $false
     }
 
     # Skip the GraphQL write when the lane is already correct — saves one edit
@@ -2550,7 +2552,7 @@ function Move-ToLane {
     # during transient GraphQL outages.
     if (Test-LaneCurrent -Status (Get-ProjectStatus -IssueNumber $IssueNumber) -LaneName $LaneName) {
         Write-Log "  Issue #$IssueNumber already in lane $LaneName — skipping." -Color DarkGray
-        return
+        return $false
     }
 
     if (Set-BoardFieldValue -ProjectId $projectId -ItemId $itemId -FieldId (Get-BoardSettings).StatusFieldId `
@@ -2559,7 +2561,9 @@ function Move-ToLane {
         # Reflect the new lane in the card cache so a subsequent same-pass call sees it.
         $cached = $script:_CachedCards[$IssueNumber]
         if ($cached -and $cached.onBoard) { $cached.status = $LaneName }
+        return $true
     }
+    return $false
 }
 
 # An issue opened in the GitHub UI or through the API (intake, plan's child issues)
@@ -2608,7 +2612,7 @@ function Add-IssueToBoard {
     }
     $script:_CachedCards[$IssueNumber] = New-BoardItem -ItemId $itemId
     Write-Log "  Issue #$IssueNumber added to the project board." -Color DarkGray
-    Move-ToLane -IssueNumber $IssueNumber -OptionId (Get-LaneOptionId -LaneName 'Backlog') -LaneName 'Backlog'
+    $null = Move-ToLane -IssueNumber $IssueNumber -OptionId (Get-LaneOptionId -LaneName 'Backlog') -LaneName 'Backlog'
     return $true
 }
 
@@ -2989,6 +2993,42 @@ function Select-UnsavedFiles {
     return @($FromCommit | Where-Object { $_ -and $_ -cin $FromRelease -and $_ -cnotin $written })
 }
 
+# Decision: the files git does not track (-Untracked, ignored ones included) that taking the
+# release would overwrite or delete — each one at a path of the release (-Release: path → blob
+# id) whose own blob id (-Blobs, path → id) is another or unknown, each one where the release
+# needs a folder, and each one under a path the release holds as a file. A path ending in `/` is
+# a repository of its own inside the project. No file is exempt: what a claim that stopped half
+# way wrote is in git's index, so an untracked file is the person's own.
+function Select-UntrackedLosses {
+    param([string[]]$Untracked = @(), [Parameter(Mandatory)][hashtable]$Release, [Parameter(Mandatory)][hashtable]$Blobs)
+    $parents = { param([string]$Path) for ($at = $Path.LastIndexOf('/'); $at -gt 0; $at = $Path.LastIndexOf('/', $at - 1)) { $Path.Substring(0, $at) } }
+    $folders = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Release.Keys | ForEach-Object { & $parents $_ }))
+    return @($Untracked | Where-Object { $_ } | Where-Object {
+        $path = $_.TrimEnd('/')
+        $folders.Contains($path) -or
+            ($Release.Contains($path) -and (-not $Blobs[$path] -or $Blobs[$path] -cne $Release[$path])) -or
+            @(& $parents $path | Where-Object { $Release.Contains($_) }).Count -gt 0
+    })
+}
+
+# The files Select-UntrackedLosses names for the project at -Root and the release's files
+# (-Release). Git computes the blob ids, so a CRLF checkout compares as git compares it; a link,
+# and a name git prints in quotes, gets none.
+function Read-UntrackedLosses {
+    param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][hashtable]$Release)
+    $untracked = @(Invoke-ProjectGit $Root @('ls-files', '--others'))
+    $files = @($untracked | Where-Object { $Release.Contains($_) } | Where-Object {
+        $item = Get-Item -LiteralPath (Join-Path $Root $_) -Force -ErrorAction Ignore
+        $item -is [IO.FileInfo] -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
+    })
+    $blobs = [hashtable]::new([StringComparer]::Ordinal)
+    if ($files.Count -gt 0) {
+        $ids = @(Invoke-ProjectGit $Root (@('hash-object', '--') + $files))
+        for ($i = 0; $i -lt $files.Count; $i++) { $blobs[$files[$i]] = $ids[$i] }
+    }
+    return @(Select-UntrackedLosses -Untracked $untracked -Release $Release -Blobs $blobs)
+}
+
 # What the claim starts from, read before it writes anything: { Sha; Record; Remove } — the
 # commit of the template's newest release ('' when it has none to take), the first template
 # record, and the copy's files to remove. The template's default branch is fetched, and its
@@ -3009,8 +3049,15 @@ function Read-ClaimSource {
     $changed = @('diff', '--name-only', '--no-renames', '--diff-filter=d')
     $unsaved = @(Select-UnsavedFiles -FromCommit @(Invoke-ProjectGit $Root ($changed + 'HEAD')) -FromRelease @(Invoke-ProjectGit $Root ($changed + $sha)))
     if ($unsaved.Count -gt 0) { throw "Uncommitted changes would be lost, commit or undo them first: $($unsaved -join ', ')" }
+    # Path → blob id, by exact case; a link or submodule keeps no id, so no file equals it.
+    $release = [hashtable]::new([StringComparer]::Ordinal)
+    foreach ($line in @(Invoke-ProjectGit $Root @('ls-tree', '-r', $sha))) {
+        if ($line -match '^(\d+) \w+ ([0-9a-f]+)\t(.+)$') { $release[$Matches[3]] = $(if ($Matches[1].StartsWith('100')) { $Matches[2] } else { '' }) }
+    }
+    $lost = @(Read-UntrackedLosses -Root $Root -Release $release)
+    if ($lost.Count -gt 0) { throw "Files git does not track would be lost, move or delete them first: $($lost -join ', ')" }
     $remove = @(Select-UnreleasedFiles -CopyFiles @(Invoke-ProjectGit $Root @('ls-files')) `
-        -ReleaseFiles @(Invoke-ProjectGit $Root @('ls-tree', '-r', '--name-only', $sha)) `
+        -ReleaseFiles @($release.Keys) `
         -TemplateHistory @(Invoke-ProjectGit $Root @('log', '-m', '--no-renames', '--format=', '--name-only', $ref)))
     return [pscustomobject]@{ Sha = $sha; Record = $record; Remove = $remove }
 }
@@ -3051,7 +3098,10 @@ function Initialize-Project {
     }
 
     if ($source.Sha) {
-        if ($source.Remove.Count -gt 0) { $null = Invoke-ProjectGit $Root (@('--literal-pathspecs', 'rm', '--quiet', '--') + $source.Remove) }
+        if ($source.Remove.Count -gt 0) {
+            Write-Log "  Removing the template's files that are not in its release: $($source.Remove -join ', ')" -Color Yellow
+            $null = Invoke-ProjectGit $Root (@('--literal-pathspecs', 'rm', '--quiet', '--') + $source.Remove)
+        }
         $null = Invoke-ProjectGit $Root @('checkout', '--quiet', $source.Sha, '--', '.')
     } else {
         Write-Log "  $name starts from the template's default branch ($($repo.template_repository.default_branch)): the template has no release to take." -Color Yellow

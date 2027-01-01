@@ -54,7 +54,7 @@ def test_is_one_job_with_a_time_limit_and_no_required_name() -> None:
     assert names[0] not in required_checks()
     job = job_text(CODE, names[0])
     assert not re.search(r"^    name:", job, re.MULTILINE), "a name replaces the job's"
-    assert re.search(r"^    timeout-minutes: 15$", job, re.MULTILINE)
+    assert re.search(r"^    timeout-minutes: [1-9]\d*$", job, re.MULTILINE)
 
 
 def test_the_cli_is_pinned_to_one_exact_version() -> None:

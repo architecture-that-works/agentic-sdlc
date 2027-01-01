@@ -525,6 +525,7 @@ Describe 'Recovery journey' {
             @(Get-FakeCommentHeadings 65) | Should -Be @('🤖⏹ Closed without a merge')
             (Get-FakeBoardItem 65).status | Should -Be 'Review'
             @($global:FakeGitHub.CardEdits) + @($global:FakeGitHub.CardAdds) | Should -BeNullOrEmpty
+            Get-Content -Raw -LiteralPath (& (Get-Module Orchestrator) { $KanbanLogFile }) | Should -Match '#65 closed without a merge — labels cleared\.'
             Assert-JourneyClean
         }
     }
