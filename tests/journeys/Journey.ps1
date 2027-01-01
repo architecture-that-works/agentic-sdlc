@@ -338,9 +338,16 @@ function New-TemplateBody {
 }
 
 # The questioning's checked answer (.agents/skills/refine/answer.schema.json), as the
-# engine hands it back: scripted with Add-EngineResult -Task Refine -Answer.
+# engine hands it back: scripted with Add-EngineResult -Task Refine -Answer. -Decided
+# replaces its one decided question.
 function New-QuestioningAnswer {
-    param([object[]]$Open = @())
+    param(
+        [object[]]$Open = @(),
+        [object[]]$Decided = @([ordered]@{
+            text = 'Where is the name read from?'; raised_by = 'refine'
+            decision = 'The query string — evidence: the handler reads the query.'
+        })
+    )
     return ([ordered]@{
         agent_brief       = [ordered]@{
             feature_name      = 'greet-by-name'
@@ -351,10 +358,7 @@ function New-QuestioningAnswer {
             tracer_bullet     = 'One request with a name gets a greeting with that name.'
         }
         open_questions    = @($Open)
-        decided_questions = @([ordered]@{
-            text = 'Where is the name read from?'; raised_by = 'refine'
-            decided_by = 'refine'; decision = 'The query string — evidence: the handler reads the query.'
-        })
+        decided_questions = @($Decided)
         glossary_diffs    = @()
     } | ConvertTo-Json -Depth 6 -Compress | ConvertFrom-Json)
 }

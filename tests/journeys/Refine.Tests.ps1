@@ -1,7 +1,8 @@
 #Requires -Version 7.0
 <#
     Refine journeys — an issue the owner opened, from its first run to agent:backlog,
-    human:decision or agent:failed: a reply that settles the questions or leaves one
+    human:decision or agent:failed: a questioning that names the owner as the decider,
+    a reply that settles the questions or leaves one
     open, a reply whose decision rewrites an acceptance criterion (or changes no line), a refine the owner starts by hand on a failed issue, an owner's hold from the
     start, an engine that breaks while it reads a reply or gives no checked answer on it, a follow-up that cannot be
     posted and is asked once by the recovery pass, a reply posted while another is checked, a body reshaped to the issue template, a bare issue given every template heading
@@ -120,6 +121,8 @@ Describe 'Refine journey' {
         # brief and decided question reach the issue as written.
         $questioning = @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Questioning')
         $questioning[0].Schema | Should -Be (Get-RefineSchemaText 'answer.schema.json')
+        # Who decided is never the model's to say (#746).
+        ($questioning[0].Schema | ConvertFrom-Json).definitions.question.properties.PSObject.Properties.Name | Should -Not -Contain 'decided_by'
         # It reads the project's CONTEXT.md and the inherited constraints; the template's
         # Module Map only for an issue that touches template-owned paths.
         $questioning[0].Prompt | Should -Match 'Read CONTEXT\.md, TEMPLATE\.md § Architectural Constraints \(up to the next\s+heading\)'
@@ -132,6 +135,36 @@ Describe 'Refine journey' {
         $decided[0].text | Should -Be 'Where is the name read from?'
         $decided[0].decided_by | Should -Be 'refine'
         $decided[0].decision | Should -Be 'The query string — evidence: the handler reads the query.'
+        Assert-JourneyClean
+    }
+
+    It 'records refine, never the owner the questioning names, as the decider of what the questioning returned' {
+        Add-FakeIssue -Number 9 -Title 'Greet the visitor by name' -Body (New-IssueBody)
+        $owner   = $global:FakeGitHub.Login
+        $decided = [ordered]@{ text = 'Drop the old greetings?'; raised_by = 'refine'; decided_by = $owner; decision = 'Yes — evidence: nothing reads them.' }
+        $open    = [ordered]@{
+            text = 'Greet by first name or full name?'; raised_by = 'refine'; decided_by = $owner
+            decision = 'First name — because it reads friendlier'
+            alternatives = @('Full name — formal', 'Whatever the visitor typed — no parsing')
+        }
+        Add-RefineEstimate
+        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer -Open @($open) -Decided @($decided))
+        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
+        Add-EngineResult -Task Plan -Answer (New-PlanAnswer)
+
+        $null = Invoke-Orchestration -IssueNumber 9 -From refine
+
+        Get-FakeStateLabel 9 | Should -Be 'human:decision' -Because (Get-JourneyStory 9)
+        $state = Get-CarrierState 9
+        @($state.decided_questions).Count | Should -Be 1
+        $state.decided_questions[0].text | Should -Be $decided.text
+        $state.decided_questions[0].decided_by | Should -Be 'refine'
+        @($state.open_questions).Count | Should -Be 1
+        $state.open_questions[0].text | Should -Be $open.text
+        $state.open_questions[0].PSObject.Properties.Name | Should -Not -Contain 'decided_by'
+        # So the review is told the owner decided nothing.
+        & (Get-Module Orchestrator) { param($d) Format-OwnerDecisionRule -Decided $d -Headings (Get-IssueHeadings) -PersonOpened $false } @($state.decided_questions) |
+            Should -Be 'none'
         Assert-JourneyClean
     }
 
@@ -443,7 +476,7 @@ Describe 'Refine journey' {
         Get-FakeStateLabel 12 | Should -Be 'human:decision' -Because (Get-JourneyStory 12)
         $before = (Get-FakeIssue 12).Body
 
-        Add-FakeComment -Issue 12 -Body '1B'
+        Add-FakeComment -Issue 12 -Body '1B' -Login 'owner-login'
         $old = '- [ ] A request with a name gets a greeting with that name.'
         $new = '- [ ] A request with a name gets a greeting with the first name only.'
         $changes = if ($Rewrites) { @([ordered]@{ question = 1; old = $old; new = $new }) } else { @() }
@@ -458,6 +491,7 @@ Describe 'Refine journey' {
         $decided = @((Get-CarrierState 12).decided_questions | Where-Object { $_.text -eq $question.text })
         $decided.Count | Should -Be 1
         $decided[0].chosen_option | Should -Be 'B'
+        $decided[0].decided_by | Should -Be 'owner-login' -Because 'the answer is recorded under the name of who commented'
         # The owner's own lines: everything above the first section the orchestrator writes.
         $ownLines = { param($b) @(($b -split '<!-- [A-Z][A-Z-]*:BEGIN -->')[0].TrimEnd() -split "`n") }
         $expected = @(& $ownLines $before)
