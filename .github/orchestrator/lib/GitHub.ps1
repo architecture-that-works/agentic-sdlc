@@ -2998,11 +2998,13 @@ function Select-UnsavedFiles {
 # id) whose own blob id (-Blobs, path → id) is another or unknown, each one where the release
 # needs a folder, and each one under a path the release holds as a file. A path ending in `/` is
 # a repository of its own inside the project. No file is exempt: what a claim that stopped half
-# way wrote is in git's index, so an untracked file is the person's own.
+# way wrote is in git's index, so an untracked file is the person's own. -Comparer is the
+# letter-case rule for paths; -Release and -Blobs are keyed by the same rule.
 function Select-UntrackedLosses {
-    param([string[]]$Untracked = @(), [Parameter(Mandatory)][hashtable]$Release, [Parameter(Mandatory)][hashtable]$Blobs)
+    param([string[]]$Untracked = @(), [Parameter(Mandatory)][hashtable]$Release, [Parameter(Mandatory)][hashtable]$Blobs,
+        [Parameter(Mandatory)][StringComparer]$Comparer)
     $parents = { param([string]$Path) for ($at = $Path.LastIndexOf('/'); $at -gt 0; $at = $Path.LastIndexOf('/', $at - 1)) { $Path.Substring(0, $at) } }
-    $folders = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Release.Keys | ForEach-Object { & $parents $_ }))
+    $folders = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Release.Keys | ForEach-Object { & $parents $_ }), $Comparer)
     return @($Untracked | Where-Object { $_ } | Where-Object {
         $path = $_.TrimEnd('/')
         $folders.Contains($path) -or
@@ -3013,20 +3015,28 @@ function Select-UntrackedLosses {
 
 # The files Select-UntrackedLosses names for the project at -Root and the release's files
 # (-Release). Git computes the blob ids, so a CRLF checkout compares as git compares it; a link,
-# and a name git prints in quotes, gets none.
+# and a name git prints in quotes, gets none. Paths ignore letter case when git's
+# core.ignorecase is true for this repository: such a file system holds both spellings as one.
 function Read-UntrackedLosses {
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][hashtable]$Release)
+    $ignoreCase = "$(Invoke-ProjectGit $Root @('config', '--type=bool', '--default', 'false', '--get', 'core.ignorecase'))" -eq 'true'
+    $comparer = if ($ignoreCase) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    $paths = [hashtable]::new($comparer)
+    foreach ($path in $Release.Keys) { $paths[$path] = $Release[$path] }
     $untracked = @(Invoke-ProjectGit $Root @('ls-files', '--others'))
-    $files = @($untracked | Where-Object { $Release.Contains($_) } | Where-Object {
+    $files = @($untracked | Where-Object { $paths.Contains($_) } | Where-Object {
         $item = Get-Item -LiteralPath (Join-Path $Root $_) -Force -ErrorAction Ignore
         $item -is [IO.FileInfo] -and -not ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
     })
-    $blobs = [hashtable]::new([StringComparer]::Ordinal)
+    $blobs = [hashtable]::new($comparer)
     if ($files.Count -gt 0) {
         $ids = @(Invoke-ProjectGit $Root (@('hash-object', '--') + $files))
-        for ($i = 0; $i -lt $files.Count; $i++) { $blobs[$files[$i]] = $ids[$i] }
+        # Two spellings of one key with other contents (a case-sensitive disk): unknown, so neither hides the other.
+        for ($i = 0; $i -lt $files.Count; $i++) {
+            $blobs[$files[$i]] = if ($blobs.Contains($files[$i]) -and $blobs[$files[$i]] -cne $ids[$i]) { '' } else { $ids[$i] }
+        }
     }
-    return @(Select-UntrackedLosses -Untracked $untracked -Release $Release -Blobs $blobs)
+    return @(Select-UntrackedLosses -Untracked $untracked -Release $paths -Blobs $blobs -Comparer $comparer)
 }
 
 # What the claim starts from, read before it writes anything: { Sha; Record; Remove } — the
@@ -3049,7 +3059,8 @@ function Read-ClaimSource {
     $changed = @('diff', '--name-only', '--no-renames', '--diff-filter=d')
     $unsaved = @(Select-UnsavedFiles -FromCommit @(Invoke-ProjectGit $Root ($changed + 'HEAD')) -FromRelease @(Invoke-ProjectGit $Root ($changed + $sha)))
     if ($unsaved.Count -gt 0) { throw "Uncommitted changes would be lost, commit or undo them first: $($unsaved -join ', ')" }
-    # Path → blob id, by exact case; a link or submodule keeps no id, so no file equals it.
+    # Path → blob id, every path by exact case (the untracked check applies git's letter-case
+    # rule itself); a link or submodule keeps no id, so no file equals it.
     $release = [hashtable]::new([StringComparer]::Ordinal)
     foreach ($line in @(Invoke-ProjectGit $Root @('ls-tree', '-r', $sha))) {
         if ($line -match '^(\d+) \w+ ([0-9a-f]+)\t(.+)$') { $release[$Matches[3]] = $(if ($Matches[1].StartsWith('100')) { $Matches[2] } else { '' }) }

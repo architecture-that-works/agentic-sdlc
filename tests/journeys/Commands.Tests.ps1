@@ -873,6 +873,9 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Set-Content -LiteralPath (Join-Path $script:repo.Work 'docs/mine.md') -Value "# Mine`n" -NoNewline
         $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: the copy, and a file of my own'
         Test-Path -LiteralPath (Join-Path $script:repo.Work 'docs/unreleased.md') | Should -BeTrue
+        # Untracked, and core.ignorecase unset: a name that differs from the release's
+        # docs/released.md only in letter case is another file.
+        Set-Content -LiteralPath (Join-Path $script:repo.Work 'docs/Released.md') -Value 'My own.'
 
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
 
@@ -888,6 +891,8 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         # The release's files, not the template's main; the person's own file stays.
         foreach ($path in 'docs/unreleased.md', 'docs/ünreleased [1].md') { Test-Path -LiteralPath (Join-Path $script:repo.Work $path) | Should -BeFalse -Because "$path is not released" }
         foreach ($path in 'docs/released.md', 'docs/[odd] name é.md', 'docs/mine.md') { Test-Path -LiteralPath (Join-Path $script:repo.Work $path) | Should -BeTrue -Because $path }
+        (Read-ProjectFile 'docs/Released.md').Trim() | Should -Be 'My own.'
+        Read-ProjectFile 'docs/released.md' | Should -Match '^# Released'
         Read-ProjectFile 'src/main.py' | Should -Not -Match 'unreleased'
         @(git -C $script:repo.Work tag --list) | Should -BeNullOrEmpty -Because 'the template''s tags are never stored in the project'
         $lock | Should -Not -Match ('(?m)^name = "' + [regex]::Escape($script:repo.Template) + '"\r?\nversion = "[^"]*"\r?\nsource = \{ editable')
@@ -994,6 +999,23 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
                foreach ($path in $Mine) { Set-Content -LiteralPath (Join-Path $script:repo.Work $path) -Value 'My own.' }
            }
            Mend = { foreach ($path in 'AGENTS.md', 'SECURITY.md', 'tests') { Move-Item -LiteralPath (Join-Path $script:repo.Work $path) -Destination (Join-Path $script:repo.Root "mine-$path") } } }
+        # With core.ignorecase true: `Tests` is a file where the release has the folder `tests`,
+        # agents.md differs, a folder stands where it has SECURITY.md, and context.md equals
+        # the release's CONTEXT.md. Git lists no case variant of a path still in the index.
+        @{ Case = 'the release would overwrite files whose names differ only in letter case'
+           Says = 'Files git does not track would be lost, move or delete them first: Tests, agents.md, security.md/mine.txt'; Also = 'Nothing claimed'
+           Mine = @('Tests', 'agents.md', 'security.md/mine.txt')
+           Break = {
+               Publish-TemplateRelease -Tag 'v1.0.0' -Sha "$(git --git-dir $script:repo.Remote rev-parse "refs/heads/$($script:repo.Branch)")".Trim()
+               $null = & git -C $script:repo.Work config core.ignorecase true 2>&1
+               $null = & git -C $script:repo.Work rm -r --quiet --cached -- AGENTS.md CONTEXT.md SECURITY.md tests 2>&1
+               $null = & git -C $script:repo.Work commit --quiet -m 'chore: untrack my files' 2>&1
+               Move-Item -LiteralPath (Join-Path $script:repo.Work 'CONTEXT.md') -Destination (Join-Path $script:repo.Work 'context.md')
+               foreach ($path in 'AGENTS.md', 'SECURITY.md', 'tests') { Remove-Item -LiteralPath (Join-Path $script:repo.Work $path) -Recurse -Force }
+               $null = New-Item -ItemType Directory -Path (Join-Path $script:repo.Work 'security.md')
+               foreach ($path in $Mine) { Set-Content -LiteralPath (Join-Path $script:repo.Work $path) -Value 'My own.' }
+           }
+           Mend = { foreach ($path in 'Tests', 'agents.md', 'security.md') { Move-Item -LiteralPath (Join-Path $script:repo.Work $path) -Destination (Join-Path $script:repo.Root "mine-$path") } } }
         # A file the claim always writes anew is the person's own while git does not track it.
         @{ Case = 'the release would overwrite a file git ignores'
            Says = 'Files git does not track would be lost, move or delete them first: README.md'; Also = 'Nothing claimed'; Mine = @('README.md')
