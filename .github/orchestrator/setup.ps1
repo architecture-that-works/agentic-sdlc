@@ -21,6 +21,9 @@
       3. Sets the discovered IDs as GitHub Actions repository variables, which
          orchestrator.yml passes to its runs and orchestrator.ps1 reads when run by hand
          (the Orchestrator library's Move-ToLane reads them via env to move board lanes).
+         Then it deletes each of the repository's own board variables the board has no value
+         for, such as the id of a priority option it lacks, naming each one. Organization
+         variables and every other variable are left alone.
       4. Provisions the labels: creates the state labels from $StateLabels (their colour
          and description), then deletes every other label on the repository except
          Dependabot's own ('dependencies' and each label a Dependabot pull request
@@ -47,9 +50,9 @@
     and 2, sets KANBAN_RUNNER_PROFILE as the only variable, says so in one line and does the
     rest. When -Board is malformed, when the variables cannot be read, or when they name no
     board and setup cannot read the owner's account type, it stops before any change. When a
-    variable of the board is not saved it stops too, and prints the command that finishes the
-    job. The unattended runs reach a personal account's
-    board with a token of its own (SECURITY.md § Board token).
+    variable of the board is not saved, or a stale one cannot be listed or deleted, it stops
+    too, and prints the command that finishes the job. The unattended runs reach a personal
+    account's board with a token of its own (SECURITY.md § Board token).
 
     Run once after creating the repository from the template on GitHub. It needs no
     file of settings and asks nothing. Running it again is safe.
@@ -140,6 +143,14 @@ function Get-StrayLabels {
     return @($Names | Where-Object { $_ -and $_ -cnotin $keep } | Select-Object -Unique)
 }
 
+# Pure: the repository's own variables (-Existing, by name) to delete: the board variables
+# (-BoardNames) the selected board has no value for in -Ids. Its number and owner always have one.
+function Get-StaleBoardVariables {
+    param([string[]]$Existing = @(), [string[]]$BoardNames = @(), [System.Collections.IDictionary]$Ids = @{})
+    $valued = @('KANBAN_PROJECT_NUMBER', 'KANBAN_PROJECT_OWNER') + @($Ids.Keys)
+    return @($Existing | Where-Object { $_ -in $BoardNames -and $_ -notin $valued })
+}
+
 # Pure: the Status options to send back — every current one as it is, with its id, colour
 # and description, then each missing lane as a new grey option.
 function Get-StatusOptionsToSend {
@@ -217,17 +228,20 @@ if ($choice.Verdict -eq 'unknown') {
     exit 1
 }
 
-# Sets the variables of board -Owner/-Number, in order. Stops at the first that is not saved,
-# naming the command that finishes the job on that same board and repository: without -Root it
-# would act on the repository this script is in, which for a start is the template.
+# Stops setup with -Message, naming the command that finishes the job on board -Owner/-Number
+# and this repository: without -Root it would act on the repository this script is in, which
+# for a start is the template.
+function Stop-BoardVariables([string]$Message, [string]$Owner, [int]$Number) {
+    $argument = (ConvertFrom-BoardText -Text "$Owner/$Number").Argument
+    Write-Error ("$Message`nThe board $Owner/$Number exists, but its variables are not all up to date. Finish with: " +
+        "pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Root $(ConvertTo-FolderArgument $_Root) -Board $argument`nIn a start, run that before its start.ps1 command with -Resume, which then uses this board.")
+}
+
+# Sets the variables of board -Owner/-Number, in order. Stops at the first that is not saved.
 function Save-BoardVariables([System.Collections.IDictionary]$Variables, [string]$Owner, [int]$Number) {
     foreach ($name in $Variables.Keys) {
         try { Set-RepositoryVariable -Repo $_Repo -Name $name -Value "$($Variables[$name])" }
-        catch {
-            $argument = (ConvertFrom-BoardText -Text "$Owner/$Number").Argument
-            Write-Error ("$($_.Exception.Message)`nThe board $Owner/$Number exists, but its variables are not all saved. Finish with: " +
-                "pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Root $(ConvertTo-FolderArgument $_Root) -Board $argument`nIn a start, run that before its start.ps1 command with -Resume, which then uses this board.")
-        }
+        catch { Stop-BoardVariables -Message $_.Exception.Message -Owner $Owner -Number $Number }
         Write-Host "  ✅ $name = $($Variables[$name])" -ForegroundColor DarkGray
     }
 }
@@ -306,7 +320,7 @@ if ($choice.Verdict -eq 'none') {
     if ($ProjectNodeId) {
         Write-Host "  KANBAN_PROJECT_ID: $ProjectNodeId" -ForegroundColor Green
     } else {
-        Write-Host "  ⚠️  Could not resolve project node ID for #$ProjectNumber — KANBAN_PROJECT_ID will not be set." -ForegroundColor Yellow
+        Write-Host "  ⚠️  Could not resolve project node ID for #$ProjectNumber — KANBAN_PROJECT_ID will not be set, and an old value is deleted." -ForegroundColor Yellow
     }
 
     $estimateField = $picks.Estimate
@@ -409,8 +423,20 @@ mutation($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]!) {
     Write-Host "  Setting the board's ids as GitHub Actions repository variables..." -ForegroundColor Cyan
 
     $_scaleOptions = @(Select-ScaleOptions -Field $priorityField -Scale $_priorityScale)
-    Save-BoardVariables -Owner $ProjectOwner -Number $ProjectNumber -Variables (Get-BoardIdVariables -StatusFieldId $statusField.id `
-            -LaneIds $laneIds -ProjectNodeId $ProjectNodeId -EstimateField $estimateField -PriorityField $priorityField -ScaleOptions $_scaleOptions)
+    $boardIds = Get-BoardIdVariables -StatusFieldId $statusField.id -LaneIds $laneIds -ProjectNodeId $ProjectNodeId `
+        -EstimateField $estimateField -PriorityField $priorityField -ScaleOptions $_scaleOptions
+    Save-BoardVariables -Owner $ProjectOwner -Number $ProjectNumber -Variables $boardIds
+
+    # An id this board has no value for would still be the previous board's.
+    try {
+        $own = @(Get-OwnRepositoryVariables -Repo $_Repo | ForEach-Object { $_.name })
+        foreach ($name in Get-StaleBoardVariables -Existing $own -BoardNames (Get-BoardVariableNames) -Ids $boardIds) {
+            Remove-RepositoryVariable -Repo $_Repo -Name $name
+            Write-Host "  🗑️  Deleted variable $name" -ForegroundColor DarkGray
+        }
+    } catch {
+        Stop-BoardVariables -Message $_.Exception.Message -Owner $ProjectOwner -Number $ProjectNumber
+    }
 }
 
 # ── The runner profile ────────────────────────────────────────────────────────

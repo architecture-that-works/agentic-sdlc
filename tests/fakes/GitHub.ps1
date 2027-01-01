@@ -80,8 +80,9 @@
     CreatableOwners (default: the login) and refused, creating nothing, under another; a
     board `project create --owner <org>` makes is that owner's (an organization unless it
     is the login). The repository, branch, protection and
-    secret-listing reads answer per slug (404 for an unknown one). `gh variable set` and
-    `gh label create` take their --repo; without it they act, as `gh repo view` does, on the
+    secret-listing reads answer per slug (404 for an unknown one). `gh variable set`,
+    `gh variable delete` (HTTP 404 for a variable that is not there) and `gh label create`
+    take their --repo; without it they act, as `gh repo view` does, on the
     repository of the current location's origin, and fail as gh does where there is none.
     An owner is a user account when it is the login, an organization otherwise, unless
     OwnerTypes names it (the `users/<owner>` read start.ps1 and setup.ps1 make); an entry
@@ -2061,6 +2062,12 @@ function Invoke-FakeGhRoute {
             $record = if ($Flags['--repo']) { Get-FakeRepoRecord -Slug $Flags['--repo'] } else { Get-FakeLocalRepo }
             if (-not $record) { Stop-FakeGh 1 'HTTP 404: Not Found' }
             $record.Variables[$Pos[2]] = "$($Flags['--body'])"
+            return ''
+        }
+        '^variable delete$' {
+            $record = if ($Flags['--repo']) { Get-FakeRepoRecord -Slug $Flags['--repo'] } else { Get-FakeLocalRepo }
+            if (-not $record -or -not $record.Variables.Contains($Pos[2])) { Stop-FakeGh 1 'HTTP 404: Not Found' }
+            $record.Variables.Remove($Pos[2])
             return ''
         }
         '^label create$' {

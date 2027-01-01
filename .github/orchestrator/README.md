@@ -114,11 +114,14 @@ up the orchestrator). To do the same by hand instead, clone it, then:
    number and owner in those variables at once, so a second run uses it; on a personal account it
    leaves out the board, its fields and their IDs, says so in one line and does the rest. When it
    cannot read the variables or the type it stops before any change, and when a variable of the
-   board is not saved it stops and prints the command that finishes the job. On either
+   board is not saved, or a stale one cannot be listed or deleted, it stops and prints the command
+   that finishes the job. On either
    board, named or created, it adds
    the lanes `Backlog`, `Implementing`, `Review` and `Shipped` that the **Status** field lacks. It
    keeps every other option of that field, and creates any missing Estimate and Priority fields. It
-   writes the IDs to the repository's Actions variables, provisions the labels (the `agent:*` /
+   writes the IDs to the repository's Actions variables, then deletes each of the repository's own
+   board variables the board has no value for (such as a missing `P4` option's), naming each one;
+   organization variables and all others are left alone. It provisions the labels (the `agent:*` /
    `human:*` ones from `$StateLabels`, with their colour and description) and deletes every other
    label but Dependabot's own (`dependencies` and the labels on Dependabot's pull requests), naming
    each one it deletes, and sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the

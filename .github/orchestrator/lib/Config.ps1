@@ -596,15 +596,21 @@ $EstimateScale = @($EstimatePoints | ForEach-Object { $_.Points })
 function Get-PriorityScale { return @($PriorityScale) }
 function Get-EstimateScale { return @($EstimateScale) }
 
+# Pure: the one list of the board variables — every Actions variable setup.ps1 can write for a
+# board: its number and owner, and the ids of its project, fields, lanes and scale options.
+function Get-BoardVariableNames {
+    return @('KANBAN_PROJECT_NUMBER', 'KANBAN_PROJECT_OWNER', 'KANBAN_PROJECT_ID', 'KANBAN_STATUS_FIELD_ID') +
+        @($LaneVariables.Values) + @('KANBAN_ESTIMATE_FIELD_ID', 'KANBAN_PRIORITY_FIELD_ID') +
+        @(Get-PriorityScale | ForEach-Object { "KANBAN_PRIORITY_OPT_$_" })
+}
+
 # Pure: the settings the orchestrator run by hand takes from the Actions variables its
 # repository can read (-Variables: name → value) — { Values; Unset }: each name with a value, in
-# the order of the one list below, and the names without one. The list is the board (its number
-# and owner, and the ids setup.ps1 discovers) and the App's slug.
+# the order of the list, and the names without one. The list is the board variables
+# (Get-BoardVariableNames) and the App's slug.
 function Select-HandRunSettings {
     param([System.Collections.IDictionary]$Variables = @{})
-    $names = @('KANBAN_PROJECT_NUMBER', 'KANBAN_PROJECT_OWNER', 'KANBAN_PROJECT_ID', 'KANBAN_STATUS_FIELD_ID') +
-        @($LaneVariables.Values) + @('KANBAN_ESTIMATE_FIELD_ID', 'KANBAN_PRIORITY_FIELD_ID') +
-        @($PriorityScale | ForEach-Object { "KANBAN_PRIORITY_OPT_$_" }) + @($OrchestratorConfig.AppSlugVariable)
+    $names = @(Get-BoardVariableNames) + @($OrchestratorConfig.AppSlugVariable)
     $values = [ordered]@{}
     foreach ($name in $names) { if ("$($Variables[$name])".Trim()) { $values[$name] = "$($Variables[$name])" } }
     return [pscustomobject]@{ Values = $values; Unset = @($names | Where-Object { -not $values.Contains($_) }) }

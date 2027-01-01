@@ -137,6 +137,11 @@
         # variable, for setup.ps1 (#754)
         'ConvertFrom-BoardText'
         'Set-RepositoryVariable'
+        # setup.ps1 deletes the repository's own board variables the board has no value
+        # for (#764): the names, the own variables and the delete
+        'Get-BoardVariableNames'
+        'Get-OwnRepositoryVariables'
+        'Remove-RepositoryVariable'
         # orchestrator.ps1, run by hand: the settings it takes from the repository's Actions
         # variables (#754)
         'Select-HandRunSettings'
