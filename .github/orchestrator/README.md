@@ -203,12 +203,17 @@ flowchart LR
   own pull requests. The label-set check (`.github/checks/check-label-set.ps1`) fails a
   skill, workflow or script that names any other label. A label you add by hand afterwards
   is yours: nothing removes it, unless you run setup again.
+- **A discovered fault is fixed or becomes an issue.** Every item the implementing agent found
+  shows its ending first under the pull request's `Issues discovered`: `fixed` (repaired in the
+  same pull request), `follow_up` (needs its own build or your choice, so it is opened as an
+  issue) or `note` (nothing to do). The review sends a real fault listed as `note` back.
 - **No agent opens an issue.** The implementing agent proposes each follow-up in its closing
   note: a title, why it is needed, and whether it waits on you. Once the pull request merges
-  (by the workflow or by you), the orchestrator opens each one without labels, ending with
-  `Parent: #N`, and posts one `🤖 Follow-ups opened` note on the parent. Plan's child issues are
-  opened the same way. A follow-up that waits on you carries a note that makes refine ask you
-  about it, so it stops at `human:decision` and is never queued by itself.
+  (by the workflow or by you), or the issue is closed as already implemented, the orchestrator
+  opens each one without labels, ending with `Parent: #N`, and posts one `🤖 Follow-ups opened`
+  note on the parent. Plan's child issues are opened the same way. A follow-up that waits on you
+  carries a note that makes refine ask you about it, so it stops at `human:decision` and is
+  never queued by itself.
 - **Ideas come in through intake.** The `intake` skill
   ([`.agents/skills/intake/SKILL.md`](../../.agents/skills/intake/SKILL.md)) challenges an
   idea, researches it, drafts the issue under the template's headings and, on your go, opens

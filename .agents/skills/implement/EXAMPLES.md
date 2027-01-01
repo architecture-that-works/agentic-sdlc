@@ -268,8 +268,9 @@ Both callers are fixed by the one change. Neither caller is touched.
 
 ### Step 3 — REFACTOR: nothing to add, one gap to declare
 
-One legacy export still hands over strings for non-empty cells. That is a known gap, not this
-issue's scope — it goes in the closing note with its follow-up, not in a code comment.
+One legacy export still hands over strings for non-empty cells. That is a real
+fault in a file this change does not touch, so it is a `follow_up` (SKILL § What you discover) — it
+goes in the closing note with its follow-up, not in a code comment.
 
 ### Closing note
 
@@ -278,8 +279,14 @@ The checked answer, in the shape of `answer.schema.json`; an empty list means no
 ```json
 {
   "implemented": ["normalise_score treats an empty cell as zero; both callers are covered by the new test and the existing three"],
-  "left_undone": ["str cells from the legacy export — follow-up: Normalise str cells of the legacy export"],
-  "issues_discovered": [],
+  "left_undone": [],
+  "issues_discovered": [
+    {
+      "item": "The legacy export hands over strings for non-empty cells, so normalise_score(\"7\") still raises TypeError",
+      "ending": "follow_up",
+      "outcome": "Normalise str cells of the legacy export"
+    }
+  ],
   "follow_ups": [
     {
       "title": "Normalise str cells of the legacy export",

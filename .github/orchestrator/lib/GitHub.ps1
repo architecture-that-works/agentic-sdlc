@@ -958,9 +958,11 @@ function Get-SignalComments {
 # Every implement run is recorded in attempts[] in AGENT-STATE — both successes
 # and failures — with the five optional fields (implemented, left_undone,
 # issues_discovered, follow_ups, commands, procedure) populated on runs that gave a
-# closing note. The three note lists are arrays holding every item of the note;
+# closing note. The three note lists are arrays holding every item of the note, a
+# discovered one as { item, ending, outcome } (plain text in attempts before #751);
 # follow_ups holds the proposed follow-ups ({ title, why, waits_on_owner }), which
-# Open-FollowUps opens from the last attempt after the merge.
+# Open-FollowUps opens from the last attempt after the merge, or after the issue is
+# closed as already implemented.
 # The "## Attempts" body section is re-rendered after each write.
 
 # Decision: one attempts[] entry, stamped -Now. The reason is stored in the form
@@ -1022,7 +1024,7 @@ function Add-ImplementAttempt {
         [Parameter(Mandatory)][int]$Max,
         [string[]]$Implemented      = @(),
         [string[]]$LeftUndone       = @(),
-        [string[]]$IssuesDiscovered = @(),
+        [object[]]$IssuesDiscovered = @(),
         [object[]]$FollowUps        = @(),
         [string]$Commands         = '',
         [string]$Procedure        = ''
@@ -1799,7 +1801,8 @@ function Get-PendingFollowUps {
     return @($last.follow_ups | Where-Object { $_ -and "$($_.title)".Trim() -and $done -notcontains "$($_.title)".Trim() })
 }
 
-# After the merge (Complete-Ship): opens the follow-ups the last implement attempt proposed.
+# After the merge (Complete-Ship), or after the close of an issue that was already implemented
+# (Invoke-ImplementRound): opens the follow-ups the last implement attempt proposed.
 # Each opened number is recorded in the parent's carrier straight after its POST, so a
 # second run opens none twice; one 🤖 note on the parent names every follow-up as
 # `#<n> — <title>`. Returns the opened follow-ups ({ title, number }).

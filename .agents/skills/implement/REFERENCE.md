@@ -178,7 +178,8 @@ re-run the full test suite; repeat from the top.
 4. **Responsibility count:** Does this module own more than one domain concept? If yes, split.
 5. **Naming clarity:** Do all public identifiers name the domain concept, not the mechanism?
 6. **Unasked-for code:** Options, wrappers, type conversions, config knobs and "for later"
-   branches that no acceptance criterion needs. Delete.
+   branches that no acceptance criterion and no `fixed` item (SKILL § What you discover)
+   needs. Delete.
 7. **Moved code:** Any error handling or validation the move dropped. Restore it.
 8. **Comments:** Any comment that says what the code does. Delete it, or rewrite it as the
    one-line why.
@@ -269,7 +270,8 @@ catch it (§ Test Strategy). The tracing is checked during `review`:
      by a test.
    - Otherwise — write the test, as a row in an existing table where one fits, before declaring
      that criterion GREEN.
-3. If a test the change adds or touches cannot be traced to any criterion, it is one of:
+3. A test of the fix of a `fixed` item (SKILL § What you discover) traces to that item: keep it.
+4. If a test the change adds or touches cannot be traced to any criterion or `fixed` item, it is one of:
    - Implementation detail masquerading as a test — delete it.
    - An undiscovered acceptance criterion — add it to the issue before keeping the test.
 

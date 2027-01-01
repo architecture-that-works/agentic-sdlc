@@ -168,6 +168,8 @@ Test and check results come from the signal history (look for robot emoji Tests 
   PR description's ``Placement deviation:`` items, by the skill's § Step 2 placement check: logic in a file
   other than its owning file, or a file that takes on a second purpose, is a BLOCK finding unless
   a listed deviation's reason holds.
+- Check every item under the PR description's ``Issues discovered`` against the diff, by the skill's
+  § Step 2 discovered-items check.
 - Lint and format are CI's job — report no style findings.
 
 Your answer has five fields, checked against the skill's answer.schema.json:
