@@ -17,8 +17,11 @@ against fixed cases. Neither repeats the other.
 its stored cases:
 
 - **Review** runs the review skill on an issue plus a change, with the evidence the orchestrator
-  gathers before a review, three times per case. Its ending is right in all three runs: `merge`,
-  `back` (to implement) or `held` (for the owner). The evidence text and the ending come from the
+  gathers before a review, three times per case. Its ending is right in all three runs: `merge`
+  (nothing found), `follow-ups` (merged, and a larger fault opened as an issue), `extra round`
+  (back to implement once for a small finding), `back` (to implement, a failed attempt) or `held`
+  (for the owner). The prompt also holds the implement skill's rule for what is fixed in the same
+  pull request, read from its file, because the model has no tools to open it. The evidence text and the ending come from the
   review stage's own functions (`.github/orchestrator/stages/Review.ps1`), on the checked answer
   under `.agents/skills/review/answer.schema.json`, so an approval with a gap reads as `back`.
 - **Refine** runs refine's questioning (`Invoke-Questioning -Trace`) on an under-specified
@@ -70,7 +73,9 @@ exception is a change the owner decided, whose twin is the same change without t
 Planted cases may share a twin. One planted case stands for each way a change can fail to be
 proven: a criterion not met, a test that proves nothing, a test removed without a reason, stored
 data made unreadable, unchecked input from a user (#742), an item the pull request lists as
-`fixed` whose fix is missing (#751). Any further pair comes from a change a
+`fixed` whose fix is missing (#751). Two more stand for the two lists an approval can fill
+(#752): a small fault in a file the change touches (a branch that can never run) and a fault in a
+file it does not touch (a lookup that reads only the first 30 entries). Any further pair comes from a change a
 reviewer really got wrong, not from an invented one.
 
 **Adding an eval**

@@ -528,7 +528,8 @@ function Invoke-ImplementRound {
             $prNum = $prList[0].number
 
             # A rejected review ends the stage on 'failed' (Stop-Stage): the catch
-            # below counts the attempt and retries.
+            # below counts the attempt and retries. One that sends small findings back
+            # ends on 'extra_round', which counts none.
             $Run.Stage = 'review'
             $null = Invoke-Review -IssueNumber $IssueNumber -PRNumber $prNum
 
@@ -565,6 +566,11 @@ function Invoke-ImplementRound {
                 Add-ShippedStopComment -IssueNumber $IssueNumber
                 Write-Log "⏹ Issue #$IssueNumber already shipped — round stopped." -Color Yellow
                 return
+            }
+            # The stage sent the change back without a failure and moved the label itself.
+            if ($ended.Follows -eq 'again') {
+                $retrying = $true
+                continue
             }
             # The round ends at once: a review that used its turn budget would end the
             # same way on the same budget; an edit the engine refuses (#346) or conflict

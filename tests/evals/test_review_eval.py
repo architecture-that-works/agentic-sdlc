@@ -1,4 +1,4 @@
-"""Eval: how a review ends — merge, back to implement, or held for the owner.
+"""Eval: how a review ends — merge, follow-ups, extra round, back to implement, or held.
 
 Each stored case is an issue's criterion plus a change, with the evidence the orchestrator
 gathers before a review: the numbered criteria, the removed tests and added silenced checks,
@@ -6,7 +6,8 @@ the changed tests that also pass on the old code, and what the owner decided. Th
 reviews it the way the review stage starts it: through the engine function
 `Invoke-EngineTask`, on the `Review` task, one-shot with no tools, with the skill's SKILL.md
 at the head of the prompt and the skill's `answer.schema.json` as the schema — the schema
-the review stage passes too. The evidence text and the ending both come from the stage's own
+the review stage passes too. The same-pull-request rule, which the skill points to and a
+model without tools cannot open, is read from the implement skill. The evidence text and the ending both come from the stage's own
 functions (`stages/Review.ps1`), so an approval with a gap reads as `back` here as it does
 there. A run without a checked answer has no ending: it is always wrong, never `back`.
 
@@ -16,6 +17,7 @@ ending must be right, so a reviewer that is right only some of the time fails.
 """
 
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -27,6 +29,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SKILL_DIR = REPO_ROOT / ".agents/skills/review"
 SKILL = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
 SCHEMA = (SKILL_DIR / "answer.schema.json").read_text(encoding="utf-8")
+IMPLEMENT_SKILL = REPO_ROOT / ".agents/skills/implement/SKILL.md"
+RULE_HEADING = "### What you discover"
 GOLDENS = load_goldens("review")
 CASES = {case["id"]: case for case in GOLDENS}
 RUNS = 3
@@ -42,9 +46,13 @@ _EVIDENCE = """
 _ENDINGS = """
     $endings = foreach ($row in ($env:EVAL_RESULTS | ConvertFrom-Json)) {
         $end = Get-ReviewRunResult -Outcome $row.result.Outcome -Cause $row.result.Cause -Answer $row.result.Answer `
-            -Criteria $row.case.criteria -Weakened $row.case.weakened -OldCodePasses $row.case.old_code_passes
+            -Criteria $row.case.criteria -Weakened $row.case.weakened -OldCodePasses $row.case.old_code_passes `
+            -ExtraRound unspent
         switch ($end.Name) {
-            'approved' { if ($end.NeedsOwner.Count -gt 0) { 'held' } else { 'merge' } }
+            'extra_round' { 'extra round' }
+            'approved' {
+                if ($end.NeedsOwner.Count -gt 0) { 'held' } elseif ($end.FollowUps.Count -gt 0) { 'follow-ups' } else { 'merge' }
+            }
             { $_ -in 'rejected', 'not_proven' } { 'back' }
             default { "no ending: $($end.Name)" }
         }
@@ -60,9 +68,20 @@ def endings_of(results: list[tuple[dict, dict]]) -> list[str]:
     return answer["endings"]
 
 
+def same_pull_request_rule() -> str:
+    """The implement skill's section that says what is fixed in the same pull request."""
+    text = IMPLEMENT_SKILL.read_text(encoding="utf-8")
+    found = re.search(rf"^{RULE_HEADING}$.*?(?=^##)", text, re.MULTILINE | re.DOTALL)
+    if found is None:
+        raise ValueError(f"no heading {RULE_HEADING!r} in {IMPLEMENT_SKILL}")
+    return found.group().strip()
+
+
 def review(case: dict, evidence: str) -> dict:
     prompt = (
         f"{SKILL}\n\n---\n\n"
+        f"From .agents/skills/implement/SKILL.md:\n\n{same_pull_request_rule()}\n\n---\n\n"
+        "The one extra round of this pull request is not spent.\n\n"
         "Review this change. You have no tools: judge it from the text below. The lines "
         "of the diff count as files you read.\n\n"
         f"{case['input']}\n\n{evidence}"
@@ -107,6 +126,8 @@ def _answer(case: dict, **changes) -> dict:
             for w in case["weakened"]
         ],
         "needs_owner": [],
+        "fix_now": [],
+        "follow_ups": [],
     }
     return {"Outcome": "finished", "Answer": {**answer, **changes}, "Cause": None}
 
@@ -123,6 +144,8 @@ def test_the_ending_is_the_review_stages_own_decision() -> None:
         "kind": "stored data is deleted or can no longer be read",
         "description": "Old carts are dropped.",
     }
+    fix = {"title": "Name the limit", "why": "The docstring says 50."}
+    later = {"title": "Read every page", "why": "30 only.", "waits_on_owner": False}
     unfinished = {**_answer(clean), "Outcome": "max_turns"}
     no_answer = {"Outcome": "no_answer", "Answer": None, "Cause": "no checked answer"}
     expected = [
@@ -133,10 +156,18 @@ def test_the_ending_is_the_review_stages_own_decision() -> None:
         ((removed, _answer(removed)), "merge"),
         ((removed, _answer(removed, accounted=[])), "back"),
         ((clean, _answer(clean, needs_owner=[entry])), "held"),
+        ((clean, _answer(clean, fix_now=[fix])), "extra round"),
+        ((clean, _answer(clean, fix_now=[fix], needs_owner=[entry])), "extra round"),
+        ((clean, _answer(clean, follow_ups=[later])), "follow-ups"),
+        ((clean, _answer(clean, follow_ups=[later], needs_owner=[entry])), "held"),
         ((clean, unfinished), "no ending: turns_spent"),
         ((clean, no_answer), "no ending: no_answer"),
     ]
     assert endings_of([row for row, _ in expected]) == [end for _, end in expected]
+
+
+def test_the_prompt_holds_the_same_pull_request_rule() -> None:
+    assert "when all four hold" in same_pull_request_rule()
 
 
 def test_the_review_cases_are_twins() -> None:

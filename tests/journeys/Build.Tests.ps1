@@ -22,7 +22,7 @@ BeforeAll {
 Describe 'Build journey' {
     BeforeEach { $script:repo = Start-Journey -Name "Build: $($____Pester.CurrentTest.Name)" -Files (Get-JourneyFiles) }
     AfterEach {
-        Remove-Variable -Name ApprovalAfterRejection, BuildRepo -Scope Global -ErrorAction SilentlyContinue
+        Remove-Variable -Name ApprovalAfterRejection, BuildRepo, InExtraRound, CountAtReview -Scope Global -ErrorAction SilentlyContinue
         Stop-Journey $script:repo
     }
 
@@ -95,6 +95,44 @@ Describe 'Build journey' {
         $headings[-1] | Should -Be '🤖⏸ Held for human approval'
         # The second attempt saw the rejection: it is in the signal history of its prompt.
         (Get-FakeEngineCalls -Task ImplementSmall)[1].Prompt | Should -Match 'Fix 1\. The definition does not say what a journey follows\.'
+        Assert-JourneyClean
+    }
+
+    It 'sends an approval with a small finding back once, counts no attempt, and merges the next approval with its follow-ups opened' {
+        Add-FakeIssue -Number 44 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 44) -Labels @('agent:backlog')
+        $fix   = @{ title = 'Say what a table tests'; why = 'docs/journeys.md names the tables and not what they test.' }
+        $later = @{ title = 'Link the journeys page'; why = 'No index links the page.'; waits_on_owner = $false }
+        $again = @{ title = 'Date the journeys page'; why = 'The page has no date.' }
+        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#44): describe the journeys'
+        Add-ReviewVerdict -FixNow $fix -Report 'The first report.'
+        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A table tests a decision.') -Message 'docs(#44): say what a table tests' `
+            -During { $global:InExtraRound = Get-CarrierState 44 }
+        # The second approval still names a small finding: no second round, it becomes an issue.
+        Add-ReviewVerdict -FixNow $again -FollowUps $later -During { $global:CountAtReview = (Get-CarrierState 44).attempt_count }
+
+        Invoke-Orchestration -IssueNumber 44 -From implement
+
+        Get-FakeStateLabel 44 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 44)
+        $runs    = @(Get-FakeEngineCalls -Task ImplementSmall)
+        $reviews = @(Get-FakeEngineCalls -Task Review)
+        $runs.Count    | Should -Be 2
+        $reviews.Count | Should -Be 2
+        @(Get-PullRequests).Count | Should -Be 1
+        # While the extra round runs, the round is recorded and no approval is.
+        $global:InExtraRound.review_extra_round.pr | Should -Be (Get-PullRequests)[0].Number
+        $global:InExtraRound.review_approval | Should -BeNullOrEmpty
+        $global:InExtraRound.attempt_count | Should -Be 1
+        $global:CountAtReview | Should -Be 1
+        @((Get-CarrierState 44).attempts | ForEach-Object { $_.attempt }) | Should -Be @(1, 1)
+        $runs[1].Prompt    | Should -Match ([regex]::Escape("**$($fix.title)** — $($fix.why)"))
+        $reviews[0].Prompt | Should -Not -Match 'must be an empty list'
+        $reviews[1].Prompt | Should -Match 'must be an empty list'
+        $headings = Get-FakeCommentHeadings 44
+        @($headings | Where-Object { $_ -eq '🤖 One extra round before the merge' }).Count | Should -Be 1
+        @($headings | Where-Object { $_ -match '^🤖(❌|🔁)' }) | Should -BeNullOrEmpty
+        $opened = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 44 } | Sort-Object Number)
+        @($opened.Title) | Should -Be @($later.title, $again.title)
+        foreach ($issue in $opened) { $issue.Body | Should -Match '(?m)^Parent: #44$' }
         Assert-JourneyClean
     }
 
@@ -288,6 +326,7 @@ Describe 'Build journey' {
         Invoke-Orchestration -IssueNumber 20 -From implement
 
         Get-FakeStateLabel 20 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 20)
+        (Get-CarrierState 20).review_extra_round | Should -BeNullOrEmpty
         @(Get-PullRequests).Count | Should -Be 1
         $pr = (Get-PullRequests)[0]
         $pr.State | Should -Be 'MERGED'
@@ -363,8 +402,11 @@ Describe 'Build journey' {
         $fonts = @{ title = 'Set the journeys page in the brand fonts'; why = 'The page should use the brand fonts, and only the owner can supply the font files.'; waits_on_owner = $true }
         $index = @{ title = 'Link the journeys page from a docs index'; why = 'docs/ has no index page that links the new journeys page.'; waits_on_owner = $false }
         Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#40): describe the journeys' -FollowUps @($fonts, $index)
+        # The review names one of its own, and one of implement's in other letters.
+        $date   = @{ title = 'Date the journeys page'; why = 'The page does not say when it was written.'; waits_on_owner = $false }
+        $shared = @{ title = $fonts.title.ToUpper(); why = 'Seen by the review too.'; waits_on_owner = $true }
         # While the round runs — implement done, review under way — no issue has been opened.
-        Add-ReviewVerdict -During { $global:IssuesAtReview = @($global:FakeGitHub.Issues.Keys).Count }
+        Add-ReviewVerdict -FollowUps $shared, $date -During { $global:IssuesAtReview = @($global:FakeGitHub.Issues.Keys).Count }
 
         Invoke-Orchestration -IssueNumber 40 -From implement
 
@@ -376,7 +418,7 @@ Describe 'Build journey' {
 
         # After the merge: one issue per follow-up, opened over REST with a title and a body only.
         $opened = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 40 } | Sort-Object Number)
-        @($opened.Title) | Should -Be @($fonts.title, $index.title)
+        @($opened.Title) | Should -Be @($fonts.title, $index.title, $date.title)
         foreach ($issue in $opened) {
             Get-FakeStateLabel $issue.Number | Should -BeNullOrEmpty
             @($issue.Labels) | Should -BeNullOrEmpty
@@ -386,6 +428,7 @@ Describe 'Build journey' {
         $opened[0].Body | Should -Match ([regex]::Escape("<!-- OWNER-WAIT -->`n**Waits on the owner:** $($fonts.why)"))
         $opened[1].Body | Should -Match ([regex]::Escape($index.why))
         $opened[1].Body | Should -Not -Match 'OWNER-WAIT'
+        $opened[2].Body | Should -Match ([regex]::Escape($date.why))
         $note = @(Get-FakeComments 40 | Where-Object { $_.Body.StartsWith('🤖 Follow-ups opened') })
         $note.Count | Should -Be 1
         $note[0].Body | Should -Match ([regex]::Escape("- #$($opened[0].Number) — $($fonts.title) (waits on the owner)"))
@@ -393,13 +436,13 @@ Describe 'Build journey' {
         @((Get-CarrierState 40).follow_ups_opened.number) | Should -Be @($opened.Number)
 
         # The after-merge step run again (the workflow's own merge and the closed event) opens none twice.
-        & (Get-Module Orchestrator) { Complete-Ship -IssueNumber 40 -PRNumber 1 -How 'merged' }
-        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 3
+        & (Get-Module Orchestrator) { param($n) Complete-Ship -IssueNumber 40 -PRNumber $n -How 'merged' } (Get-PullRequests)[0].Number
+        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 4
         @(Get-FakeComments 40 | Where-Object { $_.Body.StartsWith('🤖 Follow-ups opened') }).Count | Should -Be 1
 
         # Each follow-up is refined on open like any issue: the one that waits on the owner
         # stops at human:decision, with nothing else open; the other is queued.
-        foreach ($issue in $opened) {
+        foreach ($issue in $opened[0, 1]) {
             Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-TemplateBody -Text $issue.Title))
             Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
             Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
@@ -424,7 +467,9 @@ Describe 'Build journey' {
         $follow = @{ title = 'Name the decision tables in the glossary'; why = 'The glossary names the journeys but not the decision tables.'; waits_on_owner = $false }
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue |') } `
             -Message 'docs(#41): name the journeys in the glossary' -FollowUps @($follow)
-        Add-ReviewVerdict
+        $found = @{ title = 'Name the evals in the glossary'; why = 'The glossary does not name the evals.'; waits_on_owner = $false }
+        # Implement's entry wins a shared title, and it waits on the owner when either says so.
+        Add-ReviewVerdict -FollowUps $found, @{ title = $follow.title.ToUpper(); why = 'Seen by the review too.'; waits_on_owner = $true }
         Invoke-Orchestration -IssueNumber 41 -From implement
         Get-FakeStateLabel 41 | Should -Be 'human:approval' -Because (Get-JourneyStory 41)
         @($global:FakeGitHub.Issues.Keys).Count | Should -Be 1 -Because 'a held pull request has not merged'
@@ -434,13 +479,13 @@ Describe 'Build journey' {
 
         Get-FakeStateLabel 41 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 41)
         $opened = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 41 })
-        $opened.Count | Should -Be 1
-        $opened[0].Title | Should -Be $follow.title
+        @($opened.Title) | Should -Be @($follow.title, $found.title)
+        $opened[0].Body | Should -Match ([regex]::Escape("<!-- OWNER-WAIT -->`n**Waits on the owner:** $($follow.why)"))
         $opened[0].Body | Should -Match '(?m)^Parent: #41$'
         (Get-FakeCommentHeadings 41)[-1] | Should -Be '🤖 Follow-ups opened'
         # The closed event again, for an issue that already shipped, opens nothing.
         Complete-HeldPR @merged
-        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 2
+        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 3
         Assert-JourneyClean
     }
 

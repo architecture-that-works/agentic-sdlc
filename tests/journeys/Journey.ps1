@@ -502,7 +502,8 @@ function Invoke-BuildRound {
 
 # The review's checked answer (.agents/skills/review/answer.schema.json). By default its one
 # criterion, C1 of New-IssueBody, is proven by a line read, nothing is accounted for and
-# nothing waits for the owner. -During goes to the fake engine as it is.
+# nothing waits for the owner, is small enough to fix at once (-FixNow, each @{ title; why })
+# or becomes an issue (-FollowUps, each @{ title; why; waits_on_owner }). -During goes to the fake engine as it is.
 function Add-ReviewVerdict {
     param(
         [ValidateSet('approved', 'rejected')][string]$Verdict = 'approved',
@@ -511,10 +512,13 @@ function Add-ReviewVerdict {
         [switch]$AsksUnchanged,
         [object[]]$Accounted = @(),
         [object[]]$NeedsOwner = @(),
+        [object[]]$FixNow = @(),
+        [object[]]$FollowUps = @(),
         [scriptblock]$During = $null
     )
     Add-EngineResult -Task Review -During $During -Answer @{
         verdict = $Verdict; report = $Report; accounted = @($Accounted); needs_owner = @($NeedsOwner)
+        fix_now = @($FixNow); follow_ups = @($FollowUps)
         criteria = @(@{ id = 'C1'; criterion = 'A request with a name gets a greeting with that name.'; asks_unchanged = [bool]$AsksUnchanged; proof = @($Proof) })
     }
 }

@@ -13,7 +13,7 @@ Prevents defects, architectural drift and bloat from reaching `main`. Review a c
 
 See [REFERENCE.md](REFERENCE.md) for the finding categories and their severities, the verdict
 rule, the fix loop and escalation. See [EXAMPLES.md](EXAMPLES.md) for worked reviews (a BLOCK
-fixed in one round, a clean approval, escalation after three rejections).
+fixed in one round, a clean approval, an approval with one finding on each list, escalation after three rejections).
 
 ## Scope
 
@@ -43,8 +43,8 @@ fixed in one round, a clean approval, escalation after three rejections).
 
 ## Primary Outputs
 
-- Review answer: five fields, defined by [answer.schema.json](answer.schema.json) — `verdict` (`approved` or `rejected`), `report` (markdown: numbered three-part findings, most important first) and the lists `criteria`, `accounted` and `needs_owner` (Step 4)
-- In the orchestrator: `approved` proceeds to `ship` when every criterion is proven and every listed item accounted for, and otherwise returns the issue to `implement`; `ship` holds an approval with a `needs_owner` entry for the owner; `rejected` returns the issue to `implement` with the findings; a run that gives no valid answer is a failed attempt, never a rejection
+- Review answer: seven fields, defined by [answer.schema.json](answer.schema.json) — `verdict` (`approved` or `rejected`), `report` (markdown: numbered three-part findings, most important first) and the lists `criteria`, `accounted`, `needs_owner`, `fix_now` and `follow_ups` (Step 4)
+- In the orchestrator: `approved` proceeds to `ship` when every criterion is proven and every listed item accounted for, and otherwise returns the issue to `implement`; a proven approval with a `fix_now` entry goes back to `implement` once per pull request, which is no failed attempt; the orchestrator opens each `follow_ups` entry as an issue after the merge; `ship` holds an approval with a `needs_owner` entry for the owner; `rejected` returns the issue to `implement` with the findings; a run that gives no valid answer is a failed attempt, never a rejection
 - Escalation when the rejection budget is spent (the issue lands on `agent:failed`)
 
 ## Core Pattern
@@ -63,7 +63,7 @@ fixed in one round, a clean approval, escalation after three rejections).
 2. **Risk** — security (injection, weak randomness, secrets, missing checks on input from users), data loss through a defect (errors swallowed, writes in the wrong order, no transaction). A deliberate change that is hard to undo is not a finding: it is a `needs_owner` entry (Step 4).
 3. **Scale** — fine for one user, wrong for many: check-then-write races, work repeated by every process, lists that only grow, a query per item, O(n²) on big input.
 4. **Missing test** — risky new logic (a branch, a parser, money, security, data writes, a bug fix) with no test that fails when it breaks. One good test, not coverage.
-5. **Speed** — big slowdowns are problems; small wins are suggestions.
+5. **Speed** — a big slowdown is a problem; a small one is a finding only with a concrete case.
 6. **Lean** — code that breaks the shared coding principles (`.agents/skills/implement/REFERENCE.md` § Coding Principles): dead code, a helper the repo already has (name the path), stdlib doing the same, an abstraction with one implementation, near-copies that must change together, a function doing several unrelated jobs, a new test that duplicates a class an existing test covers or a new test file where a row would do (`.agents/skills/implement/REFERENCE.md` § Test Strategy). Simpler code chosen by those rules is not lean debt.
 7. **Decision mixed with I/O** — every function the PR adds or changes is a pure decision, a thin edge or a composing edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4). The Case names the decision and the I/O call that share a function; the Fix names the pure function to extract.
 8. **Placement** — logic the diff places in a file other than the owning file its Architecture Impact § Placement line names, or a file that takes on a second purpose (a Purpose risks file whose split was not followed, or any file given a second reason to change), is a **BLOCK** finding. The Case cites the placement line and the file the logic landed in; the Fix names the owning file or the split. A deviation listed as a `Placement deviation:` item in the PR's Issues discovered is judged on its reason: an accepted reason clears the finding (say so in the report), a rejected one keeps it BLOCK. Implement cannot waive it itself. When Placement reads `unknown`, or the issue has none, judge against the Module Maps instead.
@@ -81,11 +81,15 @@ Plus the governance checks — the constraints in `TEMPLATE.md` and `CONTEXT.md`
 
 ### Step 4 — Prove, then report
 
-The answer has five fields ([answer.schema.json](answer.schema.json)); the engine checks it, and the orchestrator decides from `verdict` and the three lists, never from the report's words. Fill the lists whatever the verdict:
+The answer has seven fields ([answer.schema.json](answer.schema.json)); the engine checks it, and the orchestrator decides from `verdict` and the five lists, never from the report's words. Fill the lists whatever the verdict:
 
 - `criteria` — every acceptance criterion under its id, with what proves it: a named test that fails when the criterion is not met, or a file and line you read that meets or enforces it (a setting, a check, a document). Write `not_proven` when you found neither; never name a proof you did not read. A test on the list of tests that also pass on the old code proves nothing new: look for another proof, and when there is none, name the test as it is or write `not_proven`. Never cite its lines, or the lines it was meant to test, as a file proof instead. Only a criterion that itself asks for behaviour to stay the same (`asks_unchanged`) is proven by such a test.
 - `accounted` — each listed removed test or added silenced check whose reason you accept, in one line: the behaviour is gone because a criterion removes it, another test covers it (name it), the tool is wrong on that line. Look for the reason in the diff, the issue and the pull request. No good reason: leave it out, and make it a finding.
 - `needs_owner` — each deliberate change that is hard to undo, by the kinds the schema lists. Ask: once this has run, can a revert bring back what was there? Leave out what the owner decided, by the section that says so; a design choice; and a defect, which is a finding. Data lost by mistake is BLOCK; data the change means to delete, or can no longer read, is an entry, and does not by itself reject the change.
+- `fix_now` — each finding that does not block and meets the same-pull-request rule: the four conditions of the ending `fixed` in `.agents/skills/implement/SKILL.md` § What you discover. Read them there. `why` gives the place, the concrete case and the smallest fix. The pull request goes back to `implement` once for these; when the prompt says its extra round is spent, leave the list empty and put what is still a real fault in `follow_ups`.
+- `follow_ups` — each real fault that does not block and does not meet that rule, one per issue, with `waits_on_owner`. You never open an issue: the orchestrator does, after the merge. Name again what an earlier review listed and is still true: only the last approval's list is opened. Leave out what the pull request already lists as a follow-up.
+
+Each finding is on at most one of these two lists, and in an approved report every numbered finding is on exactly one. A waived WARN is a real fault that does not block, so it goes on one of them by the same rule.
 
 And the two fields people read:
 
@@ -94,7 +98,7 @@ And the two fields people read:
 
 A rejected report opens by naming every finding that must be fixed — `Fix 1 and 3.` An approved report needs no opening line.
 Then `What this change does:` in two or three sentences.
-Then the findings, numbered, most important first (the order of Step 2), so the owner can say "fix 2 and 5". No severity tag on a finding — the rejected report's opening line says which numbers block; the rest are suggestions. Every finding has three parts, each one or two short sentences:
+Then the findings, numbered, most important first (the order of Step 2), so the owner can say "fix 2 and 5". No severity tag on a finding — the rejected report's opening line says which numbers block; the rest are on `fix_now` or `follow_ups`. Every finding has three parts, each one or two short sentences:
 
 ```
 2. **Orders land on the wrong day** (`billing/close_day.py:L40-52`)
@@ -108,9 +112,9 @@ End with `Lean: -<N> lines possible.` when lean findings exist, then `Not checke
 
 Nothing found: `verdict` `approved`; the report is `What this change does:`, `Looks good.` and one line on what you checked.
 
-**Verdict rule.** A finding's severity (REFERENCE § Finding categories) is the reviewer's rule, never printed: `rejected`, with the report naming every BLOCK and every WARN that is not waived. A WARN is waived only when the fix would be larger than the problem; the waiver is one line inside the finding. INFO never changes the verdict.
+**Verdict rule.** A finding's severity (REFERENCE § Finding categories) is the reviewer's rule, never printed: `rejected`, with the report naming every BLOCK and every WARN that is not waived. A WARN is waived only when the fix would be larger than the problem; the waiver is one line inside the finding. INFO never changes the verdict. A matter of taste, or a finding without a concrete case, is on neither list, and the report does not name it.
 
-**Do not reject for what the issue did not ask for.** A finding built on an input the acceptance criteria rule out (an empty list when the criterion says the list is never empty), or one asking for a test the criteria do not require, never changes the verdict: keep it as a numbered finding the opening line does not name, or propose it in the report as a follow-up issue — never file one yourself. Three kinds still block: a breach of an Architectural Constraint in `TEMPLATE.md` or `CONTEXT.md`; a Risk finding (security or data loss) on input that comes from users, because criteria cannot rule out what an attacker sends; and a discovered item with a false ending (Step 2, discovered items).
+**Do not reject for what the issue did not ask for.** An input the acceptance criteria rule out (an empty list when the criterion says the list is never empty) is not a concrete case: leave such a finding out. A real fault the issue did not ask about never changes the verdict: it goes on `fix_now` or `follow_ups`. Asking for a test the criteria do not require is not such a fault. Three kinds still block: a breach of an Architectural Constraint in `TEMPLATE.md` or `CONTEXT.md`; a Risk finding (security or data loss) on input that comes from users, because criteria cannot rule out what an attacker sends; and a discovered item with a false ending (Step 2, discovered items).
 
 ### Step 5 — Fix loop and escalation
 
@@ -130,7 +134,7 @@ Severity is the reviewer's internal rule for the verdict and the findings it nam
 |---|---|---|---|
 | BLOCK | bug, security, data loss, breaks at the expected load, a `TEMPLATE.md` or `CONTEXT.md` constraint, an unmet criterion, logic placed against Architecture Impact § Placement or a file given a second purpose (no accepted deviation), a `fixed` item without its fix, a real fault listed as `note` | Merge prohibited | `implement` fixes it, or escalate |
 | WARN | risky code without a test, real slowness, duplication, mixed jobs, code that should not exist | Fix, or waive with a one-line reason | Fix, or waiver inside the finding |
-| INFO | small speed-ups, shorter forms, naming | No gate | Noted |
+| INFO | a small fault with a concrete case that is neither of the above | No gate | `fix_now` or `follow_ups`; taste is not reported |
 | Budget spent (3 rejections) | — | Merge prohibited | `agent:failed`; a human takes over |
 
 **Context sensitivity:** Low for individual commit reviews. High for the fix loop — each round should start from a compact context to avoid compounding drift.
@@ -157,6 +161,9 @@ Three rounds is the cap. A fourth compounds drift and wastes context. Escalate a
 
 **WARN findings silently dropped.**
 Every WARN must have either a fix or a one-line waiver inside the finding. Silent drops become silent debt.
+
+**A finding only in the words of the report.**
+No code reads the report. In an approval, a fault that is on neither `fix_now` nor `follow_ups` is lost at the merge.
 
 **Skipping blast-radius cross-reference.**
 If `architect` produced a blast-radius report for this PR, it must be referenced in the review. At-risk modules flagged there get BLOCK-severity treatment.

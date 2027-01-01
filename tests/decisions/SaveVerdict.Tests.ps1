@@ -4,7 +4,7 @@
     drain asks GitHub about the first sign-in (Test-SaveProbeDue) and whether it saves the
     work, merges the approved pull request or restarts the issue (Get-SaveVerdict, on the
     review's approval record: New-ApprovalRecordState, Get-ApprovalRemoval,
-    Test-ApprovalRecorded, Get-ApprovalNeedsOwner), what follows a save (Get-SaveRestart, the recovery pass's counter
+    Test-ApprovalRecorded, Get-ApprovalNeedsOwner, Get-ApprovalFollowUps), what follows a save (Get-SaveRestart, the recovery pass's counter
     and MaxReconcile), the save's two comments (Format-SaveComment, Format-SaveGiveUpComment)
     and those of a build with nothing to save (Format-OutlastedMergeComment,
     Format-OutlastedRestartComment, Format-OutlastedGiveUpComment), how ship's wait for the
@@ -43,6 +43,7 @@ Describe 'Decision: whether the drain saves the build' {
         @{ Case = 'another commit was approved';                    Sha = 'b' * 40; Expect = 'restart' }
         @{ Case = 'the approval names another pull request';        PR = 61; Expect = 'restart' }
         @{ Case = 'no approval is recorded';                        State = @{}; Expect = 'restart' }
+        @{ Case = 'only the extra round is recorded';               State = @{ review_extra_round = @{ pr = 60; at = '2026-11-01T10:10:00Z'; attempt_count = 1; attempts = 1 } }; Expect = 'restart' }
         @{ Case = 'the carrier cannot be read';                     State = $null; Expect = 'restart' }
         @{ Case = 'the pull request is no longer open';             PR = 0; Expect = 'none' }
         @{ Case = 'GitHub still accepts the first sign-in';         Refused = $false; Expect = 'none' }
@@ -77,14 +78,14 @@ Describe 'Decision: the approval record' {
             $state    = [pscustomobject]@{ issue_number = 50 }
             $approved = New-ApprovalRecordState -State $state -PRNumber 60 -Sha ('a' * 40) -Now ([datetime]::new(2026, 11, 1, 10, 0, 0, [DateTimeKind]::Utc))
             $state.PSObject.Properties['review_approval'] | Should -BeNullOrEmpty -Because 'the carrier given is not changed'
-            $approved.review_approval | ConvertTo-Json -Compress | Should -Be "{`"pr`":60,`"sha`":`"$('a' * 40)`",`"at`":`"2026-11-01T10:00:00.0000000Z`",`"needs_owner`":[]}"
+            $approved.review_approval | ConvertTo-Json -Compress | Should -Be "{`"pr`":60,`"sha`":`"$('a' * 40)`",`"at`":`"2026-11-01T10:00:00.0000000Z`",`"needs_owner`":[],`"follow_ups`":[]}"
             $removed = Get-ApprovalRemoval -State $approved
             $removed.PSObject.Properties.Name | Should -Be 'issue_number'
             $approved.review_approval | Should -Not -BeNullOrEmpty
         }
     }
 
-    It 'the needs_owner entries of <Case>: <Expect>' -ForEach @(
+    It 'the needs_owner entries and follow-ups of <Case>: <Expect>' -ForEach @(
         @{ Case = 'the record they were saved in';     PR = 60; Expect = @('Old orders are dropped.') }
         @{ Case = 'a record moved to another commit';  PR = 60; Moved = $true; Expect = @('Old orders are dropped.') }
         @{ Case = 'another pull request''s record';    PR = 61; Expect = @() }
@@ -96,14 +97,17 @@ Describe 'Decision: the approval record' {
             $record = @{ PRNumber = 60; Now = [datetime]::UtcNow }
             $state  = if ($r.ContainsKey('State')) { $r.State } else {
                 New-ApprovalRecordState @record -State ([pscustomobject]@{ issue_number = 50 }) -Sha ('a' * 40) `
-                    -NeedsOwner @(@{ kind = 'stored data is deleted or can no longer be read'; description = 'Old orders are dropped.' }) |
+                    -NeedsOwner @(@{ kind = 'stored data is deleted or can no longer be read'; description = 'Old orders are dropped.' }) `
+                    -FollowUps @(@{ title = ' Old orders are dropped. '; why = 'Say so.'; waits_on_owner = $true }) |
                     ConvertTo-Json -Depth 6 | ConvertFrom-Json
             }
-            if ($r.Moved)   { $state = New-ApprovalRecordState @record -State $state -Sha ('b' * 40) -NeedsOwner @(Get-ApprovalNeedsOwner -State $state -PRNumber 60) }
+            if ($r.Moved)   { $state = New-ApprovalRecordState @record -State $state -Sha ('b' * 40) -NeedsOwner @(Get-ApprovalNeedsOwner -State $state -PRNumber 60) -FollowUps @(Get-ApprovalFollowUps -State $state -PRNumber 60) }
             if ($r.Removed) { $state = Get-ApprovalRemoval -State $state }
-            Get-ApprovalNeedsOwner -State $state -PRNumber $r.PR
+            @{ Owner = @(Get-ApprovalNeedsOwner -State $state -PRNumber $r.PR); FollowUps = @(Get-ApprovalFollowUps -State $state -PRNumber $r.PR) }
         } $____Pester.CurrentTest.Data
-        @($entries | ForEach-Object { $_.description }) | Should -Be $Expect
+        @($entries.Owner | ForEach-Object { $_.description }) | Should -Be $Expect
+        @($entries.FollowUps | ForEach-Object { $_.title }) | Should -Be $Expect
+        @($entries.FollowUps | Where-Object { -not $_.waits_on_owner -or $_.why -ne 'Say so.' }) | Should -BeNullOrEmpty
     }
 
     It 'has nothing to remove from <Case>' -ForEach @(

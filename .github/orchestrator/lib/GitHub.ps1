@@ -960,7 +960,7 @@ function Get-SignalComments {
 # closing note. The three note lists are arrays holding every item of the note, a
 # discovered one as { item, ending, outcome } (plain text in attempts before #751);
 # follow_ups holds the proposed follow-ups ({ title, why, waits_on_owner }), which
-# Open-FollowUps opens from the last attempt after the merge, or after the issue is
+# Open-FollowUps opens from the last attempt, with the review's, after the merge, or after the issue is
 # closed as already implemented.
 # The "## Attempts" body section is re-rendered after each write.
 
@@ -1004,13 +1004,15 @@ function New-AttemptEntry {
 }
 
 # Decision: the carrier with -Entry appended to attempts[] and attempt_count set to
-# -Attempt, as a copy.
+# -Attempt, as a copy. -KeptCount is the count a successful run leaves unchanged, in the
+# review's extra round (Get-ExtraRoundAttemptCount); a failed run always stores -Attempt.
 function Update-AttemptHistory {
-    param([Parameter(Mandatory)][pscustomobject]$State, [Parameter(Mandatory)][pscustomobject]$Entry, [Parameter(Mandatory)][int]$Attempt)
+    param([Parameter(Mandatory)][pscustomobject]$State, [Parameter(Mandatory)][pscustomobject]$Entry, [Parameter(Mandatory)][int]$Attempt, $KeptCount = $null)
+    $count   = if ($null -ne $KeptCount -and -not "$($Entry.reason)") { [int]$KeptCount } else { $Attempt }
     $state   = $State.PSObject.Copy()
     $history = @($state.attempts | Where-Object { $_ }) + $Entry
     $state | Add-Member -NotePropertyName attempts      -NotePropertyValue @($history) -Force
-    $state | Add-Member -NotePropertyName attempt_count -NotePropertyValue $Attempt    -Force
+    $state | Add-Member -NotePropertyName attempt_count -NotePropertyValue $count      -Force
     return $state
 }
 
@@ -1020,6 +1022,7 @@ function Add-ImplementAttempt {
         [Parameter(Mandatory)][string]$Stage,
         [string]$Reason           = '',
         [Parameter(Mandatory)][int]$Attempt,
+        $KeptCount                = $null,
         [Parameter(Mandatory)][int]$Max,
         [string[]]$Implemented      = @(),
         [string[]]$LeftUndone       = @(),
@@ -1033,7 +1036,7 @@ function Add-ImplementAttempt {
     # The bound parameters carry the note: a list the caller did not pass gives no field.
     $entry = New-AttemptEntry -Stage $Stage -Reason $Reason -Attempt $Attempt -Max $Max -Now (Get-Date) `
         -Note $PSBoundParameters -Commands $Commands -Procedure $Procedure
-    $state = Update-AttemptHistory -State $state -Entry $entry -Attempt $Attempt
+    $state = Update-AttemptHistory -State $state -Entry $entry -Attempt $Attempt -KeptCount $KeptCount
     Set-PlanningState -IssueNumber $IssueNumber -State $state
     Set-AttemptsSection -IssueNumber $IssueNumber -State $state -Max $Max
 }
@@ -1789,30 +1792,40 @@ function New-AgentIssue {
     }
 }
 
-# The follow-ups still to open for a parent, from its carrier: those of the last attempt
-# that recorded follow-ups, minus every title already in `follow_ups_opened`.
+# Decision: the follow-ups still to open for a parent ({ title; why; waits_on_owner }), from
+# its carrier: those of the last attempt that recorded follow-ups, then the review's
+# (-ReviewFollowUps), minus every title already in `follow_ups_opened`. Titles are compared
+# trimmed, in any case: the first entry of a title is opened, and it waits on the owner when
+# any entry of that title does.
 function Get-PendingFollowUps {
-    param($State)
+    param($State, [object[]]$ReviewFollowUps = @())
     if ($null -eq $State) { return @() }
     $last = @($State.attempts | Where-Object { $_ -and $_.PSObject.Properties['follow_ups'] }) | Select-Object -Last 1
-    if (-not $last) { return @() }
     $done = if ($State.PSObject.Properties['follow_ups_opened']) { @($State.follow_ups_opened | Where-Object { $_ } | ForEach-Object { "$($_.title)" }) } else { @() }
-    return @($last.follow_ups | Where-Object { $_ -and "$($_.title)".Trim() -and $done -notcontains "$($_.title)".Trim() })
+    $pending = [ordered]@{}
+    foreach ($f in @($last.follow_ups) + @($ReviewFollowUps)) {
+        $title = "$($f.title)".Trim()
+        if (-not $title -or $done -contains $title) { continue }
+        if (-not $pending.Contains($title)) { $pending[$title] = [pscustomobject]@{ title = $title; why = "$($f.why)"; waits_on_owner = $false } }
+        if ([bool]$f.waits_on_owner) { $pending[$title].waits_on_owner = $true }
+    }
+    return @($pending.Values)
 }
 
 # After the merge (Complete-Ship), or after the close of an issue that was already implemented
-# (Invoke-ImplementRound): opens the follow-ups the last implement attempt proposed.
+# (Invoke-ImplementRound): opens the follow-ups the last implement attempt proposed, and those
+# of the review that approved the merged pull request -PRNumber (Get-ApprovalFollowUps).
 # Each opened number is recorded in the parent's carrier straight after its POST, so a
 # second run opens none twice; one 🤖 note on the parent names every follow-up as
 # `#<n> — <title>`. Returns the opened follow-ups ({ title, number }).
 function Open-FollowUps {
-    param([Parameter(Mandatory)][int]$IssueNumber)
+    param([Parameter(Mandatory)][int]$IssueNumber, [int]$PRNumber = 0)
     $state = Get-IssueState -IssueNumber $IssueNumber
     if ($null -eq $state) {
         Write-Log "  ⚠️ Could not read the carrier of #$IssueNumber — no follow-up opened." -Color Yellow
         return @()
     }
-    $pending = @(Get-PendingFollowUps -State $state)
+    $pending = @(Get-PendingFollowUps -State $state -ReviewFollowUps @(Get-ApprovalFollowUps -State $state -PRNumber $PRNumber))
     if ($pending.Count -eq 0) { return @() }
 
     $recorded = [System.Collections.Generic.List[object]]::new()
@@ -1820,7 +1833,7 @@ function Open-FollowUps {
     $opened = [System.Collections.Generic.List[object]]::new()
     $lines  = [System.Collections.Generic.List[string]]::new()
     foreach ($f in $pending) {
-        $title  = "$($f.title)".Trim()
+        $title  = $f.title
         $number = New-AgentIssue -ParentNumber $IssueNumber -Title $title -Body "$($f.why)" `
             -WaitsOnOwner:([bool]$f.waits_on_owner) -WaitReason "$($f.why)"
         if (-not $number) {

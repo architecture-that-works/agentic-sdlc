@@ -19,6 +19,11 @@
                        in the carrier (review_approval, #703, #742); returns Outcome 'done';
                        label agent:reviewing, Review lane. Ship holds one with entries.
                        Entries that cannot be recorded end on 'blocked': nothing merges.
+                       The record also keeps its follow_ups, opened after the merge (#752).
+    the same with a fix_now entry, the pull request's extra round unspent (#752) → the
+                       round recorded in the carrier (review_extra_round), no approval
+                       recorded; post the entries; label agent:implementing; ends on
+                       'extra_round' — implement runs once more, no attempt counted.
     verdict approved, not proven → post what is not proven and the report; no approval
                        recorded; label agent:implementing; ends on 'failed'.
     verdict rejected → post the report; label agent:implementing; ends on 'failed' —
@@ -128,14 +133,21 @@ function Format-WeakenedTest {
     return "$($Item.Kind), added at ${where}: ``$($Item.Text)``"
 }
 
-# Decision: the review prompt. -Evidence is Format-ReviewEvidence's text. The PR description carries the implementing agent's placement
+# Decision: the review prompt. -Evidence is Format-ReviewEvidence's text; -ExtraRound is
+# Get-ExtraRoundStatus's answer: unless it is 'unspent', fix_now must be empty. The PR description carries the implementing agent's placement
 # deviations (its `Placement deviation:` items under Issues discovered), which review accepts or
 # rejects against Architecture Impact § Placement.
 function Get-ReviewPrompt {
     param(
         [string]$IssueTitle, [string]$IssueBody, [string]$OwnerComments,
-        [string]$PRDescription, [string]$Diff, [string]$Evidence, [string]$SignalSection
+        [string]$PRDescription, [string]$Diff, [string]$Evidence, [string]$SignalSection,
+        [string]$ExtraRound = 'unreadable'
     )
+    $fixNow = if ($ExtraRound -eq 'unspent') {
+        "This pull request's one extra round is not spent: an approval with an entry here goes back to implement once."
+    } else {
+        "This pull request gets no extra round any more, so ``fix_now`` must be an empty list: what is still a real fault goes in ``follow_ups``."
+    }
     return @"
 You are performing a strict code review for a pull request in this repository.
 
@@ -172,13 +184,16 @@ Test and check results come from the signal history (look for robot emoji Tests 
   § Step 2 discovered-items check.
 - Lint and format are CI's job — report no style findings.
 
-Your answer has five fields, checked against the skill's answer.schema.json:
+Your answer has seven fields, checked against the skill's answer.schema.json:
 - ``verdict``: ``approved`` or ``rejected``, by the skill's verdict rule.
 - ``report``: the review in markdown, in the shape of the skill's § Step 4 — Report. A rejected
   report opens by naming every finding that must be fixed (for example ``Fix 1 and 3.``).
 - ``criteria``: every acceptance criterion above with its proof, or ``not_proven``.
 - ``accounted``: every listed removed test and silenced check whose reason you accept.
 - ``needs_owner``: every deliberate change that is hard to undo and that the owner did not decide.
+- ``fix_now``: every finding that does not block and that the same-pull-request rule
+  (.agents/skills/implement/SKILL.md § What you discover) says to fix here. $fixNow
+- ``follow_ups``: every other real fault that does not block; each is opened as an issue after the merge.
 The orchestrator decides from the lists, never from the report: an approval with a criterion
 not proven or an item not accounted for goes back to implement.
 "@
@@ -238,15 +253,19 @@ function Get-ReviewFaults {
     }
 }
 
-# Decision: what an engine run means for the review — { Name; Message; Faults; NeedsOwner }.
-# Name is usage_limit, turns_spent, no_answer, failed, invalid_verdict, approved, rejected or
-# not_proven: an approval with Faults (Get-ReviewFaults, from -Criteria, -Weakened and
-# -OldCodePasses). NeedsOwner holds a proven approval's needs_owner entries: ship holds it.
+# Decision: what an engine run means for the review — { Name; Message; Faults; NeedsOwner;
+# FixNow; FollowUps }. Name is usage_limit, turns_spent, no_answer, failed, invalid_verdict,
+# approved, extra_round, rejected or not_proven: an approval with Faults (Get-ReviewFaults,
+# from -Criteria, -Weakened and -OldCodePasses). NeedsOwner holds a proven approval's
+# needs_owner entries: ship holds it. A proven approval with a fix_now entry is extra_round
+# while -ExtraRound (Get-ExtraRoundStatus) is 'unspent'; after that it is approved, and the
+# entries it still gives are follow-ups, so no finding is lost (#752).
 function Get-ReviewRunResult {
     param([string]$Outcome, [string]$Cause, $Answer, [int]$ChangedFileCount,
-          [string[]]$Criteria = @(), [object[]]$Weakened = @(), [string[]]$OldCodePasses = @())
-    $result = { param($name, $message = '', $faults = @(), $needsOwner = @())
-        [pscustomobject]@{ Name = $name; Message = $message; Faults = @($faults); NeedsOwner = @($needsOwner) } }
+          [string[]]$Criteria = @(), [object[]]$Weakened = @(), [string[]]$OldCodePasses = @(), [string]$ExtraRound = 'unreadable')
+    $result = { param($name, $message = '', $faults = @(), $needsOwner = @(), $fixNow = @(), $followUps = @())
+        [pscustomobject]@{ Name = $name; Message = $message; Faults = @($faults); NeedsOwner = @($needsOwner)
+            FixNow = @($fixNow); FollowUps = @($followUps) } }
     if ($Outcome -eq 'usage_limit') { return & $result 'usage_limit' }
     if ($Outcome -eq 'max_turns') {
         # The same review on the same budget would end the same way: the round fails.
@@ -257,13 +276,24 @@ function Get-ReviewRunResult {
     if ($Answer.verdict -notin 'approved', 'rejected') {
         return & $result 'invalid_verdict' "Review produced no checked answer: verdict '$($Answer.verdict)' is not approved or rejected"
     }
-    foreach ($list in 'criteria', 'accounted', 'needs_owner') {
+    foreach ($list in 'criteria', 'accounted', 'needs_owner', 'fix_now', 'follow_ups') {
         if ($null -eq $Answer.$list) { return & $result 'invalid_verdict' "Review produced no checked answer: '$list' is not a list" }
+    }
+    # The engine checks that the texts are there, not that they say something.
+    foreach ($list in 'fix_now', 'follow_ups') {
+        if (@($Answer.$list | Where-Object { -not "$($_.title)".Trim() -or -not "$($_.why)".Trim() }).Count -gt 0) {
+            return & $result 'invalid_verdict' "Review produced no checked answer: an entry of '$list' has no title or no why"
+        }
     }
     if ($Answer.verdict -eq 'rejected') { return & $result 'rejected' }
     $faults = @(Get-ReviewFaults -Answer $Answer -Criteria $Criteria -Weakened $Weakened -OldCodePasses $OldCodePasses)
     if ($faults.Count -gt 0) { return & $result 'not_proven' '' $faults }
-    return & $result 'approved' '' @() @($Answer.needs_owner | Where-Object { $_ })
+    $needsOwner = @($Answer.needs_owner | Where-Object { $_ })
+    $fixNow     = @($Answer.fix_now)
+    $followUps  = @($Answer.follow_ups)
+    if ($fixNow.Count -gt 0 -and $ExtraRound -eq 'unspent') { return & $result 'extra_round' '' @() $needsOwner $fixNow $followUps }
+    $leftover = @($fixNow | ForEach-Object { [pscustomobject]@{ title = $_.title; why = $_.why; waits_on_owner = $false } })
+    return & $result 'approved' '' @() $needsOwner @() @($followUps + $leftover)
 }
 
 # Decision: needs_owner entries as list lines, for the review's and the hold's comment.
@@ -273,17 +303,28 @@ function Format-NeedsOwner {
 }
 
 # Decision: the review's comments — { IssueComment; PRComment } — for -Result, its name
-# approved, rejected or not_proven (Get-ReviewRunResult).
+# approved, extra_round, rejected or not_proven (Get-ReviewRunResult).
 function Get-ReviewComments {
     param([Parameter(Mandatory)]$Result, [string]$Report, [int]$IssueNumber)
+    $followUps = if (@($Result.FollowUps).Count -gt 0) { "$(Format-FollowUpsSection -FollowUps $Result.FollowUps)`n`n" } else { '' }
     switch ($Result.Name) {
         'approved' {
             $next = if (@($Result.NeedsOwner).Count -gt 0) {
                 "This change is hard to undo, so it will be held for the owner once its checks pass:`n`n$(Format-NeedsOwner -Entries $Result.NeedsOwner)"
             } else { '*Proceeding to merge.*' }
             return [pscustomobject]@{
-                IssueComment = "🤖✅ Review Approved`n`n$Report`n`n$next"
+                IssueComment = "🤖✅ Review Approved`n`n$Report`n`n$followUps$next"
                 PRComment    = "🤖✅ Review Approved — see issue #${IssueNumber}."
+            }
+        }
+        'extra_round' {
+            # 🤖 without ❌: no failed attempt, so the recovery code must not read it as one.
+            return [pscustomobject]@{
+                IssueComment = "🤖 One extra round before the merge`n`nThe review approved this change and found small improvements that belong in the same pull request. Fix each of these:`n`n" +
+                    "$(Format-NoteItems -Items @($Result.FixNow | ForEach-Object { "**$($_.title)** — $($_.why)" }))`n`n$followUps" +
+                    "The review's report:`n`n$Report`n`n" +
+                    '*Returning to Implementing. This is the one extra round of this pull request, not a failed attempt; the next review decides on the merge.*'
+                PRComment    = "🤖 One extra round before the merge — see issue #${IssueNumber} for the small fixes."
             }
         }
         'not_proven' {
@@ -304,18 +345,19 @@ function Get-ReviewComments {
 
 # ── The approval record (#703) ────────────────────────────────────────────────
 # Which commit of which pull request the review approved: the carrier's review_approval,
-# { pr; sha; at; needs_owner }, the last the changes ship holds for the owner (#742). The
-# drain reads it to finish an approved pull request whose build
+# { pr; sha; at; needs_owner; follow_ups }: the changes ship holds for the owner (#742) and
+# the follow-ups opened after the merge (#752). The drain reads it to finish an approved pull request whose build
 # outlasted its sign-in; the comments never say it to code.
 
 # Decision: the carrier with the approval of PR -PRNumber at commit -Sha recorded at -Now
-# (ISO-8601 UTC) with its needs_owner entries -NeedsOwner, as a copy.
+# (ISO-8601 UTC) with its needs_owner entries -NeedsOwner and its follow-ups -FollowUps, as a copy.
 function New-ApprovalRecordState {
     param([Parameter(Mandatory)][pscustomobject]$State, [Parameter(Mandatory)][int]$PRNumber,
-          [Parameter(Mandatory)][string]$Sha, [Parameter(Mandatory)][datetime]$Now, [object[]]$NeedsOwner = @())
+          [Parameter(Mandatory)][string]$Sha, [Parameter(Mandatory)][datetime]$Now, [object[]]$NeedsOwner = @(), [object[]]$FollowUps = @())
     $state  = $State.PSObject.Copy()
     $record = [pscustomobject]@{ pr = $PRNumber; sha = $Sha; at = (ConvertTo-UtcTime -Value $Now).ToString('o')
-        needs_owner = @($NeedsOwner | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ kind = "$($_.kind)"; description = "$($_.description)" } }) }
+        needs_owner = @($NeedsOwner | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ kind = "$($_.kind)"; description = "$($_.description)" } })
+        follow_ups  = @($FollowUps | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ title = "$($_.title)".Trim(); why = "$($_.why)".Trim(); waits_on_owner = [bool]$_.waits_on_owner } }) }
     $state | Add-Member -NotePropertyName review_approval -NotePropertyValue $record -Force
     return $state
 }
@@ -346,6 +388,55 @@ function Get-ApprovalNeedsOwner {
     $record = if ($State) { $State.review_approval } else { $null }
     if ($null -eq $record -or "$($record.pr)" -ne "$PRNumber") { return @() }
     return @($record.needs_owner | Where-Object { $_ })
+}
+
+# Decision: the review's follow-ups ({ title; why; waits_on_owner }) in PR -PRNumber's
+# approval record, read as Get-ApprovalNeedsOwner reads its entries.
+function Get-ApprovalFollowUps {
+    param($State, [int]$PRNumber)
+    $record = if ($State) { $State.review_approval } else { $null }
+    if ($null -eq $record -or "$($record.pr)" -ne "$PRNumber") { return @() }
+    return @($record.follow_ups | Where-Object { $_ })
+}
+
+# ── The extra round (#752) ────────────────────────────────────────────────────
+# Whose one extra round is spent: the carrier's review_extra_round,
+# { pr; at; attempt_count; attempts } — the pull request, and the stored attempt count and
+# the number of attempts[] entries when the round started. It is written before the comment
+# and the label, so a run that dies never starts a second round, and never removed.
+
+# Decision: the carrier with the extra round of PR -PRNumber started at -Now, as a copy.
+function New-ExtraRoundState {
+    param([Parameter(Mandatory)][pscustomobject]$State, [Parameter(Mandatory)][int]$PRNumber, [Parameter(Mandatory)][datetime]$Now)
+    $state = $State.PSObject.Copy()
+    $state | Add-Member -NotePropertyName review_extra_round -Force -NotePropertyValue ([pscustomobject]@{
+        pr            = $PRNumber
+        at            = (ConvertTo-UtcTime -Value $Now).ToString('o')
+        attempt_count = [int]$State.attempt_count
+        attempts      = @($State.attempts | Where-Object { $_ }).Count
+    })
+    return $state
+}
+
+# Decision: PR -PRNumber's extra round — 'unspent' (no record, or another pull request's),
+# 'spent', or 'unreadable' without a carrier: the limit of one cannot be held, so none starts.
+function Get-ExtraRoundStatus {
+    param($State, [int]$PRNumber)
+    if ($null -eq $State) { return 'unreadable' }
+    $record = $State.review_extra_round
+    if ($null -ne $record -and "$($record.pr)" -eq "$PRNumber") { return 'spent' }
+    return 'unspent'
+}
+
+# Decision: the attempt count an implement run of the extra round keeps, or $null outside one.
+# A failure since the round started, or an owner's reset, ends it; a pause or restart does not.
+function Get-ExtraRoundAttemptCount {
+    param($State)
+    $record = if ($State) { $State.review_extra_round } else { $null }
+    if ($null -eq $record -or [int]$State.attempt_count -ne [int]$record.attempt_count) { return $null }
+    $later = @($State.attempts | Where-Object { $_ } | Select-Object -Skip ([int]$record.attempts))
+    if (@($later | Where-Object { "$($_.reason)" }).Count -gt 0) { return $null }
+    return [int]$record.attempt_count
 }
 
 # What the owner decided in the issue (Format-OwnerDecisionRule), from the issue, its owner
@@ -410,31 +501,36 @@ function Invoke-Review {
     }
     $decisions = Read-OwnerDecisions -Issue $issue -Comments $comments -State $before -Headings $headings
     $prompt = Get-ReviewPrompt -IssueTitle $issue.title -IssueBody $issue.body -OwnerComments (Format-OwnerCommentBlock -Comments $comments) `
-        -PRDescription $prDescription -Diff $diff -Evidence (Format-ReviewEvidence @evidence -OwnerDecisions $decisions) -SignalSection (Get-ReviewSignalSection -Signal $signal)
+        -PRDescription $prDescription -Diff $diff -Evidence (Format-ReviewEvidence @evidence -OwnerDecisions $decisions) -SignalSection (Get-ReviewSignalSection -Signal $signal) `
+        -ExtraRound (Get-ExtraRoundStatus -State $before -PRNumber $PRNumber)
 
     # The copy read when the module was imported, never the branch's (#565).
     $schema = Get-StageSchema -Stage review -Name Answer
 
     $run = Invoke-EngineTask -Task 'Review' -Prompt $prompt -Label 'Review' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $budget.MaxTurns -Schema $schema
+    # Read again: an approval is decided and recorded on the carrier as it is now.
+    $state  = if ("$($run.Answer.verdict)" -eq 'approved') { Get-IssueState -IssueNumber $IssueNumber } else { $null }
     $result = Get-ReviewRunResult -Outcome "$($run.Outcome)" -Cause "$($run.Cause)" -Answer $run.Answer `
-        -ChangedFileCount $budget.ChangedFileCount @evidence
+        -ChangedFileCount $budget.ChangedFileCount @evidence -ExtraRound (Get-ExtraRoundStatus -State $state -PRNumber $PRNumber)
     switch ($result.Name) {
         'usage_limit' { Stop-StageOnUsageLimit -Run $run -Label 'Review' }
         'turns_spent' { Stop-Stage -Outcome turns_spent -Message $result.Message }
         { $_ -in 'no_answer', 'failed', 'invalid_verdict' } { throw $result.Message }
     }
 
+    # Before the comments and the label. No approval is recorded: a build that outlasts its
+    # sign-in would merge a recorded one without the extra round.
+    if ($result.Name -eq 'extra_round') { Set-PlanningState -IssueNumber $IssueNumber -State (New-ExtraRoundState -State $state -PRNumber $PRNumber -Now (Get-Date)) }
     if ($result.Name -eq 'approved') {
-        $state = Get-IssueState -IssueNumber $IssueNumber
         if ($state) {
-            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $headSha -Now (Get-Date) -NeedsOwner $result.NeedsOwner)
+            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $headSha -Now (Get-Date) -NeedsOwner $result.NeedsOwner -FollowUps $result.FollowUps)
         } elseif ($result.NeedsOwner.Count -gt 0) {
             # Unrecorded, ship would not see them and merge a change that waits for the owner.
             Stop-Stage -Outcome blocked -Message "The review of PR #$PRNumber found a change that is hard to undo, and the state of issue #$IssueNumber could not be loaded to record it — nothing was merged." `
                 -OwnerMessage "🤖❌ Not merged — needs you`n`nPR #$PRNumber makes a change that is hard to undo, and this issue's AGENT-STATE block could not be read to record it, so nothing was merged:`n`n$(Format-NeedsOwner -Entries $result.NeedsOwner)"
         } else {
-            Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — the approval is not recorded." -Color Yellow
+            Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — the approval is not recorded, and its follow-ups stand only in the comment." -Color Yellow
         }
     }
     $answered = Get-ReviewComments -Result $result -Report $run.Answer.report -IssueNumber $IssueNumber
@@ -452,6 +548,12 @@ function Invoke-Review {
         Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
         Write-Log "❌ Review approved without proof — issue #$IssueNumber returned to Implementing." -Color Red
         Stop-Stage -Outcome failed -Message 'Review approved a change that is not proven — the latest 🤖❌ Review Not Proven comment lists what is missing.'
+    }
+
+    if ($result.Name -eq 'extra_round') {
+        Set-AgentState -IssueNumber $IssueNumber -Label 'agent:implementing'
+        Write-Log "🔧 Review approved with small findings — issue #$IssueNumber returned to Implementing for its one extra round." -Color Yellow
+        Stop-Stage -Outcome extra_round -Message 'Review approved with small findings — the latest 🤖 One extra round comment lists what to fix.'
     }
 
     Write-Log "✅ Review APPROVED — PR #$PRNumber — proceeding to ship." -Color Green

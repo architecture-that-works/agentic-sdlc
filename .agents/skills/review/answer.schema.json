@@ -1,6 +1,6 @@
 {
   "title": "Review answer",
-  "description": "The review's answer: the verdict, the report posted to the issue, and three lists the orchestrator decides from. An approval merges only when every criterion is proven and every listed item is accounted for; one with a needs_owner entry waits for the owner.",
+  "description": "The review's answer: the verdict, the report posted to the issue, and five lists the orchestrator decides from. An approval merges only when every criterion is proven and every listed item is accounted for; one with a fix_now entry first goes back to implement once, and one with a needs_owner entry waits for the owner. A finding that does not block is on fix_now or on follow_ups, never on both.",
   "type": "object",
   "properties": {
     "verdict": {
@@ -102,8 +102,35 @@
         "required": ["kind", "description"],
         "additionalProperties": false
       }
+    },
+    "fix_now": {
+      "type": "array",
+      "description": "Each finding that does not block and that the same-pull-request rule (.agents/skills/implement/SKILL.md § What you discover, the ending fixed) says to fix in this pull request. An approval with an entry goes back to implement once. Empty when there is none, and always empty once the pull request's extra round is spent.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "The finding in one short line, as the report names it." },
+          "why": { "type": "string", "description": "The place, the concrete case and the smallest fix." }
+        },
+        "required": ["title", "why"],
+        "additionalProperties": false
+      }
+    },
+    "follow_ups": {
+      "type": "array",
+      "description": "Each real fault that does not block and does not meet that rule, one per issue. You never open an issue yourself: the orchestrator opens each one, linked to this issue, after the pull request merges. Never a matter of taste or a fault without a concrete case. Empty when there is none.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string", "description": "The follow-up issue's title: short and action-oriented." },
+          "why": { "type": "string", "description": "The fault, its place and its concrete case. It becomes the issue's body." },
+          "waits_on_owner": { "type": "boolean", "description": "True when the follow-up cannot be built until the owner acts or decides (supplies files, credentials, a choice). Refine then asks the owner before it is built." }
+        },
+        "required": ["title", "why", "waits_on_owner"],
+        "additionalProperties": false
+      }
     }
   },
-  "required": ["verdict", "report", "criteria", "accounted", "needs_owner"],
+  "required": ["verdict", "report", "criteria", "accounted", "needs_owner", "fix_now", "follow_ups"],
   "additionalProperties": false
 }
