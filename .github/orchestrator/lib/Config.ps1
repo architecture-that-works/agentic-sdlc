@@ -115,17 +115,22 @@ $OrchestratorConfig = @{
     MaxTurns_Review        = 30   # read-only: inspect code + signal history, no writes; formula base
     MaxTurns_Review_Cap    = 90   # ceiling for the per-PR scaled formula (base + changed files)
 
-    # Governance files: a PR touching any of these is held for the owner's merge
-    # (human:approval), never auto-merged — the agent's own review cannot be the last
-    # word on the rules it is bound by. Matched with -like against the PR's paths.
+    # Governance files, the fixed list: a PR touching any of these is held for the owner's
+    # merge (human:approval) in every merge mode (lib/MergeRules.ps1) — the agent's own
+    # review cannot be the last word on the rules it is bound by. Matched with -like against
+    # the PR's paths. Setup writes a code owner for each, and the checks require one.
     # The approved documentation sites are among them: the list sets what the agents
     # may reach.
     GovernancePaths = @(
-        'AGENTS.md', 'TEMPLATE.md', 'CONTEXT.md', 'SECURITY.md', '.out-of-scope.md', '.github/CODEOWNERS',
-        '.github/allowed-web-domains.txt', '.github/audit-accepted.txt',
+        'AGENTS.md', 'CLAUDE.md', 'TEMPLATE.md', 'SECURITY.md', '.github/CODEOWNERS',
+        '.github/allowed-web-domains.txt', '.github/audit-accepted.txt', '.github/orchestrator.conf',
         '.github/workflows/*', '.github/orchestrator/*', '.github/checks/*',
-        'docs/adr/*', '.agents/skills/*'
+        '.agents/skills/*', '.claude/*', '.mcp.json'
     )
+
+    # The project's own knowledge, which most features update: held in the merge modes
+    # `controlled` and `manual`, merged without the owner in `auto`. Matched like GovernancePaths.
+    ControlledPaths = @('CONTEXT.md', '.out-of-scope.md', 'docs/adr/*')
 
     # The orchestrator's workflow, by file name: every dispatch (gh workflow run, the
     # drain's included — Complete-ImplementRun) and every read of its runs (the liveness
@@ -155,19 +160,15 @@ $OrchestratorConfig = @{
     # app reports it, so no other app or commit status can satisfy it (#507).
     RequiredChecksAppId = 15368
 
-    # Writable paths: what the agent may change *and have merged automatically*. This
-    # is a classifier, not a bar on writing (#285) — a change outside it is committed
-    # like any other, and ship then holds the PR at human:approval with the files and
-    # their diffstat named, for the owner to merge or reject. Nothing outside this
-    # list reaches the default branch without a human.
+    # Writable paths: what the agent may change *and have merged automatically* in the merge
+    # mode `controlled`. This is a classifier, not a bar on writing (#285) — a change outside
+    # it is committed like any other, and ship then holds the PR at human:approval with the
+    # files and their diffstat named, for the owner to merge or reject. `auto` does not read
+    # it, and `manual` holds every PR (lib/MergeRules.ps1).
     #
-    # So a PR auto-merges only when every changed path is inside WritablePaths AND
-    # outside GovernancePaths — in practice src/, tests/, docs/ (bar docs/adr/),
-    # pyproject.toml and uv.lock.
-    #
-    # An empty list is fail-safe, not fatal: with no allowlist every path is a
-    # proposal and every PR is held. The one absolute bar is the secrets denylist in
-    # Get-PathClass (its Denied flag), which Invoke-CommitAndPR never stages.
+    # An empty list is fail-safe, not fatal: with no allowlist every path is a proposal. The
+    # one absolute bar is the secrets denylist in Get-PathClass (its Denied flag), which
+    # Invoke-CommitAndPR never stages.
     # Matched with -like against changed relative paths (same operator as GovernancePaths).
     WritablePaths = @(
         'src/*', 'tests/*', 'docs/*', '.agents/skills/*',
@@ -257,18 +258,11 @@ function Get-OrchestratorVariableNames {
 }
 
 # ── The agent write allowlist ─────────────────────────────────────────────────
-# The paths that $OrchestratorConfig.WritablePaths does not cover — same -like glob
-# matching Invoke-CommitAndPR applies at commit time (#223). The plan stage asks it
-# early: an issue whose plan only touches e.g. .github/ used to be granted
-# agent:backlog, implemented, and aborted at staging three times before landing on
-# agent:failed, burning the whole retry budget on a predictable outcome.
-# The one definition of "this path is outside the agent write allowlist". The plan
-# stage calls it on the planned paths to warn early; the ship stage calls it on the
-# PR's actual diff to decide whether the PR is a proposal (Invoke-ShipHold). Two
-# copies of this predicate would be the same shape of bug as #252/#266/#275.
+# The paths that $OrchestratorConfig.WritablePaths does not cover: the one definition of
+# "this path is outside the agent write allowlist", read through Get-PathClass. What that
+# means for the merge depends on the merge mode (Get-PathHold, lib/MergeRules.ps1).
 #
-# An empty or missing allowlist returns every path: with nothing declared writable,
-# nothing is auto-mergeable, which is the fail-safe direction.
+# An empty or missing allowlist returns every path, which is the fail-safe direction.
 function Get-UnwritablePaths {
     param([string[]]$Paths)
     $writable = @($OrchestratorConfig.WritablePaths)
@@ -279,16 +273,17 @@ function Get-UnwritablePaths {
 }
 
 # What one changed path is, a pure decision over the settings — the one definition of
-# each half: Governance (it matches GovernancePaths: ship holds the PR), Proposal (it is
-# outside WritablePaths, Get-UnwritablePaths: ship holds the PR), Denied (the secrets
-# denylist: the commit step never stages it) and Backlog (the retired ISSUES.md: the
-# commit step reverts an implement run's change to it, #536). The denylist is read on the leaf: .env,
-# *.key, *.pem, *.pfx always; *secret* and *credential* unless it is a .md — a document
-# named after secrets is not a secret.
+# each part: Governance (it matches GovernancePaths), Proposal (it is outside WritablePaths,
+# Get-UnwritablePaths), Denied (the secrets denylist: the commit step never stages it) and
+# Backlog (the retired ISSUES.md: the commit step reverts an implement run's change to it,
+# #536). Which of them ship holds is Get-PathHold's answer (lib/MergeRules.ps1). The denylist
+# is read on the leaf: .env, .env.* (but .env.example, the settings example), *.key, *.pem,
+# *.pfx always; *secret* and *credential* unless it is a .md — a document named after
+# secrets is not a secret.
 function Get-PathClass {
     param([Parameter(Mandatory)][string]$Path)
     $leaf = Split-Path $Path -Leaf
-    $denied = @(@('.env', '*.key', '*.pem', '*.pfx') | Where-Object { $leaf -like $_ }).Count -gt 0 -or
+    $denied = ($leaf -ne '.env.example' -and @(@('.env', '.env.*', '*.key', '*.pem', '*.pfx') | Where-Object { $leaf -like $_ }).Count -gt 0) -or
               ($leaf -notlike '*.md' -and @(@('*secret*', '*credential*') | Where-Object { $leaf -like $_ }).Count -gt 0)
     return [pscustomobject]@{
         Governance = @($OrchestratorConfig.GovernancePaths | Where-Object { $Path -like $_ }).Count -gt 0
@@ -522,7 +517,7 @@ $StateLabels = [ordered]@{
         OnComment   = 'revise'
         StartsRun   = 'refine'
         Color       = 'd4c5f9'
-        Description = 'Green PR waiting for your merge — protected files, a hard-to-undo change, or your own hold'
+        Description = 'Green PR waiting for your merge — the merge mode, a protected change, or your own hold'
     }
 }
 

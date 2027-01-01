@@ -107,7 +107,7 @@ Break the PRD into individual GitHub Issues. Rules:
 - Each issue is independently mergeable
 - **No labels at creation.** Every issue is refined on open, and the orchestrator sets
   the labels: refine sets `agent:backlog` or `human:decision` (open questions), and
-  ship sets `human:approval` when the PR touches governance files.
+  ship sets `human:approval` when the merge mode or a protected change keeps the PR for the owner.
 - **The orchestrator opens every child.** One function, `New-AgentIssue` (`lib/GitHub.ps1`),
   opens plan's children and implement's follow-ups: one REST call with a title and a body,
   ending with `Parent: #<n>`. A child that needs the owner says so with `needs_owner`, never a label.

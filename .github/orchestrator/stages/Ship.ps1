@@ -11,8 +11,8 @@
     default branch into the branch (Update-Branch — a conflict ends the attempt and
     the next one settles it at implement), waits for every required check to pass
     on the commit it pushed (or, with KANBAN_LOCAL_CI, runs it locally and always holds
-    the PR — #314), and then either holds a PR that touches a governance file or a path
-    outside the allowlist, or that the review found hard to undo (human:approval), or
+    the PR — #314), and then either holds a PR that the merge rules keep for the owner
+    (lib/MergeRules.ps1), or that the review found hard to undo (human:approval), or
     squash-merges it and deletes the branch
     (Complete-Ship). Complete-HeldPR reconciles the issue on every feature-branch PR
     close (orchestrator.yml, pull_request closed) — merged ships it, closed-unmerged fails it —
@@ -340,20 +340,78 @@ function Test-MergeInProgress {
 
 # ── Hold announcement ─────────────────────────────────────────────────────────
 
-# The PR's changed paths, read from its diff. A read that fails every attempt ends on
-# read_failed, so an empty list only ever means a read that found no path. gh's error-stream
-# text is captured for that failure's message and is never a path.
+# Every changed file of a PR, one JSON object a line, across every page (Get-PRPath).
+$KanbanPRFilesJq = '.[] | {filename, previous_filename} | @json'
+
+# GitHub lists at most this many files of one PR; a list that long may be cut off.
+$KanbanPRFilesLimit = 3000
+
+# The PR's changed paths: each file's name and, for a moved one, its old name too, so a
+# protected file cannot leave its place unseen. A read that fails every attempt, or that
+# reaches GitHub's limit, ends on read_failed, so an empty list only ever means a read that
+# found no path. gh's error-stream text is captured for that failure's message and is never
+# a path.
 function Get-PRPath {
     param([Parameter(Mandatory)][int]$PRNumber)
-    $out = Invoke-GhRead -Step "read the changed files of pull request #$PRNumber" `
-        -Block { gh pr diff $PRNumber --repo $KanbanRepo --name-only 2>&1 }
-    return @($out | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object Trim)
+    $step = "read the changed files of pull request #$PRNumber"
+    $out  = Invoke-GhRead -Step $step `
+        -Block { gh api --paginate "repos/$KanbanRepo/pulls/$PRNumber/files?per_page=100" --jq $KanbanPRFilesJq 2>&1 }
+    $files = @($out | Where-Object { $_ -is [string] -and $_.Trim() } | ConvertFrom-Json)
+    if ($files.Count -ge $KanbanPRFilesLimit) {
+        Stop-Stage -Outcome read_failed -Message "Could not ${step}: GitHub lists at most $KanbanPRFilesLimit files, so the list may not be complete."
+    }
+    return @($files | ForEach-Object { $_.filename; $_.previous_filename } | Where-Object { $_ })
 }
 
-# The paths that are governance files (Get-PathClass) — a pure function.
-function Select-GovernancePath {
-    param([string[]]$Paths)
-    return @($Paths | Where-Object { (Get-PathClass -Path $_).Governance })
+# Python that reads one TOML text on standard input and writes it as JSON, its dates as
+# text; exit 3 when it is not TOML.
+$KanbanTomlReader = @'
+import json, sys, tomllib
+try:
+    data = tomllib.loads(sys.stdin.buffer.read().decode("utf-8"))
+except ValueError:
+    sys.exit(3)
+print(json.dumps(data, default=str))
+'@
+
+# One TOML text as { Parsed; Data } for the merge rules (Compare-ProjectManifest): Data is
+# its table, empty for a file that does not exist (-Text $null). A text that is not TOML, or a
+# parser that does not run, is not Parsed, which holds the PR. The parser is Python's own
+# tomllib, run through uv away from the PR's work tree: from an empty folder, with no
+# project, environment or uv settings of the PR, and without the withheld secrets.
+function ConvertFrom-TomlText {
+    param([AllowNull()]$Text)
+    if ($null -eq $Text) { return [pscustomobject]@{ Parsed = $true; Data = @{} } }
+    $folder = New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) "toml-$([guid]::NewGuid().ToString('N'))")
+    Push-Location -LiteralPath $folder.FullName
+    try {
+        $json = Invoke-WithoutWithheldSecrets {
+            $Text | uv run --isolated --no-project --no-config --python '>=3.11' python -I -c $KanbanTomlReader 2>$null | Out-String
+        }
+        if ($LASTEXITCODE -ne 0) { return [pscustomobject]@{ Parsed = $false; Data = @{} } }
+        return [pscustomobject]@{ Parsed = $true; Data = ($json | ConvertFrom-Json -AsHashtable) }
+    } catch {
+        return [pscustomobject]@{ Parsed = $false; Data = @{} }
+    } finally {
+        Pop-Location
+        Remove-Item -LiteralPath $folder.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        $global:LASTEXITCODE = 0
+    }
+}
+
+# What the PR at commit -Sha changes in the project manifest (Compare-ProjectManifest), read
+# only when -Paths names pyproject.toml or uv.lock; $null otherwise. Both files are read on
+# the default branch and on the PR's commit, so a package is new only when neither held it.
+function Read-ManifestChange {
+    param([string[]]$Paths = @(), [Parameter(Mandatory)][string]$Sha)
+    if (-not ($Paths | Where-Object { $_ -in 'pyproject.toml', 'uv.lock' })) { return $null }
+    $base, $head = foreach ($ref in $KanbanDefaultBranch, $Sha) {
+        @{
+            Manifest = ConvertFrom-TomlText -Text (Read-RepositoryFile -Path 'pyproject.toml' -Ref $ref)
+            Lock     = ConvertFrom-TomlText -Text (Read-RepositoryFile -Path 'uv.lock' -Ref $ref)
+        }
+    }
+    return Compare-ProjectManifest -Base $base -Head $head
 }
 
 # Paths that define the agent's own limits. Called out separately in the hold
@@ -361,7 +419,8 @@ function Select-GovernancePath {
 # is altering the rules the next PR will be judged by, and that should not be one
 # bullet among twenty in a long file list.
 $KanbanBoundaryPaths = @(
-    '.github/orchestrator/lib/Config.ps1', '.github/CODEOWNERS', '.github/workflows/*'
+    '.github/orchestrator/lib/Config.ps1', '.github/orchestrator/lib/MergeRules.ps1',
+    '.github/orchestrator.conf', '.github/CODEOWNERS', '.github/workflows/*'
 )
 
 # The hold comment's heading — written once, for people: the hold comment starts with
@@ -383,15 +442,17 @@ function Get-PRDiffstat {
     return $stat
 }
 
-# The hold comment's file list: one line per file, with its diffstat, and a marker
-# on anything that changes the agent's own boundary.
+# The hold comment's file list, one line per held path of -Held (Get-PathHold): its diffstat,
+# why it waits, and a marker on anything that changes the agent's own boundary.
 function Format-HeldFiles {
-    param([string[]]$Files, [hashtable]$Diffstat)
-    return (@($Files | Sort-Object -Unique | ForEach-Object {
-        $f     = $_
+    param([object[]]$Held, [hashtable]$Diffstat)
+    return (@($Held | Sort-Object Path -Unique | ForEach-Object {
+        $f     = $_.Path
         $size  = if ($Diffstat.ContainsKey($f)) { " — $($Diffstat[$f])" } else { '' }
+        $why   = Format-PathReasons -Reasons $_.Reasons
+        $why   = if ($why) { " — $why" } else { '' }
         $flag  = if (@($KanbanBoundaryPaths | Where-Object { $f -like $_ }).Count -gt 0) { '  ⚠️ **changes the agent''s own boundary**' } else { '' }
-        "- ``$f``$size$flag"
+        "- ``$f``$size$why$flag"
     }) -join "`n")
 }
 
@@ -481,58 +542,57 @@ function Get-CITimeoutReport {
     }
 }
 
-# Whether ship holds the PR for the owner, and why. A PR that touches a governance
-# file or a file outside the agent write allowlist is held; so is one the owner held
-# (the human:approval label, or — once a later state replaced it — the carrier's
-# approval_required, Set-AgentState #225), one whose CI ran locally, and one whose approval
-# record names a change that is hard to undo (-NeedsOwner, Get-ApprovalNeedsOwner) or could
-# not be read at all (no -State): such an entry is never lost silently (#742).
-# Returns { Hold, Reason, HeldFiles, NeedsOwner }: Reason is the sentence the hold comment
-# gives; HeldFiles the proposals and NeedsOwner the entries it lists (empty when none).
+# Whether ship holds the PR for the owner, and why: { Hold; Reasons }, every reason that
+# applies, by name and in the order the hold comment gives them (Format-HoldComment):
+#   mode      -Mode (Get-MergeMode) is `manual`, set or taken for a wrong value
+#   files     a path of -Paths (Get-PathHold) waits
+#   packages, sources, tools, manifest   -Manifest (Compare-ProjectManifest, $null when the PR
+#             does not change it) names an added package, a package from another source, a
+#             changed [tool.*] table, or a file that could not be parsed
+#   undo      the approval record names a change that is hard to undo (-NeedsOwner,
+#             Get-ApprovalNeedsOwner); record: no -State, so such an entry may be in it and is
+#             never lost silently (#742)
+#   local_ci  its CI ran locally
+#   label     the owner held it: the human:approval label, or — once a later state replaced
+#             it — the carrier's approval_required (Set-AgentState #225)
 function Get-HoldDecision {
-    param([string[]]$Governance, [string[]]$Proposed, [object[]]$Labels, [object]$State, [bool]$LocalCi, [object[]]$NeedsOwner = @())
-    $governance = @($Governance)
-    $proposed   = @($Proposed)
-    $manual     = (Test-HasLabel -Labels $Labels -Label 'human:approval') -or
-                  ($State -and $State.PSObject.Properties['approval_required'] -and $State.approval_required)
-    $held       = @($governance) + @($proposed)
-    $reason = if ($proposed.Count -gt 0 -and $governance.Count -gt 0) {
-        'it changes governance files and files outside the agent write allowlist'
-    } elseif ($proposed.Count -gt 0) {
-        'it changes files outside the agent write allowlist'
-    } elseif ($governance.Count -gt 0) {
-        'it changes governance files'
-    } elseif (@($NeedsOwner).Count -gt 0) {
-        'it makes a change that is hard to undo'
-    } elseif ($null -eq $State) {
-        'the review''s record could not be read from the issue, so a change that is hard to undo may be in it.'
-    } elseif ($LocalCi) {
-        'its CI ran locally (``KANBAN_LOCAL_CI``) — the merge is yours.'
-    } else { 'this issue is labelled ``human:approval``.' }
-    return [pscustomobject]@{
-        Hold       = [bool]($held.Count -gt 0 -or $manual -or $LocalCi -or @($NeedsOwner).Count -gt 0 -or $null -eq $State)
-        Reason     = $reason
-        HeldFiles  = $held
-        NeedsOwner = @($NeedsOwner)
-    }
+    param([Parameter(Mandatory)]$Mode, [object[]]$Paths = @(), $Manifest = $null, [object[]]$Labels, [object]$State, [bool]$LocalCi, [object[]]$NeedsOwner = @())
+    $reasons = @(
+        if ($Mode.Mode -eq 'manual') { 'mode' }
+        if (@($Paths | Where-Object { $_.Waits }).Count -gt 0) { 'files' }
+        if ($Manifest -and $Manifest.AddedPackages.Count -gt 0) { 'packages' }
+        if ($Manifest -and $Manifest.ChangedSources.Count -gt 0) { 'sources' }
+        if ($Manifest -and $Manifest.ChangedTools.Count -gt 0) { 'tools' }
+        if ($Manifest -and $Manifest.Unparsable.Count -gt 0) { 'manifest' }
+        if (@($NeedsOwner | Where-Object { $_ }).Count -gt 0) { 'undo' }
+        if ($null -eq $State) { 'record' }
+        if ($LocalCi) { 'local_ci' }
+        if ((Test-HasLabel -Labels $Labels -Label 'human:approval') -or
+            ($State -and $State.PSObject.Properties['approval_required'] -and $State.approval_required)) { 'label' }
+    )
+    return [pscustomobject]@{ Hold = $reasons.Count -gt 0; Reasons = $reasons }
 }
 
-# The '🤖⏸ Held for human approval' comment. With held files it lists them
-# (Format-HeldFiles, with -Diffstat) after the reason, and with -NeedsOwner each change that
-# is hard to undo, by kind: every reason stands in the one comment.
+# The '🤖⏸ Held for human approval' comment: every reason of -Reasons (Get-HoldDecision) with
+# what it names, in one comment. The other parameters are what the decision was made from.
 function Format-HoldComment {
-    param([int]$PRNumber, [string]$Sha, [string]$Reason, [string[]]$HeldFiles, [hashtable]$Diffstat, [bool]$LocalCi, [object[]]$NeedsOwner = @())
-    $held = @($HeldFiles)
-    $hard = @($NeedsOwner | Where-Object { $_ })
-    $why  = if ($held.Count -gt 0) {
-        "$Reason — these are proposals for you to approve:`n`n" + (Format-HeldFiles -Files $held -Diffstat $Diffstat)
-    } else { $Reason }
-    if ($hard.Count -gt 0) {
-        $why += $(if ($held.Count -gt 0) { "`n`nIt also makes a change that is hard to undo" }) + " — this is yours to decide:`n`n" + (Format-NeedsOwner -Entries $hard)
+    param([int]$PRNumber, [string]$Sha, [string[]]$Reasons, [Parameter(Mandatory)]$Mode, [object[]]$Paths = @(), [hashtable]$Diffstat = @{}, $Manifest = $null, [object[]]$NeedsOwner = @())
+    $why = foreach ($reason in $Reasons) {
+        switch ($reason) {
+            'mode'     { Format-MergeModeReason -Mode $Mode }
+            'files'    { "It changes files that wait for you:`n`n" + (Format-HeldFiles -Held @($Paths | Where-Object { $_.Waits }) -Diffstat $Diffstat) }
+            'packages' { "It adds packages, declared or brought in by another one:`n`n" + (@($Manifest.AddedPackages | ForEach-Object { "- ``$_``" }) -join "`n") }
+            'sources'  { "It takes packages that were already there from another source (old → new):`n`n" + (@($Manifest.ChangedSources | ForEach-Object { Format-PackageSource -Change $_ }) -join "`n") }
+            'tools'    { "It changes tool configuration in ``pyproject.toml``:`n`n" + (@($Manifest.ChangedTools | ForEach-Object { "- ``[tool.$_]``" }) -join "`n") }
+            'manifest' { "The packages and tool configuration it changes are not all known, because this could not be parsed: ``$($Manifest.Unparsable -join '``, ``')``." }
+            'undo'     { "It makes a change that is hard to undo — this is yours to decide:`n`n" + (Format-NeedsOwner -Entries @($NeedsOwner | Where-Object { $_ })) }
+            'record'   { 'The review''s record could not be read from the issue, so a change that is hard to undo may be in it.' }
+            'local_ci' { 'Its CI ran locally (`KANBAN_LOCAL_CI`).' }
+            'label'    { 'This issue is labelled `human:approval`.' }
+        }
     }
-    if ($LocalCi -and ($held.Count -gt 0 -or $hard.Count -gt 0)) { $why += "`n`nIts CI ran locally (``KANBAN_LOCAL_CI``)." }
-    return ("$KanbanHoldHeading`n`nPR #$PRNumber is green on commit $Sha and self-reviewed, but " +
-        "$why`n`n**Comment on this issue to change the PR; close the PR to reject it.** Approve and merge PR #$PRNumber to accept. " +
+    return ("$KanbanHoldHeading`n`nPR #$PRNumber is green on commit $Sha and self-reviewed, but it waits for you.`n`n" +
+        "$(@($why) -join "`n`n")`n`n**Comment on this issue to change the PR; close the PR to reject it.** Approve and merge PR #$PRNumber to accept. " +
         "The agent reads the issue, not PR review comments. Nothing reaches the default branch until you merge.`n`n" +
         "A draft pull request is the workflow's work in progress; the pull request marked ready for review — " +
         "this one, now — is the one to merge.")
@@ -709,30 +769,36 @@ function Invoke-ShipRequiredChecks {
 # by hand to hold any issue. The diffstat is read only on the hold path, and only when
 # files are held — the owner is about to read that list and decide on it. Returns
 # $true when it held.
-# Governance files and proposals are both classified from one read of the changed files,
-# made before any write: a read that fails decides nothing (read_failed). A proposal is a
-# file outside the agent write allowlist (#285), by the predicate plan warns with
-# (Get-UnwritablePaths), so the two cannot disagree.
+# Everything the decision needs is read before any write: the merge mode this run started
+# with, the changed files, the default branch's CODEOWNERS (never the PR's own, which could
+# drop its hold) and, when it changed, the project manifest. A read that fails decides nothing
+# (read_failed). Holding before the merge is tried is also what keeps a code-owned path from
+# ending at agent:failed: GitHub would refuse that merge. Plan and the commit step warn from
+# the same classification (Get-PathHold).
 function Invoke-ShipHold {
     param([int]$IssueNumber, [int]$PRNumber, [string]$Sha, [bool]$LocalCi)
-    $paths      = @(Get-PRPath -PRNumber $PRNumber)
-    $governance = @(Select-GovernancePath -Paths $paths)
-    $proposed   = @(Get-UnwritablePaths -Paths $paths)
-    $state      = Get-IssueState -IssueNumber $IssueNumber
-    $labels     = @(Get-IssueLabel -IssueNumber $IssueNumber)
-    $decision   = Get-HoldDecision -Governance $governance -Proposed $proposed -Labels $labels -State $state -LocalCi $LocalCi `
-        -NeedsOwner @(Get-ApprovalNeedsOwner -State $state -PRNumber $PRNumber)
+    $mode    = Read-MergeMode
+    $changed = @(Get-PRPath -PRNumber $PRNumber)
+    $facts   = @{
+        Mode     = $mode
+        Paths    = @(Get-PathHold -Paths $changed -Mode $mode.Mode -CodeOwners (Read-RepositoryFile -Path '.github/CODEOWNERS' -Ref $KanbanDefaultBranch))
+        Manifest = Read-ManifestChange -Paths $changed -Sha $Sha
+    }
+    $state  = Get-IssueState -IssueNumber $IssueNumber
+    $labels = @(Get-IssueLabel -IssueNumber $IssueNumber)
+    $facts.NeedsOwner = @(Get-ApprovalNeedsOwner -State $state -PRNumber $PRNumber)
+    $decision = Get-HoldDecision @facts -Labels $labels -State $state -LocalCi $LocalCi
     if (-not $decision.Hold) { return $false }
 
     $null = Set-PRReady -PRNumber $PRNumber
-    $stat = if ($decision.HeldFiles.Count -gt 0) { Get-PRDiffstat -PRNumber $PRNumber } else { @{} }
+    $stat = if ($decision.Reasons -contains 'files') { Get-PRDiffstat -PRNumber $PRNumber } else { @{} }
     $hold = if ($state) { New-HoldRecordState -State $state -PRNumber $PRNumber -Sha $Sha -Now (Get-Date) } else { $null }
     if (-not $hold) {
         Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — the hold is not recorded, so a repeated ship announces it again." -Color Yellow
     }
     Submit-OwnerHandover -IssueNumber $IssueNumber -Label 'human:approval' -State $hold `
-        -Body (Format-HoldComment -PRNumber $PRNumber -Sha $Sha -Reason $decision.Reason -HeldFiles $decision.HeldFiles -Diffstat $stat -LocalCi $LocalCi -NeedsOwner $decision.NeedsOwner)
-    Write-Log "⏸ Issue #$IssueNumber held for human approval — $($governance.Count) governance, $($proposed.Count) proposed file(s), $($decision.NeedsOwner.Count) hard to undo." -Color Yellow
+        -Body (Format-HoldComment @facts -PRNumber $PRNumber -Sha $Sha -Reasons $decision.Reasons -Diffstat $stat)
+    Write-Log "⏸ Issue #$IssueNumber held for human approval — merge mode $($mode.Mode); $($decision.Reasons -join ', ')." -Color Yellow
     return $true
 }
 

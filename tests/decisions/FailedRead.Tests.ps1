@@ -7,7 +7,8 @@
     rule's state read (Test-RunMayStart), the comment-list read (Read-IssueComments), the label read (Get-IssueLabel),
     the close read (Get-IssueClose), the dependency-summary read (Get-IssueDependencySummary)
     a split parent's child read (Get-SplitChild, through Close-SplitParent, #656), ship's
-    changed-files read (Get-PRPath, #708) and the review's patch read (Read-PRPatch, #713)
+    changed-files read (Get-PRPath, #708), its read of a file at a ref (Read-RepositoryFile, #743,
+    where a 404 is an absent file) and the review's patch read (Read-PRPatch, #713)
     each go through Invoke-GhRead: Invoke-GhRetry's attempts and back-off, then read_failed when the
     last attempt still exits non-zero — the step in plain words, the attempts made and
     gh's last output verbatim. A read that succeeds decides as before: an untrusted author
@@ -37,8 +38,9 @@ BeforeAll {
         close    = 'issues/30 --jq .*closed_by'
         dependencies = 'issues/30 --jq \.issue_dependencies_summary'
         child    = 'issues/31 --jq \{state, state_reason, title\}'
-        files    = 'pr diff 34 .*--name-only'
-        patch    = 'pr diff 34(?!.*--name-only)'
+        files    = '--paginate .*pulls/34/files'
+        patch    = 'pr diff 34'
+        file     = 'contents/docs/greet\.md\?ref=feature'
     }
 
     # Split issue 30 into child 31, still open: the carrier records the child (#523).
@@ -72,6 +74,7 @@ BeforeAll {
                     'child'  { Close-SplitParent -IssueNumber 30 }
                     'files'  { , @(Get-PRPath -PRNumber 34) }
                     'patch'  { Read-PRPatch -PRNumber 34 }
+                    'file'   { Read-RepositoryFile -Path 'docs/greet.md' -Ref 'feature/30-greet-visitor' }
                 }
                 [pscustomobject]@{ Value = $value; Ended = $null }
             } catch {
@@ -102,10 +105,11 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'child' }
         @{ Read = 'files' }
         @{ Read = 'patch' }
+        @{ Read = 'file' }
     ) {
         Add-FakeComment -Issue 30 -Body 'First name, please.'
         if ($Read -eq 'child') { Add-SplitChild }
-        if ($Read -in 'files', 'patch') { Add-ChangedFiles }
+        if ($Read -in 'files', 'patch', 'file') { Add-ChangedFiles }
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 1
 
         $result = Invoke-Read -Read $Read
@@ -135,6 +139,7 @@ Describe 'Decision: a GitHub read that fails' {
             'dependencies' { $result.Value.blocked_by | Should -Be 0 }
             'child'  { $result.Value | Should -Be 'waiting' -Because 'child #31 is still open' }
             'files'  { @($result.Value) | Sort-Object | Should -Be @('CONTEXT.md', 'docs/greet.md') }
+            'file'   { $result.Value | Should -BeExactly '# Greet' }
             'patch'  {
                 $result.Value | Should -BeOfType [string]
                 $result.Value | Should -Match '(?m)^diff --git .*CONTEXT\.md'
@@ -159,9 +164,10 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'child';  Step = 'read child issue #31 of #30' }
         @{ Read = 'files';  Step = 'read the changed files of pull request #34' }
         @{ Read = 'patch';  Step = 'read the patch of pull request #34' }
+        @{ Read = 'file';   Step = 'read docs/greet.md at feature/30-greet-visitor' }
     ) {
         if ($Read -eq 'child') { Add-SplitChild }
-        if ($Read -in 'files', 'patch') { Add-ChangedFiles }
+        if ($Read -in 'files', 'patch', 'file') { Add-ChangedFiles }
         Set-FakeGhFailure -Match $script:ReadMatch[$Read] -Times 3 -Message 'gh: Service Unavailable (HTTP 503) — try again later'
 
         $result = Invoke-Read -Read $Read
@@ -207,7 +213,8 @@ Describe 'Decision: a GitHub read that fails' {
 
     It 'a changed-files read that exits 0 with <Case> returns <Expected>' -ForEach @(
         @{ Case = 'no output';                              Lines = @();                            Expected = @() }
-        @{ Case = 'a path, blank lines and an error line';  Lines = @('', ' docs/greet.md ', '  '); Expected = @('docs/greet.md') }
+        @{ Case = 'a path, blank lines and an error line';  Lines = @('', '{"filename":"docs/greet.md","previous_filename":null}', '  '); Expected = @('docs/greet.md') }
+        @{ Case = 'a moved file, under both names'; Lines = @('{"filename":"docs/a.md","previous_filename":"AGENTS.md"}'); Expected = @('docs/a.md', 'AGENTS.md') }
     ) {
         $result = InModuleScope Orchestrator -Parameters @{ Lines = $Lines } {
             param($Lines)
@@ -220,6 +227,28 @@ Describe 'Decision: a GitHub read that fails' {
         }
 
         @($result) | Should -Be $Expected
+    }
+
+    It 'a changed-files read that reaches GitHub''s limit of 3,000 files ends on read_failed, never on a partial list' {
+        $ended = InModuleScope Orchestrator {
+            Mock gh { $global:LASTEXITCODE = 0; 1..3000 | ForEach-Object { "{`"filename`":`"docs/$_.md`"}" } }
+            try { Get-PRPath -PRNumber 34 } catch { Get-StageOutcome -ErrorRecord $_ }
+        }
+
+        $ended.Outcome | Should -Be 'read_failed'
+    }
+
+    It 'a file that is not there at the ref is $null, read once; an answer without a 200 status is no file' {
+        Add-ChangedFiles
+        InModuleScope Orchestrator { Read-RepositoryFile -Path 'docs/none.md' -Ref 'main' } | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Sleeps) | Should -BeNullOrEmpty -Because 'a 404 is an answer, never asked again'
+        Assert-JourneyClean
+
+        $ended = InModuleScope Orchestrator {
+            Mock gh { $global:LASTEXITCODE = 0; '* @owner' }
+            try { Read-RepositoryFile -Path '.github/CODEOWNERS' -Ref 'main' } catch { Get-StageOutcome -ErrorRecord $_ }
+        }
+        $ended.Outcome | Should -Be 'read_failed'
     }
 
     It 'a patch read that exits 0 keeps blank and indented lines and drops the error line' {

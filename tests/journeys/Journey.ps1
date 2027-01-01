@@ -106,14 +106,14 @@ function Start-Journey {
     # the run's output is Pester's. $env:JOURNEY_LOG shows it. A plain function in the
     # module's own scope, not a Pester mock (far cheaper per call); Stop-Journey removes it.
     if (-not $env:JOURNEY_LOG) { & (Get-Module Orchestrator) { function script:Write-Host { } } }
-    # The board, local CI and the rest of the KANBAN_* settings are settings of the
-    # machine that runs a journey, not of the journey, and so are the workflow run a
-    # CI runner is in and its job summary, and the App a workflow run signs in as and the
+    # The board, local CI and the rest of the KANBAN_* settings are settings of
+    # the machine that runs a journey, not of the journey, and so are the workflow run a
+    # CI runner is in, the commit and ref it runs on and its job summary, and the App a workflow run signs in as and the
     # tokens it signs in with (GH_TOKEN, the drain's FIRST_TOKEN and the board's), and the
     # marker of an unattended run (GITHUB_ACTIONS): cleared here, put back
     # by Stop-Journey. So is what the module read from an earlier journey's board.
     $machine = @{}
-    $names = @('GITHUB_REPOSITORY', 'GITHUB_DEFAULT_BRANCH', 'GITHUB_REPOSITORY_OWNER', 'GITHUB_RUN_ID', 'GITHUB_STEP_SUMMARY', 'GH_APP_SLUG', 'GH_TOKEN', 'FIRST_TOKEN', 'GH_BOARD_TOKEN', 'GITHUB_ACTIONS') +
+    $names = @('GITHUB_REPOSITORY', 'GITHUB_DEFAULT_BRANCH', 'GITHUB_REPOSITORY_OWNER', 'GITHUB_RUN_ID', 'GITHUB_STEP_SUMMARY', 'GH_APP_SLUG', 'GH_TOKEN', 'FIRST_TOKEN', 'GH_BOARD_TOKEN', 'GITHUB_ACTIONS', 'GITHUB_SHA', 'GITHUB_REF') +
              @([System.Environment]::GetEnvironmentVariables('Process').Keys | Where-Object { "$_" -like 'KANBAN_*' })
     foreach ($n in $names) {
         $machine[$n] = [System.Environment]::GetEnvironmentVariable($n)
@@ -425,7 +425,7 @@ function Get-JourneyFiles {
 }
 
 # CONTEXT.md as the journey's repository has it, with -Rows added to its glossary.
-# CONTEXT.md is a governance file: a change to it is held for the owner.
+# With no merge mode set (`controlled`), a change to CONTEXT.md is held for the owner.
 function Get-GlossaryText {
     param([string[]]$Rows = @())
     $text = "# CONTEXT.md`n`n## Glossary`n`n| Term | Definition |`n|---|---|`n"
@@ -519,7 +519,7 @@ function Add-ReviewVerdict {
 }
 
 # A queued issue held for the owner: one implement → review → ship run through the
-# orchestrator on a change to the glossary (a governance file). Returns its pull request.
+# orchestrator on a change to the glossary (held in `controlled`). Returns its pull request.
 function New-HeldIssue {
     param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Row)
     Add-FakeIssue -Number $Number -Title $Title -Body (New-PlannedIssueBody -Number $Number) -Labels @('agent:backlog')

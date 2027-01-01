@@ -15,7 +15,7 @@
     -BuildOutcome, with the second token as GH_TOKEN and the first as FIRST_TOKEN). Paths:
     saved and restarted; the restarted build ending in one pull request; a denylisted file
     never saved; saves up to the cap and agent:failed; a push that is rejected while the
-    queue still moves; a sign-in that ends in the merge step (merged, held for a governance
+    queue still moves; a sign-in that ends in the merge step (merged, held for a protected
     file, a required check that fails, a merge commit that was never pushed) or during the
     review; and runs that end within the hour, which make the calls they made
     before.
@@ -213,7 +213,7 @@ Describe 'Outlasted sign-in journey' {
             Assert-JourneyClean
         }
 
-        It 'holds the approved pull request for the owner when it changes a governance file' {
+        It 'holds the approved pull request for the owner when it changes a file that waits' {
             Invoke-OutlastedReview -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue |') } -End $script:InCheckWait
             $engineCalls = @(Get-FakeEngineCalls).Count
             Set-FakeChecks
@@ -272,7 +272,7 @@ Describe 'Outlasted sign-in journey' {
         It 'ends red with the label as it is, and still moves the queue, when <Read> cannot be read in the second merge step' -ForEach @(
             # The merge step's first read; the drain's own label read answers.
             @{ Read = 'the labels';        Match = 'issues/50/labels --jq';     After = 1 }
-            @{ Read = 'the changed files'; Match = 'pr diff \d+ .*--name-only'; After = 0 }
+            @{ Read = 'the changed files'; Match = '--paginate .*pulls/\d+/files'; After = 0 }
         ) {
             Add-FakeIssue -Number 51 -Title 'Name the queue' -Body (New-PlannedIssueBody -Number 51) -Labels @('agent:backlog')
             Invoke-OutlastedReview -End $script:InCheckWait

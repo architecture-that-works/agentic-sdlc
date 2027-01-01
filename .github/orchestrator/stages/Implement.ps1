@@ -599,30 +599,28 @@ function Invoke-CommitAndPR {
     $commands.Add([pscustomobject]@{ Name = 'ruff'; Exit = $LASTEXITCODE })
     Write-Log "  ruff format: $($fmtOut.Trim())" -Color DarkGray
 
-    # ── Allowlist classification ──────────────────────────────────────────────────
-    # WritablePaths decides whether a PR can auto-merge, not whether the agent may
-    # write (#285). A change outside it is staged and committed like any other, and
+    # ── What will wait for the owner ──────────────────────────────────────────────
+    # The merge rules decide whether a PR can merge by itself, not whether the agent may
+    # write (#285). A change that waits is staged and committed like any other, and
     # ship then holds the PR at human:approval with the diff named, so the owner
     # approves or rejects it. Blocking the commit instead meant the agent could not
     # even produce a diff for the owner to read — and the owner had to write every
     # orchestrator change by hand.
-    #
-    # An empty WritablePaths is fail-safe, not fatal: with no allowlist
-    # nothing is auto-mergeable, so every path counts as a proposal and ship holds.
-    $writablePaths = @($OrchestratorConfig.WritablePaths)
-    if ($writablePaths.Count -eq 0) {
-        Write-Log "  ⚠️ WritablePaths is empty — treating every change as a proposal." -Color Yellow
-    }
 
     # Enumerate all changed paths before any git add.
     $changedPaths = @(Get-PorcelainPaths -Lines @(git status --porcelain 2>&1))
 
-    # Name them in the issue when they exist. Ship re-derives this from the PR diff —
-    # the diff is the truth, and this is only the early warning.
-    $outOfBounds = @(Get-UnwritablePaths -Paths $changedPaths)
-    if ($outOfBounds.Count -gt 0) {
-        Write-Log "  $($outOfBounds.Count) changed path(s) outside the write allowlist — the PR will be held for approval." -Color Yellow
-        foreach ($p in $outOfBounds) { Write-Log "    proposal: $p" -Color DarkGray }
+    # Only the early warning: ship classifies the PR's own diff again, by the same rule. The
+    # merge mode and the code owners come from the fetched default branch with local git, so a
+    # sign-in GitHub refuses cannot stop the commit.
+    $codeOwners = git show "origin/${KanbanDefaultBranch}:.github/CODEOWNERS" 2>$null | Out-String
+    $settings   = git show "origin/${KanbanDefaultBranch}:$MergeModeFile" 2>$null | Out-String
+    $global:LASTEXITCODE = 0
+    $mode    = Get-MergeMode -Raw (Get-MergeModeSetting -Text $settings)
+    $waiting = @(Get-PathHold -Paths $changedPaths -Mode $mode.Mode -CodeOwners $codeOwners | Where-Object { $_.Waits })
+    if ($waiting.Count -gt 0) {
+        Write-Log "  $($waiting.Count) changed path(s) wait for the owner — the PR will be held for approval." -Color Yellow
+        foreach ($p in $waiting) { Write-Log "    held: $($p.Path) ($($p.Reasons -join ', '))" -Color DarkGray }
     }
 
     # ISSUES.md is retired (intake is the one way in; an older project may still hold

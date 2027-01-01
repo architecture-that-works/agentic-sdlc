@@ -188,8 +188,8 @@ several keys at once, so the old one keeps working until it is deleted.
   denylist, and starts the issue again from there, counted against the recovery pass's
   re-entry cap. A build whose sign-in ended after its pull request was opened, while the issue
   was at `agent:reviewing`, goes on in that last step too: when the review approved the pull
-  request's newest commit, the step puts it through the merge step again, with the same hold for
-  governance files and the same required checks; when it did not, the issue starts again, counted
+  request's newest commit, the step puts it through the merge step again, with the same holds
+  and the same required checks; when it did not, the issue starts again, counted
   the same way. The step has no model token, so it builds and reviews nothing. The first token
   reaches that step only as a value to test: GitHub's HTTP 401 for it tells an expired sign-in
   from any other failure. Every other job signs in once, and a run that outlasts its token takes
@@ -277,30 +277,40 @@ recommends a personal access token and names the kind and scopes below.
 The agent's authority is bounded at the **merge**, not at the keystroke. It may propose a
 change to almost anything; only a human decides what reaches the default branch.
 
-- **What may merge without a human:** every changed path must be inside `WritablePaths` **and**
-  outside `GovernancePaths`, both in `$OrchestratorConfig` in
-  `.github/orchestrator/lib/Config.ps1`. In practice that is `src/`, `tests/`, `docs/`
-  (excluding `docs/adr/`), `pyproject.toml` and `uv.lock` — application code, its tests and
-  its dependencies. The review must also have proven every acceptance criterion, and found
-  nothing that is hard to undo.
+- **What may merge without a human** is the owner's setting, `MERGE_MODE` in `.github/orchestrator.conf`:
+  `manual` (nothing), `controlled` (the default: changes inside `WritablePaths`, bar
+  `ControlledPaths`) or `auto` (everything but what waits in every mode). A wrong value, or a
+  line not written as `MERGE_MODE=<value>`, counts as `manual`. No agent can change it: the file is in `GovernancePaths`, so only the owner merges a
+  change to it, and ship reads it over GitHub's API from the default branch, at the commit the run
+  started on — never from the pull request or the work tree an agent writes.
+- **What waits in every mode:** `GovernancePaths`, the files that define the agent's own limits;
+  every path with an owner in the default branch's `.github/CODEOWNERS`; a new package; a package
+  already there that comes from another source (its `source` or download host in `uv.lock`, or a
+  direct address in `pyproject.toml`); a changed `[tool.*]` table; and a file on the denylist below. The lists are in `$OrchestratorConfig` in
+  `.github/orchestrator/lib/Config.ps1`, the rule in `.github/orchestrator/lib/MergeRules.ps1`, and
+  the table of the modes in the guide (`.github/orchestrator/README.md` § What merges without you).
+  In every mode the review must also have proven every acceptance criterion, and found nothing
+  that is hard to undo.
 - **A change that is hard to undo is held too**, whatever its paths: stored data deleted or made
   unreadable, something sent, published or paid outside the project, access changed, or a feature
   removed that no criterion asks to remove — unless the owner decided it in their own words. The
   review names it in a checked field, ship holds the PR at `human:approval`, and a record that
   cannot be read holds it as well (guide: `.github/orchestrator/README.md` § What merges without you).
 - **Everything else is a proposal.** `Invoke-CommitAndPR` commits it like any other change, and
-  `Invoke-Ship` then holds the PR at `human:approval` with every out-of-allowlist and
-  governance file listed, each with its diffstat, and anything that alters the agent's own
-  boundary (`lib/Config.ps1`, `.github/CODEOWNERS`, `.github/workflows/`) flagged explicitly.
-  Merging the PR is the approval; closing it is the rejection.
-- **The one absolute bar:** the name denylist in `Invoke-CommitAndPR` — `.env`, `*.key`,
-  `*.pem`, `*.pfx`, `*secret*`, `*credential*` — is unstaged from the index whatever else
-  happens. No proposal mechanism can carry a secret into a PR.
-- **Fail-safe:** a missing or empty `WritablePaths` makes *every* path a proposal, so the
-  failure mode is "everything needs approval", never "anything merges unreviewed".
+  `Invoke-Ship` then holds the PR at `human:approval` with every file that waits listed, each with
+  its reason and diffstat, and anything that alters the agent's own boundary (`lib/Config.ps1`,
+  `lib/MergeRules.ps1`, `.github/orchestrator.conf`, `.github/CODEOWNERS`, `.github/workflows/`)
+  flagged explicitly. Merging the PR is the approval; closing it is the rejection.
+- **The one absolute bar:** the name denylist — `.env`, `.env.*` (but `.env.example`), `*.key`,
+  `*.pem`, `*.pfx`, `*secret*`, `*credential*` — is unstaged from the index by
+  `Invoke-CommitAndPR` whatever else happens. A file on it that reaches a PR another way, in a
+  commit the agent made itself, holds that PR in every mode.
+- **Fail-safe:** a wrong mode holds everything, and so does an empty `WritablePaths` in
+  `controlled`; a manifest that cannot be parsed holds its PR, and a `CODEOWNERS` or
+  `.github/orchestrator.conf` that cannot be read ends the run with nothing merged.
 
 **Accepted risk (#285):** because the agent can propose changes to `.github/`, a single PR
-could in principle widen `WritablePaths`, weaken a CI workflow, and edit `CODEOWNERS` at once.
+could in principle weaken the merge rules, a CI workflow and `CODEOWNERS` at once.
 Nothing merges without a human reading that diff, and such files are called out separately in
 the hold comment for exactly this reason — but the control is review, not impossibility. The
 previous design also blocked the agent from *staging* those paths; that was dropped because it
@@ -308,9 +318,9 @@ made every orchestrator-improvement issue hands-on while adding no merge-time pr
 `GovernancePaths` did not already provide.
 
 - **Test coverage:** the build journeys in `tests/journeys/Build.Tests.ps1` — a change to a
-  governance file is held at `human:approval` with its pull request ready for the owner, a
-  change outside `WritablePaths` is held as a proposal with a boundary file flagged, a change
-  inside it merges only once every required check passed, and the secrets denylist leaves its
+  file that waits is held at `human:approval` with its pull request ready for the owner, a
+  change outside `WritablePaths` is held as a proposal with a boundary file flagged, `auto` merges
+  what it should and holds the rest, a change that may merge does so only once every required check passed, and the secrets denylist leaves its
   files out of the commit and names them. What the deleted Python tests (readable in git at
   commit `b7ba709`) guarded and no journey covers yet is listed in tests/journeys/README.md § Not
   covered yet.
@@ -464,7 +474,7 @@ in the orchestrator decides it.
 | Everything, immediately | Actions → Orchestrator → **⋯ → Disable workflow** (`gh workflow disable orchestrator.yml`). Nothing runs — not refine, not implement, not comment handling — until re-enabled. |
 | The current run | Actions → the running Orchestrator run → **Cancel workflow** (`gh run cancel <run-id>`). The feature branch and any open PR are kept. **Temporary:** the issue keeps its agent-held label, so the hourly reconciliation re-enters it within the hour — cancel to interrupt, not to stop. |
 | An issue from being processed | Close it; reopen it to release it. The orchestrator only processes open issues. |
-| An issue from auto-merging | Nothing, for governance changes: a PR touching agent instructions, CI, the orchestrator, ADRs, security docs or skills (`GovernancePaths` in `lib/Config.ps1`) is always held, green, for a human to merge, and the issue is labelled `human:approval`; so is a change the review finds hard to undo. To hold any other issue, add `human:approval` yourself before ship — it is kept even when a later state replaces the label (`approval_required` in the issue). |
+| An issue from auto-merging | Nothing, for what waits in every merge mode (§ Agent permission model): such a PR is always held, green, for a human to merge, and the issue is labelled `human:approval`. To hold every PR, set `MERGE_MODE` to `manual` (from the next run on). To hold one other issue, also while it is being built, add `human:approval` yourself before ship — it is kept even when a later state replaces the label (`approval_required` in the issue). |
 
 A cancelled run leaves the issue on `agent:implementing` or `agent:reviewing`. The hourly
 reconciliation pass re-enters it on its own within the hour, so cancelling is safe to do and
@@ -489,8 +499,8 @@ owes and picks it up again. To stop an issue for good, close it, or disable the 
   - `refine` — refine one issue; `0` refines every issue with no `agent:*` label.
   - `implement` — process that issue if it carries `agent:backlog`, otherwise the oldest
     `agent:backlog` issue.
-  - `ship` — merge the issue's PR now; your dispatch is the approval. A governance change is
-    still held for you to merge by hand.
+  - `ship` — merge the issue's PR now, without waiting for a review. What waits for you in the
+    project's merge mode is still held for you to merge by hand; in `manual` that is every PR.
   Locally, `pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 implement -Issue <n>` runs implement → review → ship in your terminal. When GitHub
   Actions cannot run, set `KANBAN_LOCAL_CI=1` first: ship then runs `ci.yml`'s jobs locally
   and holds every PR at `human:approval` — nothing merges on local CI alone (#314).

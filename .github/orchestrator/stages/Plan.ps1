@@ -760,6 +760,10 @@ function Invoke-Plan {
 
         # The copy read when the module was imported, never the branch's.
         $schema = Get-StageSchema -Stage plan -Name Answer
+
+        # Read here for the proposal note below, so a failed read costs no model call.
+        $mode       = Read-MergeMode
+        $codeOwners = Read-RepositoryFile -Path '.github/CODEOWNERS' -Ref $KanbanDefaultBranch
     } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     # No plan, no readiness: a run that did not finish with a checked answer fails this
@@ -780,28 +784,27 @@ function Invoke-Plan {
 
     Set-PlanningReadiness -IssueNumber $Number -Stage 'planned' -StageLabel 'plan' -PopulatedBy "plan ($($EngineConfig.Engine))"
 
-    # Writable-path gate: a plan that touches a path outside WritablePaths cannot be
-    # auto-implemented. Paths outside WritablePaths are a *proposal*, not a question
-    # (#285). The agent implements them like anything else; ship then holds the PR at
+    # A planned path that waits for the owner in this run's merge mode is a *proposal*, not a
+    # question (#285). The agent implements it like anything else; ship then holds the PR at
     # human:approval with the files and their diffstat named, and the owner merges or
-    # rejects. The PR is never auto-merged, so the change is a proposal the owner approves.
-    $plannedPaths = @($result.paths_to_modify | Where-Object { $_ })
-    $proposed     = Get-UnwritablePaths -Paths $plannedPaths
+    # rejects. Classified as ship classifies the PR (Get-PathHold), so the note never
+    # promises another outcome.
+    $proposed = @(Get-PathHold -Paths @($result.paths_to_modify) -Mode $mode.Mode -CodeOwners $codeOwners | Where-Object { $_.Waits })
 
     # Get-IssueState returns $null when the carrier cannot be parsed. Skip the write
     # rather than crash the stage: ship re-derives the proposal from the PR diff, so
     # an unwritten note costs an early warning, not the hold itself.
     $state = Get-IssueState -IssueNumber $Number
     if ($state) {
-        $update = Update-PlanCarrier -State $state -Proposed $proposed
+        $update = Update-PlanCarrier -State $state -Proposed @($proposed | ForEach-Object { $_.Path })
         if ($update.Write) { Set-PlanningState -IssueNumber $Number -State $update.State }
     } else {
         Write-Log "  ⚠️ Carrier unreadable on #${Number} — skipping the proposal note; ship still derives it from the PR." -Color Yellow
     }
 
-    $proposal = Format-ProposalComment -Proposed $proposed
+    $proposal = Format-ProposalComment -Proposed $proposed -Mode $mode
     if ($proposal) {
-        Write-Log "  Plan proposes $($proposed.Count) path(s) outside the write allowlist — the PR will be held for approval." -Color DarkGray
+        Write-Log "  Plan proposes $($proposed.Count) path(s) that wait for the owner — the PR will be held for approval." -Color DarkGray
         Add-Comment -Number $Number -Body $proposal
     }
 
@@ -893,13 +896,19 @@ function Update-PlanCarrier {
     return [pscustomobject]@{ State = $next; Write = $dirty }
 }
 
-# Decision: the 🤖 Proposal comment naming the -Proposed paths outside the write
-# allowlist; '' when there are none.
+# Decision: the 🤖 Proposal comment naming the planned paths that wait for the owner
+# (-Proposed, Get-PathHold) in the merge mode -Mode (Get-MergeMode), each with its reasons;
+# '' when there are none.
 function Format-ProposalComment {
-    param($Proposed)
-    if (-not ($Proposed.Count -gt 0)) { return '' }
-    return "🤖 Proposal — this plan changes files outside the agent write allowlist`n`n" +
-        (($Proposed | ForEach-Object { "- ``$_``" }) -join "`n") +
+    param([object[]]$Proposed = @(), [Parameter(Mandatory)]$Mode)
+    if ($Proposed.Count -eq 0) { return '' }
+    $all  = Format-MergeModeReason -Mode $Mode
+    $list = foreach ($p in $Proposed) {
+        $why = Format-PathReasons -Reasons $p.Reasons
+        "- ``$($p.Path)``$(if ($why) { " — $why" })"
+    }
+    return "🤖 Proposal — this plan changes files that wait for your approval`n`n" +
+        "$(if ($all) { "$all`n`n" })$(@($list) -join "`n")" +
         "`n`nThe agent will implement them, but the PR will **not** be merged automatically: it is held at " +
         "``human:approval`` with the exact diff for you to approve or reject. Nothing here reaches the default branch without you."
 }

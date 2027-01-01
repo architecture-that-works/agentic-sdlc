@@ -577,7 +577,7 @@ jobs:
 
   # ── Ship (manual) — merge one issue's PR ─────────────────────────────────────
   # The orchestrator ships in-process after review approves; this is the owner's manual
-  # override, so dispatching it is the approval. The governance hold still applies.
+  # override of the wait for a review. Every hold still applies, the merge mode's included.
   ship:
     name: Ship an issue's PR
     if: github.event_name == 'workflow_dispatch' && inputs.stage == 'ship'

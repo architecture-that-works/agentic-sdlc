@@ -1,15 +1,16 @@
 # Written by .github/orchestrator/setup.ps1 from GovernancePaths in .github/orchestrator/lib/Config.ps1.
 # Edit freely — setup never overwrites this file once the project is its own.
 AGENTS.md @ysuurme
+CLAUDE.md @ysuurme
 TEMPLATE.md @ysuurme
-CONTEXT.md @ysuurme
 SECURITY.md @ysuurme
-.out-of-scope.md @ysuurme
 .github/CODEOWNERS @ysuurme
 .github/allowed-web-domains.txt @ysuurme
 .github/audit-accepted.txt @ysuurme
+.github/orchestrator.conf @ysuurme
 .github/workflows/ @ysuurme
 .github/orchestrator/ @ysuurme
 .github/checks/ @ysuurme
-docs/adr/ @ysuurme
 .agents/skills/ @ysuurme
+.claude/ @ysuurme
+.mcp.json @ysuurme

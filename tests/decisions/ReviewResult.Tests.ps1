@@ -75,16 +75,19 @@ Describe 'Decision: the hold of a change that is hard to undo' {
     }
     It '<Case> → hold: <Hold>' -ForEach @(
         @{ Case = 'nothing to hold';                    Hold = $false }
-        @{ Case = 'an entry';                           Entries = 1; Hold = $true; Says = 'it makes a change that is hard to undo', '**stored data is deleted or can no longer be read** — Old orders are dropped.' }
-        @{ Case = 'an entry beside a governance file';  Entries = 1; Governance = @('CONTEXT.md'); Hold = $true; Says = 'it changes governance files', '`CONTEXT.md`', 'It also makes a change that is hard to undo', 'Old orders are dropped.' }
+        @{ Case = 'an entry';                           Entries = 1; Hold = $true; Says = 'It makes a change that is hard to undo', '**stored data is deleted or can no longer be read** — Old orders are dropped.' }
+        @{ Case = 'an entry beside a held file';        Entries = 1; Held = @('CONTEXT.md'); Hold = $true; Says = 'It changes files that wait for you', '`CONTEXT.md`', 'It makes a change that is hard to undo', 'Old orders are dropped.' }
         @{ Case = 'an entry beside local CI';           Entries = 1; LocalCi = $true; Hold = $true; Says = 'Old orders are dropped.', 'Its CI ran locally' }
-        @{ Case = 'a carrier that cannot be read';      NoState = $true; Hold = $true; Says = "the review's record could not be read" }
+        @{ Case = 'a carrier that cannot be read';      NoState = $true; Hold = $true; Says = "The review's record could not be read" }
     ) {
         $answer = & $script:module { param($r, $entry)
-            $decision = Get-HoldDecision -Governance @($r.Governance | Where-Object { $_ }) -Proposed @() -State $(if (-not $r.NoState) { [pscustomobject]@{ issue_number = 1 } }) `
-                -LocalCi ([bool]$r.LocalCi) -NeedsOwner @($(if ($r.Entries) { $entry }))
-            @{ Hold = $decision.Hold
-               Body = Format-HoldComment -PRNumber 2 -Sha 'abc' -Reason $decision.Reason -HeldFiles $decision.HeldFiles -Diffstat @{} -LocalCi ([bool]$r.LocalCi) -NeedsOwner $decision.NeedsOwner }
+            $facts = @{
+                Mode       = Get-MergeMode
+                Paths      = @(Get-PathHold -Paths @($r.Held) -Mode controlled)
+                NeedsOwner = @(if ($r.Entries) { $entry })
+            }
+            $decision = Get-HoldDecision @facts -State $(if (-not $r.NoState) { [pscustomobject]@{ issue_number = 1 } }) -LocalCi ([bool]$r.LocalCi)
+            @{ Hold = $decision.Hold; Body = Format-HoldComment @facts -PRNumber 2 -Sha 'abc' -Reasons $decision.Reasons }
         } $____Pester.CurrentTest.Data $script:Entry
         $answer.Hold | Should -Be $Hold
         foreach ($text in @($Says)) { $answer.Body.Contains("$text") | Should -BeTrue -Because "'$text' in: $($answer.Body)" }

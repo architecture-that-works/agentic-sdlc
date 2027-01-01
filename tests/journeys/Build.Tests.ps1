@@ -9,8 +9,8 @@
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
 
-    # A page under docs/: inside WritablePaths and outside GovernancePaths, so a
-    # change to it alone is merged by the workflow without the owner.
+    # A page under docs/: inside WritablePaths and on no list that waits, so with no merge
+    # mode set a change to it alone is merged by the workflow without the owner.
     function Get-DocsEdit {
         param([string]$Line = 'A journey follows an issue through the orchestrator.')
         return @{ 'docs/journeys.md' = "# Journeys`n`n$Line`n" }
@@ -26,7 +26,7 @@ Describe 'Build journey' {
         Stop-Journey $script:repo
     }
 
-    It 'implements and reviews a change to a governance file, then holds it ready for the owner' {
+    It 'implements and reviews a change to a file that waits, then holds it ready for the owner' {
         Add-FakeIssue -Number 12 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 12) -Labels @('agent:backlog')
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue through the orchestrator |') } `
             -Message 'docs(#12): name the journeys in the glossary'
@@ -54,8 +54,8 @@ Describe 'Build journey' {
         $headings | Should -Contain '🤖✅ Review Approved'
         $headings[-1] | Should -Be '🤖⏸ Held for human approval'
         $held = (Get-FakeComments 12)[-1].Body
-        $held | Should -Match 'it changes governance files'
-        $held | Should -Match '`CONTEXT.md` — \+1 -0'
+        $held | Should -Match 'It changes files that wait for you'
+        $held | Should -Match '(?m)^- `CONTEXT.md` — \+1 -0 — waits in `controlled`$'
         # The carrier names the commit the review approved.
         $approval = (Get-CarrierState 12).review_approval
         $approval.pr  | Should -Be $pr.Number
@@ -115,7 +115,7 @@ Describe 'Build journey' {
         @($approval.needs_owner.description) | Should -Be @($entry.description)
         # One hold comment gives every reason.
         $held = (Get-FakeComments 14)[-1].Body
-        $held | Should -Match 'it changes governance files'
+        $held | Should -Match 'It changes files that wait for you'
         $held | Should -Match ([regex]::Escape("**$($entry.kind)** — $($entry.description)"))
         Assert-JourneyClean
     }
@@ -704,13 +704,46 @@ Describe 'Build journey' {
         Get-FakeStateLabel 27 | Should -Be 'human:approval' -Because (Get-JourneyStory 27)
         (Get-FakeCommentHeadings 27)[-1] | Should -Be '🤖⏸ Held for human approval'
         $held = (Get-FakeComments 27)[-1].Body
-        $held | Should -Match 'it changes governance files and files outside the agent write allowlist'
-        $held | Should -Match '(?m)^- `Makefile` — \+1 -0$'
-        $held | Should -Match ([regex]::Escape("- ``.github/workflows/ci.yml`` — +1 -0  ⚠️ **changes the agent's own boundary**"))
+        $held | Should -Match '(?m)^- `Makefile` — \+1 -0 — outside the paths that merge in `controlled`$'
+        $held | Should -Match ([regex]::Escape("- ``.github/workflows/ci.yml`` — +1 -0 — protected in every mode, outside the paths that merge in ``controlled``  ⚠️ **changes the agent's own boundary**"))
         $held | Should -Not -Match '`docs/journeys\.md`'
         $pr = (Get-PullRequests)[0]
         $pr.State   | Should -Be 'OPEN'
         $pr.IsDraft | Should -BeFalse
+        Assert-JourneyClean
+    }
+
+    It 'merges in the mode auto a change to the code, the README and the context document, and holds it with <Case>' -ForEach @(
+        @{ Case = 'nothing more';         Merged = $true }
+        @{ Case = 'a fixed-list file';    More = @{ '.github/checks/check-new.ps1' = "exit 0`n" }; Says = '- `.github/checks/check-new.ps1` — +1 -0 — protected in every mode' }
+        @{ Case = 'a new package';        More = @{ 'pyproject.toml' = "[project]`nname = `"sandbox`"`ndependencies = [`"httpx>=0.28`", `"Left_Pad`"]`n" }; Says = "It adds packages, declared or brought in by another one:`n`n- ``left-pad```n`n" }
+        # GitHub would refuse this merge: held before it is tried, so never agent:failed.
+        # The value on the default branch decides, never the pull request's own.
+        @{ Case = 'the mode set by the change itself, on a default branch at manual'; Mode = 'manual'; More = @{ '.github/orchestrator.conf' = "MERGE_MODE=auto`n" }; Says = '`MERGE_MODE` is `manual`' }
+        @{ Case = 'a path the project gave a code owner'; More = @{ 'src/db/001.sql' = "select 1;`n" }; Says = '- `src/db/001.sql` — +1 -0 — has a code owner' }
+    ) {
+        Stop-Journey $script:repo
+        $files = (Get-JourneyFiles) + @{
+            '.github/CODEOWNERS' = "AGENTS.md @owner`n*.sql @owner`n"
+            'pyproject.toml'     = "[project]`nname = `"sandbox`"`ndependencies = [`"httpx`"]`n"
+            '.github/orchestrator.conf' = "MERGE_MODE=$(if ($Mode) { $Mode } else { 'auto' })`n"
+        }
+        $script:repo = Start-Journey -Name "Build: auto, $Case" -Files $files
+        $edits = @{ 'src/greeting.py' = "GREETING = `"Hello`"`n"; 'README.md' = "# Sandbox`n`nIt greets.`n"; 'CONTEXT.md' = (Get-GlossaryText -Rows '| Greeting | Hello |') }
+        if ($More) { $edits += $More }
+
+        $pr = Invoke-BuildRound -Number 28 -Title 'Greet the visitor' -Edits $edits
+
+        $expected = if ($Merged) { 'agent:shipped', 'MERGED' } else { 'human:approval', 'OPEN' }
+        Get-FakeStateLabel 28 | Should -Be $expected[0] -Because (Get-JourneyStory 28)
+        $pr.State | Should -Be $expected[1]
+        if ($Merged) {
+            Get-RemoteFileContent $repo -Branch main -Path 'README.md' | Should -Match 'It greets\.'
+        } else {
+            $held = (Get-FakeComments 28)[-1].Body
+            $held.Contains($Says) | Should -BeTrue -Because $held
+            if (-not $Mode) { $held | Should -Not -Match '`(README|CONTEXT)\.md`' }
+        }
         Assert-JourneyClean
     }
 
@@ -1138,13 +1171,13 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
-    It 'merges nothing when the changed files of a pull request that changes a governance file cannot be read' {
+    It 'merges nothing when the changed files of a pull request that changes a file that waits cannot be read' {
         Add-FakeIssue -Number 38 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 38) -Labels @('agent:backlog')
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue |') } `
             -Message 'docs(#38): name the journeys in the glossary'
         Add-ReviewVerdict
         # Only the names read: the review's read of the patch answers.
-        Set-FakeGhFailure -Match 'pr diff \d+ .*--name-only' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
+        Set-FakeGhFailure -Match '--paginate .*pulls/\d+/files' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
 
         { Invoke-Orchestration -IssueNumber 38 -From implement } | Should -Throw '*Could not read the changed files of pull request #*after 3 attempts:*HTTP 502*'
 
@@ -1161,7 +1194,7 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 39 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 39) -Labels @('agent:backlog')
         Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#39): describe the journeys'
         # Only the patch read: the names read answers.
-        Set-FakeGhFailure -Match 'pr diff \d+(?!.*--name-only)' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
+        Set-FakeGhFailure -Match 'pr diff \d+' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
 
         { Invoke-Orchestration -IssueNumber 39 -From implement } | Should -Throw '*Could not read the patch of pull request #*after 3 attempts:*HTTP 502*'
 

@@ -150,8 +150,8 @@ Plan session produces:
 
 - 1 Lean PRD, in the parent issue's body
 - 3 child issues, opened by the orchestrator without labels: 2 refined straight to the queue,
-  1 with a planner note (`needs_owner`), whose question refine puts to the owner. A PR that
-  touches governance files is held at `human:approval` by ship, never by a label set at creation
+  1 with a planner note (`needs_owner`), whose question refine puts to the owner. A PR
+  that waits for the owner is held at `human:approval` by ship, never by a label set at creation
 - No duplicates found; no `.out-of-scope.md` entries violated
 - Multi-turn streaming and auth appended as `## ` sections to `.out-of-scope.md` in the implementing PR
 

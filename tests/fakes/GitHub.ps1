@@ -168,6 +168,8 @@ $global:FakeGhJq = @{
     Issues      = '.[] | select(.pull_request == null) | .number'
     WorkflowRuns = '.workflow_runs[] | .id'
     RunJobs     = '.jobs[] | {id, name, status, conclusion, head_sha, run_id} | tojson'
+    # A pull request's changed files, a moved one's old name beside its new one.
+    ChangedFiles = '.[] | {filename, previous_filename} | @json'
     Files       = '.[] | "\(.filename)\t+\(.additions) -\(.deletions)"'
     Login       = '.login'
     Survey      = '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
@@ -1074,11 +1076,12 @@ function Merge-FakePullRequest {
 }
 
 function Get-FakePrDiff {
-    param($PR, [ValidateSet('patch', 'names', 'numstat')][string]$Shape)
+    param($PR, [ValidateSet('patch', 'names', 'numstat', 'status')][string]$Shape)
     $range = "refs/heads/$($PR.Base)...$($PR.HeadSha)"
     switch ($Shape) {
         'names'   { return Invoke-FakeRemoteGit -GitArgs @('diff', '--name-only', $range) }
         'numstat' { return Invoke-FakeRemoteGit -GitArgs @('diff', '--numstat', $range) }
+        'status'  { return Invoke-FakeRemoteGit -GitArgs @('diff', '--name-status', '--find-renames', $range) }
         default   { return Invoke-FakeRemoteGit -GitArgs @('diff', $range) }
     }
 }
@@ -1804,6 +1807,29 @@ function Invoke-FakeGhRoute {
                     [ordered]@{ review_id = $_.ReviewId; login = $_.Login; type = $_.Type; association = $association; created_at = $_.CreatedAt
                         body = $_.Body; path = $_.Path; line = $_.Line; original_line = $_.OriginalLine } | ConvertTo-Json -Compress
                 })
+            }
+            # The changed files by name; git's status line of a moved one holds old and new.
+            if ($rest -match '^pulls/(\d+)/files$' -and $Flags['--paginate'] -and $jq -eq $global:FakeGhJq.ChangedFiles) {
+                $pr = Get-FakePullRequest -Number ([int]$Matches[1])
+                if (-not $pr) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                if ($pr.State -eq 'OPEN') {
+                    $sha = @(Invoke-FakeRemoteGit -GitArgs @('for-each-ref', '--format=%(objectname)', "refs/heads/$($pr.Head)"))[0]
+                    if ($sha) { $pr.HeadSha = $sha }
+                }
+                return @(Get-FakePrDiff -PR $pr -Shape status | ForEach-Object {
+                    $status, $names = $_ -split "`t"
+                    [ordered]@{ filename = @($names)[-1]; previous_filename = $(if ($status -like 'R*') { @($names)[0] }) } | ConvertTo-Json -Compress
+                })
+            }
+            # A file's text at a branch or commit of the remote; 404, its status line first, when
+            # the file is not there.
+            if ($rest -match '^contents/(.+)$' -and $method -eq 'GET' -and $Flags['--include'] -and $query['ref'] -and
+                $Flags['-H'] -eq 'Accept: application/vnd.github.raw+json' -and -not $jq) {
+                $file = $Matches[1]
+                if (-not (Invoke-FakeRemoteGit -GitArgs @('ls-tree', '--name-only', $query['ref'], '--', $file))) {
+                    Stop-FakeGh 1 "HTTP/2.0 404 Not Found`nContent-Type: application/json; charset=utf-8`n`n{`"message`":`"Not Found`"}`ngh: Not Found (HTTP 404)"
+                }
+                return Invoke-FakeRemoteGit -GitArgs @('show', "$($query['ref']):$file")
             }
             if ($rest -match '^pulls/(\d+)/files$' -and $jq -eq $global:FakeGhJq.Files) {
                 $pr = Get-FakePullRequest -Number ([int]$Matches[1])

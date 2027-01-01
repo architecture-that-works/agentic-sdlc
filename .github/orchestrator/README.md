@@ -140,8 +140,8 @@ up the orchestrator). To do the same by hand instead, clone it, then:
 4. **Run `pwsh -NoProfile -File .github/orchestrator/protect.ps1`** on your own `gh` login
    (repository admin rights) — sets the branch rules and the merge settings. The branch rules
    require a code owner's approving review, so GitHub blocks a pull request that changes a
-   governance path until you approve it; one that changes only writable paths still merges
-   with no review. A private repository on GitHub's Free plan has no branch protection: protect
+   governance path, or any other path you gave a code owner, until you approve it; any other one
+   needs no review, and the merge mode (§ What merges without you) decides whether it waits. A private repository on GitHub's Free plan has no branch protection: protect
    warns, applies the merge settings and goes on, and the `human:approval` label is the only hold.
 
 ---
@@ -175,7 +175,7 @@ flowchart LR
 | no label | refining it (starts when the issue is opened) | nothing |
 | `human:decision` | waiting on questions listed in the issue, each with a recommended answer (A), two alternatives (B, C) and "other" | reply in a comment: `ok` accepts every recommendation; `1B`, `2C` or `2: your own words` answer one question |
 | `agent:backlog` → `agent:implementing` → `agent:reviewing` | building, reviewing and shipping it — `agent:backlog` starts it | nothing; comments you add are passed to the agent |
-| `human:approval` (a held PR) | done and green, but the change touches governance files (agent instructions, CI, ADRs, security, skills) or files outside the agent's write allowlist, or is hard to undo (§ What merges without you) — set by ship, replacing `agent:reviewing` | approve and merge the PR — the issue then ships on its own; or comment on the issue or the PR, or review the PR (§ Feedback on a pull request) — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
+| `human:approval` (a held PR) | done and green, but the merge mode, a protected file, a new package, a package from another source or a change that is hard to undo keeps it for you (§ What merges without you) — set by ship, replacing `agent:reviewing` | approve and merge the PR — the issue then ships on its own; or comment on the issue or the PR, or review the PR (§ Feedback on a pull request) — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
 | `agent:failed` | stopped after 3 failed attempts, each listed in the issue's **Attempts** section | fix it hands-on or explain what to change, then comment — any comment (e.g. `retry`) starts a new round of 3 attempts |
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
 | `agent:split` | not building it: the issue was split into child issues, and the children are built instead (§ After a split) | nothing; work on the children |
@@ -282,8 +282,65 @@ owner comment on issue n, routed by the same rules as a comment on the issue (#5
 
 ### What merges without you
 
-A green pull request merges by itself only when its changes are proven and nothing in it waits for
-you. The orchestrator decides both from the lists in the review's checked answer
+You set once, per project, what merges without you: `MERGE_MODE` in the committed file
+.github/orchestrator.conf.
+
+| `MERGE_MODE` | Merges by itself when CI and review pass | Waits for you at `human:approval` |
+|---|---|---|
+| `manual` | nothing | every pull request |
+| `controlled` (the default, also when nothing is set) | changes inside `WritablePaths`: `src/`, `tests/`, `docs/`, `pyproject.toml`, `uv.lock` | the rest, plus `CONTEXT.md`, `.out-of-scope.md` and `docs/adr/`, and what waits in every mode |
+| `auto` | everything else | only what waits in every mode |
+
+**What waits in every mode:**
+
+- the fixed list, which sets the agent's own limits: `AGENTS.md`, `CLAUDE.md`, `TEMPLATE.md`,
+  `SECURITY.md`, `.mcp.json`, `.claude/`, `.agents/skills/`, `.github/CODEOWNERS`,
+  `.github/allowed-web-domains.txt`, `.github/audit-accepted.txt`, .github/orchestrator.conf,
+  `.github/workflows/`, `.github/orchestrator/` and `.github/checks/`;
+- every path with an owner in the default branch's `.github/CODEOWNERS`. This is your own list:
+  add a line for a path you want to see. A catch-all `*` line holds every pull request;
+- a new package: any name that neither `pyproject.toml` nor `uv.lock` held before, one that another
+  package brings in included. A version bump waits only when it brings in a new one;
+- a package that was already there and now comes from another source: its `source` in `uv.lock`
+  changes, the host its files are downloaded from in `uv.lock` changes, or its entry in
+  `pyproject.toml` gets or changes a direct address (`name @ ...`). A version bump from the same
+  source does not wait for this; for a package taken from git or a direct URL the version is part
+  of the source, so its bump does wait;
+- a changed `[tool.*]` table in `pyproject.toml`, or a `pyproject.toml` or `uv.lock` that cannot be
+  parsed;
+- a file on the secrets denylist ([`SECURITY.md` § Agent permission model](../../SECURITY.md#agent-permission-model));
+- a change the review finds hard to undo (below), an issue you labelled `human:approval`, and a
+  pull request whose CI ran locally.
+
+A moved file counts under its old and its new name. The hold comment names each file with its
+reason, each new package, each package from another source with its old and new source, and each
+tool table.
+
+**To switch**, change one line in .github/orchestrator.conf and merge it to the default branch:
+
+```ini
+MERGE_MODE=auto
+```
+
+Write the value in lower case with nothing behind it. Any other value counts as `manual`, and so
+does a line that is not written as `MERGE_MODE=<value>`, such as `MERGE_MODE: auto`; the hold
+comment names it. A project without the file has `controlled`; add the file to choose another
+mode. No agent can switch it: the file is on the fixed list, so only you merge a change to it, and
+a run reads it from the default branch, never from a pull request. A hand run reads the same file,
+and a template update never touches it. A new project starts with the template's copy.
+
+- **A switch counts from the next run.** A run keeps the mode of the commit it was started on,
+  also when it waited in the queue first. To stop a build that is running, add `human:approval`
+  to its issue or cancel the run.
+- **A pull request already held stays held.** You merge it; the new mode counts for the next ones.
+- **A project from before the modes that moves to `auto`** still has `CONTEXT.md`,
+  `.out-of-scope.md` and `docs/adr/` in its `.github/CODEOWNERS`, so they keep waiting. Open an
+  issue in the project to remove those three lines.
+- **Pull requests the orchestrator did not build** (Dependabot's, the template update's) wait for
+  you in every mode.
+
+Whatever the mode, a green pull request merges by itself only when its changes are proven. The
+orchestrator decides that, and what is hard to undo, from the lists in the review's checked answer
 (`.agents/skills/review/answer.schema.json`), never from the words of its report.
 
 - **Before the review** it gathers what a reviewer cannot see in the diff: every test the change
@@ -489,7 +546,8 @@ the file gives for `.github/CODEOWNERS` itself, and the pull request lists each 
 the file gives no owner for itself, nothing is added and `check-codeowners.ps1` names the path.
 
 Everything else stays the project's own, and those lines are all the update adds to it: its `README.md`, `CONTEXT.md`,
-`.github/allowed-web-domains.txt`, `.github/CODEOWNERS`, `pyproject.toml`, `uv.lock`, `src/`,
+`.github/allowed-web-domains.txt`, .github/orchestrator.conf, `.github/CODEOWNERS`,
+`pyproject.toml`, `uv.lock`, `src/`,
 `tests/app/` and the rest. The one map of the template-owned files is `TEMPLATE.md`, which
 arrives with the update like any template-owned file; `CONTEXT.md` is your own map, and the
 Command never writes it. When your `CONTEXT.md` still holds template rows (from before
