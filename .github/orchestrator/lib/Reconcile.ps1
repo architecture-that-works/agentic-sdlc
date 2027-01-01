@@ -392,13 +392,12 @@ function Complete-StrayClose {
     }
 
     Clear-StateLabels -IssueNumber $IssueNumber
-    if ($plan.MoveToShipped) {
-        Move-ToLane -IssueNumber $IssueNumber -OptionId (Get-LaneOptionId -LaneName 'Shipped') -LaneName 'Shipped'
-    }
+    $moved = $plan.MoveToShipped -and
+        (Move-ToLane -IssueNumber $IssueNumber -OptionId (Get-LaneOptionId -LaneName 'Shipped') -LaneName 'Shipped')
     if ($plan.PostNote) {
         Add-Comment -Number $IssueNumber -Body $plan.Note
     }
-    Write-Log "  ⏹ #$IssueNumber closed without a merge — labels cleared, Shipped lane." -Color Green
+    Write-Log "  ⏹ #$IssueNumber closed without a merge — labels cleared$(if ($moved) { ', Shipped lane' })." -Color Green
     $row.Action = 'closed-cleared'
     return $row
 }
@@ -672,8 +671,8 @@ function ConvertFrom-OpenIssueList {
 function Get-StuckVerdict {
     param([int]$Number, [object]$Labels, [object]$UpdatedAt, [datetime]$Now, $StuckAfterMinutes, [int]$BlockedBy = 0)
 
-    # An issue carries exactly one state label; take the first in
-    # $StateLabels order so a transient double-label is still decided, never skipped.
+    # An issue carries exactly one state label; take the first in the issue's
+    # own label order so a transient double-label is still decided, never skipped.
     $label = @(Select-StateLabels -Labels $Labels)[0]
     $idle  = [int]($Now - ([datetime]$UpdatedAt).ToUniversalTime()).TotalMinutes
 

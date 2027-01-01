@@ -275,12 +275,14 @@ Describe 'Refine journey' {
 
     It 'without the board''s id <Case>' -ForEach @(
         @{ Case = 'finds an organization''s board by its number and adds the issue';   User = $false; Number = '5'; Lookups = 1; Reason = '' }
+        @{ Case = 'finds a board that comes after the owner''s first 30';              User = $false; Number = '5'; Lookups = 1; Reason = ''; Ahead = 30 }
         @{ Case = 'names setup once when GitHub refuses the lookup of a user''s board'; User = $true;  Number = '5'; Lookups = 3; Reason = 'unknown owner type' }
         @{ Case = 'names setup once when the owner has no board of that number';       User = $false; Number = '6'; Lookups = 1; Reason = 'no board' }
     ) {
         if ($User) { Set-JourneyUserBoard } else { Set-JourneyBoard }
         $env:KANBAN_PROJECT_ID = $null
         $env:KANBAN_PROJECT_NUMBER = $Number
+        $global:FakeGitHub.BoardsAhead = [int]$Ahead
         Add-FakeIssue -Number 17 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         Add-EngineResult -Task Refine -Answer (New-StructureAnswer -Body (New-IssueBody) -Estimate 3 -Priority 'P2')
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)

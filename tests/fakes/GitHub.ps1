@@ -45,6 +45,8 @@
     (Project = $null) until setup creates one (`gh project create`); its Status options
     carry a colour and description that only the GraphQL read of the field returns,
     and the GraphQL update of the field replaces them (setup adding a lane). The
+    BoardsAhead counts other boards of the owner that `gh project list` gives before it; the
+    listing is cut to --limit, or to gh's default of 30. The
     repository's settings, branch protection, Actions variables and labels — what the
     Commands a person runs (setup, protect) read and write. Its labels are listed by name
     and deleted by name over REST (setup's clean-up), and a pull request's author and
@@ -134,6 +136,9 @@
     names a GitHub App: from then on it is the App's bot account, '<slug>[bot]' of type
     Bot with no association, as GitHub reports an App's installation token. A comment's
     author is read over REST (login, type, association).
+
+    PrViewWarning is text every `gh pr view` prints on standard error while it still answers
+    and exits 0, as gh prints a notice of its own.
 
     Dot-sourced by the journeys; no top-level param().
 #>
@@ -248,6 +253,8 @@ function New-FakeGitHub {
         JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
+        BoardsAhead    = 0            # the owner's other boards `gh project list` gives before Project
+        PrViewWarning  = ''           # what `gh pr view` prints on standard error beside its answer
         FieldListError = ''           # gh's text when `gh project field-list` fails (a login without the project scope)
         # The repository's REST answer (GET repos/<slug>). A journey adds name, description
         # and template_repository for a repository created from the template; without
@@ -1936,6 +1943,7 @@ function Invoke-FakeGhRoute {
                     return Get-FakePrUrl -Number $pr.Number
                 }
                 'view' {
+                    if ($fake.PrViewWarning) { Write-Error $fake.PrViewWarning -ErrorAction Continue }
                     $json = ConvertTo-FakePrJson -PR $pr -Fields ("$($Flags['--json'])" -split ',')
                     if ($jq) { return Select-FakeJqField -Object $json -Jq $jq }
                     return ($json | ConvertTo-Json -Depth 5 -Compress)
@@ -1974,12 +1982,18 @@ function Invoke-FakeGhRoute {
 
         '^project list$' {
             $p = $fake.Project
+            $boards = @(
+                for ($i = 1; $i -le $fake.BoardsAhead; $i++) { @{ number = 100 + $i; id = "PROJECT_OTHER_$i"; title = "Other board $i" } }
+                if ($p) { @{ number = $p.Number; id = $p.Id; title = $p.Title } }
+            )
+            $limit  = if ($Flags['--limit']) { [int]$Flags['--limit'] } else { 30 }
+            $listed = @($boards | Select-Object -First $limit)
             if ($jq) {
                 if ($jq -notmatch '^\.projects\[\] \| select\(\.number == (\d+)\) \| \.id$') { throw 'unknown' }
-                return $(if ($p -and $p.Number -eq [int]$Matches[1]) { $p.Id } else { '' })
+                $number = [int]$Matches[1]
+                return "$(@($listed | Where-Object { $_.number -eq $number })[0].id)"
             }
-            $projects = @(if ($p) { @{ number = $p.Number; id = $p.Id; title = $p.Title } })
-            return (@{ projects = $projects; totalCount = $projects.Count } | ConvertTo-Json -Depth 4 -Compress)
+            return (@{ projects = $listed; totalCount = $boards.Count } | ConvertTo-Json -Depth 4 -Compress)
         }
         '^project create$' {
             # A new board as GitHub makes it: its Status field holds GitHub's own options.

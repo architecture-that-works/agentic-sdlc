@@ -100,7 +100,8 @@ $EngineConfig = @{
     # The documentation sites an agentic call's web tool may read: bare host names,
     # matched exactly, in order. The one list. The hosts live in the project-owned file
     # .github/allowed-web-domains.txt (the template-update Command, update.ps1, never takes it; the project edits it), so
-    # this template-owned table holds no host. Only the engine adapter reads the key and
-    # turns it into its CLI's tool and permission syntax (engines/). SECURITY.md § Web access.
+    # this template-owned table holds no host. Two readers: the engine adapter turns it into
+    # its CLI's tool and permission syntax (engines/), and the plan stage (stages/Plan.ps1)
+    # checks the documentation pages a plan says it read. SECURITY.md § Web access.
     AllowedWebDomains = @(Read-AllowedWebDomains -Path (Join-Path $PSScriptRoot '../../allowed-web-domains.txt'))
 }

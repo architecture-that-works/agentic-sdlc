@@ -318,6 +318,7 @@ Describe 'Command journey: setup' {
 
     It 'writes the board''s ids to .env and the Actions variables, the base labels and the code owners' {
         $script:repo = Start-Journey -Name 'Commands: setup' -Files @{ '.env' = "# the owner's settings`nPORT=8000`nKANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $global:FakeGitHub.BoardsAhead = 30   # more than gh lists without a limit
 
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
 
@@ -919,6 +920,10 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             git -C $script:repo.Work -c core.quotePath=false ls-tree -r $release -- @(Read-TemplateOwnedPaths -Text (Read-ProjectFile '.github/orchestrator/update.ps1') -Ref 'HEAD'))))
         Get-JourneyLog | Should -Match ([regex]::Escape('.github/template-record.json written'))
         Get-JourneyLog | Should -Not -Match 'has no release to take'
+        $removed = @((Get-JourneyLog) -split '\r?\n' | Where-Object { $_ -match 'Removing' })
+        $removed | Should -HaveCount 1
+        foreach ($path in 'docs/unreleased.md', 'docs/ünreleased [1].md') { $removed[0] | Should -Match ([regex]::Escape($path)) }
+        $removed[0] | Should -Not -Match 'docs/mine\.md'
 
         $null = Save-FakeRepoWork -Repo $script:repo -Message 'chore: set up'
         $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
@@ -975,6 +980,31 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
                Add-Content -LiteralPath (Join-Path $script:repo.Work 'AGENTS.md') -Value 'Not committed yet.'
            }
            Mend = { $null = & git -C $script:repo.Work checkout --quiet -- AGENTS.md 2>&1 } }
+        # AGENTS.md differs, `tests` is a file where the release has a folder, and a folder
+        # stands where it has the file SECURITY.md; the untracked TEMPLATE.md equals the release's.
+        @{ Case = 'the release would overwrite files git does not track'
+           Says = 'Files git does not track would be lost, move or delete them first: AGENTS.md, SECURITY.md/mine.txt, tests'; Also = 'Nothing claimed'
+           Mine = @('AGENTS.md', 'SECURITY.md/mine.txt', 'tests')
+           Break = {
+               Publish-TemplateRelease -Tag 'v1.0.0' -Sha "$(git --git-dir $script:repo.Remote rev-parse "refs/heads/$($script:repo.Branch)")".Trim()
+               $null = & git -C $script:repo.Work rm -r --quiet --cached -- AGENTS.md TEMPLATE.md SECURITY.md tests 2>&1
+               $null = & git -C $script:repo.Work commit --quiet -m 'chore: untrack my files' 2>&1
+               foreach ($path in 'SECURITY.md', 'tests') { Remove-Item -LiteralPath (Join-Path $script:repo.Work $path) -Recurse -Force }
+               $null = New-Item -ItemType Directory -Path (Join-Path $script:repo.Work 'SECURITY.md')
+               foreach ($path in $Mine) { Set-Content -LiteralPath (Join-Path $script:repo.Work $path) -Value 'My own.' }
+           }
+           Mend = { foreach ($path in 'AGENTS.md', 'SECURITY.md', 'tests') { Move-Item -LiteralPath (Join-Path $script:repo.Work $path) -Destination (Join-Path $script:repo.Root "mine-$path") } } }
+        # A file the claim always writes anew is the person's own while git does not track it.
+        @{ Case = 'the release would overwrite a file git ignores'
+           Says = 'Files git does not track would be lost, move or delete them first: README.md'; Also = 'Nothing claimed'; Mine = @('README.md')
+           Break = {
+               Publish-TemplateRelease -Tag 'v1.0.0' -Sha "$(git --git-dir $script:repo.Remote rev-parse "refs/heads/$($script:repo.Branch)")".Trim()
+               $null = & git -C $script:repo.Work rm --quiet --cached -- README.md 2>&1
+               $null = & git -C $script:repo.Work commit --quiet -m 'chore: untrack my file' 2>&1
+               Add-Content -LiteralPath (Join-Path $script:repo.Work '.git/info/exclude') -Value 'README.md'
+               Set-Content -LiteralPath (Join-Path $script:repo.Work 'README.md') -Value 'My own.'
+           }
+           Mend = { Move-Item -LiteralPath (Join-Path $script:repo.Work 'README.md') -Destination (Join-Path $script:repo.Root 'mine.md') } }
     ) {
         $script:repo = Start-ProjectCopy -Name "Projects: setup claims nothing — $Case"
         Set-CreatedFromTemplate -Name 'acme' -Description 'x'
@@ -988,11 +1018,13 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         Get-JourneyLog | Should -Match $Also
         Get-JourneyLog | Should -Not -Match 'has no release to take' -Because 'a failed read is never "no release"'
         Get-ChangedFiles | Should -Be $before -Because 'no file is written'
+        foreach ($path in @($Mine | Where-Object { $_ })) { (Read-ProjectFile $path).Trim() | Should -Be 'My own.' -Because "git status does not show what an untracked $path holds" }
 
         & $Mend
         $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
 
         $again.Exit | Should -Be 0 -Because $again.Output
+        Get-JourneyLog | Should -Not -Match 'Removing' -Because 'the copy holds no unreleased file'
         Get-ProjectName -Root $script:repo.Work | Should -Be 'acme'
         (Read-ProjectFile '.github/template-record.json' | ConvertFrom-Json).commit |
             Should -Be "$(git --git-dir $script:repo.Remote rev-parse "refs/heads/$($script:repo.Branch)")".Trim()

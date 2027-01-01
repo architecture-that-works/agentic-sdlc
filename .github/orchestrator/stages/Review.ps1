@@ -366,7 +366,8 @@ function Invoke-Review {
     if ($IssueNumber -eq 0) { $IssueNumber = Get-CurrentIssueNumber }
     $PRNumber = Resolve-PR -IssueNumber $IssueNumber -PRNumber $PRNumber
     if ($IssueNumber -eq 0) {
-        $prBody     = gh pr view $PRNumber --json body --jq '.body' 2>&1
+        $prBody     = gh pr view $PRNumber --json body --jq '.body' 2>$null
+        if ($LASTEXITCODE -ne 0) { $prBody = '' }
         $bodyIssue  = Get-PRBodyIssueNumber -Body "$prBody"
         if ($bodyIssue -ne 0) { $IssueNumber = $bodyIssue }
     }
@@ -388,7 +389,7 @@ function Invoke-Review {
     # Before the diff: a commit pushed while the review runs is never taken as approved.
     $headSha       = (Read-PRHead -PRNumber $PRNumber).Sha
     $diff          = Read-PRPatch -PRNumber $PRNumber
-    $prDescription = gh pr view $PRNumber --json body --jq '.body' 2>&1 | Out-String
+    $prDescription = gh pr view $PRNumber --json body --jq '.body' 2>$null | Out-String
     if ($LASTEXITCODE -ne 0) { $prDescription = '(the pull request description could not be read)' }
     $budget = Get-ReviewTurnBudget -Diff $diff -BaseTurns $OrchestratorConfig.MaxTurns_Review `
         -Cap $OrchestratorConfig.MaxTurns_Review_Cap
