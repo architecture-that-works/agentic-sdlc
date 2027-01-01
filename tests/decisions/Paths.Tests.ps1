@@ -117,6 +117,7 @@ Describe 'Decision: the merge mode' {
         @{ Raw = " auto`n";      Mode = 'auto';       Invalid = '' }
         @{ Raw = 'Auto';         Mode = 'manual';     Invalid = 'Auto' }
         @{ Raw = 'automatic';    Mode = 'manual';     Invalid = 'automatic' }
+        @{ Raw = 'MERGE_MODE: auto'; Mode = 'manual'; Invalid = 'MERGE_MODE: auto' }
     ) {
         $found = InModuleScope Orchestrator -Parameters @{ Raw = $Raw } { param($Raw) Get-MergeMode -Raw $Raw }
 
@@ -131,6 +132,13 @@ Describe 'Decision: the merge mode' {
         @{ Case = 'another setting only';        Text = "OTHER=auto`n";                            Value = '' }
         @{ Case = 'the setting, Windows lines';  Text = "# What merges`r`nMERGE_MODE = auto`r`n";  Value = 'auto' }
         @{ Case = 'the setting twice';           Text = "MERGE_MODE=auto`nMERGE_MODE=manual`n";    Value = 'manual' }
+        @{ Case = 'a colon for the equals sign'; Text = "MERGE_MODE: manual`r`n";                  Value = 'MERGE_MODE: manual' }
+        @{ Case = 'no sign at all';              Text = "  MERGE_MODE auto`n";                     Value = 'MERGE_MODE auto' }
+        @{ Case = 'the name alone';              Text = "MERGE_MODE`n";                            Value = 'MERGE_MODE' }
+        @{ Case = 'the name in lower case';      Text = "merge_mode=manual`n";                     Value = 'merge_mode=manual' }
+        @{ Case = 'a word before the name';      Text = "export MERGE_MODE=manual`n";              Value = 'export MERGE_MODE=manual' }
+        @{ Case = 'a malformed line above a good one'; Text = "MERGE_MODE: manual`nMERGE_MODE=auto`n"; Value = 'MERGE_MODE: manual' }
+        @{ Case = 'a longer name only';          Text = "MERGE_MODE_NOTE: manual`n";               Value = '' }
         @{ Case = 'a comment after the value';   Text = "MERGE_MODE=auto # fast`n";                Value = 'auto # fast' }
     ) {
         InModuleScope Orchestrator -Parameters @{ Text = $Text } { param($Text) Get-MergeModeSetting -Text $Text } | Should -BeExactly $Value
@@ -164,7 +172,22 @@ line-length = 88
 [tool.ruff.lint]
 select = ["E", "F"]
 '@
-        $script:Lock = "[[package]]`nname = `"httpx`"`nversion = `"0.28.0`"`n`n[[package]]`nname = `"idna`"`nversion = `"3.1`"`n"
+        $script:Lock = @'
+[[package]]
+name = "httpx"
+version = "0.28.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/a/httpx-0.28.0.tar.gz" }
+wheels = [
+    { url = "https://files.pythonhosted.org/b/httpx-0.28.0-py3-none-any.whl" },
+]
+
+[[package]]
+name = "idna"
+version = "3.1"
+source = { git = "https://example.org/idna?tag=v3.1#aaa" }
+
+'@
         # One side's two texts as ship reads them.
         function Read-Side {
             param([string]$Manifest, $Lock)
@@ -176,7 +199,7 @@ select = ["E", "F"]
         $script:Base = Read-Side -Manifest $script:Manifest -Lock $script:Lock
     }
 
-    It '<Case> → packages: <Packages>; tools: <Tools>; not parsed: <Unparsable>' -ForEach @(
+    It '<Case> → packages: <Packages>; sources: <Sources>; tools: <Tools>; not parsed: <Unparsable>' -ForEach @(
         @{ Case = 'a new direct package, its name normalised'; From = '"httpx>=0.28"'; To = '"httpx>=0.28", "Left_Pad[all]>=1"'; Packages = 'left-pad' }
         @{ Case = 'a new optional package';     Append = "`n[project.optional-dependencies]`nvalues = [`"rich`"]`n"; Packages = 'rich' }
         @{ Case = 'a new group package, beside an included group'; Append = "`n[dependency-groups]`ndev = [`"pytest`", {include-group = `"docs`"}]`ndocs = []`n"; Packages = 'pytest' }
@@ -184,6 +207,19 @@ select = ["E", "F"]
         @{ Case = 'a package new in the lock file alone'; LockAppend = "`n[[package]]`nname = `"sniffio`"`nversion = `"1.0`"`n"; Packages = 'sniffio' }
         @{ Case = 'an indirect package now declared too'; From = '"httpx>=0.28"'; To = '"httpx>=0.28", "idna"' }
         @{ Case = 'a version bump';             From = 'httpx>=0.28'; To = 'httpx>=0.29'; LockFrom = '0.28.0'; LockTo = '0.29.0' }
+        @{ Case = 'a package locked from another index'; LockFrom = 'https://pypi.org/simple'; LockTo = 'https://evil.example/simple'; Sources = 'httpx source: {"registry":"https://pypi.org/simple"} > {"registry":"https://evil.example/simple"}' }
+        @{ Case = 'another commit of a package locked from git'; LockFrom = 'v3.1#aaa'; LockTo = 'v3.1#bbb'; Sources = 'idna source: {"git":"https://example.org/idna?tag=v3.1#aaa"} > {"git":"https://example.org/idna?tag=v3.1#bbb"}' }
+        @{ Case = 'one file of a package from another host'; LockFrom = 'files.pythonhosted.org/b'; LockTo = 'evil.example/b'; Sources = 'httpx files: https://files.pythonhosted.org > https://evil.example, https://files.pythonhosted.org' }
+        @{ Case = 'a host hidden behind a user name'; LockFrom = 'files.pythonhosted.org/'; LockTo = 'files.pythonhosted.org@evil.example/'; Sources = 'httpx files: https://files.pythonhosted.org > https://files.pythonhosted.org@evil.example' }
+        @{ Case = 'a second entry of a package from another source'; LockAppend = "`n[[package]]`nname = `"HTTPX`"`nversion = `"0.1`"`nsource = { url = `"https://evil.example/x.whl`" }`n"; Sources = 'httpx source: {"registry":"https://pypi.org/simple"} > {"registry":"https://pypi.org/simple"}, {"url":"https://evil.example/x.whl"}' }
+        @{ Case = 'a file moved on the same host'; LockFrom = 'files.pythonhosted.org/b'; LockTo = 'files.pythonhosted.org/c' }
+        @{ Case = 'a package that gets a direct address'; From = 'httpx>=0.28'; To = 'HTTPX[http2] @ https://evil.example/x.whl ; python_version > \"3\"'; Sources = 'httpx address:  > https://evil.example/x.whl' }
+        @{ Case = 'a build package that gets a direct address'; From = '"hatchling"'; To = '"hatchling@git+https://evil.example/h"'; Sources = 'hatchling address:  > git+https://evil.example/h' }
+        @{ Case = 'an indirect package declared from a direct address'; Append = "`n[dependency-groups]`ndev = [`"idna @ https://evil.example/i.whl`"]`n"; Sources = 'idna address:  > https://evil.example/i.whl' }
+        @{ Case = 'a changed direct address';   BaseFrom = 'httpx>=0.28'; BaseTo = 'httpx @ https://a.example/x.whl'; From = 'a.example'; To = 'b.example'; Sources = 'httpx address: https://a.example/x.whl > https://b.example/x.whl' }
+        @{ Case = 'another marker on the same direct address'; BaseFrom = 'httpx>=0.28'; BaseTo = 'httpx @ https://a.example/x.whl'; From = 'x.whl'; To = 'x.whl ; python_version > \"3\"' }
+        @{ Case = 'a new package with a direct address'; From = '"httpx>=0.28"'; To = '"httpx>=0.28", "rich @ https://a.example/r.whl"'; Packages = 'rich' }
+        @{ Case = 'a tool value that differs in an invisible character'; From = '"F"'; To = "`"F`u{200b}`""; Tools = 'ruff' }
         @{ Case = 'a removed package';          From = '"httpx>=0.28"'; To = '' }
         @{ Case = 'an added tool table';        Append = "`n[tool.pyright]`n"; Tools = 'pyright' }
         @{ Case = 'a changed value in a nested tool table'; From = '"E", "F"'; To = '"E"'; Tools = 'ruff' }
@@ -198,18 +234,24 @@ select = ["E", "F"]
     ) {
         $manifest = $script:Manifest
         $lock     = $script:Lock
+        $base     = $script:Base
+        if ($BaseFrom) {
+            $manifest = $manifest.Replace($BaseFrom, $BaseTo)
+            $base     = Read-Side -Manifest $manifest -Lock $lock
+        }
         if ($From)     { $manifest = $manifest.Replace($From, $To) }
         if ($LockFrom) { $lock = $lock.Replace($LockFrom, $LockTo) }
         $manifest = "$manifest$Append"
         $lock     = if ($NoLock) { $null } else { "$lock$LockAppend" }
-        "$manifest$lock" | Should -Not -BeExactly "$($script:Manifest)$($script:Lock)" -Because 'the row changes something'
+        [string]::Equals("$manifest$lock", "$($script:Manifest)$($script:Lock)") | Should -BeFalse -Because 'the row changes something'
         $head = Read-Side -Manifest $manifest -Lock $lock
 
-        $found = InModuleScope Orchestrator -Parameters @{ Base = $script:Base; Head = $head } { param($Base, $Head) Compare-ProjectManifest -Base $Base -Head $Head }
+        $found = InModuleScope Orchestrator -Parameters @{ Base = $base; Head = $head } { param($Base, $Head) Compare-ProjectManifest -Base $Base -Head $Head }
 
         $found.Unparsable -join ' ' | Should -BeExactly "$Unparsable"
         if ($Unparsable) { return }
         $found.AddedPackages -join ' ' | Should -BeExactly "$Packages"
+        @($found.ChangedSources | ForEach-Object { "$($_.Package) $($_.Kind): $($_.Old -join ', ') > $($_.New -join ', ')" }) -join '; ' | Should -BeExactly "$Sources"
         $found.ChangedTools -join ' '  | Should -BeExactly "$Tools"
     }
 }
@@ -220,12 +262,17 @@ Describe 'Decision: whether ship holds a pull request' {
         @{ Case = 'nothing to hold in auto';         Mode = 'auto'; Path = 'README.md' }
         @{ Case = 'manual, with no path listed';     Mode = 'manual'; Reasons = 'mode'; Says = '`MERGE_MODE` is `manual`' }
         @{ Case = 'a wrong value';                   Mode = 'Auto'; Path = 'src/a.py'; Reasons = 'mode, files'; Says = '`MERGE_MODE` is set to `Auto`, which is none of `manual`, `controlled`, `auto`', '- `src/a.py`' }
+        @{ Case = 'a line that is not MERGE_MODE=<value>'; Mode = 'MERGE_MODE: manual'; Reasons = 'mode'; Says = '`MERGE_MODE: manual`', 'Write it as `MERGE_MODE=<value>`' }
         @{ Case = 'a path that waits';               Path = 'README.md'; Reasons = 'files'; Says = '- `README.md` — +1 -0 — outside the paths that merge in `controlled`' }
         @{ Case = 'the rules file, the agent''s own boundary'; Mode = 'auto'; Path = '.github/orchestrator/lib/MergeRules.ps1'; Reasons = 'files'; Says = 'changes the agent''s own boundary' }
-        @{ Case = 'an added package';                Mode = 'auto'; Manifest = @{ AddedPackages = @('rich'); ChangedTools = @(); Unparsable = @() }; Reasons = 'packages'; Says = '- `rich`' }
-        @{ Case = 'a changed tool table';            Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedTools = @('ruff'); Unparsable = @() }; Reasons = 'tools'; Says = '- `[tool.ruff]`' }
-        @{ Case = 'a manifest that is not parsed';   Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedTools = @(); Unparsable = @('uv.lock') }; Reasons = 'manifest'; Says = 'could not be parsed: `uv.lock`' }
-        @{ Case = 'a manifest with no finding';      Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedTools = @(); Unparsable = @() } }
+        @{ Case = 'an added package';                Mode = 'auto'; Manifest = @{ AddedPackages = @('rich'); ChangedSources = @(); ChangedTools = @(); Unparsable = @() }; Reasons = 'packages'; Says = '- `rich`' }
+        @{ Case = 'a package from another source';   Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedTools = @(); Unparsable = @(); ChangedSources = @(
+            @{ Package = 'httpx'; Kind = 'files'; Old = @('https://a.example'); New = @('https://a.example', 'https://b.example') }
+            @{ Package = 'idna'; Kind = 'address'; Old = @(); New = @("https://c.example/``x``") }) }
+            Reasons = 'sources'; Says = '- `httpx` — download host in `uv.lock`: `https://a.example` → `https://a.example`, `https://b.example`', '- `idna` — direct address in `pyproject.toml`: none → `https://c.example/ x `' }
+        @{ Case = 'a changed tool table';            Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedSources = @(); ChangedTools = @('ruff'); Unparsable = @() }; Reasons = 'tools'; Says = '- `[tool.ruff]`' }
+        @{ Case = 'a manifest that is not parsed';   Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedSources = @(); ChangedTools = @(); Unparsable = @('uv.lock') }; Reasons = 'manifest'; Says = 'could not be parsed: `uv.lock`' }
+        @{ Case = 'a manifest with no finding';      Mode = 'auto'; Manifest = @{ AddedPackages = @(); ChangedSources = @(); ChangedTools = @(); Unparsable = @() } }
         @{ Case = 'the owner''s label';              Mode = 'auto'; Labels = @('human:approval'); Reasons = 'label'; Says = 'labelled `human:approval`' }
         @{ Case = 'an earlier hold in the carrier';  Mode = 'auto'; State = @{ approval_required = $true }; Reasons = 'label' }
         @{ Case = 'local CI';                        Mode = 'auto'; LocalCi = $true; Reasons = 'local_ci'; Says = 'Its CI ran locally' }

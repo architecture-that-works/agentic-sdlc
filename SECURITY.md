@@ -279,13 +279,14 @@ change to almost anything; only a human decides what reaches the default branch.
 
 - **What may merge without a human** is the owner's setting, `MERGE_MODE` in `.github/orchestrator.conf`:
   `manual` (nothing), `controlled` (the default: changes inside `WritablePaths`, bar
-  `ControlledPaths`) or `auto` (everything but what waits in every mode). A wrong value counts as
-  `manual`. No agent can change it: the file is in `GovernancePaths`, so only the owner merges a
+  `ControlledPaths`) or `auto` (everything but what waits in every mode). A wrong value, or a
+  line not written as `MERGE_MODE=<value>`, counts as `manual`. No agent can change it: the file is in `GovernancePaths`, so only the owner merges a
   change to it, and ship reads it over GitHub's API from the default branch, at the commit the run
   started on — never from the pull request or the work tree an agent writes.
 - **What waits in every mode:** `GovernancePaths`, the files that define the agent's own limits;
-  every path with an owner in the default branch's `.github/CODEOWNERS`; a new package; a changed
-  `[tool.*]` table; and a file on the denylist below. The lists are in `$OrchestratorConfig` in
+  every path with an owner in the default branch's `.github/CODEOWNERS`; a new package; a package
+  already there that comes from another source (its `source` or download host in `uv.lock`, or a
+  direct address in `pyproject.toml`); a changed `[tool.*]` table; and a file on the denylist below. The lists are in `$OrchestratorConfig` in
   `.github/orchestrator/lib/Config.ps1`, the rule in `.github/orchestrator/lib/MergeRules.ps1`, and
   the table of the modes in the guide (`.github/orchestrator/README.md` § What merges without you).
   In every mode the review must also have proven every acceptance criterion, and found nothing

@@ -546,9 +546,9 @@ function Get-CITimeoutReport {
 # applies, by name and in the order the hold comment gives them (Format-HoldComment):
 #   mode      -Mode (Get-MergeMode) is `manual`, set or taken for a wrong value
 #   files     a path of -Paths (Get-PathHold) waits
-#   packages, tools, manifest   -Manifest (Compare-ProjectManifest, $null when the PR does not
-#             change it) names an added package, a changed [tool.*] table, or a file that
-#             could not be parsed
+#   packages, sources, tools, manifest   -Manifest (Compare-ProjectManifest, $null when the PR
+#             does not change it) names an added package, a package from another source, a
+#             changed [tool.*] table, or a file that could not be parsed
 #   undo      the approval record names a change that is hard to undo (-NeedsOwner,
 #             Get-ApprovalNeedsOwner); record: no -State, so such an entry may be in it and is
 #             never lost silently (#742)
@@ -561,6 +561,7 @@ function Get-HoldDecision {
         if ($Mode.Mode -eq 'manual') { 'mode' }
         if (@($Paths | Where-Object { $_.Waits }).Count -gt 0) { 'files' }
         if ($Manifest -and $Manifest.AddedPackages.Count -gt 0) { 'packages' }
+        if ($Manifest -and $Manifest.ChangedSources.Count -gt 0) { 'sources' }
         if ($Manifest -and $Manifest.ChangedTools.Count -gt 0) { 'tools' }
         if ($Manifest -and $Manifest.Unparsable.Count -gt 0) { 'manifest' }
         if (@($NeedsOwner | Where-Object { $_ }).Count -gt 0) { 'undo' }
@@ -581,6 +582,7 @@ function Format-HoldComment {
             'mode'     { Format-MergeModeReason -Mode $Mode }
             'files'    { "It changes files that wait for you:`n`n" + (Format-HeldFiles -Held @($Paths | Where-Object { $_.Waits }) -Diffstat $Diffstat) }
             'packages' { "It adds packages, declared or brought in by another one:`n`n" + (@($Manifest.AddedPackages | ForEach-Object { "- ``$_``" }) -join "`n") }
+            'sources'  { "It takes packages that were already there from another source (old → new):`n`n" + (@($Manifest.ChangedSources | ForEach-Object { Format-PackageSource -Change $_ }) -join "`n") }
             'tools'    { "It changes tool configuration in ``pyproject.toml``:`n`n" + (@($Manifest.ChangedTools | ForEach-Object { "- ``[tool.$_]``" }) -join "`n") }
             'manifest' { "The packages and tool configuration it changes are not all known, because this could not be parsed: ``$($Manifest.Unparsable -join '``, ``')``." }
             'undo'     { "It makes a change that is hard to undo — this is yours to decide:`n`n" + (Format-NeedsOwner -Entries @($NeedsOwner | Where-Object { $_ })) }

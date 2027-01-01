@@ -175,7 +175,7 @@ flowchart LR
 | no label | refining it (starts when the issue is opened) | nothing |
 | `human:decision` | waiting on questions listed in the issue, each with a recommended answer (A), two alternatives (B, C) and "other" | reply in a comment: `ok` accepts every recommendation; `1B`, `2C` or `2: your own words` answer one question |
 | `agent:backlog` → `agent:implementing` → `agent:reviewing` | building, reviewing and shipping it — `agent:backlog` starts it | nothing; comments you add are passed to the agent |
-| `human:approval` (a held PR) | done and green, but the merge mode, a protected file, a new package or a change that is hard to undo keeps it for you (§ What merges without you) — set by ship, replacing `agent:reviewing` | approve and merge the PR — the issue then ships on its own; or comment on the issue or the PR, or review the PR (§ Feedback on a pull request) — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
+| `human:approval` (a held PR) | done and green, but the merge mode, a protected file, a new package, a package from another source or a change that is hard to undo keeps it for you (§ What merges without you) — set by ship, replacing `agent:reviewing` | approve and merge the PR — the issue then ships on its own; or comment on the issue or the PR, or review the PR (§ Feedback on a pull request) — a revision round changes the same PR; or close the PR to reject it — the issue goes to `agent:failed` and your next comment starts a new round |
 | `agent:failed` | stopped after 3 failed attempts, each listed in the issue's **Attempts** section | fix it hands-on or explain what to change, then comment — any comment (e.g. `retry`) starts a new round of 3 attempts |
 | `agent:paused` | waiting for the Claude usage allowance to reset; resumes on its own within 5 hours (checked hourly), no attempt counted | nothing |
 | `agent:split` | not building it: the issue was split into child issues, and the children are built instead (§ After a split) | nothing; work on the children |
@@ -301,6 +301,11 @@ You set once, per project, what merges without you: `MERGE_MODE` in the committe
   add a line for a path you want to see. A catch-all `*` line holds every pull request;
 - a new package: any name that neither `pyproject.toml` nor `uv.lock` held before, one that another
   package brings in included. A version bump waits only when it brings in a new one;
+- a package that was already there and now comes from another source: its `source` in `uv.lock`
+  changes, the host its files are downloaded from in `uv.lock` changes, or its entry in
+  `pyproject.toml` gets or changes a direct address (`name @ ...`). A version bump from the same
+  source does not wait for this; for a package taken from git or a direct URL the version is part
+  of the source, so its bump does wait;
 - a changed `[tool.*]` table in `pyproject.toml`, or a `pyproject.toml` or `uv.lock` that cannot be
   parsed;
 - a file on the secrets denylist ([`SECURITY.md` § Agent permission model](../../SECURITY.md#agent-permission-model));
@@ -308,7 +313,8 @@ You set once, per project, what merges without you: `MERGE_MODE` in the committe
   pull request whose CI ran locally.
 
 A moved file counts under its old and its new name. The hold comment names each file with its
-reason, each package and each tool table.
+reason, each new package, each package from another source with its old and new source, and each
+tool table.
 
 **To switch**, change one line in .github/orchestrator.conf and merge it to the default branch:
 
@@ -316,8 +322,9 @@ reason, each package and each tool table.
 MERGE_MODE=auto
 ```
 
-Write the value in lower case with nothing behind it; any other value counts as `manual`, and the
-hold comment names it. A project without the file has `controlled`; add the file to choose another
+Write the value in lower case with nothing behind it. Any other value counts as `manual`, and so
+does a line that is not written as `MERGE_MODE=<value>`, such as `MERGE_MODE: auto`; the hold
+comment names it. A project without the file has `controlled`; add the file to choose another
 mode. No agent can switch it: the file is on the fixed list, so only you merge a change to it, and
 a run reads it from the default branch, never from a pull request. A hand run reads the same file,
 and a template update never touches it. A new project starts with the template's copy.

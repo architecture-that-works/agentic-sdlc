@@ -94,7 +94,7 @@ two count as a failed attempt and go back to implement. **Waits:** never.
 Waits for CI on the pull request, then squash-merges it and closes the issue as
 `agent:shipped`. **Waits:** when your merge mode (`MERGE_MODE`: `manual`, `controlled` or `auto`,
 [what merges without you](.github/orchestrator/README.md#what-merges-without-you)) keeps the change
-for you, or it touches a protected file or adds a package, or the review found something in it that is hard to undo and that you did
+for you, or it touches a protected file or adds a package or takes one from another source, or the review found something in it that is hard to undo and that you did
 not decide (stored data deleted, something sent or paid, access changed, a feature removed), ship
 holds the green pull request, labels the issue `human:approval` and posts a 🤖⏸ comment naming
 the files and the changes. You then do one of three things: merge the pull request,
