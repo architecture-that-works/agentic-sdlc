@@ -435,8 +435,8 @@ function Get-GlossaryText {
 
 # One implement run: the agent reads the first file it edits, edits every file in
 # -Edits, runs a test and closes with its checked answer — -Implemented, -LeftUndone
-# and -IssuesDiscovered, the three lists of the closing note (one item naming the
-# edited files, and two empty lists, unless given), and -AlreadyMet, its flag. An empty
+# and -IssuesDiscovered (each @{ item; ending; outcome }), the three lists of the closing
+# note (one item naming the edited files, and two empty lists, unless given), and -AlreadyMet, its flag. An empty
 # -Edits is a run that changes nothing: it only runs a test, and -Implemented is empty
 # unless given. -Message scripts the commit message the run's commit asks for; leave it
 # out when the run commits nothing.
@@ -452,7 +452,7 @@ function Add-ImplementRun {
         [scriptblock]$During = $null,
         [string[]]$Implemented = @(),
         [string[]]$LeftUndone = @(),
-        [string[]]$IssuesDiscovered = @(),
+        [object[]]$IssuesDiscovered = @(),
         [object[]]$FollowUps = @(),
         [object[]]$PlacementDeviations = $null,
         [switch]$AlreadyMet
@@ -473,12 +473,13 @@ function Add-ImplementRun {
     if ($Message) { Add-EngineResult -Task CommitMessage -Reply $Message }
 }
 
-# The implement task's checked answer: the closing note's three lists, its follow-ups
+# The implement task's checked answer: the closing note's three lists (a discovered item is
+# @{ item; ending; outcome }), its follow-ups
 # (each @{ title; why; waits_on_owner }) and its already_met flag, as the engine returns
 # it for .agents/skills/implement/answer.schema.json; with -PlacementDeviations, the
 # optional placement_deviations list (left out otherwise).
 function New-ClosingNote {
-    param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(),
+    param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [object[]]$IssuesDiscovered = @(),
         [object[]]$FollowUps = @(), [object[]]$PlacementDeviations = $null, [switch]$AlreadyMet)
     $note = @{
         implemented = @($Implemented); left_undone = @($LeftUndone); issues_discovered = @($IssuesDiscovered)

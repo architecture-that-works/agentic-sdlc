@@ -30,11 +30,13 @@ Any of:
   Constraint; introduces a circular dependency (`architect` report); mocks an internal
   collaborator; adds a `src/<domain>/` without a Module Map row; adds an unpinned or unvetted
   dependency; missing `Closes #N`; a bounded context owns logic `CONTEXT.md` or `TEMPLATE.md` says it does not;
-  a test not traceable to an acceptance criterion
+  a test not traceable to an acceptance criterion or a `fixed` item
 - **Placement:** logic the diff places in a file other than the owning file its Architecture
   Impact § Placement line names, or a file that takes on a second purpose — unless a
   `Placement deviation:` item in the PR's Issues discovered gives a reason review accepts. No self-waiver by
   implement: only review clears it
+- **Discovered items:** an item the PR lists as `fixed` whose fix is not in the diff, or a real
+  fault it lists as `note`. The repair is to fix it, or to make it a `follow_up`
 
 ### WARN — fix, or waive with a one-line reason
 
@@ -42,7 +44,8 @@ Any of:
   fix) with no test that fails when it breaks. Ask for one good test, not coverage
 - **Speed:** a real slowdown on the expected load
 - **Lean:** code that breaks `implement`'s rules — it should not exist or should be smaller —
-  - *delete:* dead code, unused options, flags and config, speculative features
+  - *delete:* dead code, unused options, flags and config, speculative features — never the fix
+    of a `fixed` item
   - *reuse:* the repo already has this helper (name the path)
   - *stdlib / native:* the standard library or platform already does it; a new dependency for
     a few lines
@@ -57,7 +60,7 @@ Any of:
     or table and the duplicated class; the Fix deletes the test or moves its case into a row.
     New tests of different classes added to an existing file are not a finding
 - The public interface grew during REFACTOR (adds a method; tests still pass) — elevate to
-  BLOCK when the method traces to no acceptance criterion
+  BLOCK when the method traces to no acceptance criterion and no `fixed` item
 - Moved or merged code lost its error handling or validation
 - A comment explains WHAT the code does instead of WHY
 
@@ -90,7 +93,7 @@ initial severity. Constraints established in `refine` are not negotiable.
 
 | Findings | `verdict` | `report` opens with |
 |---|---|---|
-| Any BLOCK | `rejected` | `Fix <numbers>.` |
+| Any BLOCK, a `fixed` item without its fix and a real fault listed as `note` included | `rejected` | `Fix <numbers>.` |
 | A WARN that is not waived | `rejected` | `Fix <numbers>.` |
 | Only waived WARN and INFO | `approved` | `What this change does:` |
 | Only findings on what the issue did not ask for (SKILL § Step 4) | `approved` | `What this change does:`; they stay unnamed findings or proposed follow-ups |
@@ -176,7 +179,7 @@ Apply this checklist against every PR diff before generating findings:
 | Mocking rule | Tests mock only at system boundaries | BLOCK |
 | Decision / I/O split | Every added or changed function is a pure decision, a thin edge or a composing edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4) | BLOCK |
 | Secret hygiene | No hardcoded credentials, API keys, tokens | BLOCK |
-| Test traceability | Every test traces to a PRD criterion or acceptance criterion | BLOCK |
+| Test traceability | Every test traces to a PRD criterion, an acceptance criterion or a `fixed` item in the PR | BLOCK |
 | Deep module | Public interface is minimal; no leaking implementation details | WARN |
 | Duplicate logic | No logic duplicated across two or more modules | WARN |
 | Duplicate test | No new test repeats a class an existing test covers; no new test file where a row in an existing table would do (`.agents/skills/implement/REFERENCE.md` § Test Strategy) | WARN |
@@ -190,7 +193,7 @@ Findings in these categories are highest-drift-risk — prioritise them during r
 
 1. **Interface width growth during REFACTOR** — The most common drift. A REFACTOR phase that
    adds a public method is scope creep masquerading as cleanup. Flag as WARN; elevate to
-   BLOCK if the method is not traced to any acceptance criterion.
+   BLOCK if the method is not traced to any acceptance criterion or `fixed` item.
 
 2. **Internal mocking** — Agents default to mocking internal collaborators when tests are
    hard to write. Every internal mock is a test that cannot catch regressions. Flag as BLOCK.

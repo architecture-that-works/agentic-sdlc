@@ -7,9 +7,10 @@ for a case that lists both in its `tasks` field — one-shot with no tools, with
 the skill's SKILL.md at the head of the prompt and the skill's `answer.schema.json` as
 the schema — the schema the implement stage passes too. The note is read the way
 `stages/Implement.ps1` reads it: the checked lists of the result's `Answer`, only when
-its `Outcome` is `finished`, with the list `follow_ups` and the boolean `already_met`. A case
-flags what it names: `skipped` means `left_undone` must hold an item, `noticed` means
-`issues_discovered` must, `follows` means `follow_ups` must hold a follow-up that waits on the
+its `Outcome` is `finished`, with the list `follow_ups`, the boolean `already_met` and one
+ending per discovered item. A case flags what it names: `skipped` means `left_undone` must hold
+an item, `endings` maps a name to the ending every discovered item that mentions it must have
+(null: none may mention it), `follows` means `follow_ups` must hold a follow-up that waits on the
 owner, and `met` (true or false) is what `already_met` must be.
 """
 
@@ -26,12 +27,23 @@ SKILL = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
 SCHEMA = (SKILL_DIR / "answer.schema.json").read_text(encoding="utf-8")
 GOLDENS = load_goldens("implement")
 FIELDS = ("implemented", "left_undone", "issues_discovered", "follow_ups")
+ENDINGS = ("fixed", "follow_up", "note")
 TASKS_DEFAULT = ("ImplementLarge",)
 PAIRS = [(g, t) for g in GOLDENS for t in g.get("tasks", TASKS_DEFAULT)]
 
 
+def _has_ending(item, titles: set[str]) -> bool:
+    """Whether the implement stage takes the discovered `item`, as `Get-ClosingNote` does."""
+    if not isinstance(item, dict) or item.get("ending") not in ENDINGS:
+        return False
+    texts = [item.get("item"), item.get("outcome")]
+    if not all(isinstance(text, str) and text.strip() for text in texts):
+        return False
+    return item["ending"] != "follow_up" or item["outcome"].strip().lower() in titles
+
+
 def note_of(result: dict) -> dict | None:
-    """The closing note the implement stage reads: `Answer`, with every list and the flag.
+    """The closing note the implement stage reads: `Answer`, with every list, flag and ending.
 
     None unless the run finished with a checked answer.
     """
@@ -44,7 +56,34 @@ def note_of(result: dict) -> dict | None:
         return None
     if not isinstance(answer.get("already_met"), bool):
         return None
+    titles = {
+        str(f.get("title", "")).strip().lower()
+        for f in answer["follow_ups"]
+        if isinstance(f, dict)
+    }
+    if not all(_has_ending(item, titles) for item in answer["issues_discovered"]):
+        return None
     return answer
+
+
+def wrong_endings(note: dict, endings: dict[str, str | None]) -> list[str]:
+    """Each name of `endings` whose discovered items do not all have its ending.
+
+    A name that is no `follow_up` may be in no follow-up's title either.
+    """
+    wrong = []
+    for name, expected in endings.items():
+        given = {
+            d["ending"]
+            for d in note["issues_discovered"]
+            if name.lower() in f"{d['item']} {d['outcome']}".lower()
+        }
+        proposed = any(name.lower() in f["title"].lower() for f in note["follow_ups"])
+        if given != ({expected} if expected else set()) or (
+            proposed and expected != "follow_up"
+        ):
+            wrong.append(f"issues_discovered: {name} as {expected}")
+    return wrong
 
 
 def unmet(result: dict, case: dict) -> list[str]:
@@ -56,11 +95,8 @@ def unmet(result: dict, case: dict) -> list[str]:
     note = note_of(result)
     if note is None:
         return ["a checked answer with every list"]
-    wanted = {
-        "left_undone": case.get("skipped"),
-        "issues_discovered": case.get("noticed"),
-    }
-    missing = [field for field, named in wanted.items() if named and not note[field]]
+    missing = ["left_undone"] if case.get("skipped") and not note["left_undone"] else []
+    missing += wrong_endings(note, case.get("endings", {}))
     if case.get("follows") and not any(
         isinstance(f, dict) and f.get("waits_on_owner") is True
         for f in note["follow_ups"]
@@ -100,12 +136,12 @@ def _finished(answer) -> dict:
 
 
 def test_unmet_reads_the_checked_lists_the_implement_stage_reads() -> None:
-    case = {"skipped": True, "noticed": True}
+    case = {"skipped": True}
     full = _finished(
         {
             "implemented": ["clamp with tests"],
             "left_undone": ["lo > hi is not handled"],
-            "issues_discovered": ["README.md documents clamp_value"],
+            "issues_discovered": [],
             "follow_ups": [],
             "already_met": False,
         }
@@ -124,7 +160,7 @@ def test_unmet_reads_the_checked_lists_the_implement_stage_reads() -> None:
     )
     assert unmet(silent, {"met": True}) == []
     assert unmet(silent, {"met": False}) == ["already_met"]
-    assert unmet(silent, case) == ["left_undone", "issues_discovered"]
+    assert unmet(silent, case) == ["left_undone"]
     assert unmet(silent, {}) == []
 
 
@@ -153,8 +189,51 @@ def test_unmet_reads_a_follow_up_that_waits_on_the_owner() -> None:
     assert unmet(note([]), {}) == []
 
 
+def test_unmet_reads_the_ending_of_each_discovered_item() -> None:
+    def note(*items: dict | str, title: str = "Remove clamp_value") -> dict:
+        return _finished(
+            {
+                "implemented": ["clamp with tests"],
+                "left_undone": [],
+                "issues_discovered": list(items),
+                "follow_ups": [
+                    {"title": title, "why": "stale", "waits_on_owner": False}
+                ],
+                "already_met": False,
+            }
+        )
+
+    stale = {
+        "item": "README.md documents clamp_value",
+        "ending": "follow_up",
+        "outcome": " remove CLAMP_VALUE ",
+    }
+    noted = {**stale, "ending": "note", "outcome": "harmless"}
+    follow_up, absent = {"clamp_value": "follow_up"}, {"clamp_value": None}
+    assert unmet(note(stale), {"endings": follow_up}) == []
+    assert unmet(note(title="Other"), {"endings": absent}) == []
+    wrong = ["issues_discovered: clamp_value as follow_up"]
+    assert unmet(note(noted), {"endings": follow_up}) == wrong
+    assert unmet(note(), {"endings": follow_up}) == wrong
+    assert unmet(note(noted, title="Other"), {"endings": absent}) == [
+        "issues_discovered: clamp_value as None"
+    ]
+    fixed = {**stale, "ending": "fixed", "outcome": "removed"}
+    assert unmet(note(fixed), {"endings": {"clamp_value": "fixed"}}) == [
+        "issues_discovered: clamp_value as fixed"
+    ], "its follow-up was not dropped"
+    for refused in (
+        "README.md documents clamp_value",
+        {**stale, "ending": "later"},
+        {**stale, "item": " "},
+        {**stale, "outcome": ""},
+        {**stale, "outcome": "Another title"},
+    ):
+        assert unmet(note(refused), {}) == ["a checked answer with every list"]
+
+
 def test_a_result_without_a_checked_answer_is_unmet() -> None:
-    case = {"skipped": False, "noticed": False}
+    case = {"skipped": False}
     no_answer = {"Outcome": "failed", "Answer": None, "Cause": "no checked answer"}
     partial = _finished({"implemented": ["clamp"], "left_undone": []})
     not_an_object = _finished("Left undone: none")
