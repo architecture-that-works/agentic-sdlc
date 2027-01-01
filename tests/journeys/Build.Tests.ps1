@@ -718,15 +718,17 @@ Describe 'Build journey' {
         @{ Case = 'a fixed-list file';    More = @{ '.github/checks/check-new.ps1' = "exit 0`n" }; Says = '- `.github/checks/check-new.ps1` — +1 -0 — protected in every mode' }
         @{ Case = 'a new package';        More = @{ 'pyproject.toml' = "[project]`nname = `"sandbox`"`ndependencies = [`"httpx>=0.28`", `"Left_Pad`"]`n" }; Says = "It adds packages, declared or brought in by another one:`n`n- ``left-pad```n`n" }
         # GitHub would refuse this merge: held before it is tried, so never agent:failed.
+        # The value on the default branch decides, never the pull request's own.
+        @{ Case = 'the mode set by the change itself, on a default branch at manual'; Mode = 'manual'; More = @{ '.github/orchestrator.conf' = "MERGE_MODE=auto`n" }; Says = '`MERGE_MODE` is `manual`' }
         @{ Case = 'a path the project gave a code owner'; More = @{ 'src/db/001.sql' = "select 1;`n" }; Says = '- `src/db/001.sql` — +1 -0 — has a code owner' }
     ) {
         Stop-Journey $script:repo
         $files = (Get-JourneyFiles) + @{
             '.github/CODEOWNERS' = "AGENTS.md @owner`n*.sql @owner`n"
             'pyproject.toml'     = "[project]`nname = `"sandbox`"`ndependencies = [`"httpx`"]`n"
+            '.github/orchestrator.conf' = "MERGE_MODE=$(if ($Mode) { $Mode } else { 'auto' })`n"
         }
         $script:repo = Start-Journey -Name "Build: auto, $Case" -Files $files
-        $env:MERGE_MODE = 'auto'
         $edits = @{ 'src/greeting.py' = "GREETING = `"Hello`"`n"; 'README.md' = "# Sandbox`n`nIt greets.`n"; 'CONTEXT.md' = (Get-GlossaryText -Rows '| Greeting | Hello |') }
         if ($More) { $edits += $More }
 
@@ -740,7 +742,7 @@ Describe 'Build journey' {
         } else {
             $held = (Get-FakeComments 28)[-1].Body
             $held.Contains($Says) | Should -BeTrue -Because $held
-            $held | Should -Not -Match '`(README|CONTEXT)\.md`'
+            if (-not $Mode) { $held | Should -Not -Match '`(README|CONTEXT)\.md`' }
         }
         Assert-JourneyClean
     }

@@ -123,7 +123,7 @@ $OrchestratorConfig = @{
     # may reach.
     GovernancePaths = @(
         'AGENTS.md', 'CLAUDE.md', 'TEMPLATE.md', 'SECURITY.md', '.github/CODEOWNERS',
-        '.github/allowed-web-domains.txt', '.github/audit-accepted.txt',
+        '.github/allowed-web-domains.txt', '.github/audit-accepted.txt', '.github/orchestrator.conf',
         '.github/workflows/*', '.github/orchestrator/*', '.github/checks/*',
         '.agents/skills/*', '.claude/*', '.mcp.json'
     )

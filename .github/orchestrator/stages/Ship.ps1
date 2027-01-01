@@ -419,7 +419,8 @@ function Read-ManifestChange {
 # is altering the rules the next PR will be judged by, and that should not be one
 # bullet among twenty in a long file list.
 $KanbanBoundaryPaths = @(
-    '.github/orchestrator/lib/Config.ps1', '.github/orchestrator/lib/MergeRules.ps1', '.github/CODEOWNERS', '.github/workflows/*'
+    '.github/orchestrator/lib/Config.ps1', '.github/orchestrator/lib/MergeRules.ps1',
+    '.github/orchestrator.conf', '.github/CODEOWNERS', '.github/workflows/*'
 )
 
 # The hold comment's heading — written once, for people: the hold comment starts with

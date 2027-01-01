@@ -6,7 +6,9 @@
     for follow-ups). One row per class of path and per boundary, named in the row (an exact
     name or a glob of a list, a near-miss of the denylist); each row calls the decision,
     Get-PathHold, in the module's scope on one path of its class. A row with no Mode has none
-    set. Below it: the merge mode a raw value sets (Get-MergeMode), what a changed
+    set. Below it: the merge mode a raw value sets (Get-MergeMode), the value the text of the
+    settings file holds (Get-MergeModeSetting) and the commit it is read at
+    (Get-MergeModeRef), what a changed
     pyproject.toml or uv.lock adds (Compare-ProjectManifest, each text through ship's one
     TOML reader), and the hold decision over all of it (Get-HoldDecision). The Build
     journey carries the outcomes end to end: the label, the hold comment, the denylist
@@ -65,6 +67,7 @@ Describe 'Decision: a changed path' {
         @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/CODEOWNERS';                      Outcome = 'held: fixed' }
         @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/allowed-web-domains.txt';         Outcome = 'held: fixed' }
         @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/audit-accepted.txt';              Outcome = 'held: fixed' }
+        @{ Mode = 'auto'; Class = 'the fixed list, the file that sets the mode'; Path = '.github/orchestrator.conf';        Outcome = 'held: fixed' }
         @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/workflows/ci.yml';                Outcome = 'held: fixed' }
         @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/orchestrator/lib/Config.ps1';     Outcome = 'held: fixed' }
         @{ Mode = 'auto'; Class = 'the fixed list';                       Path = '.github/checks/check-references.ps1';     Outcome = 'held: fixed' }
@@ -120,6 +123,28 @@ Describe 'Decision: the merge mode' {
         $found.Mode    | Should -BeExactly $Mode
         $found.Invalid | Should -BeExactly $Invalid
     }
+
+    It 'the settings file with <Case> holds the value "<Value>"' -ForEach @(
+        @{ Case = 'no file';                     Text = $null;                                     Value = '' }
+        @{ Case = 'comments only';               Text = "# MERGE_MODE=auto`n";                     Value = '' }
+        @{ Case = 'an empty value';              Text = "MERGE_MODE=`n";                           Value = '' }
+        @{ Case = 'another setting only';        Text = "OTHER=auto`n";                            Value = '' }
+        @{ Case = 'the setting, Windows lines';  Text = "# What merges`r`nMERGE_MODE = auto`r`n";  Value = 'auto' }
+        @{ Case = 'the setting twice';           Text = "MERGE_MODE=auto`nMERGE_MODE=manual`n";    Value = 'manual' }
+        @{ Case = 'a comment after the value';   Text = "MERGE_MODE=auto # fast`n";                Value = 'auto # fast' }
+    ) {
+        InModuleScope Orchestrator -Parameters @{ Text = $Text } { param($Text) Get-MergeModeSetting -Text $Text } | Should -BeExactly $Value
+    }
+
+    It 'the settings file is read, <Case>, at <Read>' -ForEach @(
+        @{ Case = 'in a run on the default branch';     Sha = 'abc'; Ref = 'refs/heads/main';      Read = 'abc' }
+        @{ Case = 'in a run started on another branch'; Sha = 'abc'; Ref = 'refs/heads/feature/1'; Read = 'main' }
+        @{ Case = 'in a run on a pull request';         Sha = 'abc'; Ref = 'refs/pull/2/merge';    Read = 'main' }
+        @{ Case = 'by hand';                            Sha = '';    Ref = '';                     Read = 'main' }
+    ) {
+        InModuleScope Orchestrator -Parameters @{ Sha = $Sha; Ref = $Ref } { param($Sha, $Ref) Get-MergeModeRef -Sha $Sha -Ref $Ref -DefaultBranch 'main' } |
+            Should -BeExactly $Read
+    }
 }
 
 Describe 'Decision: a changed project manifest' {
@@ -162,6 +187,7 @@ select = ["E", "F"]
         @{ Case = 'a removed package';          From = '"httpx>=0.28"'; To = '' }
         @{ Case = 'an added tool table';        Append = "`n[tool.pyright]`n"; Tools = 'pyright' }
         @{ Case = 'a changed value in a nested tool table'; From = '"E", "F"'; To = '"E"'; Tools = 'ruff' }
+        @{ Case = 'a changed tool table beside a copy of it in other case'; From = 'line-length = 88'; To = 'line-length = 200'; Append = "`n[tool.Ruff]`nline-length = 88`nlint = {select = [`"E`", `"F`"]}`n"; Tools = 'ruff Ruff' }
         @{ Case = 'a tool key named like a table property'; Append = "`n[tool.x]`nKeys = 1`nsafe = false`n"; Tools = 'x' }
         @{ Case = 'a removed tool value';       From = 'line-length = 88'; To = ''; Tools = 'ruff' }
         @{ Case = 'a comment and new formatting only'; From = '["E", "F"]'; To = "[`n  `"E`", # errors`n  `"F`",`n]" }

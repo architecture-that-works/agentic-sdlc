@@ -3,9 +3,9 @@
     MergeRules.ps1 — what merges without the owner: the merge mode, and what it makes of a
     changed path and of a changed project manifest.
 
-    The owner sets the mode once, in the repository variable MERGE_MODE (.env for a hand
-    run): `manual`, `controlled` or `auto` (guide: .github/orchestrator/README.md § What
-    merges without you). Ship decides the hold from these rules (stages/Ship.ps1), and plan
+    The owner sets the mode once, as MERGE_MODE in the committed file
+    .github/orchestrator.conf: `manual`, `controlled` or `auto` (guide:
+    .github/orchestrator/README.md § What merges without you). Ship decides the hold from these rules (stages/Ship.ps1), and plan
     and the commit step warn from the same ones, so they never announce another outcome.
 
     The path lists are settings (lib/Config.ps1), and who owns a path is answered beside the
@@ -15,6 +15,9 @@
 
 # The merge modes, strictest first.
 $MergeModes = @('manual', 'controlled', 'auto')
+
+# The project's committed settings file. In GovernancePaths, so only the owner merges a change to it.
+$MergeModeFile = '.github/orchestrator.conf'
 
 # Why a path waits for the owner, by reason name, in the order they are given: the words the
 # hold comment and the plan's proposal show. `manual` has none: it is said once, for the
@@ -39,8 +42,31 @@ function Get-MergeMode {
     return [pscustomobject]@{ Mode = 'manual'; Invalid = $value }
 }
 
-# The merge mode of this run, read from the environment when it is used.
-function Read-MergeMode { return Get-MergeMode -Raw "$env:MERGE_MODE" }
+# Decision: the raw MERGE_MODE value -Text (the settings file's text) holds, '' when the file is
+# missing or does not set it: one `KEY=value` line, `#` lines skipped; the last one wins.
+function Get-MergeModeSetting {
+    param([string]$Text = '')
+    $lines = [regex]::Matches($Text, '(?m)^[ \t]*MERGE_MODE[ \t]*=(.*)$')
+    if ($lines.Count -eq 0) { return '' }
+    return $lines[-1].Groups[1].Value.Trim()
+}
+
+# Decision: where the settings file is read: the commit this run started on (-Sha, when the run's
+# -Ref is the default branch), so a switch counts from the next run; else the default branch,
+# so no run started on another branch brings a mode of its own.
+function Get-MergeModeRef {
+    param([string]$Sha = '', [string]$Ref = '', [Parameter(Mandatory)][string]$DefaultBranch)
+    if ($Sha -and $Ref -ceq "refs/heads/$DefaultBranch") { return $Sha }
+    return $DefaultBranch
+}
+
+# The merge mode of this run, read over REST and never from the work tree, which an agent
+# writes. A missing file sets nothing; a failed read throws read_failed (Read-RepositoryFile).
+# GitHub lets no step replace GITHUB_SHA or GITHUB_REF.
+function Read-MergeMode {
+    $ref = Get-MergeModeRef -Sha "$env:GITHUB_SHA" -Ref "$env:GITHUB_REF" -DefaultBranch $KanbanDefaultBranch
+    return Get-MergeMode -Raw (Get-MergeModeSetting -Text (Read-RepositoryFile -Path $MergeModeFile -Ref $ref))
+}
 
 # Decision: the sentence that gives the mode as the reason everything waits; '' when -Mode
 # (Get-MergeMode) is not `manual`.
@@ -48,9 +74,9 @@ function Format-MergeModeReason {
     param([Parameter(Mandatory)]$Mode)
     if ($Mode.Invalid) {
         $valid = @($MergeModes | ForEach-Object { "``$_``" }) -join ', '
-        return "``MERGE_MODE`` is set to ``$($Mode.Invalid)``, which is none of $valid, so every pull request waits for you."
+        return "``MERGE_MODE`` is set to ``$($Mode.Invalid)``, which is none of $valid, so every pull request waits for you (``$MergeModeFile``)."
     }
-    if ($Mode.Mode -eq 'manual') { return '`MERGE_MODE` is `manual`, so every pull request waits for you.' }
+    if ($Mode.Mode -eq 'manual') { return "``MERGE_MODE`` is ``manual``, so every pull request waits for you (``$MergeModeFile``)." }
     return ''
 }
 
@@ -147,10 +173,10 @@ function Compare-ProjectManifest {
 
     $sides = @(foreach ($side in $Base, $Head) {
         $tables = Get-TableValue -Table $side.Manifest.Data -Keys 'tool'
-        $text   = @{}
+        $text   = [hashtable]::new([System.StringComparer]::Ordinal)   # TOML keys keep their case
         if ($tables -is [System.Collections.IDictionary]) { foreach ($key in $tables.PSBase.Keys) { $text["$key"] = ConvertTo-SortedJson -Value $tables[$key] } }
         $text
     })
-    $tools = @(@($sides[0].PSBase.Keys) + @($sides[1].PSBase.Keys) | Sort-Object -Unique | Where-Object { $sides[0][$_] -cne $sides[1][$_] })
+    $tools = @(@($sides[0].PSBase.Keys) + @($sides[1].PSBase.Keys) | Sort-Object -Unique -CaseSensitive | Where-Object { $sides[0][$_] -cne $sides[1][$_] })
     return [pscustomobject]@{ AddedPackages = $added; ChangedTools = $tools; Unparsable = $unparsable }
 }

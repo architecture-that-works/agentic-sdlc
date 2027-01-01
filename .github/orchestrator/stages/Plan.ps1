@@ -762,6 +762,7 @@ function Invoke-Plan {
         $schema = Get-StageSchema -Stage plan -Name Answer
 
         # Read here for the proposal note below, so a failed read costs no model call.
+        $mode       = Read-MergeMode
         $codeOwners = Read-RepositoryFile -Path '.github/CODEOWNERS' -Ref $KanbanDefaultBranch
     } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
@@ -788,7 +789,6 @@ function Invoke-Plan {
     # human:approval with the files and their diffstat named, and the owner merges or
     # rejects. Classified as ship classifies the PR (Get-PathHold), so the note never
     # promises another outcome.
-    $mode     = Read-MergeMode
     $proposed = @(Get-PathHold -Paths @($result.paths_to_modify) -Mode $mode.Mode -CodeOwners $codeOwners | Where-Object { $_.Waits })
 
     # Get-IssueState returns $null when the carrier cannot be parsed. Skip the write

@@ -282,20 +282,21 @@ owner comment on issue n, routed by the same rules as a comment on the issue (#5
 
 ### What merges without you
 
-You set once, per project, what merges without you: the repository variable `MERGE_MODE`.
+You set once, per project, what merges without you: `MERGE_MODE` in the committed file
+.github/orchestrator.conf.
 
 | `MERGE_MODE` | Merges by itself when CI and review pass | Waits for you at `human:approval` |
 |---|---|---|
 | `manual` | nothing | every pull request |
-| `controlled` (the default, also when the variable is not set) | changes inside `WritablePaths`: `src/`, `tests/`, `docs/`, `pyproject.toml`, `uv.lock` | the rest, plus `CONTEXT.md`, `.out-of-scope.md` and `docs/adr/`, and what waits in every mode |
+| `controlled` (the default, also when nothing is set) | changes inside `WritablePaths`: `src/`, `tests/`, `docs/`, `pyproject.toml`, `uv.lock` | the rest, plus `CONTEXT.md`, `.out-of-scope.md` and `docs/adr/`, and what waits in every mode |
 | `auto` | everything else | only what waits in every mode |
 
 **What waits in every mode:**
 
 - the fixed list, which sets the agent's own limits: `AGENTS.md`, `CLAUDE.md`, `TEMPLATE.md`,
   `SECURITY.md`, `.mcp.json`, `.claude/`, `.agents/skills/`, `.github/CODEOWNERS`,
-  `.github/allowed-web-domains.txt`, `.github/audit-accepted.txt`, `.github/workflows/`,
-  `.github/orchestrator/` and `.github/checks/`;
+  `.github/allowed-web-domains.txt`, `.github/audit-accepted.txt`, .github/orchestrator.conf,
+  `.github/workflows/`, `.github/orchestrator/` and `.github/checks/`;
 - every path with an owner in the default branch's `.github/CODEOWNERS`. This is your own list:
   add a line for a path you want to see. A catch-all `*` line holds every pull request;
 - a new package: any name that neither `pyproject.toml` nor `uv.lock` held before, one that another
@@ -309,14 +310,21 @@ You set once, per project, what merges without you: the repository variable `MER
 A moved file counts under its old and its new name. The hold comment names each file with its
 reason, each package and each tool table.
 
-**To switch**, run `gh variable set MERGE_MODE --body auto`, or use Settings → Secrets and
-variables → Actions → Variables. Write the value in lower case; any other value counts as
-`manual`, and the hold comment names it. No agent can change it: the orchestrator's App has no
-permission for variables, and a template update never touches it. A hand run reads the same name
-from `.env`.
+**To switch**, change one line in .github/orchestrator.conf and merge it to the default branch:
 
-- **A switch counts from the next run.** A run keeps the mode it started with. To stop a build
-  that is running, add `human:approval` to its issue or cancel the run.
+```ini
+MERGE_MODE=auto
+```
+
+Write the value in lower case with nothing behind it; any other value counts as `manual`, and the
+hold comment names it. A project without the file has `controlled`; add the file to choose another
+mode. No agent can switch it: the file is on the fixed list, so only you merge a change to it, and
+a run reads it from the default branch, never from a pull request. A hand run reads the same file,
+and a template update never touches it. A new project starts with the template's copy.
+
+- **A switch counts from the next run.** A run keeps the mode of the commit it was started on,
+  also when it waited in the queue first. To stop a build that is running, add `human:approval`
+  to its issue or cancel the run.
 - **A pull request already held stays held.** You merge it; the new mode counts for the next ones.
 - **A project from before the modes that moves to `auto`** still has `CONTEXT.md`,
   `.out-of-scope.md` and `docs/adr/` in its `.github/CODEOWNERS`, so they keep waiting. Open an
@@ -531,7 +539,8 @@ the file gives for `.github/CODEOWNERS` itself, and the pull request lists each 
 the file gives no owner for itself, nothing is added and `check-codeowners.ps1` names the path.
 
 Everything else stays the project's own, and those lines are all the update adds to it: its `README.md`, `CONTEXT.md`,
-`.github/allowed-web-domains.txt`, `.github/CODEOWNERS`, `pyproject.toml`, `uv.lock`, `src/`,
+`.github/allowed-web-domains.txt`, .github/orchestrator.conf, `.github/CODEOWNERS`,
+`pyproject.toml`, `uv.lock`, `src/`,
 `tests/app/` and the rest. The one map of the template-owned files is `TEMPLATE.md`, which
 arrives with the update like any template-owned file; `CONTEXT.md` is your own map, and the
 Command never writes it. When your `CONTEXT.md` still holds template rows (from before

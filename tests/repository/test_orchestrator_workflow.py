@@ -531,33 +531,6 @@ def test_the_board_token_reaches_exactly_the_steps_that_can_reach_the_board():
     assert code.count("secrets.GH_BOARD_TOKEN") == len(holders)
 
 
-def test_the_merge_mode_reaches_exactly_the_steps_that_plan_commit_or_ship():
-    """MERGE_MODE is set on the step itself, so nothing an earlier step wrote to the job's
-    environment replaces it, and on no other step, job or the workflow (#743)."""
-    line = "\n          MERGE_MODE: ${{ vars.MERGE_MODE }}\n"
-    holders = [
-        (name, step.splitlines()[0].split("- name: ")[-1])
-        for name in (*JOBS, RELAY)
-        for step in _steps(_job(name))
-        if line in step
-    ]
-    assert sorted(holders) == sorted(
-        [
-            (
-                "refine",
-                "Refine (refine → architect → plan → grant agent:backlog when ready)",
-            ),
-            ("comment", "Route comment"),
-            ("pr-feedback", "Route the feedback"),
-            ("implement", "Run implement → review loop → ship"),
-            ("implement", "Drain remaining backlog"),
-            ("ship", "Ship"),
-        ]
-    )
-    code = without_comments(WORKFLOW.read_text(encoding="utf-8"))
-    assert code.count("MERGE_MODE") == 2 * len(holders)
-
-
 def test_no_step_reads_a_stored_github_token():
     """Every call to GitHub takes the job's App token: no step reads GH_TOKEN from the
     secrets, and every GH_TOKEN and credentialed checkout reads a token step's output,

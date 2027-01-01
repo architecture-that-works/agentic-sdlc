@@ -1379,7 +1379,7 @@ Describe 'Refine journey' {
         @{ Mode = 'auto';   Waits = @('.github/workflows/ci.yml') }
         @{ Mode = 'manual'; Waits = @('src/main.py', 'README.md', '.github/workflows/ci.yml') }
     ) {
-        $env:MERGE_MODE = $Mode
+        $null = Push-RemoteCommit -Repo $script:repo -Branch main -Message 'chore: set the merge mode' -Files @{ '.github/orchestrator.conf' = "MERGE_MODE=$Mode`n" }
         Add-FakeIssue -Number 16 -Title 'Run the orchestrator on a schedule' -Body (New-IssueBody)
         Add-RefineEstimate
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)

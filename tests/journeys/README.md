@@ -205,7 +205,7 @@ with no Pester run, Install-FakeGitHub takes `-NoPester`.
 reads no file: the one reader of `.env` is `.github/orchestrator/Settings.ps1`, which only the
 Commands a person runs dot-source; the module loader never loads it. The module reads the board's settings from the process
 environment when it uses them, so Start-Journey clears every `KANBAN_*` variable of the
-machine (and the CI run id and job summary), forgets the board an earlier journey read, and
+machine (and the CI run id, commit, ref and job summary), forgets the board an earlier journey read, and
 Stop-Journey puts them back. The run context is read from the environment each time, so
 Start-Journey also points `GITHUB_REPOSITORY` and `GITHUB_DEFAULT_BRANCH` at the fake
 GitHub's repository. A journey or table that needs a board states it:

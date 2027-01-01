@@ -277,11 +277,12 @@ recommends a personal access token and names the kind and scopes below.
 The agent's authority is bounded at the **merge**, not at the keystroke. It may propose a
 change to almost anything; only a human decides what reaches the default branch.
 
-- **What may merge without a human** is the owner's setting, the repository variable `MERGE_MODE`:
+- **What may merge without a human** is the owner's setting, `MERGE_MODE` in `.github/orchestrator.conf`:
   `manual` (nothing), `controlled` (the default: changes inside `WritablePaths`, bar
   `ControlledPaths`) or `auto` (everything but what waits in every mode). A wrong value counts as
-  `manual`. No agent can change it: the App has no permission for variables (§ GitHub App), and the
-  workflow sets it on each step that uses it, so nothing an agent wrote to the job replaces it.
+  `manual`. No agent can change it: the file is in `GovernancePaths`, so only the owner merges a
+  change to it, and ship reads it over GitHub's API from the default branch, at the commit the run
+  started on — never from the pull request or the work tree an agent writes.
 - **What waits in every mode:** `GovernancePaths`, the files that define the agent's own limits;
   every path with an owner in the default branch's `.github/CODEOWNERS`; a new package; a changed
   `[tool.*]` table; and a file on the denylist below. The lists are in `$OrchestratorConfig` in
@@ -297,15 +298,15 @@ change to almost anything; only a human decides what reaches the default branch.
 - **Everything else is a proposal.** `Invoke-CommitAndPR` commits it like any other change, and
   `Invoke-Ship` then holds the PR at `human:approval` with every file that waits listed, each with
   its reason and diffstat, and anything that alters the agent's own boundary (`lib/Config.ps1`,
-  `lib/MergeRules.ps1`, `.github/CODEOWNERS`, `.github/workflows/`) flagged explicitly.
-  Merging the PR is the approval; closing it is the rejection.
+  `lib/MergeRules.ps1`, `.github/orchestrator.conf`, `.github/CODEOWNERS`, `.github/workflows/`)
+  flagged explicitly. Merging the PR is the approval; closing it is the rejection.
 - **The one absolute bar:** the name denylist — `.env`, `.env.*` (but `.env.example`), `*.key`,
   `*.pem`, `*.pfx`, `*secret*`, `*credential*` — is unstaged from the index by
   `Invoke-CommitAndPR` whatever else happens. A file on it that reaches a PR another way, in a
   commit the agent made itself, holds that PR in every mode.
 - **Fail-safe:** a wrong mode holds everything, and so does an empty `WritablePaths` in
-  `controlled`; a manifest that cannot be parsed holds its PR, and a `CODEOWNERS` that cannot be
-  read ends the run with nothing merged.
+  `controlled`; a manifest that cannot be parsed holds its PR, and a `CODEOWNERS` or
+  `.github/orchestrator.conf` that cannot be read ends the run with nothing merged.
 
 **Accepted risk (#285):** because the agent can propose changes to `.github/`, a single PR
 could in principle weaken the merge rules, a CI workflow and `CODEOWNERS` at once.

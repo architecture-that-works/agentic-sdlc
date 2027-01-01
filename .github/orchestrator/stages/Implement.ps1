@@ -611,11 +611,13 @@ function Invoke-CommitAndPR {
     $changedPaths = @(Get-PorcelainPaths -Lines @(git status --porcelain 2>&1))
 
     # Only the early warning: ship classifies the PR's own diff again, by the same rule. The
-    # code owners come from the fetched default branch with local git, so a sign-in GitHub
-    # refuses cannot stop the commit.
+    # merge mode and the code owners come from the fetched default branch with local git, so a
+    # sign-in GitHub refuses cannot stop the commit.
     $codeOwners = git show "origin/${KanbanDefaultBranch}:.github/CODEOWNERS" 2>$null | Out-String
+    $settings   = git show "origin/${KanbanDefaultBranch}:$MergeModeFile" 2>$null | Out-String
     $global:LASTEXITCODE = 0
-    $waiting = @(Get-PathHold -Paths $changedPaths -Mode (Read-MergeMode).Mode -CodeOwners $codeOwners | Where-Object { $_.Waits })
+    $mode    = Get-MergeMode -Raw (Get-MergeModeSetting -Text $settings)
+    $waiting = @(Get-PathHold -Paths $changedPaths -Mode $mode.Mode -CodeOwners $codeOwners | Where-Object { $_.Waits })
     if ($waiting.Count -gt 0) {
         Write-Log "  $($waiting.Count) changed path(s) wait for the owner — the PR will be held for approval." -Color Yellow
         foreach ($p in $waiting) { Write-Log "    held: $($p.Path) ($($p.Reasons -join ', '))" -Color DarkGray }
