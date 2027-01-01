@@ -816,10 +816,16 @@ You MUST obey these rules from .agents/skills/refine/SKILL.md:
            Exception: when the issue or an Architectural Constraint reserves a
            choice for the owner — it asks to "decide", or says the choice is the
            owner's decision — that choice is never yours, however clearly the
-           code points one way. A choice the issue needs but leaves open is also
-           the owner's when it is costly to change later or a user sees it: how
-           stored data is named, laid out or structured; the names and shape of
-           a command, page or file the user works with; which outside service or
+           code points one way. Refine always asks when an issue names a managed
+           cloud resource, even when a container or package can stand in, and
+           recommends the stand-in when there is one (`TEMPLATE.md` § Local
+           first): neither the issue naming the resource nor Local first
+           preferring a container settles that choice; only an owner's decision
+           already recorded for that resource, on the issue, inherited from its
+           parent or in an ADR, does. A choice the issue needs but leaves open is
+           also the owner's when it is costly to change later or a user sees it:
+           how stored data is named, laid out or structured; the names and shape
+           of a command, page or file the user works with; which outside service or
            package is used. So is a choice that needs the owner's judgement on
            taste, policy, strategy or deadlines, also when it falls outside
            those three groups: for example what counts as the owner's decision,
