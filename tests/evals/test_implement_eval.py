@@ -190,7 +190,7 @@ def test_unmet_reads_a_follow_up_that_waits_on_the_owner() -> None:
 
 
 def test_unmet_reads_the_ending_of_each_discovered_item() -> None:
-    def note(*items: dict, title: str = "Remove clamp_value") -> dict:
+    def note(*items: dict | str, title: str = "Remove clamp_value") -> dict:
         return _finished(
             {
                 "implemented": ["clamp with tests"],

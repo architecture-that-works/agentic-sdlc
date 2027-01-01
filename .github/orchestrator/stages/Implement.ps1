@@ -345,7 +345,7 @@ ${ConflictInstructions}INSTRUCTIONS:
    row and the reason; review accepts or rejects that reason. A fault you discover on the way is
    fixed in this change when the implement skill's § What you discover says so.
 4. Follow all conventions in AGENTS.md. The skill files in ``.agents/skills/`` are your constraint documents — locate the relevant skill via the Skills index in AGENTS.md, then read its SKILL.md (and REFERENCE.md / EXAMPLES.md if linked) before implementing.
-5. After implementation run the tests of what you changed (a test, a test file or a folder) with ``uv run pytest <target>``, and run ``uv run ruff check``. Do not run the whole suite: the orchestrator runs it after you finish.
+5. After implementation run the tests of what you changed (a test, a test file or a folder) with ``uv run pytest <target>``, and run ``uv run ruff check``, ``uv run ruff format --check`` and ``uv run pyright``, which CI requires too. Do not run the whole suite: the orchestrator runs it after you finish.
 6. If the tests you ran fail, diagnose and fix the root cause before stopping.
 7. Do NOT commit any changes — only implement.
 8. Your answer is your closing note, checked against ``.agents/skills/implement/answer.schema.json``,
