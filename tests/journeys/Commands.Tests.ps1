@@ -4,7 +4,7 @@
     .github/orchestrator/: orchestrator.ps1 (its four modes — refine, implement, retry,
     reconcile — each shown reaching the module function it starts, and the implement
     picker offering only the issues an implement run may start from), setup (the board it is given or creates, its lanes,
-    its ids to .env and the Actions variables, the labels, the code owners — asking
+    its ids to the Actions variables, the labels, the code owners — asking
     nothing) and protect (branch rules and merge settings, then their verification).
 
     A project is a repository created from the template on GitHub: the project journeys
@@ -36,7 +36,7 @@
     Each Command runs in-process with the call operator against the fake GitHub, on the
     journey's temporary repository (-Root), and the journey asserts what the owner sees:
     the issues and the board, the files the Command wrote, the repository's settings,
-    the lines it printed and its exit code. No Command reads this repository's own .env.
+    the lines it printed and its exit code. No Command reads a .env.
     With no GITHUB_REPOSITORY, setup, protect, update and start act on the repository they
     belong to or -Root names, from outside any repository and from inside another one.
 #>
@@ -62,8 +62,9 @@ BeforeAll {
     # Runs one Command of the journey's working tree on that tree's own module, in a
     # PowerShell process of its own: the module this run has loaded holds today's settings
     # and must stay as it is. The process stands today's fake GitHub in front of gh, seeded
-    # with the journey's; what the Command did to it comes back into the journey's. Returns
-    # what Invoke-Command does, with RequiredChecks as that tree's module has them.
+    # with the journey's and its other repositories; what the Command did to it comes back into
+    # the journey's. Returns what Invoke-Command does, with RequiredChecks as that tree's module
+    # has them.
     # With -From the Command runs as a person starts it in that folder: no -Root, no
     # GITHUB_REPOSITORY or GITHUB_DEFAULT_BRANCH, and the module not imported yet.
     # `orchestrator refine` then runs from -RefineFrom in the same process: Refine is its
@@ -76,6 +77,7 @@ BeforeAll {
         $fake = $global:FakeGitHub
         $state = @{}
         foreach ($key in 'Repo', 'DefaultBranch', 'Remote', 'Journey', 'Login', 'RepoSettings', 'TemplateRuns', 'TemplateReleases', 'PullRequests') { $state[$key] = $fake[$key] }
+        $state.Repos = @($fake.Repos.Values | ForEach-Object { @{ Slug = $_.Repo; Remote = $_.Remote; DefaultBranch = $_.DefaultBranch } })
         Set-Content -LiteralPath $file.State -Value ($state | ConvertTo-Json -Depth 8) -Encoding utf8NoBOM
         Set-Content -LiteralPath $file.Script -Encoding utf8NoBOM -Value @'
 param([string]$Name, [string]$Root, [string]$Fake, [string]$State, [string]$Result, [string]$From = '', [string]$RefineFrom = '')
@@ -87,6 +89,7 @@ $start = Get-Content -LiteralPath $State -Raw | ConvertFrom-Json -AsHashtable
 $github = New-FakeGitHub -Remote $start.Remote -Journey $start.Journey -Login $start.Login
 foreach ($key in 'Repo', 'DefaultBranch', 'RepoSettings', 'TemplateRuns', 'TemplateReleases') { $github[$key] = $start[$key] }
 foreach ($pr in $start.PullRequests) { $github.PullRequests.Add([pscustomobject]$pr) }
+foreach ($other in $start.Repos) { $null = Add-FakeRepository @other }
 Install-FakeGitHub -NoPester
 function Invoke-Command {
 __INVOKE_COMMAND__
@@ -191,7 +194,7 @@ Describe 'Command journey: orchestrator' {
     AfterEach { Stop-Journey $script:repo }
 
     BeforeEach {
-        $script:repo = Start-Journey -Name 'Commands: orchestrator' -Files @{ '.env' = "KANBAN_RUNNER_PROFILE=hosted`n" }
+        $script:repo = Start-Journey -Name 'Commands: orchestrator'
         # The module functions each mode starts: the journeys that follow them are
         # Refine, Build and Recovery; here only that the mode reaches them.
         Mock Invoke-Orchestration { $true }
@@ -211,12 +214,11 @@ Describe 'Command journey: orchestrator' {
         @{ Mode = 'reconcile'; Shown = '-WhatIf';   Function = 'Invoke-Reconciliation'; Arguments = @{ WhatIf = $true }
            Filter = { [bool]$WhatIf } }
     ) {
-        $run = Invoke-Command orchestrator -Arguments (@{ Mode = $Mode; Root = $script:repo.Work } + $Arguments)
+        $run = Invoke-Command orchestrator -Arguments (@{ Mode = $Mode } + $Arguments)
 
         $run.Exit | Should -Be 0 -Because $run.Output
         Should -Invoke $Function -Times 1 -Exactly -ParameterFilter $Filter
-        # .env is read from -Root, and the Command sets no label itself.
-        $env:KANBAN_RUNNER_PROFILE | Should -Be 'hosted'
+        # The Command sets no label itself.
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
         Assert-FakeGitHubClean
     }
@@ -229,7 +231,7 @@ Describe 'Command journey: orchestrator' {
         Add-FakeIssue -Number 7 -Title 'Closed idea' -State 'CLOSED'
         Mock Invoke-Orchestration { $IssueNumber -eq 3 }
 
-        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'refine'; Root = $script:repo.Work }
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'refine' }
 
         $run.Exit | Should -Be 0 -Because $run.Output
         # human:decision is no agent:* label: its owner's reply is judged.
@@ -254,7 +256,7 @@ Describe 'Command journey: orchestrator' {
         Add-FakeIssue -Number 19 -Title 'Closed queued' -Labels @('agent:backlog') -State 'CLOSED'
         Mock Read-Host { '2' }
 
-        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'implement'; Root = $script:repo.Work }
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'implement' }
 
         $run.Exit | Should -Be 0 -Because $run.Output
         $offered = @([regex]::Matches($run.Output, '(?m)^\s+\d+\. #(\d+)') | ForEach-Object { [int]$_.Groups[1].Value })
@@ -270,7 +272,7 @@ Describe 'Command journey: orchestrator' {
         Add-FakeIssue -Number 12 -Title 'Failed' -Labels @('agent:failed')
         Mock Read-Host { throw 'the picker must not ask' }
 
-        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'implement'; Root = $script:repo.Work }
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'implement' }
 
         $run.Exit | Should -Be 0 -Because $run.Output
         Should -Invoke Invoke-Orchestration -Times 0 -Exactly
@@ -280,7 +282,7 @@ Describe 'Command journey: orchestrator' {
         Add-FakeIssue -Number 10 -Title 'Queued' -Labels @('agent:backlog')
         Mock Read-Host { '7' }
 
-        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'implement'; Root = $script:repo.Work }
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'implement' }
 
         $run.Exit | Should -Be 1
         $run.Error | Should -Match "Invalid selection '7'"
@@ -288,7 +290,7 @@ Describe 'Command journey: orchestrator' {
     }
 
     It 'retry without an issue stops with its usage, and starts nothing' {
-        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'retry'; Root = $script:repo.Work }
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'retry' }
 
         $run.Exit | Should -Be 1
         $run.Error | Should -Match '-Issue is required\. Usage: pwsh -NoProfile -File \.github/orchestrator/orchestrator\.ps1 retry -Issue N'
@@ -298,40 +300,104 @@ Describe 'Command journey: orchestrator' {
     It 'retry stops when the issue could not be resumed' {
         Mock Restart-Issue { $null }
 
-        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'retry'; Issue = 25; Root = $script:repo.Work }
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'retry'; Issue = 25 }
 
         $run.Exit | Should -Be 1
         $run.Error | Should -Match 'Could not resume issue #25'
     }
 
-    It 'the module loads no Settings Library: only the Command reads .env' {
-        $module = Join-Path $script:Commands 'Orchestrator.psm1'
-        $files  = @($module) + @('lib', 'stages', 'engines' | ForEach-Object {
-            Get-ChildItem -LiteralPath (Join-Path $script:Commands $_) -Recurse -File -Filter '*.ps1' | ForEach-Object FullName })
-        @(Select-String -LiteralPath $files -Pattern 'Import-Settings|^\s*\.\s.*Settings\.ps1') | Should -BeNullOrEmpty
-        & (Get-Module Orchestrator) { Get-Command Import-Settings -ErrorAction SilentlyContinue } | Should -BeNullOrEmpty
+    It 'takes the board and the App''s slug from the repository''s Actions variables before the mode starts, its own over the organization''s, and nothing from .env or the terminal' {
+        $board = Get-FakeBoardSettings
+        $own   = @('KANBAN_PROJECT_NUMBER', 'KANBAN_PROJECT_OWNER', 'KANBAN_PROJECT_ID')
+        foreach ($name in $board.Keys) {
+            if ($name -in $own) { $global:FakeGitHub.Variables[$name] = $board[$name] } else { $global:FakeGitHub.OrgVariables[$name] = $board[$name] }
+        }
+        $global:FakeGitHub.OrgVariables['KANBAN_PROJECT_NUMBER'] = '99'
+        $global:FakeGitHub.OrgVariables['GH_APP_SLUG'] = 'acme-orchestrator'
+        $global:FakeGitHub.Variables['KANBAN_RUNNER_PROFILE'] = 'hosted'
+        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), "KANBAN_PROJECT_NUMBER=7`nGH_APP_SLUG=from-file`nAPI_TOKEN=secret`n")
+        $env:KANBAN_PROJECT_OWNER = 'from-the-terminal'
+        $global:JourneySeen = $null
+        Mock Invoke-Orchestration { $global:JourneySeen = [Environment]::GetEnvironmentVariables('Process'); $true }
+
+        Push-Location -LiteralPath $script:repo.Work
+        try { $run = Invoke-Command orchestrator -Arguments @{ Mode = 'refine'; Issue = 87 } } finally { Pop-Location }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        foreach ($name in $board.Keys) { $global:JourneySeen[$name] | Should -Be $board[$name] -Because $name }
+        $global:JourneySeen['GH_APP_SLUG'] | Should -Be 'acme-orchestrator'
+        $global:JourneySeen.Contains('KANBAN_RUNNER_PROFILE') | Should -BeFalse -Because 'no script reads it: the workflow does'
+        $global:JourneySeen.Contains('API_TOKEN') | Should -BeFalse
+        Assert-FakeGitHubClean
+    }
+
+    It 'with no variable set runs with no board and no slug, clearing what the terminal held' {
+        $env:KANBAN_PROJECT_NUMBER = '7'
+        $env:GH_APP_SLUG = 'from-the-terminal'
+        # A user's repository has no organization whose variables could be listed.
+        $global:FakeGitHub.OwnerTypes['octo'] = 'User'
+
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'refine'; Issue = 87 }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $env:KANBAN_PROJECT_NUMBER | Should -BeNullOrEmpty
+        $env:GH_APP_SLUG | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
+    }
+
+    It 'stops before the mode starts when <Listing> cannot be read' -ForEach @(
+        @{ Listing = 'the repository''s variables';   Match = '/actions/variables' }
+        @{ Listing = 'the organization''s variables'; Match = '/actions/organization-variables' }
+    ) {
+        Set-FakeGhFailure -Match $Match -Times 99
+
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'refine'; Issue = 87 }
+
+        $run.Exit | Should -Be 1
+        $run.Error | Should -Match 'Actions variables'
+        $run.Error | Should -Match 'HTTP 503'
+        Should -Invoke Invoke-Orchestration -Times 0 -Exactly
+    }
+
+    It 'on GitHub Actions keeps the settings the workflow passed and reads no variable' {
+        $env:GITHUB_ACTIONS = 'true'
+        $env:KANBAN_PROJECT_NUMBER = '5'
+        $env:GH_APP_SLUG = 'from-the-sign-in'
+
+        $run = Invoke-Command orchestrator -Arguments @{ Mode = 'refine'; Issue = 87 }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $env:KANBAN_PROJECT_NUMBER | Should -Be '5'
+        $env:GH_APP_SLUG | Should -Be 'from-the-sign-in'
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like '*variables*' }) | Should -BeNullOrEmpty
+    }
+
+    It 'no Command and no file of the module reads .env' {
+        $files = @(Get-ChildItem -LiteralPath $script:Commands -Recurse -File | Where-Object Extension -in '.ps1', '.psm1', '.psd1' | ForEach-Object FullName)
+        $files.Count | Should -BeGreaterThan 20
+        $code = foreach ($file in $files) {
+            $tokens = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($file, [ref]$tokens, [ref]$null)
+            $tokens | Where-Object { $_.Text -match '^["'']?(\S*[/\\])?\.env["'']?$' } | ForEach-Object { Split-Path $file -Leaf }
+        }
+        @($code) | Should -Be @('Config.ps1') -Because 'the secrets denylist names the file and reads nothing'
     }
 }
 
 Describe 'Command journey: setup' {
     AfterEach { Stop-Journey $script:repo }
 
-    It 'writes the board''s ids to .env and the Actions variables, the base labels and the code owners' {
-        $script:repo = Start-Journey -Name 'Commands: setup' -Files @{ '.env' = "# the owner's settings`nPORT=8000`nKANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+    It 'writes the board''s ids to the Actions variables and no .env, the base labels and the code owners' {
+        $script:repo = Start-Journey -Name 'Commands: setup'
+        Set-FakeBoardVariables
         $global:FakeGitHub.BoardsAhead = 30   # more than gh lists without a limit
 
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
 
         $run.Exit | Should -Be 0 -Because $run.Output
         $board = Get-FakeBoardSettings
-        $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
-        foreach ($key in $board.Keys) {
-            $written | Should -Contain "$key=$($board[$key])"
-            $global:FakeGitHub.Variables[$key] | Should -Be $board[$key]
-        }
-        # What the owner wrote stays.
-        $written | Should -Contain '# the owner''s settings'
-        $written | Should -Contain 'PORT=8000'
+        foreach ($key in $board.Keys) { $global:FakeGitHub.Variables[$key] | Should -Be $board[$key] -Because $key }
+        Test-Path -LiteralPath (Join-Path $script:repo.Work '.env') | Should -BeFalse
         $global:FakeGitHub.Variables['KANBAN_RUNNER_PROFILE'] | Should -Be 'hosted'
         foreach ($label in Get-StateLabelTable) {
             $global:FakeGitHub.RepoLabels[$label.Name].Color | Should -Be $label.Color
@@ -348,8 +414,8 @@ Describe 'Command journey: setup' {
         Assert-FakeGitHubClean
     }
 
-    It 'creates a board named after the repository when .env names none, adds the lanes, and asks nothing' {
-        $script:repo = Start-Journey -Name 'Commands: setup without a board' -Files @{ '.env' = "PORT=8000`nKANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n" }
+    It 'creates a board named after the repository when no variable names one, with no .env, adds the lanes, and asks nothing' {
+        $script:repo = Start-Journey -Name 'Commands: setup without a board'
         $global:FakeGitHub.Project = $null
         Mock Read-Host { throw 'setup waited for input' }
         $owner, $name = $global:FakeGitHub.Repo -split '/', 2
@@ -361,13 +427,12 @@ Describe 'Command journey: setup' {
         $global:FakeGitHub.Project.Title | Should -Be $name
         @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project *' })[0] | Should -Be "gh project create --owner $owner --title $name --format json"
         $board = Get-FakeBoardSettings
-        $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
-        foreach ($key in $board.Keys) {
-            $written | Should -Contain "$key=$($board[$key])"
-            $global:FakeGitHub.Variables[$key] | Should -Be $board[$key]
-        }
-        @($written | Where-Object { $_ -like 'KANBAN_PROJECT_NUMBER=*' }) | Should -Be @("KANBAN_PROJECT_NUMBER=$($global:FakeGitHub.Project.Number)")
-        $written | Should -Contain 'PORT=8000'
+        foreach ($key in $board.Keys) { $global:FakeGitHub.Variables[$key] | Should -Be $board[$key] -Because $key }
+        $calls = @($global:FakeGitHub.Calls)
+        $made  = [Array]::FindIndex([string[]]$calls, [Predicate[string]] { $args[0] -like 'gh project create *' })
+        $calls[$made + 1] | Should -BeLike 'gh variable set KANBAN_PROJECT_NUMBER *' -Because 'the board is recorded before any other step can fail'
+        $calls[$made + 2] | Should -BeLike 'gh variable set KANBAN_PROJECT_OWNER *'
+        Test-Path -LiteralPath (Join-Path $script:repo.Work '.env') | Should -BeFalse
         $status = $global:FakeGitHub.Project.Fields | Where-Object name -eq 'Status'
         @($status.options.name) | Should -Be (@('Todo', 'In Progress', 'Done') + @((Get-LaneVariables).Keys)) -Because 'GitHub''s own options stay, and the lanes are added after them'
         @($global:FakeGitHub.Project.Fields.name) | Should -Contain 'Estimate'
@@ -375,7 +440,7 @@ Describe 'Command journey: setup' {
         Should -Invoke Read-Host -Times 0 -Exactly
         Assert-FakeGitHubClean
 
-        # A second run reads the board it made from .env and uses it.
+        # A second run reads the board it made from the variables and uses it.
         $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
         $again.Exit | Should -Be 0 -Because $again.Output
         @($global:FakeGitHub.Changes | Where-Object { $_ -eq "board $name created" }) | Should -HaveCount 1
@@ -383,7 +448,8 @@ Describe 'Command journey: setup' {
     }
 
     It 'adds the lanes a board with lane names of its own lacks, keeps its other options as they are, and asks nothing' {
-        $script:repo = Start-Journey -Name 'Commands: setup with other lane names' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name 'Commands: setup with other lane names'
+        Set-FakeBoardVariables
         $global:FakeGitHub.Project = New-FakeProject -Status @('Todo', 'Doing', 'Done', 'Review')
         $before = @(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Status').options | ForEach-Object { $_.PSObject.Copy() })
         Mock Read-Host { throw 'setup waited for input' }
@@ -399,11 +465,9 @@ Describe 'Command journey: setup' {
             $kept.color | Should -Be $old.color
             $kept.description | Should -Be $old.description
         }
-        $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
-        $written | Should -Contain 'KANBAN_OPT_REVIEW=OPT_status_Review' -Because 'the board''s own Review option is the Review lane'
+        $global:FakeGitHub.Variables['KANBAN_OPT_REVIEW'] | Should -Be 'OPT_status_Review' -Because 'the board''s own Review option is the Review lane'
         $board = Get-FakeBoardSettings
         foreach ($variable in (Get-LaneVariables).Values) {
-            $written | Should -Contain "$variable=$($board[$variable])"
             $global:FakeGitHub.Variables[$variable] | Should -Be $board[$variable]
         }
         @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board option * added' }) | Should -Be @('board option Backlog added', 'board option Implementing added', 'board option Shipped added')
@@ -412,7 +476,8 @@ Describe 'Command journey: setup' {
     }
 
     It 'deletes every label outside the state labels but Dependabot''s, names each, and deletes nothing on a second run' {
-        $script:repo = Start-Journey -Name 'Commands: setup deletes stray labels' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name 'Commands: setup deletes stray labels'
+        Set-FakeBoardVariables
         $github = @('bug', 'documentation', 'duplicate', 'enhancement', 'good first issue', 'help wanted', 'invalid', 'question', 'wontfix')
         $dependabot = @('dependencies', 'docker', 'python:uv')
         foreach ($name in @($github) + @($dependabot) + @('planning') + @((Get-StateLabelTable).Name)) {
@@ -438,7 +503,8 @@ Describe 'Command journey: setup' {
     }
 
     It 'keeps dependencies with no Dependabot pull request, and deletes a Dependabot-like label no Dependabot pull request carries' {
-        $script:repo = Start-Journey -Name 'Commands: setup keeps dependencies' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name 'Commands: setup keeps dependencies'
+        Set-FakeBoardVariables
         foreach ($name in 'dependencies', 'docker') { $global:FakeGitHub.RepoLabels[$name] = @{ Color = 'ededed'; Description = '' } }
         $null = Add-FakePullRequest -Number 72 -Head 'feature/9-docker' -Labels @('docker')
 
@@ -452,7 +518,8 @@ Describe 'Command journey: setup' {
     }
 
     It 'warns naming a label it fails to delete, deletes the rest, and finishes' {
-        $script:repo = Start-Journey -Name 'Commands: setup fails a delete' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name 'Commands: setup fails a delete'
+        Set-FakeBoardVariables
         foreach ($name in 'bug', 'good first issue') { $global:FakeGitHub.RepoLabels[$name] = @{ Color = 'ededed'; Description = '' } }
         Set-FakeGhFailure -Match '--method DELETE repos/[^ ]+/labels/bug$' -Message 'gh: Server Error (HTTP 502)'
 
@@ -469,7 +536,8 @@ Describe 'Command journey: setup' {
         @{ What = 'the repository''s labels'; Match = 'api repos/[^ ]+/labels --paginate' }
         @{ What = 'Dependabot''s pull requests'; Match = 'api repos/[^ ]+/pulls\?state=all' }
     ) {
-        $script:repo = Start-Journey -Name "Commands: setup cannot read $What" -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name "Commands: setup cannot read $What"
+        Set-FakeBoardVariables
         foreach ($name in 'bug', 'docker') { $global:FakeGitHub.RepoLabels[$name] = @{ Color = 'ededed'; Description = '' } }
         Set-FakeGhFailure -Match $Match -Message 'gh: Server Error (HTTP 502)'
 
@@ -483,7 +551,8 @@ Describe 'Command journey: setup' {
     }
 
     It 'writes no code-owners file when it cannot read the GitHub login' {
-        $script:repo = Start-Journey -Name 'Commands: setup without a login' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name 'Commands: setup without a login'
+        Set-FakeBoardVariables
         $global:FakeGitHub.Login = ''
 
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
@@ -493,7 +562,8 @@ Describe 'Command journey: setup' {
     }
 
     It 'creates the Estimate and Priority fields a board lacks, Priority with the four values P1 to P4, and writes their ids' {
-        $script:repo = Start-Journey -Name 'Commands: setup creates fields' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name 'Commands: setup creates fields'
+        Set-FakeBoardVariables
         $global:FakeGitHub.Project = New-FakeProject -Fields @($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Status')
 
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
@@ -501,36 +571,32 @@ Describe 'Command journey: setup' {
         $run.Exit | Should -Be 0 -Because $run.Output
         @($global:FakeGitHub.Project.Fields.name) | Should -Be @('Status', 'Estimate', 'Priority')
         @(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Priority').options.name) | Should -Be @('P1', 'P2', 'P3', 'P4')
-        $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
-        $written | Should -Contain 'KANBAN_ESTIMATE_FIELD_ID=FIELD_estimate'
+        $global:FakeGitHub.Variables['KANBAN_ESTIMATE_FIELD_ID'] | Should -Be 'FIELD_estimate'
         foreach ($p in 'P1', 'P2', 'P3', 'P4') {
-            $written | Should -Contain "KANBAN_PRIORITY_OPT_$p=OPT_priority_$p"
             $global:FakeGitHub.Variables["KANBAN_PRIORITY_OPT_$p"] | Should -Be "OPT_priority_$p"
         }
-        @($written | Where-Object { $_ -like 'KANBAN_PRIORITY_OPT_P0=*' }) | Should -BeNullOrEmpty
+        $global:FakeGitHub.Variables.Contains('KANBAN_PRIORITY_OPT_P0') | Should -BeFalse
         Assert-FakeGitHubClean
     }
 
     It 'keeps the P0 option of a board''s existing Priority field, and writes no variable for it' {
-        $script:repo = Start-Journey -Name 'Commands: setup keeps a P0 option' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name 'Commands: setup keeps a P0 option'
+        Set-FakeBoardVariables
         $global:FakeGitHub.Project = New-FakeProject -Priority @('P0', 'P1', 'P2', 'P3', 'P4')
 
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
 
         $run.Exit | Should -Be 0 -Because $run.Output
         @(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Priority').options.name) | Should -Be @('P0', 'P1', 'P2', 'P3', 'P4')
-        $written = Get-Content -LiteralPath (Join-Path $script:repo.Work '.env')
-        $written | Should -Contain 'KANBAN_PRIORITY_OPT_P1=OPT_priority_P1'
-        @($written | Where-Object { $_ -like 'KANBAN_PRIORITY_OPT_P0=*' }) | Should -BeNullOrEmpty
+        $global:FakeGitHub.Variables['KANBAN_PRIORITY_OPT_P1'] | Should -Be 'OPT_priority_P1'
         $global:FakeGitHub.Variables.Contains('KANBAN_PRIORITY_OPT_P0') | Should -BeFalse
         @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board field * created' }) | Should -BeNullOrEmpty
         Assert-FakeGitHubClean
     }
 
     It 'keeps an existing code-owners file as it is' {
-        $script:repo = Start-Journey -Name 'Commands: setup keeps code owners' -Files @{
-            '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n"; '.github/CODEOWNERS' = "* @someone`n"
-        }
+        $script:repo = Start-Journey -Name 'Commands: setup keeps code owners' -Files @{ '.github/CODEOWNERS' = "* @someone`n" }
+        Set-FakeBoardVariables
 
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
 
@@ -539,7 +605,8 @@ Describe 'Command journey: setup' {
     }
 
     It 'stops with gh''s own message when it cannot list the board''s fields, and writes nothing' {
-        $script:repo = Start-Journey -Name 'Commands: setup without board access' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name 'Commands: setup without board access'
+        Set-FakeBoardVariables
         $ghSays = "your authentication token is missing required scopes [project]`nTo request it, run:  gh auth refresh -s project"
         $global:FakeGitHub.FieldListError = $ghSays
 
@@ -547,15 +614,16 @@ Describe 'Command journey: setup' {
 
         $run.Exit | Should -Be 1
         $run.Error | Should -Match ('^Failed to list project fields: ' + [regex]::Escape($ghSays))
-        @($global:FakeGitHub.Variables.Keys | Where-Object { $_ -like 'KANBAN_*' }) | Should -BeNullOrEmpty
+        @($global:FakeGitHub.Variables.Keys) | Should -Be @('KANBAN_PROJECT_NUMBER', 'KANBAN_PROJECT_OWNER') -Because 'nothing is added to what was set'
         Test-Path -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -BeFalse
-        # Setup reads the owner's account type, then the field list: it reads no token and checks no scopes.
-        @($global:FakeGitHub.Calls)[0] | Should -BeLike 'gh api users/octo *'
-        @($global:FakeGitHub.Calls)[1] | Should -BeLike 'gh project field-list *'
+        # Setup reads the variables and the owner's account type, then the field list: it reads no token and checks no scopes.
+        @($global:FakeGitHub.Calls | Where-Object { $_ -notlike 'gh api --paginate repos/*/actions/*variables *' -and $_ -notlike 'gh api users/octo *' })[0] |
+            Should -BeLike 'gh project field-list *'
     }
 
     It 'on a user account''s repository with no board named leaves the board out, says so once, and does the rest' {
-        $settings = "PORT=8000`nKANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n"
+        # What an older setup left in .env names no board any more.
+        $settings = "PORT=8000`nKANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n"
         $script:repo = Start-Journey -Name 'Commands: setup on a user account' -Files @{ '.env' = $settings }
         $global:FakeGitHub.OwnerTypes['octo'] = 'User'
 
@@ -567,14 +635,15 @@ Describe 'Command journey: setup' {
         @($global:FakeGitHub.Variables.Keys) | Should -Be @('KANBAN_RUNNER_PROFILE')
         $global:FakeGitHub.Variables['KANBAN_RUNNER_PROFILE'] | Should -Be 'hosted'
         @($run.Output -split "`n" | Where-Object { $_ -match 'board' }) | Should -HaveCount 1
-        $run.Output | Should -Match 'octo is a personal account and \.env names no board, so the project has none: the issue list with its labels shows the state'
+        $run.Output | Should -Match 'octo is a personal account and the Actions variables of octo/sandbox name no board, so the project has none: the issue list with its labels shows the state'
         foreach ($label in Get-StateLabelTable) { $global:FakeGitHub.RepoLabels.Contains($label.Name) | Should -BeTrue }
         Get-Content -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -Contain "AGENTS.md @$($global:FakeGitHub.Login)"
         Assert-FakeGitHubClean
     }
 
-    It 'on a user account''s repository uses the board .env names, adding only the lanes and fields it lacks' {
-        $script:repo = Start-Journey -Name 'Commands: setup on a user''s board' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+    It 'on a user account''s repository uses the board the variables name, adding only the lanes and fields it lacks' {
+        $script:repo = Start-Journey -Name 'Commands: setup on a user''s board'
+        Set-FakeBoardVariables
         $global:FakeGitHub.OwnerTypes['octo'] = 'User'
         $global:FakeGitHub.Project = New-FakeProject -Status @('Todo', 'Backlog', 'Implementing', 'Review')
         $null = $global:FakeGitHub.Project.Fields.Remove(($global:FakeGitHub.Project.Fields | Where-Object name -eq 'Estimate'))
@@ -587,13 +656,12 @@ Describe 'Command journey: setup' {
         $global:FakeGitHub.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be '5'
         $global:FakeGitHub.Variables['KANBAN_PROJECT_OWNER'] | Should -Be 'octo'
         $global:FakeGitHub.Variables['KANBAN_RUNNER_PROFILE'] | Should -Be 'hosted'
-        Get-Content -LiteralPath (Join-Path $script:repo.Work '.env') | Should -Contain 'KANBAN_PROJECT_ID=PROJECT_FAKE'
+        $global:FakeGitHub.Variables['KANBAN_PROJECT_ID'] | Should -Be 'PROJECT_FAKE'
         Assert-FakeGitHubClean
     }
 
-    It 'stops before any change when .env names no board and it cannot read the owner''s account type' {
-        $settings = "KANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n"
-        $script:repo = Start-Journey -Name 'Commands: setup with an unreadable owner' -Files @{ '.env' = $settings }
+    It 'stops before any change when no variable names a board and it cannot read the owner''s account type' {
+        $script:repo = Start-Journey -Name 'Commands: setup with an unreadable owner'
         $global:FakeGitHub.OwnerTypes['octo'] = ''
 
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
@@ -601,21 +669,90 @@ Describe 'Command journey: setup' {
         $run.Exit | Should -Be 1
         $run.Error | Should -Match ([regex]::Escape('Could not read what kind of account octo is (gh api users/octo)'))
         $global:FakeGitHub.Changes | Should -BeNullOrEmpty
-        Get-Content -LiteralPath (Join-Path $script:repo.Work '.env') -Raw | Should -BeExactly $settings
         Test-Path -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -BeFalse
         Assert-FakeGitHubClean
     }
 
-    It 'stops and says where .env should be when the repository has none, and writes nothing' {
-        $script:repo = Start-Journey -Name 'Commands: setup without .env'
+    It 'puts the repository on the board -Board names, over the one its variables name, and records it there' {
+        $script:repo = Start-Journey -Name 'Commands: setup -Board'
+        Set-FakeBoardVariables -Number '9' -Owner 'other'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work; Board = 'octo/5' }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $board = Get-FakeBoardSettings
+        foreach ($key in $board.Keys) { $global:FakeGitHub.Variables[$key] | Should -Be $board[$key] -Because $key }
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -BeNullOrEmpty
+        Assert-FakeGitHubClean
+    }
+
+    It 'stops before any change when <Case>' -ForEach @(
+        @{ Case = '-Board is malformed';                Board = 'octo#5'; Says = "-Board 'octo#5' is not <owner>/<number>" }
+        @{ Case = '-Board is empty';                    Board = '';       Says = "-Board '' is not <owner>/<number>" }
+        @{ Case = 'only the board''s number is set';    Variables = @{ KANBAN_PROJECT_NUMBER = '5' };   Says = 'variable KANBAN_PROJECT_NUMBER of octo/sandbox is set but KANBAN_PROJECT_OWNER is not. Name the board with -Board <owner>/<number>' }
+        @{ Case = 'only the board''s owner is set';     Variables = @{ KANBAN_PROJECT_OWNER = 'octo' }; Says = 'variable KANBAN_PROJECT_OWNER of octo/sandbox is set but KANBAN_PROJECT_NUMBER is not. Name the board with -Board <owner>/<number>' }
+        @{ Case = 'the variables cannot be read';       Fails = $true;    Says = 'Could not read the Actions variables of octo/sandbox' }
+    ) {
+        $script:repo = Start-Journey -Name "Commands: setup stops, $Case"
+        $row = $_
+        $set = if ($row.Variables) { $row.Variables } else { @{} }
+        foreach ($name in $set.Keys) { $global:FakeGitHub.Variables[$name] = $set[$name] }
+        if ($row.Fails) { Set-FakeGhFailure -Match '/actions/variables' -Times 99 }
+        $given = if ($row.Contains('Board')) { @{ Board = $row.Board } } else { @{} }
+
+        $run = Invoke-Command setup -Arguments (@{ Root = $script:repo.Work } + $given)
+
+        $run.Exit | Should -Be 1
+        $run.Error | Should -Match ([regex]::Escape($Says))
+        $global:FakeGitHub.Changes | Should -BeNullOrEmpty
+        $global:FakeGitHub.Variables.Count | Should -Be $set.Count
+        $global:FakeGitHub.RepoLabels.Count | Should -Be 0
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project *' -or $_ -like 'gh variable set *' }) | Should -BeNullOrEmpty
+        Test-Path -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -BeFalse
+    }
+
+    It 'records nothing of a -Board it cannot read' {
+        $script:repo = Start-Journey -Name 'Commands: setup -Board mistyped'
+        $global:FakeGitHub.FieldListError = 'GraphQL: Could not resolve to a ProjectV2 with the number 55.'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work; Board = 'octo/55' }
+
+        $run.Exit | Should -Be 1
+        $global:FakeGitHub.Variables.Count | Should -Be 0
+    }
+
+    It 'stops when <Variable> is not saved, naming the command that finishes the job on the board it created' -ForEach @(
+        @{ Variable = 'KANBAN_PROJECT_NUMBER' }, @{ Variable = 'KANBAN_OPT_REVIEW' }
+    ) {
+        $script:repo = Start-Journey -Name "Commands: setup cannot save $Variable"
+        $global:FakeGitHub.Project = $null
+        Set-FakeGhFailure -Match "variable set $Variable " -Times 3
 
         $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
 
         $run.Exit | Should -Be 1
-        $run.Error | Should -Match '\.env not found at .*\.env'
-        Test-Path -LiteralPath (Join-Path $script:repo.Work '.env') | Should -BeFalse
-        Test-Path -LiteralPath (Join-Path $script:repo.Work '.github/CODEOWNERS') | Should -BeFalse
-        $global:FakeGitHub.Calls | Should -BeNullOrEmpty
+        $board = "octo/$($global:FakeGitHub.Project.Number)"
+        $run.Error | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Board $board"))
+        $global:FakeGitHub.RepoLabels.Count | Should -Be 0
+
+        $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work; Board = $board }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        $settings = Get-FakeBoardSettings
+        foreach ($key in $settings.Keys) { $global:FakeGitHub.Variables[$key] | Should -Be $settings[$key] -Because $key }
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 1
+    }
+
+    It 'only warns when the runner profile is not saved' {
+        $script:repo = Start-Journey -Name 'Commands: setup cannot save the runner profile'
+        Set-FakeBoardVariables
+        Set-FakeGhFailure -Match 'variable set KANBAN_RUNNER_PROFILE ' -Times 99
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $run.Output | Should -Match 'Could not set the Actions variable KANBAN_RUNNER_PROFILE'
+        $global:FakeGitHub.RepoLabels.Count | Should -BeGreaterThan 0
     }
 }
 
@@ -628,9 +765,10 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
 
         # A repository created from the template: this repository's files, committed and
         # pushed (the template's starting repository, built once per run and copied for
-        # each journey), with the .env setup needs. -Repository is what GitHub answers for
+        # each journey), with the board its Actions variables name. -Repository is what GitHub answers for
         # it: name, description and template_repository (none in the template itself).
-        # -TemplateCommit starts it from that commit's files instead of those on disk.
+        # -TemplateCommit starts it from that commit's files instead of those on disk, with
+        # the .env that the setup of a version before #754 still needs.
         function Start-ProjectCopy {
             param([string]$Name, [hashtable]$Repository = @{}, [string]$TemplateCommit = '')
             $repo = Start-Journey -Name $Name -Template -TemplateCommit $TemplateCommit
@@ -644,7 +782,8 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             if (Test-Path -LiteralPath $record) { Remove-Item -LiteralPath $record -Force }
             $null = Save-FakeRepoWork -Repo $repo -Message 'chore: the template''s shape'
             $null = & git -C $repo.Work push --quiet origin HEAD 2>&1
-            Set-Content -LiteralPath (Join-Path $repo.Work '.env') -Value "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n"
+            Set-FakeBoardVariables
+            if ($TemplateCommit) { Set-Content -LiteralPath (Join-Path $repo.Work '.env') -Value "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
             $template = Get-ProjectName -Root $repo.Work
             $repo | Add-Member -NotePropertyName Template -NotePropertyValue $template
             foreach ($key in $Repository.Keys) { $global:FakeGitHub.RepoSettings[$key] = $Repository[$key] }
@@ -859,6 +998,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             'pyproject.toml' = ((Read-ProjectFile 'pyproject.toml') -replace '(?m)^version = "[^"]*"', 'version = "7.8.9"')
             'uv.lock' = ((Read-ProjectFile 'uv.lock') -replace '(version = ")[^"]*("\r?\nsource = \{ editable = "\." \})', '${1}7.8.9$2')
             'docs/released.md' = "# Released`n"; 'docs/[odd] name é.md' = "# Released`n"
+            '.github/orchestrator.conf' = "# What merges without you.`nMERGE_MODE=auto`n"
         }
         $lockBefore = @(git --git-dir $script:repo.Remote show "${release}:uv.lock")
         $tip = Push-TemplateCommit -Message 'feat: unreleased work' -Files @{
@@ -902,6 +1042,7 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         $readme | Should -Match ('(?m)^\| \[`CONTEXT\.md`\]\(CONTEXT\.md\) \| ' + [regex]::Escape("This project's own")) -Because 'CONTEXT.md is the project''s own map'
         $owners = Read-ProjectFile '.github/CODEOWNERS'
         $owners | Should -Not -Match '@template-owner'
+        Read-ProjectFile '.github/orchestrator.conf' | Should -BeExactly "# What merges without you.`nMERGE_MODE=controlled`n" -Because 'a new project starts at controlled, whatever the template''s own mode is'
         $owners | Should -Match "(?m)^AGENTS\.md @$($global:FakeGitHub.Login)\r?$"
         # The first template record: the release's commit, with the blob id of every
         # template-owned file there, in the record's one text form.
@@ -1952,8 +2093,8 @@ Describe 'Command journey: protect' {
 
 Describe 'Command journey: start' {
     BeforeAll {
-        # The template's stand-in: a template repository holding the five files setup makes
-        # the project's own, the settings example and a .gitignore that keeps .env out.
+        # The template's stand-in: a template repository holding files setup makes
+        # the project's own and the settings example.
         function Start-TemplateJourney {
             param([string]$Name)
             $repo = Start-Journey -Name $Name -Files @{
@@ -1962,8 +2103,7 @@ Describe 'Command journey: start' {
                 'LICENSE'            = "MIT License`n`nCopyright (c) 2026 Template Owner`n"
                 'README.md'          = "# The template's front door`n"
                 '.github/CODEOWNERS' = "* @template-owner`n"
-                '.env.example'       = "PORT=8000`nKANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n"
-                '.gitignore'         = ".env`n"
+                '.env.example'       = "# ANTHROPIC_API_KEY=`n"
                 # The template-owned list setup's claim reads for the first template record.
                 'AGENTS.md'          = "# Agents`n"
                 '.github/orchestrator/update.ps1' = "#Requires -Version 7.0`n`$TemplateOwnedPaths = @(`n    'AGENTS.md'`n    '.github/orchestrator/'`n)`n"
@@ -2029,11 +2169,11 @@ Describe 'Command journey: start' {
         $new.RepoSettings.description | Should -Be 'Acme'
         $new.RepoSettings.visibility | Should -Be 'public'
 
-        # GitHub's one commit, then setup's: exactly the five files and the template record,
+        # GitHub's one commit, then setup's: exactly the project's own files and the template record,
         # carrying the name, and the two unreleased changes taken back.
         Invoke-NewRemoteGit @('log', '--format=%s', 'refs/heads/main') | Should -HaveCount 2
         @(Invoke-NewRemoteGit @('diff', '--name-only', 'refs/heads/main~1', 'refs/heads/main') | Sort-Object) |
-            Should -Be @('.github/CODEOWNERS', '.github/template-record.json', 'AGENTS.md', 'LICENSE', 'README.md', 'pyproject.toml', 'unreleased.md', 'uv.lock' | Sort-Object)
+            Should -Be @('.github/CODEOWNERS', '.github/orchestrator.conf', '.github/template-record.json', 'AGENTS.md', 'LICENSE', 'README.md', 'pyproject.toml', 'unreleased.md', 'uv.lock' | Sort-Object)
         Invoke-NewRemoteGit @('ls-tree', '--name-only', 'refs/heads/main', '--', 'unreleased.md') | Should -BeNullOrEmpty -Because 'the file is only on the template''s unreleased main'
         $show = { param($File) (Invoke-NewRemoteGit @('show', "refs/heads/main:$File")) -join "`n" }
         & $show 'pyproject.toml' | Should -Match '(?m)^name = "acme"$'
@@ -2072,7 +2212,7 @@ Describe 'Command journey: start' {
         $changes[0] | Should -Be "repository acme-org/acme created from $($global:FakeGitHub.Repo)"
         $changes | Should -Contain 'branch protection of main'
 
-        Test-Path -LiteralPath (Join-Path $folder '.env') | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $folder '.env') | Should -BeFalse
         $lines = @($run.Output -split "`n" | Where-Object { $_.Trim() })
         $lines[-3..-1] | Should -Be @(
             'Add the Actions secret CLAUDE_CODE_OAUTH_TOKEN to acme-org/acme — SECURITY.md § Secrets'
@@ -2108,7 +2248,7 @@ Describe 'Command journey: start' {
     It 'names no secret or variable when every one is shared by the organization' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start with every secret and variable shared'
         $global:FakeGitHub.OrgSecrets = @(Get-OrchestratorSecretNames -Stored)
-        $global:FakeGitHub.OrgVariables = @(Get-OrchestratorVariableNames)
+        foreach ($name in Get-OrchestratorVariableNames) { $global:FakeGitHub.OrgVariables[$name] = 'shared' }
 
         $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = (Join-Path $script:repo.Root 'acme'); Root = $script:repo.Work }
 
@@ -2125,7 +2265,7 @@ Describe 'Command journey: start' {
         $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Description = 'Acme'; Path = $folder; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 1
-        $run.Output | Should -Match 'Step 5 \(protect\) failed: '
+        $run.Output | Should -Match 'Step 4 \(protect\) failed: '
         $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
         $run.Output | Should -Not -Match 'Add the Actions (secret|variable)'
         $env:GITHUB_REPOSITORY | Should -Be $global:FakeGitHub.Repo
@@ -2175,7 +2315,7 @@ Describe 'Command journey: start' {
         $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $Resume; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 1 -Because $run.Output
-        $run.Output | Should -Match 'Step 3 \(setup\) failed: setup claimed nothing'
+        $run.Output | Should -Match 'Step 2 \(setup\) failed: setup claimed nothing'
         $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
         $run.Output | Should -Not -Match 'acme-org/acme is set up'
         $run.Output | Should -Not -Match 'Add the Actions (secret|variable)'
@@ -2221,58 +2361,52 @@ Describe 'Command journey: start' {
         Assert-FakeGitHubClean
     }
 
-    It 'puts the project on the board the .env it runs in names, creates no board, and lets no other KANBAN_* value through' {
+    It 'puts the project on the board -Board names, creates no board, and takes nothing from this repository''s variables, .env or session' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start on a shared board'
         $global:FakeGitHub.Project = New-FakeProject
         $global:FakeGitHub.Project.Owner = 'acme-org'
-        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'),
-            "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=acme-org`nKANBAN_STATUS_FIELD_ID=template-status`nKANBAN_RUNNER_PROFILE=self-hosted`n")
+        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), "KANBAN_PROJECT_NUMBER=7`nKANBAN_PROJECT_OWNER=from-file`n")
+        Set-FakeBoardVariables -Number '8' -Owner 'template-owner'
+        $env:KANBAN_STATUS_FIELD_ID = 'template-status'
         $folder = Join-Path $script:repo.Root 'acme'
 
-        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Board = 'acme-org/5'; Path = $folder; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 0 -Because $run.Output
         $global:FakeGitHub.Project.Number | Should -Be 5
         $global:FakeGitHub.Project.Title | Should -Be 'Sandbox board' -Because 'the named board is used as it is'
         @($global:FakeGitHub.Changes | Where-Object { $_ -like 'board * created' }) | Should -HaveCount 0
         @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 0
-        $written = @(Get-Content -LiteralPath (Join-Path $folder '.env'))
-        $written | Should -Contain 'KANBAN_PROJECT_NUMBER=5'
-        $written | Should -Contain 'KANBAN_PROJECT_OWNER=acme-org'
+        Test-Path -LiteralPath (Join-Path $folder '.env') | Should -BeFalse
         $new = $global:FakeGitHub.Repos['acme-org/acme']
         $new.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be '5'
         $new.Variables['KANBAN_PROJECT_OWNER'] | Should -Be 'acme-org'
-        ($written -join "`n") | Should -Not -Match 'template-status|self-hosted'
-        foreach ($value in $new.Variables.Values) { "$value" | Should -Not -Match 'template-status|self-hosted' }
+        foreach ($value in $new.Variables.Values) { "$value" | Should -Not -Match 'template-status|template-owner|from-file' }
+        $global:FakeGitHub.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be '8' -Because 'this repository''s own board stays'
         $run.Output | Should -Not -Match 'GH_BOARD_TOKEN' -Because 'the App reaches an organization''s board'
         Assert-FakeGitHubClean
     }
 
-    It 'writes the named board into the clone''s .env again on -Resume' {
+    It 'prints -Board in the command that finishes the job, which puts the project on that board though none was recorded' {
         $script:repo = Start-TemplateJourney -Name 'Commands: start on a shared board resumes'
         $global:FakeGitHub.Project = New-FakeProject
         $global:FakeGitHub.Project.Owner = 'acme-org'
-        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=acme-org`n")
         $folder = Join-Path $script:repo.Root 'acme'
-        $global:FakeGitHub.RefuseProtection = $true
+        $global:FakeGitHub.FieldListError = 'gh: Bad Gateway (HTTP 502)'
 
-        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
+        $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Board = 'acme-org/5'; Path = $folder; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 1
-        $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
-        $cloneEnv = Join-Path $folder '.env'
-        $blanked = @(Get-Content -LiteralPath $cloneEnv | ForEach-Object { $_ -replace '^(KANBAN_PROJECT_(NUMBER|OWNER))=.*$', '$1=' })
-        Set-Content -LiteralPath $cloneEnv -Value $blanked
+        $run.Output | Should -Match 'Step 2 \(setup\) failed: '
+        $run.Output | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name acme -Owner acme-org -Board acme-org/5 -Path $folder -Resume"))
+        $global:FakeGitHub.Repos['acme-org/acme'].Variables.Count | Should -Be 0
 
-        $global:FakeGitHub.RefuseProtection = $false
-        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Resume = $true; Root = $script:repo.Work }
+        $global:FakeGitHub.FieldListError = ''
+        $again = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Board = 'acme-org/5'; Path = $folder; Resume = $true; Root = $script:repo.Work }
 
         $again.Exit | Should -Be 0 -Because $again.Output
-        $written = @(Get-Content -LiteralPath $cloneEnv)
-        $written | Should -Contain 'KANBAN_PROJECT_NUMBER=5'
-        $written | Should -Contain 'KANBAN_PROJECT_OWNER=acme-org'
+        $global:FakeGitHub.Repos['acme-org/acme'].Variables['KANBAN_PROJECT_NUMBER'] | Should -Be '5'
         @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 0
-        $global:FakeGitHub.Project.Number | Should -Be 5
         Assert-FakeGitHubClean
     }
 
@@ -2285,7 +2419,7 @@ Describe 'Command journey: start' {
         $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 1
-        $run.Output | Should -Match 'Step 5 \(protect\) failed: '
+        $run.Output | Should -Match 'Step 4 \(protect\) failed: '
         $run.Output | Should -Match ([regex]::Escape("start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
         $new = $global:FakeGitHub.Repos['acme-org/acme']
         $new.RepoSettings.template_repository.full_name | Should -Be $global:FakeGitHub.Repo
@@ -2307,15 +2441,14 @@ Describe 'Command journey: start' {
     }
 
     It 'starts on the login''s own account, <Case>: no collaborator call, and the missing secrets and variable named' -ForEach @(
-        @{ Case = 'public, with no owner given and no board'; Private = $false; Given = @{}; Env = ''; Board = $false }
-        @{ Case = 'private, with the owner in another case, on the board of that account the .env names'; Private = $true; Board = $true
-           Given = @{ Owner = 'OWNER' }; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=owner`n" }
+        @{ Case = 'public, with no owner given and no board'; Private = $false; Given = @{}; Board = $false }
+        @{ Case = 'private, with the owner in another case, on the board of that account -Board names as @me'; Private = $true; Board = $true
+           Given = @{ Owner = 'OWNER'; Board = '@me/5' } }
     ) {
         $script:repo = Start-TemplateJourney -Name "Commands: start on the login's own account, $Case"
         $folder = Join-Path $script:repo.Root 'acme'
         $global:FakeGitHub.Project = New-FakeProject
         $global:FakeGitHub.Project.Owner = 'owner'
-        if ($Env) { [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), $Env) }
         # GitHub refuses branch protection to a private repository of a free personal account.
         $global:FakeGitHub.RefuseProtection = $Private
 
@@ -2331,13 +2464,11 @@ Describe 'Command journey: start' {
         @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -BeNullOrEmpty
         if ($Board) {
             $new.Variables['KANBAN_PROJECT_NUMBER'] | Should -Be '5'
-            $new.Variables['KANBAN_PROJECT_OWNER'] | Should -Be 'owner'
-            Get-Content -LiteralPath (Join-Path $folder '.env') | Should -Contain 'KANBAN_PROJECT_NUMBER=5'
+            $new.Variables['KANBAN_PROJECT_OWNER'] | Should -Be '@me'
         } else {
             @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project *' -or $_ -like 'gh api graphql*' }) | Should -BeNullOrEmpty
             @($new.Variables.Keys) | Should -Be @('KANBAN_RUNNER_PROFILE')
-            Get-Content -LiteralPath (Join-Path $folder '.env') -Raw | Should -Be "PORT=8000`nKANBAN_PROJECT_NUMBER=`nKANBAN_PROJECT_OWNER=`n"
-            @([regex]::Matches($run.Output, 'names no board')) | Should -HaveCount 1
+            @([regex]::Matches($run.Output, 'name no board')) | Should -HaveCount 1
         }
         @($global:FakeGitHub.Calls | Where-Object { $_ -like '*/collaborators/*' }) | Should -BeNullOrEmpty
         if ($Private) {
@@ -2413,7 +2544,7 @@ Describe 'Command journey: start' {
         $run = Invoke-Command start -Arguments @{ Name = 'acme'; Owner = 'acme-org'; Path = $folder; Root = $script:repo.Work }
 
         $run.Exit | Should -Be 1
-        $run.Output | Should -Match 'Step 6 \(owner access\) failed: owner is not a direct collaborator of acme-org/acme; GitHub shows a private organization member as CONTRIBUTOR'
+        $run.Output | Should -Match 'Step 5 \(owner access\) failed: owner is not a direct collaborator of acme-org/acme; GitHub shows a private organization member as CONTRIBUTOR'
         $run.Output | Should -Match ([regex]::Escape('gh api --method PUT repos/acme-org/acme/collaborators/owner -f permission=admin'))
         $run.Output | Should -Match ([regex]::Escape("start.ps1 -Name acme -Owner acme-org -Path $folder -Resume"))
         $run.Output | Should -Not -Match 'Add the Actions (secret|variable)'
@@ -2509,7 +2640,8 @@ Describe 'Command journey: the repository a Command acts on' {
         @{ Command = 'update'; From = 'inside another repository'; Exit = 0; Says = '<slug> was not created from a template' }
         @{ Command = 'start'; From = 'inside another repository'; Arguments = @{ Name = 'acme'; Path = 'acme' }; Exit = 1; Says = '<slug> is not a template repository' }
     ) {
-        $script:repo = Start-Journey -Name "Commands: $Command from $From" -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name "Commands: $Command from $From"
+        Set-FakeBoardVariables
         $place = Clear-NamedRepository
         $settings = $place.OtherRecord.RepoSettings | ConvertTo-Json -Depth 6
         $arguments = @{ Root = $(if ($_.Root) { $_.Root } else { $script:repo.Work }) } + $(if ($_.Arguments) { $_.Arguments } else { @{} })

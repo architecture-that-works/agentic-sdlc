@@ -55,7 +55,7 @@ Describe 'Build journey' {
         $headings[-1] | Should -Be '🤖⏸ Held for human approval'
         $held = (Get-FakeComments 12)[-1].Body
         $held | Should -Match 'It changes files that wait for you'
-        $held | Should -Match '(?m)^- `CONTEXT.md` — \+1 -0 — waits in `controlled`$'
+        $held | Should -Match '(?m)^- `CONTEXT.md` — \+1 -0 — waits in `controlled`, outside the paths that merge in `controlled`$'
         # The carrier names the commit the review approved.
         $approval = (Get-CarrierState 12).review_approval
         $approval.pr  | Should -Be $pr.Number

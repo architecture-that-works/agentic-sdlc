@@ -42,17 +42,40 @@ function Get-MergeMode {
     return [pscustomobject]@{ Mode = 'manual'; Invalid = $value }
 }
 
+# A line of the settings file that names the mode, in whatever form: no comment, and the name
+# before any equals sign.
+$MergeModeLine = '^(?!\s*#)[^=]*\bMERGE_MODE\b'
+
 # Decision: the raw MERGE_MODE value -Text (the settings file's text) holds, '' when the file is
 # missing or does not set it: one `KEY=value` line, `#` lines skipped; the last one wins. A line
 # that names the setting in any other form (`MERGE_MODE: manual`) is given whole, before any
 # good one: it is no mode's name, so Get-MergeMode takes it for a wrong value.
 function Get-MergeModeSetting {
     param([string]$Text = '')
-    $lines = @($Text -split '\n' | Where-Object { $_ -match '^(?!\s*#)[^=]*\bMERGE_MODE\b' })
+    $lines = @($Text -split '\n' | Where-Object { $_ -match $MergeModeLine })
     $wrong = @($lines | Where-Object { $_ -cnotmatch '^\s*MERGE_MODE\s*=' })
     if ($wrong.Count -gt 0) { return $wrong[0].Trim() }
     if ($lines.Count -eq 0) { return '' }
     return ($lines[-1] -split '=', 2)[1].Trim()
+}
+
+# Decision: the settings file's text -Text with the mode at its default (Get-MergeMode), which
+# setup's claim writes for a new project: the first line that names the mode, malformed or not,
+# is replaced, any further one goes, and one is added when there is none. Every other line and
+# the line endings stay.
+function Reset-MergeModeText {
+    param([string]$Text = '')
+    $setting = "MERGE_MODE=$((Get-MergeMode).Mode)"
+    $return  = if ($Text.Contains("`r`n")) { "`r" } else { '' }
+    $set     = $false
+    $lines   = @(foreach ($line in ($Text -split '\n')) {
+        if ($line -notmatch $MergeModeLine) { $line; continue }
+        if (-not $set) { $setting + $(if ($line.EndsWith("`r")) { "`r" }); $set = $true }
+    })
+    $kept = $lines -join "`n"
+    if ($set) { return $kept }
+    $gap = if ($kept -and -not $kept.EndsWith("`n")) { "$return`n" } else { '' }
+    return "$kept$gap$setting$return`n"
 }
 
 # Decision: where the settings file is read: the commit this run started on (-Sha, when the run's

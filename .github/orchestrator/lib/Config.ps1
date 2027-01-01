@@ -21,10 +21,10 @@
     Reads one kind of file when the module is imported: the nine
     checked-answer schemas the stages pass to the engine (.agents/skills/*/
     *.schema.json, Read-StageSchemas, read through Get-StageSchema) — so a stage never
-    reads a schema from the branch it checks out or merges (#565). It reads no .env: a Command a person runs loads the
-    repository's .env into the process environment before it imports the module
-    (.github/orchestrator/Settings.ps1), a workflow passes repository variables, and a test
-    states the settings it needs.
+    reads a schema from the branch it checks out or merges (#565). The board's settings
+    are the repository's Actions variables: a workflow passes them, orchestrator.ps1 run by
+    hand copies them into the process environment (Select-HandRunSettings), and a test states
+    the settings it needs.
 #>
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
@@ -171,9 +171,7 @@ $OrchestratorConfig = @{
     # Invoke-CommitAndPR never stages.
     # Matched with -like against changed relative paths (same operator as GovernancePaths).
     WritablePaths = @(
-        'src/*', 'tests/*', 'docs/*', '.agents/skills/*',
-        'CONTEXT.md', '.out-of-scope.md', 'SECURITY.md',
-        'pyproject.toml', 'uv.lock'
+        'src/*', 'tests/*', 'docs/*', 'pyproject.toml', 'uv.lock'
     )
 
     # Trusted authors: the orchestrator acts only on issues opened by these GitHub author
@@ -204,6 +202,10 @@ $OrchestratorConfig = @{
     # § GitHub App): the token step reads it, and start.ps1 names it when a new repository
     # cannot read it. Read through Get-OrchestratorVariableNames.
     AppClientIdVariable = 'GH_APP_CLIENT_ID'
+
+    # The optional Actions variable that names the same App by its slug, for the orchestrator
+    # run by hand alone: a workflow takes the slug from its own sign-in.
+    AppSlugVariable = 'GH_APP_SLUG'
 
     # start.ps1: GitHub creates a repository from a template asynchronously, so the
     # Command waits this long in total, asking this often, for its default branch.
@@ -294,8 +296,9 @@ function Get-PathClass {
 }
 
 # ── The board's settings (env, read when used) ────────────────────────────────
-# The GitHub Project the issues move on: written by setup.ps1 to .env and to the
-# repository variables orchestrator.yml passes. Read from the process environment each time
+# The GitHub Project the issues move on: written by setup.ps1 to the
+# repository's Actions variables, which orchestrator.yml passes and orchestrator.ps1 run by
+# hand reads (Select-HandRunSettings). Read from the process environment each time
 # they are used, never frozen when this file loads — so a setting made after the
 # import counts, and a test that states a board gets it without re-importing.
 # The lane option ids are read the same way (Get-LaneOptionId, lib/GitHub.ps1).
@@ -325,8 +328,9 @@ function Get-ProjectOwner {
     return '@me'
 }
 
-# Pure: which board .env names, from its KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER
-# values — the one 'both or neither' rule setup.ps1 and start.ps1 share. Verdict:
+# Pure: which board a repository's Actions variables name, from the values of its
+# KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER — the one 'both or neither' rule setup.ps1
+# and start.ps1 share. Verdict:
 # 'owner-only' or 'number-only' (one without the other: stop), 'use' (both). With neither,
 # the repository owner's account type (-OwnerType, Get-OwnerType) decides: 'create' for an
 # organization, 'none' for a user account, 'unknown' for any other answer, '' included.
@@ -341,6 +345,22 @@ function Resolve-BoardChoice {
         elseif ($OwnerType -eq 'User') { 'none' }
         else { 'unknown' }
     return [pscustomobject]@{ Verdict = $verdict; Number = $number; Owner = $owner }
+}
+
+# Pure: the board a -Board value names, the one parser setup.ps1 and start.ps1 share —
+# { Owner; Number; Argument; Problem }. The form is <owner>/<number>: an account's login or
+# @me, and a whole number above 0. Argument is the value as a shell takes it: PowerShell reads
+# a bare @me as something else, so that one is quoted. Problem is why the value is malformed,
+# '' when it is not.
+function ConvertFrom-BoardText {
+    param([AllowEmptyString()][string]$Text = '')
+    $number = 0
+    if ($Text -match '\A(@me|[A-Za-z0-9][A-Za-z0-9_-]*)/([0-9]+)\z' -and [int]::TryParse($Matches[2], [ref]$number) -and $number -gt 0) {
+        $owner = $Matches[1]
+        $shown = if ($owner -eq '@me') { "'$owner/$number'" } else { "$owner/$number" }
+        return [pscustomobject]@{ Owner = $owner; Number = $number; Argument = $shown; Problem = '' }
+    }
+    return [pscustomobject]@{ Owner = ''; Number = 0; Argument = ''; Problem = "-Board '$Text' is not <owner>/<number>, such as acme-org/5" }
 }
 
 $KanbanStopWords = @(
@@ -575,6 +595,20 @@ $EstimateScale = @($EstimatePoints | ForEach-Object { $_.Points })
 # The scales, read by setup.ps1: a copy each call, so a caller cannot change them.
 function Get-PriorityScale { return @($PriorityScale) }
 function Get-EstimateScale { return @($EstimateScale) }
+
+# Pure: the settings the orchestrator run by hand takes from the Actions variables its
+# repository can read (-Variables: name → value) — { Values; Unset }: each name with a value, in
+# the order of the one list below, and the names without one. The list is the board (its number
+# and owner, and the ids setup.ps1 discovers) and the App's slug.
+function Select-HandRunSettings {
+    param([System.Collections.IDictionary]$Variables = @{})
+    $names = @('KANBAN_PROJECT_NUMBER', 'KANBAN_PROJECT_OWNER', 'KANBAN_PROJECT_ID', 'KANBAN_STATUS_FIELD_ID') +
+        @($LaneVariables.Values) + @('KANBAN_ESTIMATE_FIELD_ID', 'KANBAN_PRIORITY_FIELD_ID') +
+        @($PriorityScale | ForEach-Object { "KANBAN_PRIORITY_OPT_$_" }) + @($OrchestratorConfig.AppSlugVariable)
+    $values = [ordered]@{}
+    foreach ($name in $names) { if ("$($Variables[$name])".Trim()) { $values[$name] = "$($Variables[$name])" } }
+    return [pscustomobject]@{ Values = $values; Unset = @($names | Where-Object { -not $values.Contains($_) }) }
+}
 
 # Every state label with its colour and description, in table order — what setup.ps1
 # creates on GitHub. Only these three fields leave the module; the transitions stay in it.

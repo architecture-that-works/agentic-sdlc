@@ -93,8 +93,8 @@ nothing for the owner:
 Answer: `verdict` `approved`; `report`:
 
 ```
-What this change does: Adds DEFAULT_TIMEOUT (30 s) to Settings, read from .env like every
-other field, with one test for the default and one for the override.
+What this change does: Adds DEFAULT_TIMEOUT (30 s) to Settings, its default in src/config.py
+like every other field, with one test for the default and one for the override.
 
 1. **Why 30 seconds** (`src/config.py:L22`)
    - **Defect:** Nothing says where the 30 s default came from.

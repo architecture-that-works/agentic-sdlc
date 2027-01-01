@@ -31,7 +31,7 @@ Navigation index for agents — how to use it is the Context Protocol in `AGENTS
 | Module | Path | Bounded Context | Purpose |
 |---|---|---|---|
 | main | `src/main.py` | `src/` | the sample HTTP server and its greeting |
-| config | `src/config.py` | `src/` | reads the settings from `.env` |
+| config | `src/config.py` | `src/` | the typed settings with their defaults; secrets from `.env` |
 | utils | `src/utils/` | `src/utils/` | `m_*.py` modules — generic only |
 | tests | `tests/` | (cross-cutting) | `tests/README.md` — the map of the tests and how to run them; `tests/conftest.py` — shared pytest fixtures; `tests/app/` — the application in `src/` by what it does, counted by the `src/` coverage gate; the template's own test folders are mapped in `TEMPLATE.md` |
 | ADRs (this project) | `docs/adr/` | `docs/adr/` | ADR-000 is the blank form; this project's ADRs start at ADR-001 |

@@ -159,7 +159,7 @@ $global:FakeGhJq = @{
     Sha         = '.sha'
     # A template's releases, every page (Read-TemplateVersion, #690).
     Releases    = '.[] | {tag_name, draft, prerelease, html_url} | @json'
-    VariableNames = '.variables[].name'
+    Variables   = '.variables[] | {name, value} | @json'
     # The run context's last resort (Resolve-RepoSlug, Resolve-DefaultBranch).
     RepoName    = '.nameWithOwner'
     RepoBranch  = '.defaultBranchRef.name'
@@ -283,7 +283,7 @@ function New-FakeGitHub {
         RepoLabels     = [ordered]@{} # label name → @{ Color; Description }
         Secrets        = @()          # the names of the repository's Actions secrets
         OrgSecrets     = @()          # the names of the organization secrets every repository can read
-        OrgVariables   = @()          # the names of the organization variables every repository can read
+        OrgVariables   = [ordered]@{} # the organization variables every repository can read: name → value
         OwnerTypes     = @{}          # owner → 'User' | 'Organization' | '' (the read fails), over the default (the login a user, others organizations)
         App            = ''           # the slug of the GitHub App the orchestrator writes as (Set-FakeAppIdentity); '' = the login
         Repos          = [ordered]@{} # slug → the record of every other repository (Add-FakeRepository)
@@ -433,8 +433,8 @@ function Get-FakeOwnerType {
     return $(if ($Owner -eq $global:FakeGitHub.Login) { 'User' } else { 'Organization' })
 }
 
-# The KANBAN_* settings that point the orchestrator at the fake board — what `task
-# setup` writes to .env for it. A journey that needs a board sets them in the process
+# The KANBAN_* settings that point the orchestrator at the fake board — what
+# setup writes to the Actions variables for it. A journey that needs a board sets them in the process
 # environment (Start-Journey clears them again afterwards).
 function Get-FakeBoardSettings {
     $p = $global:FakeGitHub.Project
@@ -457,6 +457,14 @@ function Get-FakeBoardSettings {
         foreach ($o in @($priority.options | Where-Object { $_.name -cin @(Get-PriorityScale) })) { $settings["KANBAN_PRIORITY_OPT_$($o.name)"] = $o.id }
     }
     return $settings
+}
+
+# The journey's repository names board -Owner/-Number in its Actions variables, as an earlier
+# setup leaves it.
+function Set-FakeBoardVariables {
+    param([string]$Number = '5', [string]$Owner = 'octo')
+    $global:FakeGitHub.Variables['KANBAN_PROJECT_NUMBER'] = $Number
+    $global:FakeGitHub.Variables['KANBAN_PROJECT_OWNER']  = $Owner
 }
 
 # Puts an issue on the board as it already stands there: its lane, estimate and priority.
@@ -1463,11 +1471,16 @@ function Invoke-FakeGhRoute {
                 return @(if ($Matches[1] -eq 'secrets') { $record.Secrets } else { $fake.OrgSecrets })
             }
 
-            # The names of the Actions variables a repository can read: its own, and its organization's.
-            if ($rest -match '^actions/(variables|organization-variables)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.VariableNames) {
+            # The Actions variables a repository can read, one JSON object a line, only when every
+            # page is asked for: its own, and its organization's (none to list for a user's).
+            if ($rest -match '^actions/(variables|organization-variables)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Variables) {
+                if (-not $Flags['--paginate']) { throw 'unknown' }
                 $record = Get-FakeRepoRecord -Slug $slug
                 if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
-                return @(if ($Matches[1] -eq 'variables') { @($record.Variables.Keys) } else { $fake.OrgVariables })
+                $own = $rest -eq 'actions/variables'
+                if (-not $own -and (Get-FakeOwnerType -Owner ($slug -split '/')[0]) -eq 'User') { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
+                $listed = if ($own) { $record.Variables } else { $fake.OrgVariables }
+                return @($listed.Keys | ForEach-Object { @{ name = $_; value = $listed[$_] } | ConvertTo-Json -Compress })
             }
 
             # The template -Slug as the journey's repository or another one names it

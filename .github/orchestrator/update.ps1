@@ -99,8 +99,8 @@
     default branch does not hold it.
 
 .PARAMETER Root
-    The root of the repository this Command acts on, from any folder: its .env and git
-    repository are used. Default: the repository this script is in.
+    The root of the repository this Command acts on, from any folder: its git
+    repository is used. Default: the repository this script is in.
 
 .PARAMETER RecordOnly
     Write only the template record of the template commit the checked-out branch took.
@@ -129,9 +129,6 @@ $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\TargetFolder.ps1"
 $_Root = Set-TargetFolder -Root $Root
-
-. "$PSScriptRoot\Settings.ps1"
-Import-Settings -Root $_Root
 
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 

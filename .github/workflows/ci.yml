@@ -60,7 +60,7 @@ jobs:
       # Budget: the template's own suite time, as the command's summary prints it, stays
       # within the default; a project that leaves template files alone runs only its
       # pytest within it. A project sets the TEST_TIMEOUT_MINUTES repository variable as its own
-      # tests grow (.github/orchestrator/README.md § Test time limit). The step-level
+      # tests grow (.github/orchestrator/README.md § Where a setting lives). The step-level
       # timeout guards the suite's own runtime, independent of install/cache cost.
       - run: pwsh -NoProfile -File .github/orchestrator/test.ps1
         timeout-minutes: ${{ fromJSON(vars.TEST_TIMEOUT_MINUTES || '5') }}
