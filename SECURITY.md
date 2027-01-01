@@ -350,9 +350,11 @@ review) may read pages from a short list of approved sites, and from no other si
   adds brings its documentation site in the same change. Hosts match exactly — no wildcards, no
   subdomains — and `github.com` itself is not listed.
 - **AFK agents:** the list is read into the `AllowedWebDomains` setting in
-  `.github/orchestrator/lib/EngineConfig.ps1`. The engine adapter (`engines/Claude.ps1`) is the
-  orchestrator's only reader: it gives an agentic call the web tool and pre-approves one rule per
-  host. Web search is never given to an agentic call, and a one-shot call has no tools at all.
+  `.github/orchestrator/lib/EngineConfig.ps1`. The orchestrator reads it in two places: the
+  engine adapter (`engines/Claude.ps1`) gives an agentic call the web tool and pre-approves one
+  rule per host, and the plan stage (`stages/Plan.ps1`) checks the documentation pages a plan
+  says it read against it. Web search is never given to an agentic call, and a one-shot call has
+  no tools at all.
 - **Intake:** intake's interactive web search, in an owner's desktop or cloud session, passes
   the same list's hosts as its allowed domains and fetches pages only from them
   (`.agents/skills/intake/REFERENCE.md` § Research). It keeps no copy of the list.

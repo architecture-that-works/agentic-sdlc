@@ -370,7 +370,7 @@ function Invoke-Develop {
     # Everything up to the engine call fails before the agent runs (#565): marked so,
     # for the attempt loop's repeat decision (Get-RepeatDecision).
     try {
-        Move-ToLane -IssueNumber $Number -OptionId (Get-LaneOptionId -LaneName 'Implementing') -LaneName 'Implementing'
+        $null = Move-ToLane -IssueNumber $Number -OptionId (Get-LaneOptionId -LaneName 'Implementing') -LaneName 'Implementing'
         Add-Comment -Number $Number -Body "· branch checked out — starting"
 
         if ((Get-ChildItem .agents/skills -Recurse -Filter *.md -ErrorAction SilentlyContinue).Count -eq 0) {
