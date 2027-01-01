@@ -181,7 +181,7 @@ function Remove-JourneyLogFolder {
 }
 
 # States the fake GitHub's board (Get-FakeBoardSettings) in the process environment, as
-# setup.ps1 leaves it in .env: the project, its Status field and lanes, and the
+# a run has it from the Actions variables: the project, its Status field and lanes, and the
 # Estimate and Priority fields. Stop-Journey clears it.
 function Set-JourneyBoard {
     $settings = Get-FakeBoardSettings

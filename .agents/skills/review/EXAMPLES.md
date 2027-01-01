@@ -95,8 +95,8 @@ nothing for the owner, nothing to fix and no follow-up:
 Answer: `verdict` `approved`; `report`:
 
 ```
-What this change does: Adds DEFAULT_TIMEOUT (30 s) to Settings, read from .env like every
-other field, with one test for the default and one for the override.
+What this change does: Adds DEFAULT_TIMEOUT (30 s) to Settings, its default in src/config.py
+like every other field, with one test for the default and one for the override.
 
 Looks good. Checked: the one caller of Settings, extra="ignore" still set, the two tests.
 ```

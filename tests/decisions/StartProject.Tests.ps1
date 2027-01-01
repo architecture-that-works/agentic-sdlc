@@ -1,9 +1,8 @@
 #Requires -Version 7.0
 <#
-    Decision table — start.ps1 before it creates anything: a row per stop. The
-    .env of the repository it runs in names a board for new projects by both
-    KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER or by neither, never by one, and a named
-    board belongs to the new repository's owner ('@me' read as the login). The
+    Decision table — start.ps1 before it creates anything: a row per stop. A -Board
+    is <owner>/<number>, and that board belongs to the new repository's owner ('@me' read as
+    the login). The
     template is the repository the Command runs in when it is a template repository,
     else the template it was created from; the new repository is <owner>/<name>, the owner defaulting to the login, and
     that owner must be an organization or the login itself, its account type readable, and
@@ -13,12 +12,12 @@
     The run that goes on is the start journey (tests/journeys/Commands.Tests.ps1).
 
     Second table: the origin of a clone resumed with -Resume, a row per accepted
-    address form and per refused class. The clone's .env is a folder, so an accepted
-    run stops at step 2 (settings file), before setup, commit and push: no row
+    address form and per refused class. The new repository's variables cannot be
+    read, so an accepted run stops at step 2 (setup), before commit and push: no row
     contacts github.com.
 
-    Then two pure decisions: which board a .env names, by the owner's account type when it
-    names none, and which secrets the finished start asks for — the board token only for a
+    Then three pure decisions: what a -Board value names, which board the Actions variables
+    name, by the owner's account type when they name none, and which secrets the finished start asks for — the board token only for a
     board a user owns (#721).
 #>
 
@@ -70,23 +69,20 @@ Describe 'Decision: start stops before it creates anything' {
         Assert-FakeGitHubClean
     }
 
-    It 'stops when the .env it runs in <Case>' -ForEach @(
-        @{ Case = 'sets only KANBAN_PROJECT_NUMBER'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=`n"
-           Owner = 'acme-org'; Says = @('KANBAN_PROJECT_NUMBER is set in', 'set both to start every new project on that board') }
-        @{ Case = 'sets only KANBAN_PROJECT_OWNER'; Env = "KANBAN_PROJECT_OWNER=acme-org`n"
-           Owner = 'acme-org'; Says = @('KANBAN_PROJECT_OWNER is set in', 'set both to start every new project on that board') }
-        @{ Case = 'names another account''s board for an organization''s project'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=other-org`n"
+    It 'stops when -Board <Case>' -ForEach @(
+        @{ Case = 'is malformed'; Board = 'acme-org#5'; Owner = 'acme-org'; Says = @("-Board 'acme-org#5' is not <owner>/<number>") }
+        @{ Case = 'is empty'; Board = ''; Owner = 'acme-org'; Says = @("-Board '' is not <owner>/<number>") }
+        @{ Case = 'names another account''s board for an organization''s project'; Board = 'other-org/5'
            Owner = 'acme-org'; Says = @('names a board of other-org', 'the new repository belongs to acme-org') }
-        @{ Case = 'names an organization''s board for a project on the login''s own account'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=acme-org`n"
+        @{ Case = 'names an organization''s board for a project on the login''s own account'; Board = 'acme-org/5'
            Owner = ''; Says = @('names a board of acme-org', 'the new repository belongs to owner') }
-        @{ Case = 'names the board of @me, the login, for an organization''s project'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=@me`n"
+        @{ Case = 'names the board of @me, the login, for an organization''s project'; Board = '@me/5'
            Owner = 'acme-org'; Says = @('names a board of owner', 'the new repository belongs to acme-org') }
-        @{ Case = 'names another account''s board, with -Resume'; Env = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=other-org`n"
+        @{ Case = 'names another account''s board, with -Resume'; Board = 'other-org/5'
            Owner = 'acme-org'; Resume = $true; Says = @('names a board of other-org', 'the new repository belongs to acme-org') }
     ) {
-        $script:repo = Start-Journey -Name "Decision: start — the .env $Case"
+        $script:repo = Start-Journey -Name "Decision: start — -Board $Case"
         $global:FakeGitHub.RepoSettings['is_template'] = $true
-        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), $Env)
         $folder = Join-Path $script:repo.Root 'acme'
         if ($Resume) {
             $null = Add-FakeRepository -Slug 'acme-org/acme' -Remote $script:repo.Remote -Settings @{
@@ -95,7 +91,7 @@ Describe 'Decision: start stops before it creates anything' {
         }
 
         $global:LASTEXITCODE = 0
-        $lines = & $script:Start -Name acme -Owner $Owner -Path $folder -Root $script:repo.Work -Resume:([bool]$Resume) *>&1
+        $lines = & $script:Start -Name acme -Owner $Owner -Board $Board -Path $folder -Root $script:repo.Work -Resume:([bool]$Resume) *>&1
         $exit = $LASTEXITCODE
         $output = @($lines | ForEach-Object { "$_" }) -join "`n"
 
@@ -146,12 +142,11 @@ Describe 'Decision: start -Resume accepts a clone by its origin' {
             clone_url           = 'https://github.com/acme-org/acme.git'
             template_repository = [ordered]@{ full_name = $global:FakeGitHub.Repo }
         }
-        [System.IO.File]::WriteAllText((Join-Path $script:repo.Work '.env'), "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=acme-org`n")
         $folder = Join-Path $script:repo.Root 'acme'
         $null = git init --quiet $folder
         if ($Origin) { git -C $folder remote add origin $Origin }
-        # A folder where the settings file goes: step 2 fails, so nothing is pushed.
-        $null = New-Item -ItemType Directory -Path (Join-Path $folder '.env')
+        # Setup cannot read the variables: step 2 fails, so nothing is pushed.
+        Set-FakeGhFailure -Match 'repos/acme-org/acme/actions/variables' -Times 99
 
         $global:LASTEXITCODE = 0
         $lines = & $script:Start -Name acme -Owner acme-org -Path $folder -Root $script:repo.Work -Resume *>&1
@@ -160,7 +155,7 @@ Describe 'Decision: start -Resume accepts a clone by its origin' {
 
         $exit | Should -Be 1 -Because $output
         if ($Accepted) {
-            $output | Should -Match ([regex]::Escape('Step 2 (settings file) failed'))
+            $output | Should -Match ([regex]::Escape('Step 2 (setup) failed: Could not read the Actions variables of acme-org/acme'))
             $output | Should -Not -Match 'is not a clone of'
         } else {
             $output | Should -Match ([regex]::Escape("Step 1 (clone) failed: $folder is not a clone of acme-org/acme (its origin is '$Origin', not 'https://github.com/acme-org/acme.git')"))
@@ -172,7 +167,35 @@ Describe 'Decision: start -Resume accepts a clone by its origin' {
     }
 }
 
-Describe 'Decision: the board a .env names' {
+Describe 'Decision: the board a -Board value names' {
+    It '"<Text>" → owner "<Owner>", number <Number>, typed as <Argument>' -ForEach @(
+        @{ Text = 'acme-org/5';   Owner = 'acme-org'; Number = 5;  Argument = 'acme-org/5' }
+        @{ Text = '@me/12';       Owner = '@me';      Number = 12; Argument = "'@me/12'" }
+        @{ Text = 'corp_user/5';  Owner = 'corp_user'; Number = 5; Argument = 'corp_user/5' }
+        @{ Text = '' }
+        @{ Text = '5' }
+        @{ Text = 'acme-org' }
+        @{ Text = 'acme-org/' }
+        @{ Text = '/5' }
+        @{ Text = 'acme-org/0' }
+        @{ Text = 'acme-org/-5' }
+        @{ Text = 'acme-org/five' }
+        @{ Text = 'acme-org/99999999999' }
+        @{ Text = 'acme-org/projects/5' }
+        @{ Text = 'acme org/5' }
+        @{ Text = "acme-org/5`n" }
+        @{ Text = 'https://github.com/orgs/acme-org/projects/5' }
+    ) {
+        $found = ConvertFrom-BoardText -Text $Text
+
+        $found.Owner | Should -BeExactly "$Owner"
+        $found.Number | Should -Be ([int]$Number)
+        $found.Argument | Should -BeExactly "$Argument"
+        [bool]$found.Problem | Should -Be (-not $Owner)
+    }
+}
+
+Describe 'Decision: the board the Actions variables name' {
     It 'number "<Number>", owner "<Owner>", under "<Type>" → <Verdict>' -ForEach @(
         @{ Number = '';  Owner = '';     Type = 'Organization'; Verdict = 'create' }
         @{ Number = '';  Owner = '';     Type = 'User';         Verdict = 'none' }

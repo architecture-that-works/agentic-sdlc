@@ -164,9 +164,9 @@ commit setup wrote and protects the default branch. The project starts from the 
 release, at version `0.1.0`. Add `-Private` for a private repository; on GitHub's Free plan its
 protect step then warns and the start still finishes (`SECURITY.md` § Private repository on GitHub
 Free). It stops before creating anything when the owner is another person's account, the name is
-taken, or the `.env` of the clone you run it in names a board of another account.
-To put a project on your own account on a board you already have, set `KANBAN_PROJECT_NUMBER` and
-`KANBAN_PROJECT_OWNER` in that `.env` first; with both empty it has no board.
+taken, or `-Board` names a board of another account.
+To put a project on a board you already have, add `-Board <owner>/<number>`; without it, a project
+on your own account has no board.
 When a later step fails, it prints the same command with `-Resume`, which finishes the job.
 
 It ends with one line for each secret and variable the new repository cannot read yet:

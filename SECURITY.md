@@ -21,7 +21,8 @@ issue for a suspected vulnerability.
 | `GH_BOARD_TOKEN` — optional | the board calls, and nothing else, of a project on a personal account that has a board (§ Board token) | not used — the hand-run Commands run on your own `gh` login | Actions secret of the repository | — (orchestrator credential) |
 | `ANTHROPIC_API_KEY` | AI-backed endpoints in a project's own application code in `src/`. Not used by the orchestrator | `.env` | Actions secret | the deployment target's secret store (project's choice) |
 
-`.env` is git-ignored and must never be committed. The template builds a container image and
+`.env` is git-ignored, must never be committed and holds only secrets; where every other setting
+lives is one table in the guide (`.github/orchestrator/README.md` § Where a setting lives). The template builds a container image and
 stops there: where it is deployed is the project's choice. In production, read secrets at run time
 through the deployment target's own identity — no secret value is stored in the repository or in
 host environment variables.
@@ -202,7 +203,10 @@ several keys at once, so the old one keeps working until it is deleted.
   (an epic's child issue) is refined. A comment by anyone else is never the orchestrator's,
   whatever its first character, except a 🤖 or · comment by a person with write access, which is
   the orchestrator run by hand on that person's login. Run by hand, it reads the App's comments
-  as history only when `.env` sets `GH_APP_SLUG` to the App's slug. Commits stay
+  as history only when the optional Actions variable `GH_APP_SLUG`, beside `GH_APP_CLIENT_ID`,
+  holds the App's slug: whoever runs it by hand sets that once, with
+  `gh variable set GH_APP_SLUG --body <slug>` (for every project of an organization, with
+  `--org <org> --visibility all`). Commits stay
   authored as `github-actions[bot]`.
 - **Why not the workflow's own token:** label changes made with the built-in `GITHUB_TOKEN` do
   not trigger workflows, and the `implement` job is triggered by the `agent:backlog` label. An

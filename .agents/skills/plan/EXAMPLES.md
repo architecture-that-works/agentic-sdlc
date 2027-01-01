@@ -161,7 +161,7 @@ Plan session produces:
 
 ## Example 2: Docs read on an implementation plan
 
-An issue below the epic size asks for a new `.env` setting. `pydantic-settings` is central
+An issue below the epic size asks for a new application setting, a default in `src/config.py`. `pydantic-settings` is central
 to the change, `uv.lock` pins it at 2.16.4, and its docs site is versioned, so plan reads that
 version's page on an approved host and answers:
 
@@ -172,7 +172,7 @@ version's page on an approved host and answers:
       "package": "pydantic-settings",
       "version": "2.16.4",
       "url": "https://docs.pydantic.dev/2.16/concepts/pydantic_settings/",
-      "practice": "Declare the setting as a typed field on the Settings class; never read os.environ directly."
+      "practice": "Declare the setting as a typed field with its default on the Settings class; never read os.environ directly."
     }
   ]
 }
@@ -183,7 +183,7 @@ The orchestrator writes it under the plan:
 ```markdown
 ### Docs read
 
-- pydantic-settings 2.16.4 — https://docs.pydantic.dev/2.16/concepts/pydantic_settings/ — Declare the setting as a typed field on the Settings class; never read os.environ directly.
+- pydantic-settings 2.16.4 — https://docs.pydantic.dev/2.16/concepts/pydantic_settings/ — Declare the setting as a typed field with its default on the Settings class; never read os.environ directly.
 ```
 
 A typo fix in a docstring uses no package, so plan reads nothing:

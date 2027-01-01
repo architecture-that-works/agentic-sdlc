@@ -56,8 +56,8 @@
               gh api repos/{owner}/{repo}   (merge settings: allow_squash_merge, …)
 
 .PARAMETER Root
-    The root of the repository this Command acts on, from any folder, whose .env and
-    .github/CODEOWNERS are read. Default: the repository this script is in.
+    The root of the repository this Command acts on, from any folder, whose
+    .github/CODEOWNERS is read. Default: the repository this script is in.
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/protect.ps1
@@ -66,10 +66,8 @@ param([string]$Root = '')
 
 $ErrorActionPreference = 'Stop'
 
-. "$PSScriptRoot\Settings.ps1"
 . "$PSScriptRoot\TargetFolder.ps1"
 $TargetFolder = Set-TargetFolder -Root $Root
-Import-Settings -Root $TargetFolder
 
 # The required check names live once, in the orchestrator config (RequiredChecks, #373):
 # ship waits for the same list on the commit it pushed.

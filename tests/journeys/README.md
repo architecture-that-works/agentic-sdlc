@@ -54,7 +54,7 @@ which journey follows which path is in the Module Map and the Issue-Type → Fil
 
 A Command journey runs one of the Commands a person runs by hand, in-process with the call
 operator and its `-Root` pointing at the journey's temporary repository, so it reads and
-writes that repository's `.env` and code-owners file, never this one's. One journey starts
+writes that repository's files, never this one's. One journey starts
 a Command in a PowerShell process of its own, from a folder outside any repository, with no `-Root`,
 no `GITHUB_REPOSITORY` and the module not imported yet, as a person starts it.
 
@@ -202,15 +202,16 @@ the orchestrator's own code runs unchanged and the `Engine` setting is not touch
 with no Pester run, Install-FakeGitHub takes `-NoPester`.
 
 **A test runs with the settings it states and none of the machine's.** Importing the module
-reads no file: the one reader of `.env` is `.github/orchestrator/Settings.ps1`, which only the
-Commands a person runs dot-source; the module loader never loads it. The module reads the board's settings from the process
+reads no settings file, and neither does a Command: the board and the App's slug are the
+repository's Actions variables, which the fake GitHub holds. The module reads the board's settings from the process
 environment when it uses them, so Start-Journey clears every `KANBAN_*` variable of the
 machine (and the CI run id, commit, ref and job summary), forgets the board an earlier journey read, and
 Stop-Journey puts them back. The run context is read from the environment each time, so
 Start-Journey also points `GITHUB_REPOSITORY` and `GITHUB_DEFAULT_BRANCH` at the fake
 GitHub's repository. A journey or table that needs a board states it:
 Set-JourneyBoard puts the fake GitHub's board (its project, Status field and lanes, Estimate
-and Priority) into the environment, as setup leaves it in `.env`; Set-JourneyUserBoard makes
+and Priority) into the environment, as a run has it; Set-FakeBoardVariables names
+a board in the repository's variables, for a Command that reads them; Set-JourneyUserBoard makes
 it a user's board in an unattended run, with the App's token and the board token, and
 Get-JourneyWrongSignIns names every call that carried the wrong one. While `BoardTokenScopes`
 lacks `read:org`, the fake refuses the board token what GitHub refuses it: every `gh project …

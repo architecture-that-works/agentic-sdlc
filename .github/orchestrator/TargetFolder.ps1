@@ -1,6 +1,7 @@
 #Requires -Version 7.0
 <#
-    TargetFolder.ps1 — which repository's folder a Command acts on.
+    TargetFolder.ps1 — which repository's folder a Command acts on, and how a printed command
+    names it.
 
     Not a Command: a Library beside the Commands, dot-sourced by start, setup, protect and
     update, which act on the repository they belong to or the one -Root names, whatever
@@ -22,4 +23,11 @@ function Set-TargetFolder {
     if (-not (Test-Path -LiteralPath $folder -PathType Container)) { throw "-Root names no folder: $folder does not exist." }
     $env:KANBAN_TARGET_FOLDER = $folder
     return $folder
+}
+
+# Pure: -Folder as an argument of a printed command, quoted when it holds a space or quote.
+function ConvertTo-FolderArgument {
+    param([string]$Folder)
+    if ($Folder -match "[\s'`"]") { return "'$($Folder.Replace("'", "''"))'" }
+    return $Folder
 }
