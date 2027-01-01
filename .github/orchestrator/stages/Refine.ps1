@@ -273,6 +273,18 @@ function Get-RefineChangeSummary {
     $changes -join ', '
 }
 
+# Decision: the questions the questioning just returned, as the carrier records them:
+# { open; decided }, copies. The questioning never says who decided (#746): its decided
+# questions are refine's, its open ones nobody's, whatever the model supplied. Only the
+# answer check records a person's name (Get-AnswerCheckMerge).
+function Get-QuestioningRecords {
+    param([object[]]$Open = @(), [object[]]$Decided = @())
+    [pscustomobject]@{
+        open    = @(foreach ($q in $Open) { if ($q) { $copy = $q.PSObject.Copy(); $copy.PSObject.Properties.Remove('decided_by'); $copy } })
+        decided = @(foreach ($q in $Decided) { if ($q) { $q.PSObject.Copy() | Add-Member -NotePropertyName decided_by -NotePropertyValue 'refine' -Force -PassThru } })
+    }
+}
+
 function Invoke-Refine {
     param([int]$Number)
     Write-Log "  Refine -- issue #$Number" -Color Yellow
@@ -368,8 +380,9 @@ function Invoke-Refine {
     if (-not $questioningResult.agent_brief) { throw 'The questioning returned no Agent Brief.' }
 
     Set-AgentBrief -IssueNumber $Number -Brief $questioningResult.agent_brief -PopulatedBy 'refine'
-    $open    = @($questioningResult.open_questions)
-    $decided = @($questioningResult.decided_questions)
+    $records = Get-QuestioningRecords -Open $questioningResult.open_questions -Decided $questioningResult.decided_questions
+    $open    = $records.open
+    $decided = $records.decided
     # A follow-up that waits on the owner (#536) never reaches agent:backlog by itself:
     # with nothing else open, its owner-wait note becomes the one open question.
     # A wait the owner already answered is not asked again.
@@ -859,8 +872,8 @@ what each field holds:
   - open_questions     the choices the exception in Rule 1 gives the owner,
                        each with raised_by "refine", your recommendation in
                        `decision` and two `alternatives` (Rule 2).
-  - decided_questions  the questions you decided under Rule 1, raised_by and
-                       decided_by "refine", the answer and its evidence in
+  - decided_questions  the questions you decided under Rule 1, each with
+                       raised_by "refine", the answer and its evidence in
                        `decision` — a symbol or file summary, no line numbers.
   - glossary_diffs     the glossary terms to add, revise or remove; empty when none.
                        Where each lands is the refine skill's § Glossary
