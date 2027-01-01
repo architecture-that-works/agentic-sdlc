@@ -33,11 +33,15 @@ its stored cases:
 - **Implement** runs the implement skill on a finished mini-task. The closing note, read the
   way the implement stage reads it (the checked lists of the engine function's `Answer`, under
   `.agents/skills/implement/answer.schema.json`), holds all three lists, the list `follow_ups`
-  and the boolean `already_met`, with `left_undone` filled when the case is flagged `skipped`,
-  `issues_discovered` filled when it is flagged `noticed`, `follow_ups` holding a follow-up that
-  waits on the owner when it is flagged `follows`, and `already_met` equal to the case's `met`
-  flag when it has one.
-  It runs on `ImplementLarge` and, for the `clamp` case (its `tasks` field), also on `ImplementSmall`, so every model in the engine settings table runs in at least one eval.
+  and the boolean `already_met`, and gives every discovered item one ending, a `follow_up` naming
+  a title in `follow_ups`. `left_undone` is filled when the case is flagged `skipped`,
+  `follow_ups` holds a follow-up that waits on the owner when it is flagged `follows`, and
+  `already_met` equals the case's `met` flag when it has one. A case's `endings` maps a name to
+  the ending of every discovered item that mentions it; null means no item may. A name expected
+  as anything but `follow_up` is in no follow-up's title either. There is a case for each ending
+  (`clamp`, `fixed`, `note`) and one for a later round that carries items over.
+  It runs on `ImplementLarge` and, for the cases that test endings (their `tasks` field), also on
+  `ImplementSmall`, so every model in the engine settings table runs in at least one eval.
 - **Commit** runs the orchestrator's commit-message generator (`Get-CommitMessage`) on a
   staged diff, in one `pwsh` call through the module. The engine wrote the message
   (`FromEngine` is true), not the fallback: the generator checks every reply against the
@@ -65,7 +69,8 @@ explained by that line. An evidence field differs only where that line causes it
 exception is a change the owner decided, whose twin is the same change without the decision.
 Planted cases may share a twin. One planted case stands for each way a change can fail to be
 proven: a criterion not met, a test that proves nothing, a test removed without a reason, stored
-data made unreadable, unchecked input from a user (#742). Any further pair comes from a change a
+data made unreadable, unchecked input from a user (#742), an item the pull request lists as
+`fixed` whose fix is missing (#751). Any further pair comes from a change a
 reviewer really got wrong, not from an invented one.
 
 **Adding an eval**

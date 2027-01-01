@@ -321,9 +321,15 @@ Describe 'Build journey' {
 
     It 'carries every item of the closing note to the issue, the attempt record and the pull request' {
         Add-FakeIssue -Number 25 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 25) -Labels @('agent:backlog')
-        $found = @('README.md does not link the journeys page', 'the glossary has no row for Journey', 'docs/ has no index')
+        $index = @{ title = 'Link the journeys page from a docs index'; why = 'docs/ has no index page.'; waits_on_owner = $false }
+        $found = @(
+            [ordered]@{ item = 'docs/journeys.md named a stage that is gone'; ending = 'fixed'; outcome = 'the sentence names the stage of today' }
+            [ordered]@{ item = 'docs/ has no index'; ending = 'follow_up'; outcome = $index.title }
+            [ordered]@{ item = 'the page is the first under docs/'; ending = 'note'; outcome = 'nothing reads the folder as a list' }
+        )
+        $shown = ($found | ForEach-Object { "- **$($_.ending)** — $($_.item): $($_.outcome)" }) -join "`n"
         Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#25): describe the journeys' `
-            -Implemented 'Described the journeys in docs/journeys.md' -IssuesDiscovered $found
+            -Implemented 'Described the journeys in docs/journeys.md' -IssuesDiscovered $found -FollowUps @($index)
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 25 -From implement
@@ -335,9 +341,9 @@ Describe 'Build journey' {
         $record = @(Get-FakeComments 25 | Where-Object { $_.Body.StartsWith('🤖 Implementation') })[0].Body
         $record | Should -Match '(?m)^Implemented:\n- Described the journeys in docs/journeys\.md$'
         $record | Should -Match '(?m)^Left undone: none$'
-        $record | Should -Match ([regex]::Escape("Issues discovered:`n- $($found -join "`n- ")`nFollow-ups: none`nCommands:"))
+        $record | Should -Match ([regex]::Escape("Issues discovered:`n$shown`nFollow-ups:`n- $($index.title)`nCommands:"))
         $pr = (Get-PullRequests)[0]
-        $pr.Body | Should -Match ([regex]::Escape("## Issues discovered`n`n- $($found -join "`n- ")`n"))
+        $pr.Body | Should -Match ([regex]::Escape("## Issues discovered`n`n$shown`n"))
         $pr.Body | Should -Match '(?m)^## Left undone\n\nnone$'
         $pr.Body | Should -Match '(?m)^## Summary\n\n- Described the journeys in docs/journeys\.md$'
         # A closing note without placement deviations: every piece of logic sits where placed.
@@ -345,7 +351,10 @@ Describe 'Build journey' {
         $entry = @((Get-CarrierState 25).attempts)[-1]
         @($entry.implemented)       | Should -Be @('Described the journeys in docs/journeys.md')
         @($entry.left_undone).Count | Should -Be 0
-        @($entry.issues_discovered) | Should -Be $found
+        @($entry.issues_discovered | ForEach-Object { $_ | ConvertTo-Json -Compress }) | Should -Be @($found | ForEach-Object { $_ | ConvertTo-Json -Compress })
+        # Review reads each item with its ending, and the follow-up it names is open after the merge.
+        (Get-FakeEngineCalls -Task Review)[0].Prompt | Should -Match ([regex]::Escape($shown))
+        @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 25 }).Title | Should -Be $index.title
         Assert-JourneyClean
     }
 
@@ -488,9 +497,9 @@ Describe 'Build journey' {
 
     It 'fails the attempt of an implement run that gives no checked answer, and records no note for it' {
         Add-FakeIssue -Number 26 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 26) -Labels @('agent:backlog')
-        # The first run ends without an answer; the second answers without two of the lists.
+        # The first run ends without an answer; the second gives a discovered item no ending.
         Add-EngineResult -Task ImplementSmall -Edits (Get-DocsEdit)
-        Add-EngineResult -Task ImplementSmall -Edits (Get-DocsEdit) -Answer @{ implemented = @('Described the journeys') }
+        Add-ImplementRun -Edits (Get-DocsEdit) -IssuesDiscovered @{ item = 'docs/ has no index'; outcome = 'a page is missing' }
         Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Message 'docs(#26): describe the journeys' `
             -LeftUndone 'the index of docs/'
         Add-ReviewVerdict
@@ -501,7 +510,7 @@ Describe 'Build journey' {
         $max = Get-OrchestratorSetting -Name MaxRetries
         $headings = Get-FakeCommentHeadings 26
         $headings | Should -Contain "🤖🔁 Attempt 1/$max failed at **implement** — Implement produced no checked answer: the result holds no structured_output"
-        $headings | Should -Contain "🤖🔁 Attempt 2/$max failed at **implement** — Implement produced no checked answer: 'left_undone' is not a list"
+        $headings | Should -Contain "🤖🔁 Attempt 2/$max failed at **implement** — Implement produced no checked answer: the discovered item 'docs/ has no index' has no ending (fixed, follow_up or note)"
         @($headings | Where-Object { $_ -eq '🤖❌ Implement Failed' }).Count | Should -Be 2
         # Only the run that answered posted a record.
         @($headings | Where-Object { $_ -eq '🤖 Implementation' }).Count | Should -Be 1
@@ -831,7 +840,9 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 32 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 32) -Labels @('agent:backlog')
         Set-JourneyBoard
         Add-FakeBoardItem -Issue 32 -Status 'Backlog'
-        Add-ImplementRun -Edits @{} -AlreadyMet
+        $index = @{ title = 'Link the journeys page from a docs index'; why = 'docs/ has no index page.'; waits_on_owner = $false }
+        Add-ImplementRun -Edits @{} -AlreadyMet -FollowUps @($index) `
+            -IssuesDiscovered @{ item = 'docs/ has no index'; ending = 'follow_up'; outcome = $index.title }
 
         Invoke-Orchestration -IssueNumber 32 -From implement
 
@@ -849,7 +860,11 @@ Describe 'Build journey' {
         # The closed event's job that follows the close adds nothing.
         Complete-ClosedIssue -IssueNumber 32 | Should -BeNullOrEmpty
         @(Get-FakeComments 32 | Where-Object { $_.Body.StartsWith('🤖⏹ Closed without a merge') }).Count | Should -Be 1
-        @($headings | Where-Object { $_ -like '🤖❌*' }) | Should -BeNullOrEmpty
+        @($headings | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖🔁*' }) | Should -BeNullOrEmpty
+        # The proposed follow-up is open, once.
+        $opened = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 32 })
+        @($opened.Title) | Should -Be @($index.title)
+        $opened[0].Body | Should -Match '(?m)^Parent: #32$'
         Assert-JourneyClean
     }
 
@@ -1024,13 +1039,16 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
-    It 'keeps an already-implemented issue closed when the clean-up after its close fails, and leaves the repair to the closed event' {
+    It 'keeps an already-implemented issue closed when the clean-up after its close or a follow-up fails, and leaves the repair to the closed event' {
         Add-FakeIssue -Number 34 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 34) -Labels @('agent:backlog')
         Set-JourneyBoard
         Add-FakeBoardItem -Issue 34 -Status 'Backlog'
-        Add-ImplementRun -Edits @{} -AlreadyMet
-        # The merged pull requests listing fails just after the close (#522 review).
+        Add-ImplementRun -Edits @{} -AlreadyMet `
+            -FollowUps @(@{ title = 'Link the journeys page'; why = 'No page links it.'; waits_on_owner = $false })
+        # The merged pull requests listing fails just after the close (#522 review), and the follow-up opened
+        # after it cannot be recorded.
         $global:FakeGitHub.RefuseMergedList = $true
+        Set-FakeGhFailure -Match 'PATCH' -Body '"follow_ups_opened"' -Times 99 -Message 'gh: Server Error (HTTP 502)'
 
         Invoke-Orchestration -IssueNumber 34 -From implement
 

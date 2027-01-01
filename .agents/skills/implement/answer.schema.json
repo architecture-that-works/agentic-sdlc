@@ -15,12 +15,21 @@
     },
     "issues_discovered": {
       "type": "array",
-      "items": { "type": "string" },
-      "description": "What was discovered that the owner must know: one short text per item — a risk, a bug outside scope, a stale document. An empty list means nothing was discovered."
+      "description": "What was discovered while building: a bug, a risk, a stale document, a remark the owner must know. Each item has one ending. Leave out what the workflow already says itself, such as that the pull request waits for approval. An empty list means nothing was discovered.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "item": { "type": "string", "minLength": 1, "description": "What was found, in one short text." },
+          "ending": { "type": "string", "enum": ["fixed", "follow_up", "note"], "description": "fixed: the fault is fixed in this change, by the skill's fix rule. follow_up: a real fault that rule does not let you fix here; it has an entry in follow_ups. note: no action is needed — never a real fault." },
+          "outcome": { "type": "string", "minLength": 1, "description": "One line. For fixed: what was done. For follow_up: the exact title of its entry in follow_ups, nothing else. For note: why nothing is needed." }
+        },
+        "required": ["item", "ending", "outcome"],
+        "additionalProperties": false
+      }
     },
     "follow_ups": {
       "type": "array",
-      "description": "The follow-up issues the work needs, one per issue. You never open an issue yourself: the orchestrator opens each one, without labels and linked to this issue, after the pull request merges. An empty list means no follow-up.",
+      "description": "The follow-up issues the work needs, one per issue. You never open an issue yourself: the orchestrator opens each one, without labels and linked to this issue, after the pull request merges, or after the issue is closed as already implemented. An empty list means no follow-up.",
       "items": {
         "type": "object",
         "properties": {

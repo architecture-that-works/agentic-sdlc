@@ -351,9 +351,17 @@ function Format-NoteItems {
     return (@($Items | Where-Object { "$_".Trim() }) | ForEach-Object { "- $("$_".Trim())" }) -join "`n"
 }
 
+# Pure: the discovered items of the closing note ({ item; ending; outcome }) as the texts
+# Format-NoteItems lists, the ending in front: `**<ending>** — <item>: <outcome>`. Shared by
+# the 🤖 Implementation record and the pull request description (#751).
+function Format-DiscoveredItems {
+    param([object[]]$Items = @())
+    return @($Items | Where-Object { $_ } | ForEach-Object { "**$($_.ending)** — $($_.item): $($_.outcome)" })
+}
+
 # Pure: the pull request description built from the template. The template's sections
 # keep their order; under each goes its fact (a closing-note list as one `- <item>`
-# line per item; an empty one becomes `none`), and under the Validation section one
+# line per item, a discovered item with its ending in front; an empty one becomes `none`), and under the Validation section one
 # line per command, in the order run. Each deviation from Architecture Impact
 # § Placement is one more Issues discovered item,
 # `- Placement deviation: <logic> → `<file>` (<row>): <reason>`, which review judges.
@@ -367,7 +375,7 @@ function Format-PullRequestBody {
         [int]$Number,
         [string[]]$Implemented = @(),
         [string[]]$LeftUndone = @(),
-        [string[]]$IssuesDiscovered = @(),
+        [object[]]$IssuesDiscovered = @(),
         [array]$PlacementDeviations = @(),
         [array]$Commands = @()
     )
@@ -378,7 +386,7 @@ function Format-PullRequestBody {
     $facts = @{
         Implemented      = Format-NoteItems -Items $Implemented
         LeftUndone       = Format-NoteItems -Items $LeftUndone
-        IssuesDiscovered = Format-NoteItems -Items (@($IssuesDiscovered) + $deviations)
+        IssuesDiscovered = Format-NoteItems -Items (@(Format-DiscoveredItems -Items $IssuesDiscovered) + $deviations)
         Commands         = ($commandLines -join "`n")
     }
 

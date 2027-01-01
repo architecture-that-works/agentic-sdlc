@@ -121,13 +121,16 @@ function Format-ChangedFiles {
 }
 
 # The closing note read from the implement run's checked answer (#418): its three
-# lists, every item kept, in answer order, AlreadyMet — the agent's statement that
+# lists, every item kept, in answer order — IssuesDiscovered as objects { item, ending,
+# outcome }, the ending fixed, follow_up or note (#751) — AlreadyMet — the agent's statement that
 # existing code already meets every acceptance criterion (#516) — and FollowUps, the
 # follow-up issues it proposes (#536), each { title, why, waits_on_owner }; the
-# orchestrator opens them after the merge, the agent never does. The fields are
+# orchestrator opens them after the merge, or after the issue is closed as already
+# implemented; the agent never does. The fields are
 # described in .agents/skills/implement/answer.schema.json. Throws when the answer
-# lacks a list, the flag or a well-formed follow-up, so nothing is recorded as `none`
-# — or as met — that the agent did not say.
+# lacks a list, the flag or a well-formed follow-up, or holds a discovered item without
+# one ending or whose `follow_up` names no proposed follow-up, so nothing is recorded as
+# `none` — or as met — that the agent did not say, and no fault is only written down.
 function Get-ClosingNote {
     param($Answer)
     $has = {
@@ -146,7 +149,7 @@ function Get-ClosingNote {
         if ($value -isnot [System.Collections.IList]) {
             throw "Implement produced no checked answer: '$name' is not a list"
         }
-        $note[$key] = [string[]]@($value | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+        if ($key -ne 'IssuesDiscovered') { $note[$key] = [string[]]@($value | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) }
     }
     $met = $null
     if (& $has 'already_met') { $met = $Answer.already_met }
@@ -160,15 +163,33 @@ function Get-ClosingNote {
     if ($followUps -isnot [System.Collections.IList]) {
         throw "Implement produced no checked answer: 'follow_ups' is not a list"
     }
+    $get = { param($From, $Name) if ($From -is [System.Collections.IDictionary]) { $From[$Name] } elseif ($null -ne $From) { $From.$Name } }
     $note['FollowUps'] = [object[]]@(foreach ($f in $followUps) {
-        $get   = { param($Name) if ($f -is [System.Collections.IDictionary]) { $f[$Name] } elseif ($null -ne $f) { $f.$Name } }
-        $title = "$(& $get 'title')".Trim()
-        $why   = "$(& $get 'why')".Trim()
-        $waits = & $get 'waits_on_owner'
+        $title = "$(& $get $f 'title')".Trim()
+        $why   = "$(& $get $f 'why')".Trim()
+        $waits = & $get $f 'waits_on_owner'
         if (-not $title -or -not $why -or $waits -isnot [bool]) {
             throw "Implement produced no checked answer: a follow-up needs a title, a why and the boolean waits_on_owner"
         }
         [pscustomobject]@{ title = $title; why = $why; waits_on_owner = $waits }
+    })
+    # Titles are compared as Get-PendingFollowUps compares them: trimmed, any case.
+    $titles   = @($note['FollowUps'] | ForEach-Object { $_.title })
+    $position = 0
+    $note['IssuesDiscovered'] = [object[]]@(foreach ($d in $Answer.issues_discovered) {
+        $position++
+        $item    = "$(& $get $d 'item')".Trim()
+        $ending  = "$(& $get $d 'ending')".Trim()
+        $outcome = "$(& $get $d 'outcome')".Trim()
+        if (-not $item) { throw "Implement produced no checked answer: discovered item $position has no text in 'item'" }
+        if ($ending -cnotin 'fixed', 'follow_up', 'note') {
+            throw "Implement produced no checked answer: the discovered item '$item' has no ending (fixed, follow_up or note)"
+        }
+        if (-not $outcome) { throw "Implement produced no checked answer: the discovered item '$item' has no outcome" }
+        if ($ending -eq 'follow_up' -and $outcome -notin $titles) {
+            throw "Implement produced no checked answer: the discovered item '$item' is a follow_up, but 'follow_ups' has no title '$outcome'"
+        }
+        [pscustomobject]@{ item = $item; ending = $ending; outcome = $outcome }
     })
     # Optional: logic placed against Architecture Impact § Placement, each with its
     # owning Module Map row and reason, for review to accept or reject.
@@ -185,7 +206,7 @@ function Get-ClosingNote {
 }
 
 # The `Follow-ups:` section of the 🤖 Implementation record: each proposed follow-up by
-# title and whether it waits on the owner. They are opened after the merge, not now.
+# title and whether it waits on the owner. They are opened later (Open-FollowUps), not now.
 function Format-FollowUpsSection {
     param([object[]]$FollowUps = @())
     $items = @($FollowUps | Where-Object { $_ } | ForEach-Object {
@@ -231,7 +252,7 @@ function New-ImplementationRecord {
     $body = "🤖 Implementation$($DevResult.FileSection)" +
             "`n`n$(Format-NoteSection -Label 'Implemented' -Items $DevResult.Implemented)" +
             "`n$(Format-NoteSection -Label 'Left undone' -Items $DevResult.LeftUndone)" +
-            "`n$(Format-NoteSection -Label 'Issues discovered' -Items $DevResult.IssuesDiscovered)" +
+            "`n$(Format-NoteSection -Label 'Issues discovered' -Items (Format-DiscoveredItems -Items $DevResult.IssuesDiscovered))" +
             "`n$(Format-FollowUpsSection -FollowUps $DevResult.FollowUps)" +
             "`nCommands: $commandsLine" +
             "`nProcedure: $procedureLine"
@@ -321,18 +342,22 @@ ${ConflictInstructions}INSTRUCTIONS:
 3. Implement every requirement listed in the issue body completely. Put each piece of new logic in
    the file the issue's Architecture Impact § Placement names, reusing the functions it names. Logic
    you place in another file goes in your answer's ``placement_deviations`` with its owning Module Map
-   row and the reason; review accepts or rejects that reason.
+   row and the reason; review accepts or rejects that reason. A fault you discover on the way is
+   fixed in this change when the implement skill's § What you discover says so.
 4. Follow all conventions in AGENTS.md. The skill files in ``.agents/skills/`` are your constraint documents — locate the relevant skill via the Skills index in AGENTS.md, then read its SKILL.md (and REFERENCE.md / EXAMPLES.md if linked) before implementing.
 5. After implementation run the tests of what you changed (a test, a test file or a folder) with ``uv run pytest <target>``, and run ``uv run ruff check``. Do not run the whole suite: the orchestrator runs it after you finish.
 6. If the tests you ran fail, diagnose and fix the root cause before stopping.
 7. Do NOT commit any changes — only implement.
 8. Your answer is your closing note, checked against ``.agents/skills/implement/answer.schema.json``,
    which says what each field holds. The orchestrator posts every item to the issue and the pull
-   request; an empty list means none. Set ``already_met`` true only when existing code already
+   request; an empty list means none. Give every discovered item its ending by the skill's
+   § What you discover, and carry over what is still true of the last closing note recorded in
+   ``attempts`` in the issue's AGENT-STATE block, as that section says. Set ``already_met`` true only when existing code already
    meets every acceptance criterion, so no change was needed, as the schema describes.
 9. Never open, label or edit a GitHub issue, and never edit ``ISSUES.md``. Each follow-up issue
    the work needs goes only in ``follow_ups`` — its title, why it is needed, and whether it waits
-   on the owner. The orchestrator opens them after the pull request merges.
+   on the owner. The orchestrator opens them after the pull request merges, or after the issue is
+   closed as already implemented.
 "@
 }
 
@@ -580,7 +605,7 @@ function Invoke-CommitAndPR {
     # commit or push; it is filled after the push, so Validation lists the push too.
     param(
         [int]$Number, [string]$Title, [string]$Branch, [switch]$NoPR, [switch]$FallbackMessage,
-        [string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [string[]]$IssuesDiscovered = @(),
+        [string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [object[]]$IssuesDiscovered = @(),
         [array]$PlacementDeviations = @(), [array]$PriorCommands = @()
     )
     Write-Log "  Phase 2 — Commit $(if ($NoPR) { '+ push (no PR)' } else { '+ PR' }) for issue #$Number" -Color Yellow

@@ -514,6 +514,9 @@ function Invoke-ImplementRound {
                 Reset-AttemptCount -IssueNumber $IssueNumber
                 Close-WithoutMerge -IssueNumber $IssueNumber -Reason ('already implemented — existing code already meets ' +
                     'every acceptance criterion, so no pull request was needed')
+                # Caught here: the round's own catch would retry or fail an issue that is closed.
+                try { $null = Open-FollowUps -IssueNumber $IssueNumber }
+                catch { Write-Log "  ⚠️ Could not open the follow-ups of #${IssueNumber}: $_" -Color Yellow }
                 Write-Log "🎉 Issue #$IssueNumber complete — already implemented; closed without PR." -Color Green
                 return
             }

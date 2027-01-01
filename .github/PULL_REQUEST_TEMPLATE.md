@@ -13,7 +13,7 @@ The orchestrator fills these sections itself. Keep the section headings: a headi
 <!-- What was skipped or not checked, or `none`. -->
 
 ## Issues discovered
-<!-- What the owner must know: a risk, a bug outside scope, a stale document, a setting to change. Or `none`. -->
+<!-- What was found on the way, one per line, its ending first: fixed here, a follow_up issue by title, or a note that needs no action. Or `none`. -->
 
 ## Validation
 <!-- The commands run and their results, one per line, e.g. `uv run pytest` → 0. -->
