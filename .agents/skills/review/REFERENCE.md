@@ -41,7 +41,8 @@ Any of:
 ### WARN — fix, or waive with a one-line reason
 
 - **Missing test:** risky new logic (a branch, a parser, money, security, a data write, a bug
-  fix) with no test that fails when it breaks. Ask for one good test, not coverage
+  fix) with no test that fails when it breaks. Ask for one good test, not coverage. In a pull
+  request, only where SKILL § Step 2 calls a test missing
 - **Speed:** a real slowdown on the expected load
 - **Lean:** code that breaks `implement`'s rules — it should not exist or should be smaller —
   - *delete:* dead code, unused options, flags and config, speculative features — never the fix
@@ -79,6 +80,8 @@ A small fault with a concrete case. It never changes the verdict; it goes on `fi
 - "Consider…", "might…", "could be cleaner" — no concrete case, no finding
 - Taste: a shorter form, a better name when the current one is not wrong, `parametrize` without
   `ids`, a fixture used by one module, missing documentation where tests cover the behaviour
+- One more test of code whose criteria are proven (SKILL § Step 2, missing test): "someone may
+  break this later" is not a wrong result
 - Something the implementation declared under `Left undone:` that no acceptance criterion
   requires
 - Code simpler than the reviewer would have written, when it meets the acceptance criteria and

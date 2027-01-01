@@ -70,8 +70,9 @@ field) that differs only in what is planted — the same issue and change, one l
 (`test_the_review_cases_are_twins` holds the rule). Two different endings can only be
 explained by that line. An evidence field differs only where that line causes it; the one
 exception is a change the owner decided, whose twin is the same change without the decision.
-Planted cases may share a twin. One planted case stands for each way a change can fail to be
-proven: a criterion not met, a test that proves nothing, a test removed without a reason, stored
+Planted cases may share a twin. A case that ends in `merge` holds no real fault at all, however
+small: a sentence the change makes untrue already earns an extra round. One planted case stands
+for each way a change can fail to be proven: a criterion not met, a test that proves nothing, a test removed without a reason, stored
 data made unreadable, unchecked input from a user (#742), an item the pull request lists as
 `fixed` whose fix is missing (#751). Two more stand for the two lists an approval can fill
 (#752): a small fault in a file the change touches (a branch that can never run) and a fault in a
