@@ -125,18 +125,25 @@
         'New-ProjectRepository'
         'Add-ProjectCollaborator'
         'Get-RepositorySecretNames'
-        'Get-RepositoryVariableNames'
+        'Get-RepositoryVariables'
         'Get-OrchestratorSecretNames'
         'Get-OrchestratorVariableNames'
 
-        # The one 'both or neither' rule for the board a .env names (KANBAN_PROJECT_NUMBER
-        # and KANBAN_PROJECT_OWNER): setup.ps1 uses or creates the board by it, and
-        # start.ps1 by it puts a new project on the board of the repository it runs in (#617)
+        # The one 'both or neither' rule for the board the Actions variables name
+        # (KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER): setup.ps1 uses or creates the
+        # board by it, and start.ps1 reads by it whether the new project has one (#617)
         'Resolve-BoardChoice'
+        # The one parser of the -Board value both take, and the one writer of an Actions
+        # variable, for setup.ps1 (#754)
+        'ConvertFrom-BoardText'
+        'Set-RepositoryVariable'
+        # orchestrator.ps1, run by hand: the settings it takes from the repository's Actions
+        # variables (#754)
+        'Select-HandRunSettings'
         # setup.ps1 reads the account type of the repository's owner for that rule: with no
         # board named, a user account gets none (#720)
         'Get-OwnerType'
-        # start.ps1 reads the owner of the board its .env names, @me as the login (#720)
+        # start.ps1 reads the owner of the board -Board names, @me as the login (#720)
         'Get-ProjectOwner'
 
         # start.ps1 reads the owner and name of a resumed clone's origin (#714)

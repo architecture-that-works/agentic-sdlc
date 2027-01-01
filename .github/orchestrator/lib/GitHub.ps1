@@ -558,8 +558,8 @@ function Test-OrchestratorPrefix {
 # issue, from the author's REST fields (login, type, association) — never GraphQL, which
 # gives no account type. The orchestrator is
 #   - its GitHub App: the bot account '<slug>[bot]' of type Bot, where <slug> is -AppSlug —
-#     what the token step passed in GH_APP_SLUG (a person running it by hand may set it
-#     in .env), read by the edge that read the author. A user account named like the slug
+#     what the token step passed in GH_APP_SLUG (run by hand, the
+#     Actions variable of that name), read by the edge that read the author. A user account named like the slug
 #     is not the App; or
 #   - a person with write access running it by hand on their own gh login, who posts
 #     with the 🤖 / · prefix Add-Comment enforces: a trusted author, not a bot, whose
@@ -574,7 +574,8 @@ function Test-OrchestratorAuthor {
     return Test-OrchestratorPrefix -Text $Body
 }
 
-# The App's slug as the token step passed it (GH_APP_SLUG); '' when unset. Every edge that
+# The App's slug as the token step, or orchestrator.ps1 run by hand, passed it (GH_APP_SLUG);
+# '' when unset. Every edge that
 # reads authors reads it here and passes it to Test-OrchestratorAuthor.
 function Get-AppSlug {
     return "$env:GH_APP_SLUG".Trim()
@@ -2992,7 +2993,7 @@ function Select-UnreleasedFiles {
 # stops the next run; the files a claim writes anew each time are not counted.
 function Select-UnsavedFiles {
     param([string[]]$FromCommit = @(), [string[]]$FromRelease = @())
-    $written = @('README.md', 'LICENSE', 'uv.lock', '.github/CODEOWNERS')
+    $written = @('README.md', 'LICENSE', 'uv.lock', '.github/CODEOWNERS', $MergeModeFile)
     return @($FromCommit | Where-Object { $_ -and $_ -cin $FromRelease -and $_ -cnotin $written })
 }
 
@@ -3131,10 +3132,12 @@ function Initialize-Project {
     if (Test-Path -LiteralPath $lockPath) {
         Set-ProjectFile -Path $lockPath -Content (Update-LockText -Text (& $read $lockPath) -Template $template -Name $name -Version $version)
     }
+    $modePath = Join-Path $Root $MergeModeFile
+    Set-ProjectFile -Path $modePath -Content (Reset-MergeModeText -Text (& $read $modePath))
     $newLicence = Update-LicenceText -Text (& $read $licencePath) -Name $name -Year (Get-Date).Year
     if ($null -ne $newLicence) { Set-ProjectFile -Path $licencePath -Content $newLicence }
     Set-ProjectFile -Path $pyprojectPath -Content (Update-PyprojectText -Text (& $read $pyprojectPath) -Name $name -Version $version -Description $description)
-    Write-Log "  ✅ $name is its own: pyproject.toml, uv.lock, LICENSE, README.md, .github/CODEOWNERS and $TemplateRecordPath written" -Color Green
+    Write-Log "  ✅ $name is its own: pyproject.toml, uv.lock, LICENSE, README.md, .github/CODEOWNERS, $MergeModeFile and $TemplateRecordPath written" -Color Green
     return $true
 }
 
@@ -3205,7 +3208,7 @@ With the server running, open ``http://localhost:8000`` (the project page) and
 
 | Path | Holds |
 |---|---|
-| ``src/`` | Application code: ``src/main.py`` (the server), ``src/config.py`` (typed settings from ``.env``), ``src/utils/`` (generic ``m_*.py`` modules) |
+| ``src/`` | Application code: ``src/main.py`` (the server), ``src/config.py`` (the typed settings and their defaults; secrets come from ``.env``), ``src/utils/`` (generic ``m_*.py`` modules) |
 | [``tests/README.md``](tests/README.md) | The map of what is tested where and how |
 | [``docs/adr/``](docs/adr/ADR-000-template-architecture-decision.md) | This project's Architecture Decision Records — ADR-000 is the blank form; add ADR-001 onwards |
 | [``CONTEXT.md``](CONTEXT.md) | This project's own glossary, Module Map and constraints — what the project *is* |
@@ -3454,15 +3457,36 @@ function Get-RepositorySecretNames {
     return Select-SettingNames -Names @($names)
 }
 
-# The Actions variables -Repo can read, by name only: its own and the ones its
-# organization shares with it. A listing GitHub refuses adds no name.
-function Get-RepositoryVariableNames {
-    param([Parameter(Mandatory)][string]$Repo)
-    $names = foreach ($listing in 'variables', 'organization-variables') {
-        $out = @(gh api --paginate "repos/$Repo/actions/$listing" --jq '.variables[].name' 2>$null)
-        if ($LASTEXITCODE -eq 0) { $out }
+# Decision: the variables the listings hold, name → value, from their lines (one JSON object
+# { name, value } each): the repository's own (-Own) wins over its organization's (-Shared).
+function Merge-VariableListings {
+    param([object[]]$Own = @(), [object[]]$Shared = @())
+    $variables = @{}
+    foreach ($line in @($Shared) + @($Own)) {
+        if ($line -isnot [string] -or -not $line.Trim()) { continue }
+        $variable = $line | ConvertFrom-Json
+        $variables["$($variable.name)"] = "$($variable.value)"
     }
-    return Select-SettingNames -Names @($names)
+    return $variables
+}
+
+# The Actions variables -Repo can read, name → value: its own and the ones its organization
+# shares with it. A name that is not there is not set; a listing that fails throws
+# (Invoke-GhRead) and never counts as that. A user's repository has no organization to list.
+function Get-RepositoryVariables {
+    param([Parameter(Mandatory)][string]$Repo)
+    $jq   = '.variables[] | {name, value} | @json'
+    $own  = Invoke-GhRead -Step "read the Actions variables of $Repo" -Block { gh api --paginate "repos/$Repo/actions/variables" --jq $jq 2>&1 }
+    $shared = if ((Get-OwnerType -Owner ($Repo -split '/')[0]) -ne 'User') {
+        Invoke-GhRead -Step "read the organization's Actions variables $Repo can use" -Block { gh api --paginate "repos/$Repo/actions/organization-variables" --jq $jq 2>&1 }
+    }
+    return Merge-VariableListings -Own @($own) -Shared @($shared)
+}
+
+# Sets the Actions variable -Name of -Repo; throws when it was not saved (Invoke-GhWrite).
+function Set-RepositoryVariable {
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Value)
+    $null = Invoke-GhWrite -Step "set the Actions variable $Name of $Repo" -Block { gh variable set $Name --repo $Repo --body $Value 2>&1 }
 }
 
 # What kind of account -Owner is, as REST says it: 'Organization' or 'User' ('' when unreadable).

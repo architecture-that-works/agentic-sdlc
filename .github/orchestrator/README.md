@@ -14,7 +14,7 @@ clone of the template, or of any project created from it, on your own `gh` login
 § The `gh` login, admin on the new repository):
 
 ```bash
-pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>] [-Description <text>] [-Private] -Path <folder>
+pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>] [-Description <text>] [-Private] [-Board <owner>/<number>] -Path <folder>
 ```
 
 - **The template** is the repository it runs in when that is a template repository (the
@@ -24,26 +24,22 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>]
   organization; the orchestrator signs in as that account's GitHub App
   ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)). When GitHub refuses to create it
   under that owner, the command stops with GitHub's message before anything is created. Before it
-  creates anything, it stops and says which when `<folder>` is not empty, when the `.env` it
-  reads sets only one of `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`, when the template is
-  not a template repository, when the owner is another person's user account or its account type
-  cannot be read, when the name is taken, or when that `.env` names a board of another account
-  than the new repository's owner.
-- **The board** of every new project is named once, in the git-ignored `.env` of
-  the repository `start.ps1` belongs to, or the one `-Root` names: set both
-  `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER` there, the owner being the new repository's
-  (`@me` is your login), and every project you start from it is put on that existing board, with no
-  new board created. With both empty, each new project in an organization gets a board of its own,
-  named after the repository, and one on your own account has none: setup never creates a board
-  there, says so in one line, and the issue list with its labels shows the state. No other
-  `KANBAN_*` value of that `.env` reaches the new project.
+  creates anything, it stops and says which when `<folder>` is not empty, when `-Board` is not
+  written as `<owner>/<number>`, when the template is not a template repository, when the owner is
+  another person's user account or its account type cannot be read, when the name is taken, or
+  when `-Board` names a board of another account than the new repository's owner.
+- **The board:** `-Board <owner>/<number>` puts the project on an existing board of the new
+  repository's owner, and creates none (`@me` is your login; PowerShell needs quotes around
+  `'@me/5'`). Without it, a new project in an organization gets a board of its own, named after the
+  repository, and one on your own account has none: setup never creates a board there, says so in
+  one line, and the issue list with its labels shows the state. The board of the repository you
+  run `start.ps1` in never reaches the new project.
 - **What it starts from:** the files of the template's newest release (§ Take a newer template,
   *Versions*), at version `0.1.0` whatever the template's own version is. GitHub creates the
   repository from the template's main; setup then takes back what is not released yet. When the
   template has no release to take, the project starts from its main and setup says so.
 - **The steps, in order:** create the repository from the template (its default branch, one
-  commit); clone it into `<folder>`; copy `.env.example` to `.env`, adding the board named above
-  when there is one (again on `-Resume`); run setup (step 3 below); commit what setup wrote and
+  commit); clone it into `<folder>`; run setup (step 3 below); commit what setup wrote and
   push it to the default branch; run protect (step 4 below); in an organization, make you a direct
   admin collaborator of the new repository; name the secrets. The push comes first because
   protection then requires a pull request for every change, admins included. On your own account
@@ -55,7 +51,7 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>]
   `gh api --method PUT repos/<owner>/<name>/collaborators/<login> -f permission=admin`, or accept
   the invitation, then `-Resume`.
 - **When a step fails** it names the step and prints the command that finishes the job: the same
-  command with `-Resume`, the same `-Path` and the same `-Owner` when you gave one. Every step is safe to run again, so it changes
+  command with `-Resume`, the same `-Path`, and the same `-Owner` and `-Board` when you gave them. Every step is safe to run again, so it changes
   nothing that is already done. It never deletes the repository it created. It also stops at
   setup, before the push and the protection, when setup claimed nothing (a read failed, or an
   uncommitted change or a file git does not track would be lost): fix the cause setup named, then `-Resume` finishes the job.
@@ -76,7 +72,7 @@ login too: its own git configuration names gh's credential helper (`gh auth git-
 
 | Scope | Needed for |
 |---|---|
-| `repo` | start, setup and protect: creating the repository, its variables, labels and branch rules |
+| `repo` | start, setup and protect: creating the repository, its variables, labels and branch rules; the orchestrator by hand: reading the repository's variables |
 | `project` | start and setup of a project with a board: creating it in an organization, and its lanes and fields anywhere. Not needed without a board |
 | `workflow` | start, and pushing what setup wrote: going from the template's main to its newest release may change files in `.github/workflows/`, and GitHub refuses that push without it |
 | `admin:org` | registering or deleting an organization secret or variable (`gh secret set <NAME> --org <org>`, `gh variable set <NAME> --org <org>`); without it GitHub answers 403 |
@@ -100,10 +96,7 @@ pwsh -NoProfile -File .github/orchestrator/start.ps1 -Name <name> [-Owner <org>]
 It clones the repository when the folder is empty and runs every step after the creation (§ Set
 up the orchestrator). To do the same by hand instead, clone it, then:
 
-1. **Copy `.env.example` to `.env`.** Leave `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER`
-   empty and setup creates the board in an organization, and uses none on a personal account; set
-   both to use an existing GitHub Project (v2) of the same owner as it is.
-   The orchestrator's GitHub App must be installed on the repository
+1. **Install the App.** The orchestrator's GitHub App must be installed on the repository
    ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)). The hand-run Commands below run
    on your own `gh` login.
 2. **Add what it cannot read yet.** The secrets `GH_APP_PRIVATE_KEY` and
@@ -114,14 +107,18 @@ up the orchestrator). To do the same by hand instead, clone it, then:
    project with a board on a personal account needs one more secret (§ A board on a personal
    account).
 3. **Run `pwsh -NoProfile -File .github/orchestrator/setup.ps1`** on your own `gh` login. It asks
-   nothing. When `.env` names no board, the owner's account type decides: in an organization it
-   creates one titled with the repository's name under that owner, and writes its number and owner
-   to `.env`; on a personal account it leaves out the board, its fields and their IDs, says so in
-   one line and does the rest; when it cannot read the type it stops before any change. On either
+   nothing and needs no file of settings. Add `-Board <owner>/<number>` to use an existing GitHub
+   Project (v2) of the same owner as it is; without it setup uses the board the repository's
+   Actions variables name. When they name none, the owner's account type decides: in an
+   organization it creates one titled with the repository's name under that owner, and records its
+   number and owner in those variables at once, so a second run uses it; on a personal account it
+   leaves out the board, its fields and their IDs, says so in one line and does the rest. When it
+   cannot read the variables or the type it stops before any change, and when a variable of the
+   board is not saved it stops and prints the command that finishes the job. On either
    board, named or created, it adds
    the lanes `Backlog`, `Implementing`, `Review` and `Shipped` that the **Status** field lacks. It
    keeps every other option of that field, and creates any missing Estimate and Priority fields. It
-   writes the IDs to `.env` and to repository variables, provisions the labels (the `agent:*` /
+   writes the IDs to the repository's Actions variables, provisions the labels (the `agent:*` /
    `human:*` ones from `$StateLabels`, with their colour and description) and deletes every other
    label but Dependabot's own (`dependencies` and the labels on Dependabot's pull requests), naming
    each one it deletes, and sets `KANBAN_RUNNER_PROFILE=hosted`. In a repository created from the
@@ -133,8 +130,8 @@ up the orchestrator). To do the same by hand instead, clone it, then:
    removes it. On top it writes, with the repository's name and description read from GitHub: the
    name, the description and the version `0.1.0` in `pyproject.toml` and the lock file (so the page
    at `/` shows the project's name and version), an MIT `LICENSE` in `<name> contributors`, a
-   `README.md` of the project's own, and a `.github/CODEOWNERS` written from `GovernancePaths` for
-   your login. A second run, or a run in the template itself, writes none of them;
+   `README.md` of the project's own, `MERGE_MODE=controlled` in .github/orchestrator.conf, and a
+   `.github/CODEOWNERS` written from `GovernancePaths` for your login. A second run, or a run in the template itself, writes none of them;
    `.github/checks/check-codeowners.ps1` fails CI when a governance path has no code owner in that
    file. Commit what it wrote. A login without a scope of § The `gh` login stops it with gh's own
    message, which names the fix.
@@ -228,9 +225,9 @@ flowchart LR
 ### A board on a personal account
 
 A project on a personal account can use a GitHub project that account already has; nothing
-creates one. Set `KANBAN_PROJECT_NUMBER` and `KANBAN_PROJECT_OWNER` in `.env` and run setup, which
-adds only the lanes and fields the board lacks — for a new project, before `start.ps1`; for one
-that has no board yet, at any time. Then add the board's own token, which the App's cannot replace:
+creates one. Name it with `-Board <owner>/<number>`: on `start.ps1` for a new project, or on
+`setup.ps1` at any time for one that has no board yet. Setup adds only the lanes and fields the
+board lacks. Then add the board's own token, which the App's cannot replace:
 [`SECURITY.md` § Board token](../../SECURITY.md#board-token) says how it is made and what it
 reaches. `start.ps1` names the secret when it is missing.
 
@@ -333,7 +330,8 @@ does a line that is not written as `MERGE_MODE=<value>`, such as `MERGE_MODE: au
 comment names it. A project without the file has `controlled`; add the file to choose another
 mode. No agent can switch it: the file is on the fixed list, so only you merge a change to it, and
 a run reads it from the default branch, never from a pull request. A hand run reads the same file,
-and a template update never touches it. A new project starts with the template's copy.
+and a template update never touches it. A new project starts at `controlled`, whatever the template's own
+file says.
 
 - **A switch counts from the next run.** A run keeps the mode of the commit it was started on,
   also when it waited in the queue first. To stop a build that is running, add `human:approval`
@@ -423,8 +421,8 @@ script is for is in the Module Map of [`TEMPLATE.md`](../../TEMPLATE.md#module-m
 `pwsh -NoProfile -File .github/orchestrator/<name>.ps1`:
 
 ```bash
-start.ps1 -Name <name> [-Owner <owner>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect; in an organization also owner access; on the board this repository's .env names (KANBAN_PROJECT_NUMBER/OWNER), or else a new one in an organization and none on your own account
-setup.ps1                              # once, after creating the repository; needs a .env
+start.ps1 -Name <name> [-Owner <owner>] [-Board <owner>/<number>] -Path <folder>  # a new project from the template: create, clone, setup, push, protect; in an organization also owner access; on the board -Board names, or else a new one in an organization and none on your own account
+setup.ps1 [-Board <owner>/<number>]    # once, after creating the repository; again to change the board
 orchestrator.ps1 refine [-Issue N]     # one issue, or every issue with no agent:* label
 orchestrator.ps1 implement [-Issue N]  # one issue in this terminal; without -Issue, pick one an implement run may start from
 orchestrator.ps1 retry -Issue N        # same as commenting on a failed issue
@@ -437,7 +435,8 @@ audit.ps1                              # no arguments; the dependency audit, as 
 
 `start.ps1`, `setup.ps1`, `protect.ps1` and `update.ps1` act on the repository they belong to, or
 the one `-Root` names, from any folder. `orchestrator.ps1` acts on the repository of the folder you
-run it in. `GITHUB_REPOSITORY`, when set, wins for all of them.
+run it in, and reads its board and the App's slug from that repository's Actions variables (§ Where
+a setting lives); when it cannot read them it stops. `GITHUB_REPOSITORY`, when set, wins for all of them.
 
 The cloud backfill — refine every open issue with no `agent:*` label, on GitHub, then walk
 away — is one command:
@@ -563,22 +562,29 @@ them with a commit on its branch; a branch that carries your commit is not rebui
 `CONTEXT.md` is over its word budget, the pull request also says the context-budget check fails
 until you do.
 
-### Test time limit
+### Where a setting lives
 
-`TEST_TIMEOUT_MINUTES` (a repository variable) sets the minutes the CI `test` step may run.
-When it is unset, the default written in `.github/workflows/ci.yml` applies; that default is
-sized for the template's own suite. A project's pull request that leaves template files alone
-runs only its pytest within it (`tests/README.md` § When Pester runs). A project whose tests outgrow it sets the variable by hand
-with `gh variable set TEST_TIMEOUT_MINUTES --body <n>`. Setup and the template-update Command
-never write it.
+Every setting a project may change has one home. Everything else in the orchestrator is the
+template's own (`lib/Config.ps1`, `lib/EngineConfig.ps1`) and is not edited in a project.
 
-### Runner profile
+| Setting | Where | Default | How to change it |
+|---|---|---|---|
+| `PORT`, `LOG_PROFILE`, `LOG_SEPARATOR_WIDTH`, `LOG_LINE_WIDTH`, `LOG_DIR` — the application's settings | `src/config.py` | the value written there | edit the default there; on one machine or container, set an environment variable of the same name |
+| `MERGE_MODE` — what merges without you (§ What merges without you) | .github/orchestrator.conf, committed | `controlled` | change the line and merge it to the default branch |
+| The board: `KANBAN_PROJECT_NUMBER`, `KANBAN_PROJECT_OWNER` and the ids of its fields and options | Actions variables of the repository, written by setup | a new board in an organization, none on a personal account | `setup.ps1 -Board <owner>/<number>` |
+| `TEST_TIMEOUT_MINUTES` — the minutes the CI `test` step may run | Actions variable | the number written in `.github/workflows/ci.yml`, sized for the template's own suite | `gh variable set TEST_TIMEOUT_MINUTES --body <n>`, when the project's tests outgrow it; no Command writes it |
+| `KANBAN_RUNNER_PROFILE` — where the refine and implement jobs run: `hosted` (`ubuntu-latest`) or `self-hosted` | Actions variable | `hosted`, which every run of setup sets again | `gh variable set KANBAN_RUNNER_PROFILE --body self-hosted`, after the conditions below |
+| `GH_APP_CLIENT_ID` — the orchestrator's GitHub App | Actions variable, of the repository or its organization | none; it is required | [`SECURITY.md` § Secrets](../../SECURITY.md#secrets) |
+| `GH_APP_SLUG` — the same App by its slug, read only when you run the orchestrator by hand | Actions variable, of the repository or its organization | none; it is optional | `gh variable set GH_APP_SLUG --body <slug>` ([`SECURITY.md` § GitHub App](../../SECURITY.md#github-app)) |
+| Secrets | `.env` on your machine, Actions secrets on GitHub; never a committed file or a variable | none | [`SECURITY.md` § Secrets](../../SECURITY.md#secrets) |
 
-`KANBAN_RUNNER_PROFILE` (a repository variable) selects where the refine and implement jobs run:
-`hosted` (default, `ubuntu-latest`) or `self-hosted` (a runner you register with the label
-`gha-project`, with `uv`, `claude`, `git`, `gh` and `pwsh` installed). Switch with
-`gh variable set KANBAN_RUNNER_PROFILE --body self-hosted`. Dispatching the backfill does not
-start a self-hosted runner. While the repository is public, do not switch to self-hosted — a self-hosted runner on a public repo allows fork pull request workflows to execute code on your machine.
+`.env` holds only secrets: a board, `GH_APP_SLUG` or any other orchestrator setting left in one is
+ignored.
+
+**A self-hosted runner** is one you register with the label `gha-project`, with `uv`, `claude`,
+`git`, `gh` and `pwsh` installed. Dispatching the backfill does not start it. While the repository
+is public, do not switch to self-hosted — a self-hosted runner on a public repo allows fork pull
+request workflows to execute code on your machine.
 
 ---
 

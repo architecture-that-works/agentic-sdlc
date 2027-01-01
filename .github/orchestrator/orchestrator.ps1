@@ -24,9 +24,11 @@
                  the grace period (Invoke-Reconciliation), as orchestrator.yml does every hour.
                  -WhatIf reports the verdict for every issue and changes nothing.
 
-    It reads <Root>/.env through Settings.ps1 before it imports the module, takes the
-    repository from Get-OrchestratorContext — the current folder's, where the stages do
-    their git work, unless GITHUB_REPOSITORY names it — and sets no label itself: the orchestrator
+    It takes the repository from Get-OrchestratorContext — the current folder's, where the
+    stages do their git work, unless GITHUB_REPOSITORY names it — and its board and the App's
+    slug from that repository's Actions variables, read on your own `gh` login
+    (Select-HandRunSettings; on GitHub Actions the workflow passes them instead). When they
+    cannot be read it stops before any mode starts. It sets no label itself: the orchestrator
     sets every state label.
 
     The cloud backfill — refine every open issue with no agent:* label, on GitHub —
@@ -42,9 +44,6 @@
 .PARAMETER WhatIf
     reconcile only: report the verdicts and change nothing.
 
-.PARAMETER Root
-    The repository root whose .env is read. Default: the repository this script is in.
-
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine -Issue 87   # refine one issue
     pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine             # refine every issue with no agent:* label
@@ -58,13 +57,10 @@ param(
     [ValidateSet('refine', 'implement', 'retry', 'reconcile')]
     [string]$Mode,
     [int]$Issue = 0,
-    [switch]$WhatIf,
-    [string]$Root = ''
+    [switch]$WhatIf
 )
 
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot\Settings.ps1"
-Import-Settings -Root $Root
 # A target folder an earlier Command left in this session is not this one's: the stages work
 # in the current folder, and the module fixes its repository when it is imported.
 if ($env:KANBAN_TARGET_FOLDER) {
@@ -73,6 +69,14 @@ if ($env:KANBAN_TARGET_FOLDER) {
 }
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 $KanbanRepo = (Get-OrchestratorContext).Repo
+
+# Run by hand, the board and the App's slug come from the repository's Actions variables, and
+# from nowhere else: a name without a value is cleared, whatever this terminal held.
+if (-not $env:GITHUB_ACTIONS) {
+    $settings = Select-HandRunSettings -Variables (Get-RepositoryVariables -Repo $KanbanRepo)
+    foreach ($name in $settings.Unset) { [Environment]::SetEnvironmentVariable($name, $null) }
+    foreach ($name in $settings.Values.Keys) { [Environment]::SetEnvironmentVariable($name, $settings.Values[$name]) }
+}
 
 # The open issues, with their labels — one read; a failed read stops, never counts as none.
 function Get-OpenIssues {

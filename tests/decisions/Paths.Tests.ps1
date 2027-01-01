@@ -7,8 +7,8 @@
     name or a glob of a list, a near-miss of the denylist); each row calls the decision,
     Get-PathHold, in the module's scope on one path of its class. A row with no Mode has none
     set. Below it: the merge mode a raw value sets (Get-MergeMode), the value the text of the
-    settings file holds (Get-MergeModeSetting) and the commit it is read at
-    (Get-MergeModeRef), what a changed
+    settings file holds (Get-MergeModeSetting), the text a new project starts with (Reset-MergeModeText) and the
+    commit it is read at (Get-MergeModeRef), what a changed
     pyproject.toml or uv.lock adds (Compare-ProjectManifest, each text through ship's one
     TOML reader), and the hold decision over all of it (Get-HoldDecision). The Build
     journey carries the outcomes end to end: the label, the hold comment, the denylist
@@ -40,11 +40,13 @@ Describe 'Decision: a changed path' {
         @{ Class = 'a path under a writable folder';                      Path = 'src/greeting.py';                         Outcome = 'merged' }
         @{ Class = 'a writable file by name';                             Path = 'pyproject.toml';                          Outcome = 'merged' }
         @{ Class = 'a markdown file whose name holds a denylist word';    Path = 'docs/secrets-management.md';              Outcome = 'merged' }
-        @{ Class = 'a controlled file by name';                           Path = 'CONTEXT.md';                              Outcome = 'held: controlled' }
-        @{ Class = 'the out-of-scope ledger';                             Path = '.out-of-scope.md';                        Outcome = 'held: controlled' }
+        @{ Class = 'a controlled file by name';                           Path = 'CONTEXT.md';                              Outcome = 'held: controlled, outside' }
+        @{ Class = 'the out-of-scope ledger';                             Path = '.out-of-scope.md';                        Outcome = 'held: controlled, outside' }
         @{ Class = 'a controlled folder inside a writable folder';        Path = 'docs/adr/ADR-002-secrets-management.md';  Outcome = 'held: controlled' }
         @{ Class = 'a path outside every list';                           Path = 'README.md';                               Outcome = 'held: outside' }
         @{ Class = 'a governance file by name outside the writable paths'; Path = 'TEMPLATE.md';                            Outcome = 'held: fixed, outside' }
+        @{ Class = 'the security policy, a governance file';              Path = 'SECURITY.md';                             Outcome = 'held: fixed, outside' }
+        @{ Class = 'a skill file, a governance file';                     Path = '.agents/skills/plan/SKILL.md';            Outcome = 'held: fixed, outside' }
         @{ Class = 'a path nested under a governance folder outside the writable paths'; Path = '.github/orchestrator/lib/Config.ps1'; Outcome = 'held: fixed, outside' }
         @{ Class = 'the accepted-advisories list, a governance file outside the writable paths'; Path = '.github/audit-accepted.txt'; Outcome = 'held: fixed, outside' }
         @{ Class = 'a backlog file below the root';                       Path = 'docs/ISSUES.md';                          Outcome = 'merged' }
@@ -142,6 +144,22 @@ Describe 'Decision: the merge mode' {
         @{ Case = 'a comment after the value';   Text = "MERGE_MODE=auto # fast`n";                Value = 'auto # fast' }
     ) {
         InModuleScope Orchestrator -Parameters @{ Text = $Text } { param($Text) Get-MergeModeSetting -Text $Text } | Should -BeExactly $Value
+    }
+
+    It 'a new project''s settings file, from one with <Case>, sets the mode to controlled and keeps the rest' -ForEach @(
+        @{ Case = 'no file';                     Text = $null;                                         Written = "MERGE_MODE=controlled`n" }
+        @{ Case = 'another mode';                Text = "# Why`nMERGE_MODE=auto`nOTHER=1`n";           Written = "# Why`nMERGE_MODE=controlled`nOTHER=1`n" }
+        @{ Case = 'the mode commented out';      Text = "# MERGE_MODE=auto`n";                         Written = "# MERGE_MODE=auto`nMERGE_MODE=controlled`n" }
+        @{ Case = 'no mode and no last line end'; Text = 'OTHER=1';                                    Written = "OTHER=1`nMERGE_MODE=controlled`n" }
+        @{ Case = 'a malformed line';            Text = "MERGE_MODE: auto`n";                          Written = "MERGE_MODE=controlled`n" }
+        @{ Case = 'the setting twice';           Text = "MERGE_MODE: auto`nOTHER=1`nMERGE_MODE=auto";  Written = "MERGE_MODE=controlled`nOTHER=1" }
+        @{ Case = 'Windows lines';               Text = "# Why`r`nMERGE_MODE=auto`r`nOTHER=1`r`n";     Written = "# Why`r`nMERGE_MODE=controlled`r`nOTHER=1`r`n" }
+        @{ Case = 'Windows lines and no mode';   Text = "OTHER=1`r`n";                                 Written = "OTHER=1`r`nMERGE_MODE=controlled`r`n" }
+    ) {
+        $found = InModuleScope Orchestrator -Parameters @{ Text = $Text } { param($Text) Reset-MergeModeText -Text $Text }
+
+        $found | Should -BeExactly $Written
+        InModuleScope Orchestrator -Parameters @{ Text = $found } { param($Text) Get-MergeModeSetting -Text $Text } | Should -BeExactly 'controlled'
     }
 
     It 'the settings file is read, <Case>, at <Read>' -ForEach @(

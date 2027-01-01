@@ -2,14 +2,15 @@
 <#
 .SYNOPSIS
     Bootstrap — make or read the project's board, map its lanes, write the ids
-    to .env + GitHub Actions variables, and provision the labels.
+    to the GitHub Actions variables, and provision the labels.
 
 .DESCRIPTION
-    Uses the board KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER in .env name, as it is.
-    When .env names no board, it creates one titled with the repository's name under the
-    organization that owns the repository (both from the run context) and writes its number
-    and owner to .env first, so a second run uses it. It never creates one on a personal
-    account. Then:
+    Uses the board -Board names, as it is, or else the one the repository's Actions variables
+    KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER name. When neither names one, it creates a
+    board titled with the repository's name under the organization that owns the repository
+    (both from the run context) and sets those two variables first, so a second run uses it.
+    It never creates one on a personal account. The variables are the board's only home: no
+    file holds it. Then:
       1. Finds the board's Status field and maps each lane (the LaneName values of
          $StateLabels, Get-LaneVariables) to the option with exactly that name. A lane
          the board lacks is added to Status; every other option keeps its id, colour
@@ -17,9 +18,9 @@
       2. Creates a missing Estimate or Priority field — Priority with the options of
          Get-PriorityScale. An existing field keeps its options; only those on the
          scale are mapped.
-      3. Writes the discovered IDs back to .env for local use, and sets the matching
-         GitHub Actions repository variables for orchestrator.yml (the Orchestrator
-         library's Move-ToLane reads them via env to move board lanes).
+      3. Sets the discovered IDs as GitHub Actions repository variables, which
+         orchestrator.yml passes to its runs and orchestrator.ps1 reads when run by hand
+         (the Orchestrator library's Move-ToLane reads them via env to move board lanes).
       4. Provisions the labels: creates the state labels from $StateLabels (their colour
          and description), then deletes every other label on the repository except
          Dependabot's own ('dependencies' and each label a Dependabot pull request
@@ -31,7 +32,8 @@
          It reads the name and description from GitHub (REST) and writes them into
          pyproject.toml, the lock file's root package, the licence line and the
          project's README, sets the version to 0.1.0 (ProjectStartVersion in
-         lib/Config.ps1), and replaces the template's .github/CODEOWNERS. It also
+         lib/Config.ps1), replaces the template's .github/CODEOWNERS, and sets MERGE_MODE
+         in .github/orchestrator.conf to controlled, whatever the template's is. It also
          writes the first template record, .github/template-record.json: the release's
          commit (or the head of the template's default branch) and the blob id of every
          template-owned file there, so the full test run skips the template's Pester
@@ -41,39 +43,42 @@
          none of these.
       6. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
 
-    On a personal account whose .env names no board there is none. Setup then skips steps 1
-    and 2, writes nothing to .env, sets KANBAN_RUNNER_PROFILE as the only variable, says so
-    in one line and does the rest. When .env names no board and setup cannot read the owner's
-    account type, it stops before any change. The unattended runs reach a personal account's
+    On a personal account with no board named there is none. Setup then skips steps 1
+    and 2, sets KANBAN_RUNNER_PROFILE as the only variable, says so in one line and does the
+    rest. When -Board is malformed, when the variables cannot be read, or when they name no
+    board and setup cannot read the owner's account type, it stops before any change. When a
+    variable of the board is not saved it stops too, and prints the command that finishes the
+    job. The unattended runs reach a personal account's
     board with a token of its own (SECURITY.md § Board token).
 
-    Run once after creating the repository from the template on GitHub; it needs a .env
-    (copy .env.example) and nothing typed into it. Running it again is safe.
+    Run once after creating the repository from the template on GitHub. It needs no
+    file of settings and asks nothing. Running it again is safe.
     It runs on your own `gh` login (it writes repository variables and reads, changes or, in
     an organization, creates a board, which needs the project scope); the App's private key is an Actions
     secret only and never belongs in .env (SECURITY.md § Secrets).
 
+.PARAMETER Board
+    An existing board to use, as <owner>/<number>, such as acme-org/5; the owner @me is your
+    login, quoted in PowerShell: '@me/5'. It wins over the board the variables name, and
+    replaces it there. Left out: the variables' board, or none named.
+
 .PARAMETER Root
     The root of the repository this Command acts on, from any folder: its labels and
-    variables are set, its .env is read and written, and its project files and
-    .github/CODEOWNERS are written. Default: the repository this script is in.
+    variables are set, and its project files and .github/CODEOWNERS are written. Default:
+    the repository this script is in.
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/setup.ps1
+
+.EXAMPLE
+    pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Board acme-org/5
 #>
-param([string]$Root = '')
+param([string]$Root = '', [string]$Board = '')
 
 $ErrorActionPreference = 'Stop'
 
 . "$PSScriptRoot\TargetFolder.ps1"
-$_Root    = Set-TargetFolder -Root $Root
-$_EnvPath = Join-Path $_Root '.env'
-
-# ── Load .env ─────────────────────────────────────────────────────────────────
-# Setup writes the board's ids back into .env, so the file must exist.
-
-. "$PSScriptRoot\Settings.ps1"
-Import-Settings -Root $_Root -Required
+$_Root = Set-TargetFolder -Root $Root
 
 # The run context gives the repository slug without GraphQL; GovernancePaths
 # give the code owners.
@@ -166,40 +171,27 @@ function Select-ScaleOptions {
     return @(if ($Field) { $Field.options | Where-Object { $_.name -cin $Scale } })
 }
 
-# Pure: the .env settings setup writes, as Key/Value records in write order — the Status
+# Pure: the ids of the board as Actions variables, name → value, in write order — the Status
 # field, each lane, then the project node id, the Estimate field, the Priority field and
 # its scale options, each only when there is one.
-function Get-BoardEnvPairs {
+function Get-BoardIdVariables {
     param([string]$StatusFieldId, [System.Collections.IDictionary]$LaneIds, [object]$ProjectNodeId,
         [object]$EstimateField, [object]$PriorityField, [object[]]$ScaleOptions = @())
-    $pair = { param($Key, $Value) [pscustomobject]@{ Key = $Key; Value = $Value } }
-    & $pair 'KANBAN_STATUS_FIELD_ID' $StatusFieldId
-    foreach ($kv in $LaneIds.GetEnumerator()) { & $pair $kv.Key $kv.Value }
-    if ($ProjectNodeId) { & $pair 'KANBAN_PROJECT_ID' $ProjectNodeId }
-    if ($EstimateField) { & $pair 'KANBAN_ESTIMATE_FIELD_ID' $EstimateField.id }
+    $ids = [ordered]@{ KANBAN_STATUS_FIELD_ID = $StatusFieldId }
+    foreach ($kv in $LaneIds.GetEnumerator()) { $ids[$kv.Key] = $kv.Value }
+    if ($ProjectNodeId) { $ids['KANBAN_PROJECT_ID'] = "$ProjectNodeId" }
+    if ($EstimateField) { $ids['KANBAN_ESTIMATE_FIELD_ID'] = $EstimateField.id }
     if ($PriorityField) {
-        & $pair 'KANBAN_PRIORITY_FIELD_ID' $PriorityField.id
-        foreach ($opt in $ScaleOptions) { & $pair "KANBAN_PRIORITY_OPT_$($opt.name)" $opt.id }
+        $ids['KANBAN_PRIORITY_FIELD_ID'] = $PriorityField.id
+        foreach ($opt in $ScaleOptions) { $ids["KANBAN_PRIORITY_OPT_$($opt.name)"] = $opt.id }
     }
-}
-
-# Pure: the GitHub Actions repository variables setup sets — the hosted runner profile and,
-# with a board (-Number above 0), its number and owner, the Status field, then every .env
-# setting (-EnvPairs) in order.
-function Get-RepositoryVariableMap {
-    param([int]$Number = 0, [string]$Owner = '', [string]$StatusFieldId = '', [object[]]$EnvPairs = @())
-    $vars = @{ KANBAN_RUNNER_PROFILE = 'hosted' }
-    if ($Number -le 0) { return $vars }
-    $vars['KANBAN_PROJECT_NUMBER']  = "$Number"
-    $vars['KANBAN_PROJECT_OWNER']   = $Owner
-    $vars['KANBAN_STATUS_FIELD_ID'] = $StatusFieldId
-    foreach ($pair in $EnvPairs) { $vars[$pair.Key] = $pair.Value }
-    return $vars
+    return $ids
 }
 
 # ── The board ─────────────────────────────────────────────────────────────────
-# The board .env names, whatever the owner's account type. With none named the type decides,
-# before any change, whether setup creates one (Resolve-BoardChoice).
+# The board -Board names, else the one the repository's Actions variables name, whatever the
+# owner's account type. With none named the type decides, before any change, whether setup
+# creates one (Resolve-BoardChoice).
 
 $_Repo = (Get-OrchestratorContext).Repo
 $_slug = Split-RepoSlug -Slug "$_Repo"
@@ -207,39 +199,61 @@ if (-not $_slug) {
     Write-Error "The repository could not be resolved from the run context, so its owner is unknown."
     exit 1
 }
-$board = Resolve-BoardChoice -NumberSetting $env:KANBAN_PROJECT_NUMBER -OwnerSetting $env:KANBAN_PROJECT_OWNER `
-    -OwnerType (Get-OwnerType -Owner $_slug.Owner)
-if ($board.Verdict -eq 'unknown') {
+$_Given = $PSBoundParameters.ContainsKey('Board')
+if ($_Given) {
+    $named = ConvertFrom-BoardText -Text $Board
+    if ($named.Problem) {
+        Write-Error "$($named.Problem). Nothing was changed."
+        exit 1
+    }
+    $choice = Resolve-BoardChoice -NumberSetting "$($named.Number)" -OwnerSetting $named.Owner
+} else {
+    $_stored = Get-RepositoryVariables -Repo $_Repo
+    $choice  = Resolve-BoardChoice -NumberSetting $_stored['KANBAN_PROJECT_NUMBER'] -OwnerSetting $_stored['KANBAN_PROJECT_OWNER'] `
+        -OwnerType (Get-OwnerType -Owner $_slug.Owner)
+}
+if ($choice.Verdict -eq 'unknown') {
     Write-Error "Could not read what kind of account $($_slug.Owner) is (gh api users/$($_slug.Owner)), so setup cannot tell whether to create a board. Nothing was changed; run it again."
     exit 1
 }
 
-$_boardVars = @{}
-if ($board.Verdict -eq 'none') {
+# Sets the variables of board -Owner/-Number, in order. Stops at the first that is not saved,
+# naming the command that finishes the job on that same board and repository: without -Root it
+# would act on the repository this script is in, which for a start is the template.
+function Save-BoardVariables([System.Collections.IDictionary]$Variables, [string]$Owner, [int]$Number) {
+    foreach ($name in $Variables.Keys) {
+        try { Set-RepositoryVariable -Repo $_Repo -Name $name -Value "$($Variables[$name])" }
+        catch {
+            $argument = (ConvertFrom-BoardText -Text "$Owner/$Number").Argument
+            Write-Error ("$($_.Exception.Message)`nThe board $Owner/$Number exists, but its variables are not all saved. Finish with: " +
+                "pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Root $(ConvertTo-FolderArgument $_Root) -Board $argument`nIn a start, run that before its start.ps1 command with -Resume, which then uses this board.")
+        }
+        Write-Host "  ✅ $name = $($Variables[$name])" -ForegroundColor DarkGray
+    }
+}
+
+if ($choice.Verdict -eq 'none') {
     Write-Host ""
-    Write-Host "ℹ️  $($_slug.Owner) is a personal account and .env names no board, so the project has none: the issue list with its labels shows the state." -ForegroundColor Cyan
+    Write-Host "ℹ️  $($_slug.Owner) is a personal account and the Actions variables of $_Repo name no board, so the project has none: the issue list with its labels shows the state." -ForegroundColor Cyan
 } else {
-    $ProjectNumber = $board.Number
-    $ProjectOwner  = $board.Owner
+    $ProjectNumber = $choice.Number
+    $ProjectOwner  = $choice.Owner
     $ProjectNodeId = $null
 
-    if ($board.Verdict -eq 'owner-only') {
-        Write-Error "KANBAN_PROJECT_OWNER is set in .env but KANBAN_PROJECT_NUMBER is not. Set both to use that board, or remove both: setup then creates one in an organization, and uses none on a personal account."
-        exit 1
-    }
-    if ($board.Verdict -eq 'number-only') {
-        Write-Error "KANBAN_PROJECT_NUMBER is set in .env but KANBAN_PROJECT_OWNER is not. Set both to use that board, or remove both: setup then creates one in an organization, and uses none on a personal account."
+    if ($choice.Verdict -in 'owner-only', 'number-only') {
+        $set, $unset = if ($choice.Verdict -eq 'owner-only') { 'KANBAN_PROJECT_OWNER', 'KANBAN_PROJECT_NUMBER' } else { 'KANBAN_PROJECT_NUMBER', 'KANBAN_PROJECT_OWNER' }
+        Write-Error "The Actions variable $set of $_Repo is set but $unset is not. Name the board with -Board <owner>/<number>, or delete ${set}: setup then creates a board in an organization, and uses none on a personal account."
         exit 1
     }
 
-    if ($board.Verdict -eq 'create') {
+    if ($choice.Verdict -eq 'create') {
         # No board named: create one titled with the repository's name under its owner, both
-        # from the run context, and record it in .env before anything else can fail, so a
+        # from the run context, and record it before anything else can fail, so a
         # second run uses it instead of creating another.
         $ProjectOwner = $_slug.Owner
         $_title       = $_slug.Title
         Write-Host ""
-        Write-Host "🗂️  No board named in .env — creating '$_title' under $ProjectOwner..." -ForegroundColor Cyan
+        Write-Host "🗂️  No board named — creating '$_title' under $ProjectOwner..." -ForegroundColor Cyan
         $createdJson = gh project create --owner $ProjectOwner --title $_title --format json 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0) {
             Write-Error "Failed to create the board: $createdJson"
@@ -248,16 +262,15 @@ if ($board.Verdict -eq 'none') {
         $created       = $createdJson | ConvertFrom-Json
         $ProjectNumber = [int]$created.number
         $ProjectNodeId = $created.id
-        Set-EnvVar $_EnvPath 'KANBAN_PROJECT_NUMBER' "$ProjectNumber"
-        Set-EnvVar $_EnvPath 'KANBAN_PROJECT_OWNER'  $ProjectOwner
         Write-Host "  ✅ Created board #$ProjectNumber" -ForegroundColor Green
+        Save-BoardVariables -Owner $ProjectOwner -Number $ProjectNumber -Variables ([ordered]@{ KANBAN_PROJECT_NUMBER = $ProjectNumber; KANBAN_PROJECT_OWNER = $ProjectOwner })
     }
 
     Write-Host ""
     Write-Host "🔍 Querying project #$ProjectNumber (owner: $ProjectOwner)..." -ForegroundColor Cyan
 
     # ── Fetch field list ──────────────────────────────────────────────────────────
-    # The first call on a board named in .env: a login without access to the board stops
+    # The first call on a board that was named: a login without access to the board stops
     # here, and gh's own message, passed through unchanged, names the missing scope and its fix.
 
     $fieldsJson = gh project field-list $ProjectNumber --owner $ProjectOwner --format json 2>&1 | Out-String
@@ -273,6 +286,11 @@ if ($board.Verdict -eq 'none') {
         exit 1
     }
     Write-Host "  Found field: '$($statusField.name)' (ID: $($statusField.id))" -ForegroundColor Green
+
+    # Recorded only now that the board answered, so a mistyped -Board never is.
+    if ($_Given) {
+        Save-BoardVariables -Owner $ProjectOwner -Number $ProjectNumber -Variables ([ordered]@{ KANBAN_PROJECT_NUMBER = $ProjectNumber; KANBAN_PROJECT_OWNER = $ProjectOwner })
+    }
 
     # ── Resolve project node ID ───────────────────────────────────────────────────
     if (-not $ProjectNodeId) {
@@ -387,32 +405,22 @@ mutation($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]!) {
     Write-Host "  Lanes:" -ForegroundColor Cyan
     foreach ($lane in $Lanes.Keys) { Write-Host ("    {0} [{1}]" -f $lane, $laneIds[$Lanes[$lane]]) -ForegroundColor White }
 
-    # ── Write .env ────────────────────────────────────────────────────────────────
-
     Write-Host ""
-    Write-Host "  Writing IDs to .env..." -ForegroundColor Cyan
+    Write-Host "  Setting the board's ids as GitHub Actions repository variables..." -ForegroundColor Cyan
 
     $_scaleOptions = @(Select-ScaleOptions -Field $priorityField -Scale $_priorityScale)
-    $_envPairs     = @(Get-BoardEnvPairs -StatusFieldId $statusField.id -LaneIds $laneIds -ProjectNodeId $ProjectNodeId `
-            -EstimateField $estimateField -PriorityField $priorityField -ScaleOptions $_scaleOptions)
-    foreach ($pair in $_envPairs) { Set-EnvVar $_EnvPath $pair.Key $pair.Value }
-
-    $_boardVars = @{ Number = $ProjectNumber; Owner = $ProjectOwner; StatusFieldId = $statusField.id; EnvPairs = $_envPairs }
+    Save-BoardVariables -Owner $ProjectOwner -Number $ProjectNumber -Variables (Get-BoardIdVariables -StatusFieldId $statusField.id `
+            -LaneIds $laneIds -ProjectNodeId $ProjectNodeId -EstimateField $estimateField -PriorityField $priorityField -ScaleOptions $_scaleOptions)
 }
 
-# ── Set GitHub Actions repository variables ───────────────────────────────────
+# ── The runner profile ────────────────────────────────────────────────────────
+# Hosted is also what the workflow takes when the variable is not set, so a failed write only warns.
 
-Write-Host "  Setting GitHub Actions repository variables..." -ForegroundColor Cyan
-
-$ghVars = Get-RepositoryVariableMap @_boardVars
-
-foreach ($kv in $ghVars.GetEnumerator()) {
-    $out = gh variable set $kv.Key --repo $_Repo --body $kv.Value 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "  ⚠️ Could not set GH variable '$($kv.Key)': $($out.Trim())" -ForegroundColor Yellow
-    } else {
-        Write-Host "  ✅ $($kv.Key) = $($kv.Value)" -ForegroundColor DarkGray
-    }
+try {
+    Set-RepositoryVariable -Repo $_Repo -Name 'KANBAN_RUNNER_PROFILE' -Value 'hosted'
+    Write-Host "  ✅ KANBAN_RUNNER_PROFILE = hosted" -ForegroundColor DarkGray
+} catch {
+    Write-Host "  ⚠️ $($_.Exception.Message)" -ForegroundColor Yellow
 }
 
 # ── Provision labels ──────────────────────────────────────────────────────────

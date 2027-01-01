@@ -185,7 +185,8 @@ Describe 'Decision: the hourly check' {
 # own and deletes each label outside the table that Dependabot does not use.
 Describe 'Decision: the state labels setup creates' {
     BeforeAll {
-        $script:repo = Start-Journey -Name 'Decision: the state labels setup creates' -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name 'Decision: the state labels setup creates'
+        Set-FakeBoardVariables
         foreach ($name in 'planning', 'enhancement', 'bug') { $global:FakeGitHub.RepoLabels[$name] = @{ Color = 'ededed'; Description = '' } }
         $script:setup = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/orchestrator/setup.ps1')).ProviderPath
         $null = & $script:setup -Root $script:repo.Work *>&1
@@ -222,7 +223,8 @@ Describe 'Decision: the state labels setup creates' {
 # The labels setup keeps beside the state labels: Dependabot's own, and no other.
 Describe 'Decision: the labels setup keeps for Dependabot' {
     BeforeEach {
-        $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -Files @{ '.env' = "KANBAN_PROJECT_NUMBER=5`nKANBAN_PROJECT_OWNER=octo`n" }
+        $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)"
+        Set-FakeBoardVariables
         $script:setup = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/orchestrator/setup.ps1')).ProviderPath
     }
     AfterEach { Stop-Journey $script:repo }

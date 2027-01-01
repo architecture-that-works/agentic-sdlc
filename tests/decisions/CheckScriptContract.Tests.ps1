@@ -11,8 +11,8 @@ BeforeAll {
     $script:Base = @{
         '.github/orchestrator/Orchestrator.psm1' = "#Requires -Version 7.0`n. `"`$PSScriptRoot\lib\Config.ps1`"`n"
         '.github/orchestrator/lib/Config.ps1'    = "#Requires -Version 7.0`n`$KanbanRepo = 'octo/sandbox'`n"
-        '.github/orchestrator/Settings.ps1'      = "#Requires -Version 7.0`nfunction Import-Settings { param([string]`$Root) }`n"
-        '.github/orchestrator/demo.ps1'          = "#Requires -Version 7.0`nparam([int]`$Issue = 0)`n. `"`$PSScriptRoot\Settings.ps1`"`nImport-Module `"`$PSScriptRoot\Orchestrator.psm1`"`n"
+        '.github/orchestrator/TargetFolder.ps1'  = "#Requires -Version 7.0`nfunction Set-TargetFolder { param([string]`$Root) }`n"
+        '.github/orchestrator/demo.ps1'          = "#Requires -Version 7.0`nparam([int]`$Issue = 0)`n. `"`$PSScriptRoot\TargetFolder.ps1`"`nImport-Module `"`$PSScriptRoot\Orchestrator.psm1`"`n"
         '.agents/skills/demo/scripts/probe.ps1'  = "#Requires -Version 7.0`nparam([string]`$Body = '')`n"
     }
 }
