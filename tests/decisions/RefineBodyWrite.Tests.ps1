@@ -1,23 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — what a failed body write leaves behind in a refine run (#645). Refine
-    writes the issue body seven times before it asks the owner: the structured body, the
-    carrier's estimate, the Agent Brief, the open questions, readiness.refined, the
-    Decisions section and questions_asked_at. Each goes through the one body writer
-    (Write-IssueBody), retried like a read.
-
-    A row fails one of those writes — the first whose body carries what that write adds —
-    on every attempt, or once. On every attempt the run ends write_failed, naming the
-    write: the issue is not queued and not failed, no open question is lost (it is in the
-    carrier, or refine is not marked done and asks it again), no "0 question(s)" comment
-    and no 🤖❌ comment is posted. Once: the retry saves it and the run ends as if nothing
-    had failed — at human:decision, the question asked once.
-
-    And one row for readiness that is not done with nothing open: Request-Decisions
-    refuses with a plain error — the orchestrator's 🤖❌ — and asks nothing.
-
-    Each row runs a refine through Invoke-Orchestration -From refine on the one fake gh,
-    the write's failure scripted with Set-FakeGhFailure -Body.
+    What a failed body write leaves behind in a refine run (#645). A row fails one of refine's seven writes, found by what that
+    write adds: on every attempt no open question is lost and nothing is queued; once, the retry saves it.
 #>
 
 BeforeAll {
@@ -29,8 +13,6 @@ BeforeAll {
         alternatives = @('Full name — formal', 'Whatever the visitor typed — no parsing')
     }
 
-    # Scripts the first -Steps engine calls of a refine with one open question: the
-    # structure call (body and estimate), the questioning, the architect, the plan.
     function Add-RefineSteps {
         param([int]$Steps = 4)
         $answers = @(
@@ -72,7 +54,7 @@ Describe 'Decision: a refine body write that fails' {
         $headings = @(Get-FakeCommentHeadings 40)
         @($headings | Where-Object { $_ -match '\b0 question\(s\)' }) | Should -BeNullOrEmpty
         @($headings | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖✅*' }) | Should -BeNullOrEmpty
-        # Only the stamp's write follows the question's post: that question was asked once.
+        # Only the stamp's write follows the question's post.
         @($headings | Where-Object { $_ -like '🤖⏸*' }).Count | Should -Be $(if ($Write -eq 'questions_asked_at') { 1 } else { 0 })
         Assert-JourneyClean
     }

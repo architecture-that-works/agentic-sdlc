@@ -1,10 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision tables — whether an issue's build waits on open "blocked by" issues: the one
-    blocked test (Test-IssueBlocked), the drain's branch for a resolved issue still at
-    agent:backlog, or put back there by the drain's save (Get-DrainBranch), the blocked
-    note and when a repeat start posts it again (Format-BlockedNote, Test-BlockedNoteDue).
-    Pure decisions: no GitHub, no clock.
+    Whether an issue's build waits on open "blocked by" issues, what the drain does with it, and when the note is posted again.
 #>
 
 BeforeAll {

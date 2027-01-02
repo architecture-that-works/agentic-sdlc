@@ -1,8 +1,5 @@
 """Guards for every .github/workflows/*.yml — the action allow-list.
-
-Every `uses:` names a GitHub-owned `actions/*` action or `astral-sh/setup-uv`,
-pinned to a full commit SHA with a `# v…` version comment. Static text checks
-(no YAML library) so they run in every project.
+An action is GitHub's own or `astral-sh/setup-uv`, pinned to a full commit SHA with a `# v…` comment.
 """
 
 import re
@@ -16,7 +13,7 @@ VERSION = re.compile(r"#\s*v\d")
 
 
 def _uses() -> list[tuple[str, str]]:
-    """Every (workflow file, raw `uses:` line), comment-only lines dropped."""
+    """Comment-only lines dropped."""
     found: list[tuple[str, str]] = []
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for line in path.read_text(encoding="utf-8").splitlines():

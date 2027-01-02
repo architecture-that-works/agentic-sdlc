@@ -1,18 +1,7 @@
-"""Eval: the implement skill's closing note — the checked answer the orchestrator reads.
-
-Each stored case is a finished mini-task: what was done, skipped and noticed. The model
-writes the closing note the way the implement stage starts it: through the engine
-function `Invoke-EngineTask`, on the `ImplementLarge` task — and also on `ImplementSmall`
-for a case that lists both in its `tasks` field — one-shot with no tools, with
-the skill's SKILL.md at the head of the prompt and the skill's `answer.schema.json` as
-the schema — the schema the implement stage passes too. The note is read the way
-`stages/Implement.ps1` reads it: the checked lists of the result's `Answer`, only when
-its `Outcome` is `finished`, with the list `follow_ups`, the boolean `already_met` and one
-ending per discovered item. A case flags what it names: `skipped` means `left_undone` must hold
-an item, `endings` maps a name to the ending every discovered item that mentions it must have
-(null: none may mention it), `follows` means `follow_ups` must hold a follow-up that waits on the
-owner, and `met` (true or false) is what `already_met` must be. Every note holds a `change_type` of
-the schema and a `change_description`, which make the commit message.
+"""Eval: the implement skill's closing note on a finished mini-task, started as the stage does.
+A case names what its note must hold: `skipped`, `endings` (null: no item may mention it), `follows`
+(a follow-up that waits on the owner), `met` (the value of `already_met`) and the `tasks` to run it
+on.
 """
 
 import json
@@ -35,7 +24,7 @@ PAIRS = [(g, t) for g in GOLDENS for t in g.get("tasks", TASKS_DEFAULT)]
 
 
 def _has_ending(item, titles: set[str]) -> bool:
-    """Whether the implement stage takes the discovered `item`, as `Get-ClosingNote` does."""
+    """The same rule as `Get-ClosingNote`."""
     if not isinstance(item, dict) or item.get("ending") not in ENDINGS:
         return False
     texts = [item.get("item"), item.get("outcome")]
@@ -45,10 +34,7 @@ def _has_ending(item, titles: set[str]) -> bool:
 
 
 def note_of(result: dict) -> dict | None:
-    """The closing note the implement stage reads: `Answer`, with every list, flag and ending.
-
-    None unless the run finished with a checked answer.
-    """
+    """None unless the run finished with a checked answer."""
     if result.get("Outcome") != "finished":
         return None
     answer = result.get("Answer")
@@ -69,10 +55,7 @@ def note_of(result: dict) -> dict | None:
 
 
 def wrong_endings(note: dict, endings: dict[str, str | None]) -> list[str]:
-    """Each name of `endings` whose discovered items do not all have its ending.
-
-    A name that is no `follow_up` may be in no follow-up's title either.
-    """
+    """A name that is no `follow_up` may be in no follow-up's title either."""
     wrong = []
     for name, expected in endings.items():
         given = {
@@ -89,11 +72,7 @@ def wrong_endings(note: dict, endings: dict[str, str | None]) -> list[str]:
 
 
 def unmet(result: dict, case: dict) -> list[str]:
-    """What the result lacks for the case; empty when it passes.
-
-    The implement stage fails the attempt on a result without a checked answer, so a
-    missing note is always unmet.
-    """
+    """A missing note is always unmet, because the implement stage fails the attempt on it."""
     note = note_of(result)
     if note is None:
         return ["a checked answer with every list"]
@@ -114,7 +93,6 @@ def unmet(result: dict, case: dict) -> list[str]:
 
 
 def closing_note(task: str, work: str) -> dict:
-    """The closing note for the finished `work`, written on the engine task `task`."""
     prompt = (
         f"{SKILL}\n\n---\n\n"
         "The task below is finished. Give the closing note your skill asks for "
@@ -142,7 +120,6 @@ def _finished(answer) -> dict:
 
 
 def _answer(without: str = "", **fields) -> dict:
-    """A checked answer with nothing to report, `fields` set and `without` left out."""
     answer = {field: [] for field in FIELDS} | {
         "already_met": False,
         "change_type": "feat",

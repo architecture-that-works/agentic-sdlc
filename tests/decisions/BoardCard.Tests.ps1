@@ -1,19 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — an issue's card on the configured board, and the closed strays of the
-    board's REST listing (#650). Select-BoardCard picks, among the projectItems of one
-    GraphQL answer, the one card that is not archived and whose project's id is the
-    board's, and reads its Status, Estimate and Priority by the board's
-    field ids; no such card reads as "not on the board" ({ onBoard = $false }), apart from
-    a read that failed ($null, Read-BoardCard). Select-ClosedStrayNumber drops, from the
-    REST items, every archived card and every item that is not an issue.
-
-    And how a board call is made (#721): the listing's path by the account type of the board's
-    owner (Get-BoardItemsPath), the sign-in (Get-BoardSignIn), and whether GitHub refused the
-    board token or the failure is a temporary one (Get-BoardTokenVerdict).
-
-    Each row runs in the module's scope with in-memory inputs; the Refine, Build and
-    Recovery journeys follow the two reads on the one fake gh.
+    Which card is an issue's on the configured board, which listed items are closed strays (#650), and how a board call is made
+    and refused (#721). A card that is not there ({ onBoard = $false }) is told apart from a read that failed ($null).
 #>
 
 BeforeAll {
@@ -23,7 +11,6 @@ BeforeAll {
         StatusFieldId = 'FIELD_status'; EstimateFieldId = 'FIELD_estimate'; PriorityFieldId = 'FIELD_priority'
     }
 
-    # One projectItems node as GraphQL gives it: its card id, its project, its field values.
     function New-CardNode {
         param([string]$Id, [string]$Project = 'PROJECT_FAKE', [bool]$Archived = $false,
               [string]$Status = 'Review', $Estimate = 3, [string]$Priority = 'P2', [string]$StatusField = 'FIELD_status')
@@ -52,7 +39,7 @@ BeforeAll {
 
 Describe 'Decision: an issue''s card on the configured board' {
     It 'finds the card of an issue on a board of more than 200 items, read from the issue itself' {
-        # The board's size never reaches the answer: the issue's own cards are all it reads.
+        # The issue's own cards are all it reads, so the board's size never reaches the answer.
         $card = Invoke-SelectBoardCard -Nodes @(New-CardNode -Id 'ITEM_12')
         $card.onBoard  | Should -BeTrue
         $card.id       | Should -Be 'ITEM_12'

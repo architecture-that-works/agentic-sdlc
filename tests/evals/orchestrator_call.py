@@ -1,8 +1,5 @@
 """The one pwsh call from an eval into the orchestrator module.
-
-An eval starts its model the way its stage does: through the module — the engine
-function `Invoke-EngineTask`, or a function that calls it such as refine's questioning. The model comes from the task's name inside the module, so no CLI name, flag
-or model is written in `tests/evals/`.
+The model comes from the task's name inside the module, so no eval names a CLI, flag or model.
 """
 
 import json
@@ -14,8 +11,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ORCHESTRATOR = REPO_ROOT / ".github" / "orchestrator" / "Orchestrator.psd1"
 
-# Imports the module and runs {body} in its scope, with Write-Log silenced. The body's
-# last output line is one JSON object.
+# The last output line of {body} is one JSON object.
 _SCRIPT = """
 $env:GITHUB_REPOSITORY = 'octocat/sandbox'
 $env:GITHUB_DEFAULT_BRANCH = 'main'
@@ -26,10 +22,7 @@ Import-Module '{orchestrator}' -Force -DisableNameChecking
 }}
 """
 
-# Starts the model on a checked answer: the task, the prompt and the schema come from
-# the environment (EVAL_TASK, EVAL_PROMPT, EVAL_SCHEMA), never quoted into the script.
-# The schema is normalised the way the stages pass it; the result is cut to what an
-# eval reads, deep enough to keep nested lists.
+# The prompt and schema come from the environment, never quoted in; the depth keeps nested lists.
 _ENGINE_TASK = """
     $schema = $env:EVAL_SCHEMA | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
     $run = Invoke-EngineTask -Task $env:EVAL_TASK -Prompt $env:EVAL_PROMPT `
@@ -48,11 +41,8 @@ ENGINE_TASK_TIMEOUT = 900
 def run_in_orchestrator(
     body: str, *, env: dict[str, str] | None = None, timeout: int = 120
 ) -> dict:
-    """Runs `body` inside the orchestrator module in one pwsh call; its last JSON line.
-
-    `env` is added to the call's environment — how a value such as a prompt reaches the
-    body without being quoted into it. Raises RuntimeError rather than fall back: an
-    eval that cannot read the orchestrator must fail, not skip.
+    """The last JSON line of `body`, run inside the orchestrator module.
+    Raises rather than falls back: an eval that cannot read the orchestrator must fail, not skip.
     """
     pwsh = shutil.which("pwsh")
     if pwsh is None:
@@ -86,11 +76,7 @@ def run_in_orchestrator(
 
 
 def engine_task(task: str, prompt: str, schema: str) -> dict:
-    """Starts `task`'s model through `Invoke-EngineTask`, one-shot, on a checked answer.
-
-    Returns `{Outcome, Answer, Cause}` — the part of the engine function's result an eval
-    reads. `Answer` is the checked answer, set only when `Outcome` is `finished`.
-    """
+    """Returns `{Outcome, Answer, Cause}`; `Answer` is set only when `Outcome` is `finished`."""
     return run_in_orchestrator(
         _ENGINE_TASK,
         env={"EVAL_TASK": task, "EVAL_PROMPT": prompt, "EVAL_SCHEMA": schema},

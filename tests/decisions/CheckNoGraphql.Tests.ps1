@@ -1,9 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-no-graphql.ps1: no GraphQL call where REST or the run context
-    serves — repo view, label write, and every issue read, body write and comment (#645).
-    Each row writes one line into a script or workflow, runs the check,
-    and asserts the exit code and the line naming the file, the line number and the rule.
+    check-no-graphql.ps1: no GraphQL call where REST or the run context serves (#645).
 #>
 
 BeforeAll {

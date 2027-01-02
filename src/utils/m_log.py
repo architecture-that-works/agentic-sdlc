@@ -1,16 +1,6 @@
-"""
-Centralized logging module.
-
-Provides:
-- setup_logging()   : One-time configuration (call from main.py)
-- f_log()           : Single logging function used across all modules
-- f_log_calls()     : Decorator for function entry/exit timing
-- f_log_execution() : Program-level execution timer
-
-Logging profiles (the configured LOG_PROFILE, or the one given to setup_logging):
-- PRD   : Stage markers + warnings/errors only
-- TEST  : All INFO-level messages
-- DEBUG : Full execution detail with module names
+"""Logging for all modules: call setup_logging() once at start-up, then f_log().
+The profile decides what the console shows: PRD stage markers, warnings and errors; TEST every INFO
+message; DEBUG everything, with module names.
 """
 
 import logging
@@ -21,7 +11,7 @@ from functools import wraps
 
 from src.config import settings
 
-# Custom log level for stage markers (sits between INFO=20 and WARNING=30)
+# Between INFO=20 and WARNING=30
 STAGE = 25
 logging.addLevelName(STAGE, "STAGE")
 
@@ -41,7 +31,6 @@ class LogLevel(StrEnum):
     GATE_FAIL = "gate_fail"
 
 
-# Emoji auto-prepended for stage-level entries
 STAGE_EMOJI: dict[LogLevel, str] = {
     LogLevel.START: "🚀",
     LogLevel.PROCESS: "⚙️",
@@ -66,22 +55,20 @@ _PROFILE_FORMATS: dict[str, str] = {
     "DEBUG": "%(asctime)s - %(levelname)s - %(name)s - %(message)s",
 }
 
-# Guard against double configuration
 _is_configured: bool = False
 
-# Single named logger — replace "app" with your project name
+# Replace "app" with your project name
 _logger = logging.getLogger("app")
 
 
 class IndentedFormatter(logging.Formatter):
-    """Wraps long lines and indents continuation lines for log file readability."""
+    """For the log file, where a long line is hard to read."""
 
     def format(self, record: logging.LogRecord) -> str:
         return _wrap(super().format(record), settings.log_line_width)
 
 
 def _wrap(formatted: str, width: int) -> str:
-    """``formatted`` wrapped to ``width``, continuation lines indented under the message."""
     parts = formatted.split(" - ", 2)
     if len(parts) < 3 or len(formatted) <= width:
         return formatted
@@ -101,24 +88,12 @@ def _wrap(formatted: str, width: int) -> str:
 
 
 def _active_profile(requested: str | None, configured: str) -> str:
-    """The profile in force: the requested one, else the configured one, else PRD."""
     active = requested or configured
     return active if active in _PROFILE_LEVELS else "PRD"
 
 
 def setup_logging(profile: str | None = None) -> None:
-    """
-    One-time logging configuration. Call once from main.py before any f_log() calls.
-
-    Sets up two handlers:
-    - Console : level and format driven by LOG_PROFILE
-    - File    : always captures DEBUG-level to logs/application.log
-
-    Parameters
-    ----------
-    profile : str, optional
-        Override the configured LOG_PROFILE. One of "PRD", "TEST", "DEBUG".
-    """
+    """Runs once: a later call changes nothing. The file always records DEBUG, whatever the profile."""
     global _is_configured
     if _is_configured:
         return
@@ -159,7 +134,7 @@ def setup_logging(profile: str | None = None) -> None:
 
 
 def _ensure_setup() -> None:
-    """Lazy initialisation guard — allows f_log() without an explicit setup_logging() call."""
+    """Lets f_log() work without an explicit setup_logging() call."""
     if not _is_configured:
         setup_logging()
 
@@ -171,7 +146,6 @@ def _log_plan(
     sep_after: str | None,
     width: int,
 ) -> tuple[int, list[str], bool]:
-    """The numeric level, the lines to write in order, and whether the level may raise."""
     try:
         level = LogLevel(level)
     except ValueError:
@@ -198,24 +172,7 @@ def f_log(
     sep_before: str | None = None,
     sep_after: str | None = None,
 ) -> None:
-    """
-    Central logging function for all project modules.
-
-    Parameters
-    ----------
-    message : str
-        The message to log.
-    level : str | LogLevel
-        Standard: "debug", "info", "warning", "error", "critical".
-        Stage (emoji auto-prepended): "start", "process", "success",
-        "store", "register", "complete", "gate_fail".
-    raise_exc : bool
-        Raise Exception after logging when level is "error" or "critical".
-    sep_before : str, optional
-        Separator character repeated across full width before the message.
-    sep_after : str, optional
-        Separator character repeated across full width after the message.
-    """
+    """``raise_exc`` raises only for "error" and "critical"; a separator fills the line."""
     _ensure_setup()
     log_level, lines, raisable = _log_plan(
         message, level, sep_before, sep_after, settings.log_separator_width
@@ -227,15 +184,6 @@ def f_log(
 
 
 def f_log_calls(separator: str = "-"):
-    """
-    Decorator that logs entry and exit of a function call.
-
-    Parameters
-    ----------
-    separator : str
-        Character used for separator lines around the log messages.
-    """
-
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
@@ -257,7 +205,6 @@ _ReportLine = tuple[str, LogLevel, str | None, str | None]
 def _execution_report(
     project: str, start: bool, started: float | None, now: float
 ) -> list[_ReportLine]:
-    """The (message, level, sep_before, sep_after) lines the execution timer writes."""
     name = project.upper()
     if start:
         return [(f"Start of {name}.", LogLevel.INFO, "=", "=")]
@@ -271,16 +218,7 @@ def _execution_report(
 
 
 def f_log_execution(project: str, start: bool = True) -> None:
-    """
-    Log the start or end of a program run with elapsed time.
-
-    Parameters
-    ----------
-    project : str
-        Project identifier (displayed in uppercase in log output).
-    start : bool
-        True to record start time; False to log elapsed time since start.
-    """
+    """Call with ``start=True`` first; the later call logs the time since then."""
     now = time.time()
     if start:
         _start_times[project] = now

@@ -1,20 +1,11 @@
 #Requires -Version 7.0
 <#
-    Decision table — the approved documentation sites: which hosts the project-owned
-    list file (.github/allowed-web-domains.txt) approves, read by Read-AllowedWebDomains
-    (lib/EngineConfig.ps1) into the AllowedWebDomains setting. One row per shape of the file:
-    hosts in file order, blank lines, comments and whitespace ignored, a file with no host
-    approving no site, and a missing file stopping the import with its path named.
-
-    What the engine is started with for those hosts is the engine-call table's
-    (EngineCall.Tests.ps1); that a change to the file is held for the owner is the
-    changed-path table's (Paths.Tests.ps1).
+    Which hosts the project-owned list file (.github/allowed-web-domains.txt) approves, one row per shape of the file.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
 
-    # Read-AllowedWebDomains in the module's scope, on a list file holding -Text.
     function Read-SitesFile {
         param([AllowEmptyString()][string]$Text)
         $path = Join-Path $TestDrive 'allowed-web-domains.txt'

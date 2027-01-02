@@ -1,21 +1,8 @@
 #Requires -Version 7.0
 <#
-    Outlasted sign-in journeys (#665) — an implement run whose build takes longer than the
-    hour its first GitHub sign-in lasts. The build step's agent finishes, and from then on
-    GitHub refuses the first token (the fake's RefuseTokens: HTTP 401), so the build step
-    ends red at agent:implementing with its work left on the runner. The drain step then
-    runs on the job's second sign-in and saves that work: committed and pushed to the
-    feature branch, one 🤖 comment, and the issue restarted from that branch, counted
-    against MaxReconcile. When the sign-in ends later, at agent:reviewing, the drain step
-    leaves the issue to the recovery pass, which restarts it.
-
-    Each journey runs the build step as the workflow does (Invoke-Orchestration with the
-    first token as GH_TOKEN) and the drain step as the workflow does (Complete-ImplementRun
-    -BuildOutcome, with the second token as GH_TOKEN and the first as FIRST_TOKEN). Paths:
-    saved and restarted; the restarted build ending in one pull request; a denylisted file
-    never saved; saves up to the cap and agent:failed; a push that is rejected while the
-    queue still moves; a sign-in that ends at agent:reviewing; and runs that end within the
-    hour, which make the calls they made before.
+    Outlasted sign-in journeys (#665) — a build that takes longer than the hour its first GitHub sign-in lasts.
+    The build step ends red with its work left on the runner; the drain step runs on a second sign-in (Complete-ImplementRun
+    -BuildOutcome, the first token as FIRST_TOKEN) and saves that work.
 #>
 
 BeforeAll {
@@ -24,10 +11,7 @@ BeforeAll {
     $script:Title  = 'Save the long build'
     $script:Branch = 'feature/50-save-long-build'
 
-    # The build step of one implement run of issue 50 that outlasts its sign-in: the agent
-    # edits -Edits, and from its finish GitHub refuses the run's token (-Token). The step
-    # ends red, its label left as it is. Then the drain step's tokens: the second sign-in as
-    # GH_TOKEN, the first as FIRST_TOKEN.
+    # GitHub refuses -Token from the agent's finish on; then the environment holds the drain step's two tokens.
     function Invoke-OutlastedBuild {
         param([Parameter(Mandatory)][hashtable]$Edits, [string]$Token = 'first-token')
         $global:OutlastedToken = $Token
@@ -56,7 +40,6 @@ Describe 'Outlasted sign-in journey' {
     }
 
     It 'saves the work to the feature branch, comments once and restarts the issue from it' {
-        # Queued behind it: the drain still dispatches the queue.
         Add-FakeIssue -Number 51 -Title 'Name the queue' -Body (New-PlannedIssueBody -Number 51) -Labels @('agent:backlog')
         Invoke-OutlastedBuild -Edits @{ 'docs/long.md' = "# The long build`n" }
         Get-RemoteBranches $script:repo | Should -Not -Contain $script:Branch -Because 'nothing was pushed in the build step'
@@ -81,7 +64,6 @@ Describe 'Outlasted sign-in journey' {
         @(Get-FakeRuns | ForEach-Object Name) | Should -Contain "implement #50 $script:Title"
         Get-FakePullRequest -Head $script:Branch | Should -BeNullOrEmpty
         @(Get-FakeEngineCalls).Count | Should -Be $engineCalls -Because 'the save starts no model'
-        # The queue's next build is dispatched, and the recovery pass read the open issues.
         @(Get-FakeDispatches | ForEach-Object { "$($_.Stage) $($_.Issue)" }) | Should -Be @('implement 0')
         @($global:FakeGitHub.Calls | Where-Object { $_ -match 'issues\?state=open' }) | Should -Not -BeNullOrEmpty
         Assert-JourneyClean
@@ -92,7 +74,6 @@ Describe 'Outlasted sign-in journey' {
         Complete-ImplementRun -ResolvedIssue 50 -BuildOutcome failure
         Get-FakeStateLabel 50 | Should -Be 'agent:backlog'
 
-        # The restart's run, on its own sign-in, finishes within the hour.
         $env:GH_TOKEN = 'third-token'
         Add-ImplementRun -Edits @{ 'docs/rest.md' = "# The rest`n" } -Type docs -Description 'finish the long build'
         Add-ReviewVerdict
@@ -162,7 +143,6 @@ Describe 'Outlasted sign-in journey' {
         Set-FakeChecks -Conclusions @{ @(Get-OrchestratorSetting -Name RequiredChecks)[0] = $null }
         Add-ImplementRun -Edits @{ 'docs/long.md' = "# The long build`n" } -Type docs -Description 'describe the long build'
         Add-ReviewVerdict
-        # The first read of the required checks answers; the second is refused.
         Set-FakeSignInEnd -Token 'first-token' -Match 'actions/runs\?head_sha=' -After 1
         $env:GH_TOKEN = 'first-token'
         { Invoke-Orchestration -IssueNumber 50 -From implement } | Should -Throw '*(HTTP 401)*'
@@ -179,7 +159,7 @@ Describe 'Outlasted sign-in journey' {
         @(Get-FakeComments 50).Count | Should -Be $comments
         $pr.State | Should -Be 'OPEN'
 
-        # Quiet past the grace period, the recovery pass restarts it on its own counter.
+        # The recovery pass restarts it on its own counter.
         Set-FakeIssueIdle -Number 50 -Minutes ((Get-OrchestratorSetting -Name StuckAfterMinutes) + 1)
         $null = Invoke-Reconciliation -AfterRun
         Get-FakeStateLabel 50 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 50)
@@ -219,7 +199,6 @@ Describe 'Outlasted sign-in journey' {
         }
 
         It 'a build that failed on a GitHub outage, its sign-in still accepted, is left to the recovery pass' {
-            # GitHub fails every read of the issue for the rest of the build, within the hour.
             Add-ImplementRun -Edits @{ 'docs/long.md' = "# The long build`n" } -During { Set-FakeGhFailure -Match 'issues/50 --jq' -Times 3 }
             $env:GH_TOKEN = 'first-token'
             { Invoke-Orchestration -IssueNumber 50 -From implement } | Should -Throw '*HTTP 503*'

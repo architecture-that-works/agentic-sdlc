@@ -1,14 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — the one retry of a `gh` call (#630). First: whether a call is tried
-    again, and after how long (Get-GhRetryDelay) — read from the exit code alone, never
-    from gh's wording. Then: Invoke-GhRetry on a scripted call that fails a given number
-    of times, with Start-Sleep mocked so the back-off is recorded rather than waited,
-    and Write-Log mocked so the retry line is checked: it ends with the last line the
-    failed attempt printed.
-
-    Each row runs in the module's scope with in-memory inputs; the Recovery journey
-    follows the drain's calls through the same helper on the one fake gh.
+    The one retry of a `gh` call (#630): whether and when a call is tried again, read from the exit code alone, never from gh's
+    wording. The back-off and the log lines are recorded by mocks.
 #>
 
 BeforeAll {

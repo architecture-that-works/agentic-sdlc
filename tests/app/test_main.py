@@ -25,8 +25,6 @@ def live_server():
 
 
 class _FakeDistribution:
-    """A distribution that answers direct_url.json with the text it is given."""
-
     def __init__(self, direct_url: str | None) -> None:
         self._direct_url = direct_url
 
@@ -41,8 +39,7 @@ def test_root_shows_the_installed_projects_name_and_version(
     with urlopen(f"http://127.0.0.1:{port}/") as resp:
         assert resp.status == 200
         body = resp.read().decode()
-    # The project as uv sync installs it: the distribution whose editable install is
-    # the folder that holds src/ — the template's in the template, a project's in it.
+    # As uv sync installs it: the distribution whose editable install is the folder that holds src/.
     project = Path(src.main.__file__).resolve().parent.parent
     own = [d for d in distributions() if src.main._editable_from(d) == project]
     assert len(own) == 1

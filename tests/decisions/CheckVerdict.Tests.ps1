@@ -1,26 +1,15 @@
 #Requires -Version 7.0
 <#
-    Decision table — ship's verdict on the checks of the commit it pushed: green (merge),
-    failed (a failed attempt naming the checks), or not passed at the ceiling (missing or
-    still running: nothing is merged). One row per class of check runs and per boundary
-    (a conclusion of the same class shares a row); each row calls
-    the decision, Get-CheckVerdict, in the module's scope on the commit's job records held
-    in memory, and asserts the verdict. The Build journey carries each verdict end to end.
-
-    The required check names are RequiredChecks in lib/Config.ps1; the rows name a check
-    only to fail or drop it.
+    Ship's verdict on the checks of the commit it pushed: green, failed, or not passed at the ceiling.
+    The required checks are read from RequiredChecks in lib/Config.ps1; a row names one only to fail or drop it.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
     $script:Sha = 'a' * 40
 
-    # The jobs of commit $Sha, as GitHub lists them: every required check concludes success
-    # (one job each) unless -Conclusions names another conclusion ($null: still running) or
-    # -Missing drops it; each -Runs entry is one more job — Age 'older' than the required
-    # jobs (a lower id; default newer), OtherCommit on another commit, Status as GitHub
-    # reports it beside the conclusion, Workflow 'second' in a second workflow run (one
-    # more job of the commit, like any other).
+    # A conclusion of $null is a job still running. In -Runs, Age 'older' means a lower id than the required jobs, and Workflow
+    # 'second' a job in a second workflow run.
     function New-CommitJobs {
         param([hashtable]$Conclusions = @{}, [string[]]$Missing = @(), [object[]]$Runs = @())
         $i = 0
@@ -68,7 +57,6 @@ Describe 'Decision: the checks on the pushed commit' {
             Get-CheckVerdict -RequiredNames $RequiredNames -CheckRuns $CheckRuns -Sha $Sha }
 
         $because = "the verdict was $($result | Select-Object State, Failed, Missing, Pending | ConvertTo-Json -Compress)"
-        # The check names a verdict holds, in any order.
         $names = { param($List) @($List -split ',\s*' | Sort-Object) }
         switch -Regex ($Verdict) {
             '^merged$' {

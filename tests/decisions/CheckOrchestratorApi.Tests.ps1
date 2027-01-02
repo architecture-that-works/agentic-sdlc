@@ -1,9 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-orchestrator-api.ps1: code outside the orchestrator calls only
-    the functions Orchestrator.psd1 exports, and every export has an outside caller. Each
-    row writes a module with one exported and one private function and a caller, runs the
-    check, and asserts the exit code and the violation it names.
+    check-orchestrator-api.ps1: outside code calls only what Orchestrator.psd1 exports, and every export has an outside caller.
 #>
 
 BeforeAll {

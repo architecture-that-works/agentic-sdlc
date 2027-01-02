@@ -1,17 +1,12 @@
 #Requires -Version 7.0
 <#
-    Decision table — whether a closed issue starts the implement queue (#652). First the
-    pure decision over the issues it blocked (Test-QueueStartDue): one row per input, as
-    gh's JSON lines ({n, s, l, b}). Then Start-UnblockedQueue on the fake GitHub: one
-    dispatch with issue 0 however many came free, none when nothing waited, and the read
-    and the dispatch retried, then thrown with gh's output, spending no re-entry budget.
+    Whether a closed issue starts the implement queue (#652): one dispatch with issue 0, however many issues came free.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
     $script:module = Get-Module Orchestrator
 
-    # One row of the blocking list as gh's jq gives it.
     function New-BlockedRow {
         param([int]$N, [string]$S = 'open', [string[]]$L = @('agent:backlog'), [int]$B = 0)
         return ([ordered]@{ n = $N; s = $S; l = @($L); b = $B } | ConvertTo-Json -Compress)

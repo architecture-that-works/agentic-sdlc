@@ -1,17 +1,8 @@
 #Requires -Version 7.0
 <#
-    Decision tables — the labels setup creates from $StateLabels, each with its colour and
-    description, and the other labels it deletes or keeps (Dependabot's); and where an issue goes from each state label: when it is re-entered
-    (Restart-Issue: orchestrator.ps1 retry, an owner's comment on agent:failed, the hourly check), and what
-    the hourly check does with an issue that has gone quiet at it (Invoke-Reconciliation).
-    One row per class of input and per boundary, named in the row; a row that is the
-    only cause of a designed transition stays. Each row enters through the exported function the real run calls
-    and asserts what the owner sees: the label afterwards (always exactly one —
-    Get-FakeStateLabel throws on two), the comment, the workflow dispatched.
-
-    The rows assert outcomes, never the AllowedFrom, Holder or Recovery values of
-    $StateLabels (lib/Config.ps1): the table is written once, there. Every label
-    change a row causes is checked against it by StateMachine.Tests.ps1.
+    The labels setup creates and keeps, where an issue goes when it is re-entered, and what the hourly check does with a quiet
+    one. The rows assert outcomes, never the values of $StateLabels; a row that is the only cause of a designed transition stays,
+    because StateMachine.Tests.ps1 needs it.
 #>
 
 BeforeAll {
@@ -22,10 +13,7 @@ Describe 'Decision: re-entering an issue' {
     BeforeEach { $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" }
     AfterEach { Stop-Journey $script:repo }
 
-    # The class: a planned issue at a label it may be re-entered from goes back to
-    # agent:backlog. One row stands for it; the other labels of the class are re-entered
-    # by the hourly check's rows below, the Recovery, Held and Conflict journeys and the
-    # owner-comment table.
+    # One row stands for the class; the recovery rows below and the journeys re-enter the other labels.
     It 'a planned issue at a re-enterable label (<From>) re-enters at implement, on agent:backlog' -ForEach @(
         @{ From = 'human:decision' }
     ) {
@@ -62,8 +50,7 @@ Describe 'Decision: re-entering an issue' {
         Assert-JourneyClean
     }
 
-    # agent:backlog is already the go signal: setting it again would start nothing, so
-    # its implement run is dispatched, as the hourly check does.
+    # Setting agent:backlog again would start nothing, so its implement run is dispatched.
     It 'gives a planned issue at agent:backlog its implement run again, and leaves its label' {
         Add-FakeIssue -Number 43 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 43) -Labels @('agent:backlog')
 
@@ -77,7 +64,6 @@ Describe 'Decision: re-entering an issue' {
         Assert-JourneyClean
     }
 
-    # agent:shipped is terminal: it is never re-entered.
     It 'refuses to re-enter an issue at agent:shipped and leaves its label' {
         Add-FakeIssue -Number 43 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 43) -Labels @('agent:shipped')
 
@@ -112,7 +98,7 @@ Describe 'Decision: the hourly check' {
         @{ Class = 'the queued label';         Label = 'agent:backlog';   Outcome = 'given its implement run again' }
         @{ Class = 'the paused label';         Label = 'agent:paused';    Outcome = 'resumed at implement' }
         @{ Class = 'a held or terminal label'; Label = 'human:approval';  Outcome = 'left alone' }
-        # A boundary of the class above: the split parent's own check, with no children recorded.
+        # The split parent's own check, with no children recorded.
         @{ Class = 'a split parent with no children recorded'; Label = 'agent:split'; Outcome = 'left alone' }
     ) {
         Add-FakeIssue -Number 45 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 45) `
@@ -155,7 +141,7 @@ Describe 'Decision: the hourly check' {
         Assert-JourneyClean
     }
 
-    # Every status but completed is one class: the liveness check counts each run not completed.
+    # The liveness check counts every run not completed.
     It 'defers an in-flight state while an orchestrator run is not completed' {
         Add-FakeIssue -Number 47 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 47) -Labels @('agent:reviewing') -IdleMinutes $script:stale
         (Start-FakeRun -Name 'implement #9 Another issue').Status = 'queued'
@@ -180,9 +166,6 @@ Describe 'Decision: the hourly check' {
     }
 }
 
-# The labels setup leaves: every state label, with the colour and description its row
-# of $StateLabels holds, and no other but Dependabot's — setup.ps1 writes no label of its
-# own and deletes each label outside the table that Dependabot does not use.
 Describe 'Decision: the state labels setup creates' {
     BeforeAll {
         $script:repo = Start-Journey -Name 'Decision: the state labels setup creates'
@@ -220,7 +203,6 @@ Describe 'Decision: the state labels setup creates' {
     }
 }
 
-# The labels setup keeps beside the state labels: Dependabot's own, and no other.
 Describe 'Decision: the labels setup keeps for Dependabot' {
     BeforeEach {
         $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)"

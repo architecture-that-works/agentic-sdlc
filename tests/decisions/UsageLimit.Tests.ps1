@@ -1,30 +1,19 @@
 #Requires -Version 7.0
 <#
-    Decision table — the engine's usage limit. First: how long the issue pauses when the
-    engine reports a spent allowance (Outcome usage_limit): until the resume time the
-    engine names, one hour when it names none, never more than MaxPauseHours. Which words
-    are a spent allowance, and the resume time they name, are the engine adapter's
-    (EngineCall.Tests.ps1). Each row enters through Invoke-Orchestration with the engine's
-    check before the run, or a stage's own call, ending on that outcome, and asserts what
-    the owner sees: agent:paused with the resume time in the carrier and the ⏳ comment,
-    or a run that stops because the engine is not ready.
-
-    Then: what Resume-PausedIssues (every run's first step, and the hourly check) does with
-    a paused issue — resume it once its time has come and the engine answers again, or
-    leave it paused.
+    How long an issue pauses when the engine's usage allowance is spent, and when a paused issue resumes.
+    Which words are a spent allowance is the engine adapter's (EngineCall.Tests.ps1).
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
 
-    # The resume time the carrier of issue -Number holds, as UTC.
     function Get-PausedUntil {
         param([int]$Number)
         if ((Get-FakeIssue $Number).Body -notmatch '"paused_until":\s*"([^"]+)"') { return $null }
         return ([datetimeoffset]::Parse($Matches[1], [cultureinfo]::InvariantCulture)).UtcDateTime
     }
 
-    # A planned issue's body whose carrier says it is paused until -Until (none: no time stored).
+    # Without -Until the carrier holds no time.
     function New-PausedBody {
         param([int]$Number, $Until = $null, [switch]$OpenQuestion)
         $body = New-PlannedIssueBody -Number $Number

@@ -1,20 +1,12 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-codeowners.ps1: every GovernancePaths entry has a code owner in the
-    repository's .github/CODEOWNERS. Coverage, not exact text: a project's own extra lines
-    pass. Each row writes one CODEOWNERS file (or none), runs the check, and asserts the exit
-    code and the entry it names.
-
-    The lines a template update appends for the entries without a code owner
-    (Get-MissingCodeOwnersLines, #692) are the second table: they name the owners the file
-    gives for itself, read by the same last-match and coverage rule. The third is the owners of
-    a real changed path (Get-PathOwners, #743): GitHub's pattern rules, one row per form.
+    check-codeowners.ps1: every GovernancePaths entry has a code owner, by coverage and not by exact text.
+    Then the lines a template update appends (#692) and who owns a changed path by GitHub's pattern rules (#743).
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
     $script:Check = 'check-codeowners.ps1'
-    # The file setup writes: generator output from GovernancePaths, owned by one login.
     $script:Generated = (& (Get-Module Orchestrator) {
             Format-CodeOwnersLines -Paths @($OrchestratorConfig.GovernancePaths) -Login 'owner'
         }) -join "`n"
@@ -49,7 +41,7 @@ Describe 'Decision: check-codeowners' {
             'owner-less'              { "$withoutSkills`n.agents/skills/`n" }
             'unowned-after-catch-all' { "* @owner`n.github/checks/`n" }
             'updated'                 {
-                # A project's own file from before #743: CONTEXT.md, the ledger and the ADRs on it, the three new entries not.
+                # A project's own file from before #743 lacks the three new entries.
                 $old = (@($script:Generated -split "`n") | Where-Object { $_ -notmatch '^(CLAUDE\.md|\.mcp\.json|\.claude/) ' }) -join "`n"
                 $old += "`nCONTEXT.md @owner`n.out-of-scope.md @owner`ndocs/adr/ @owner`n"
                 $added = @(Get-MissingCodeOwnersLines -Text $old -Uncovered @(Get-UncoveredGovernancePaths -Text $old))

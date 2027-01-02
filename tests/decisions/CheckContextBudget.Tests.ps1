@@ -1,10 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-context-budget.ps1: AGENTS.md, TEMPLATE.md and CONTEXT.md each
-    stay within its own word budget (800, 5,000 and 3,000). Each row writes the three
-    documents, runs the check, and asserts the exit code and the failure line. The sizes
-    are far below or far above every budget, except the row that tells the two context
-    documents apart: 4,000 words passes in TEMPLATE.md and fails in CONTEXT.md.
+    check-context-budget.ps1: AGENTS.md, TEMPLATE.md and CONTEXT.md each stay within a word budget of their own.
+    The 4,000-word row tells the two context documents apart: it passes in TEMPLATE.md and fails in CONTEXT.md.
 #>
 
 BeforeAll {

@@ -1,24 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — start.ps1 before it creates anything: a row per stop. A -Board
-    is <owner>/<number>, and that board belongs to the new repository's owner ('@me' read as
-    the login). The
-    template is the repository the Command runs in when it is a template repository,
-    else the template it was created from; the new repository is <owner>/<name>, the owner defaulting to the login, and
-    that owner must be an organization or the login itself, its account type readable, and
-    your login — the creator, made a direct collaborator later — must be readable. Each
-    row runs the Command in-process on the fake GitHub and asserts exit 1, the line that
-    says which stop it was, no change on the fake GitHub, no folder, and no generate call (one, refused, when GitHub refuses the owner).
-    The run that goes on is the start journey (tests/journeys/Commands.Tests.ps1).
-
-    Second table: the origin of a clone resumed with -Resume, a row per accepted
-    address form and per refused class. The new repository's variables cannot be
-    read, so an accepted run stops at step 2 (setup), before commit and push: no row
-    contacts github.com.
-
-    Then three pure decisions: what a -Board value names, which board the Actions variables
-    name, by the owner's account type when they name none, and which secrets the finished start asks for — the board token only for a
-    board a user owns (#721).
+    start.ps1: what stops it before it creates anything, which clone -Resume accepts, and which board and secrets it uses (#721).
+    In the -Resume table an accepted run stops at step 2, so no row contacts github.com.
 #>
 
 BeforeAll {
@@ -212,7 +195,7 @@ Describe 'Decision: the board the Actions variables name' {
 
 Describe 'Decision: the secrets a new project needs' {
     BeforeAll {
-        # The decision alone, read from start.ps1 without running the Command.
+        # Read from start.ps1 without running the Command.
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script:Start).ProviderPath, [ref]$null, [ref]$null)
         . ([scriptblock]::Create($ast.Find({ param($n) $n.Name -eq 'Get-WantedSecrets' -and $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true).Extent.Text))
     }

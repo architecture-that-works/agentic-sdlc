@@ -1,30 +1,10 @@
 #Requires -Version 7.0
 <#
-    Engine.ps1 — the one fake engine for the orchestrator's journeys.
-
-    Invoke-EngineTask is the one function in the orchestrator that starts a model
-    (engines/Claude.ps1). Install-FakeEngine mocks it in the Orchestrator module's
-    scope, so every model call — the EngineCheck ping behind the readiness check
-    included — gets what the test scripted instead. The Engine setting is not touched.
-
-    A test scripts each Task (EngineCheck, Refine, Architect, Plan, ImplementLarge,
-    ImplementSmall, Review) as a queue of results with Add-EngineResult:
-    an Outcome (as the engine adapter names it: finished, max_turns, usage_limit with
-    the ResumeAt the engine named, no_answer or failed), a Reply, the Output, a checked
-    Answer (for a call with -Schema — the implement tasks' closing note and the review's
-    verdict; a call with -Schema that finishes without one ends on no_answer, as the
-    engine adapter's does), the
-    RefusedEdits, and for an implement task the Edits it makes to the working tree
-    and the ToolCalls it reports while it runs. -During is what happens elsewhere
-    while that call runs — the owner merging the pull request by hand, say — run once
-    the Edits are made. Each call takes the next result of
-    its Task. A Task with nothing scripted fails the test and names the Task —
-    except EngineCheck, which answers 'pong' (the engine is ready) unless scripted.
-
-    Dot-sourced by the journeys; no top-level param().
+    Engine.ps1 — the one fake engine: it mocks Invoke-EngineTask, the only function that starts a model. Dot-source it.
+    A test queues results per Task with Add-EngineResult, and each call takes the next one. A Task with nothing scripted fails the
+    test, except EngineCheck, which answers that the engine is ready.
 #>
 
-# A fresh engine with nothing scripted.
 function New-FakeEngine {
     $global:FakeEngine = @{
         Queues  = @{}
@@ -34,23 +14,14 @@ function New-FakeEngine {
     return $global:FakeEngine
 }
 
-# Mocks Invoke-EngineTask in the Orchestrator module's scope for the current Pester block.
 function Install-FakeEngine {
     Mock Invoke-EngineTask -ModuleName Orchestrator -MockWith {
         Invoke-FakeEngineTask -Task $Task -Prompt $Prompt -Label $Label -Tools $Tools -MaxTurns $MaxTurns -Schema $Schema -OnToolCall $OnToolCall
     }
 }
 
-# One scripted result for -Task, queued behind those already scripted for it.
-#   -Edits      @{ '<repo-relative path>' = '<content>' } written to the working tree
-#               ($null content deletes the file)
-#   -ToolCalls  @(@{ Name = 'Write'; Input = @{ file_path = '...' } }, ...) reported
-#               to the caller's -OnToolCall while the run goes
-#   -During     { ... } run while the call is going, after the Edits: what someone
-#               else does meanwhile, through the fakes' own helpers and the module's
-#               exported entry points
-#   -ResumeAt   with -Outcome usage_limit: the UTC time the engine says work may
-#               resume (none: the engine named no time)
+# -Edits are written to the working tree ($null deletes the file); -During then runs, for what someone else does meanwhile.
+# -ResumeAt is the UTC time a usage_limit names; without it the engine named no time.
 function Add-EngineResult {
     param(
         [Parameter(Mandatory)][ValidateSet('EngineCheck', 'Refine', 'Architect', 'Plan', 'ImplementLarge', 'ImplementSmall', 'Review')]
@@ -76,14 +47,11 @@ function Add-EngineResult {
     })
 }
 
-# The calls the engine received, oldest first: { Task; Label; Prompt; Tools; MaxTurns; Schema }.
-# MaxTurns is the turn budget an agentic call passed (0 for a one-shot call).
 function Get-FakeEngineCalls {
     param([string]$Task = '')
     return @($global:FakeEngine.Calls | Where-Object { -not $Task -or $_.Task -eq $Task })
 }
 
-# Throws when a Task was called with nothing scripted, or a scripted result was never used.
 function Assert-FakeEngineClean {
     $problems = @($global:FakeEngine.Unknown)
     foreach ($task in $global:FakeEngine.Queues.Keys) {
@@ -123,8 +91,7 @@ function Invoke-FakeEngineTask {
         if ($OnToolCall) { $null = & $OnToolCall ([pscustomobject]@{ Name = "$($call.Name)"; Input = [pscustomobject]$call.Input }) }
     }
 
-    # A call with -Schema that finishes without a scripted Answer ends on no_answer, as
-    # the engine adapter ends a run whose result holds no checked answer.
+    # As the engine adapter ends a run whose result holds no checked answer.
     $outcome = $result.Outcome
     $cause   = switch ($outcome) {
         'finished'    { $null }

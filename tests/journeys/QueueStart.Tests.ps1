@@ -1,37 +1,27 @@
 #Requires -Version 7.0
 <#
-    Queue-start journeys — an issue that others waited on closes, and the waiting issue
-    starts building at once, with nobody starting it by hand (#652). Enters as the
-    workflow's issue-closed job does: Complete-ClosedIssue, then Start-UnblockedQueue for
-    the closed issue, whatever the first step did. The dispatched implement run names no
-    issue, so it resolves through the queue's pick (Get-NextQueuedIssue); the drain is
-    Complete-ImplementRun. No recovery pass runs. Asserts what the owner sees: which issues
-    are taken from the queue, and how often. These journeys are about the queue, not the
-    build: a run takes its issue as the implement stage does first (agent:backlog →
-    agent:implementing). The full build of an issue a close freed is the held-merge
-    journey in Held.Tests.ps1, so each journey here stays within its time budget.
+    Queue-start journeys (#652) — an issue that others waited on closes, and the waiting issue starts at once.
+    A run only takes its issue (agent:backlog → agent:implementing), which keeps the journeys short; the full build of a freed
+    issue is in Held.Tests.ps1.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
 
-    # The workflow's issue-closed job for -Number: clear the closed issue, then start the
-    # queue, the second step running even when the first failed. Returns the start's answer.
+    # As in the workflow, the queue starts even when clearing the closed issue failed.
     function Invoke-ClosedIssueJob {
         param([int]$Number)
         try { $null = Complete-ClosedIssue -IssueNumber $Number } catch { $script:clearError = $_.Exception.Message }
         return Start-UnblockedQueue -IssueNumber $Number
     }
 
-    # An implement run takes -Number from the queue, as the implement stage does first.
     function Start-QueuedBuild {
         param([int]$Number)
         $null = Remove-FakeLabel -Number $Number -Label 'agent:backlog'
         Add-FakeLabel -Number $Number -Label 'agent:implementing'
     }
 
-    # One implement run naming no issue, as the implement job runs it: resolve the queue's
-    # pick, take it, then drain. Returns the issue it took, or 0 when the queue was empty.
+    # The implement run names no issue, so it resolves the queue's pick; 0 is an empty queue.
     function Invoke-QueueRun {
         $next = Get-NextQueuedIssue
         if (-not $next) { return 0 }
@@ -64,7 +54,7 @@ Describe 'Queue-start journey' {
     It 'still starts the queue when clearing the closed issue failed' {
         Add-FakeIssue -Number 10 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 10) -Labels @('agent:backlog') -BlockedBy 30 -IdleMinutes 4
         Close-FakeIssue -Number 30
-        # The close read fails on every attempt (#656: one failure is retried and clears).
+        # One failure is retried and clears (#656), so every attempt fails.
         Set-FakeGhFailure -Match 'issues/30 ' -Times 3
 
         Invoke-ClosedIssueJob -Number 30 | Should -Be 'started'
@@ -94,16 +84,14 @@ Describe 'Queue-start journey' {
         $live = Start-FakeRun -Name 'implement #11 Name the fakes'
         Start-QueuedBuild -Number 11
 
-        # The blocker closes mid-build: the issue-0 run waits behind the live one.
         Close-FakeIssue -Number 30
         Invoke-ClosedIssueJob -Number 30 | Should -Be 'started'
         @(Get-FakeRuns | Where-Object Name -eq 'implement #0' | ForEach-Object Status) | Should -Be @('pending')
 
-        # The live run drains; its dispatch replaces the waiting issue-0 run.
+        # GitHub keeps one pending run per group: the drain's dispatch replaces the waiting run.
         Complete-ImplementRun -ResolvedIssue 11
         Complete-FakeRun -Id $live.Id
 
-        # Every issue-0 run that was not replaced resolves the queue's pick, then drains.
         $built = [System.Collections.Generic.List[int]]::new()
         $built.Add(11)
         for ($i = 0; $i -lt 5; $i++) {

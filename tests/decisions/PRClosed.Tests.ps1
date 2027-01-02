@@ -1,24 +1,12 @@
 #Requires -Version 7.0
 <#
-    Decision table — where an issue goes when the pull request on its feature branch
-    closes (Complete-HeldPR, the pr-closed job of orchestrator.yml). A merge or a close is the
-    owner's act and can come at any label, so there is one row per state label and one
-    for no label, each merged and closed. Each row enters through the exported function
-    the workflow calls, with the arguments it passes, and asserts what the owner sees: the
-    label afterwards and the last comment. A pull request closed unmerged on an issue the
-    owner already closed has its own two rows (a state label, and no label): the issue keeps the closed-without-merge shape
-    (#522) — no agent:failed and no retry comment, which could never route on a closed issue.
-    Last, the one branch rule both read (Get-BranchIssue): which branch names an issue.
-
-    The labels are read from $StateLabels (lib/Config.ps1), so a label added there
-    gets its rows here without an edit. Every label change a row causes is checked
-    against that table by StateMachine.Tests.ps1.
+    Where an issue goes when the pull request on its feature branch closes, at every state label, merged and unmerged.
+    On an issue the owner already closed, an unmerged close adds no agent:failed and no retry comment (#522).
 #>
 
 BeforeDiscovery {
-    # The labels are read from the syntax of lib/Config.ps1, not by importing the module:
-    # an import during discovery runs before Pester's coverage is set up and hides the
-    # lines it ran (as StateMachine.Tests.ps1 does).
+    # Read from the syntax of lib/Config.ps1: an import during discovery runs before Pester's coverage is set up and hides the
+    # lines it ran.
     $config = Join-Path $PSScriptRoot '../../.github/orchestrator/lib/Config.ps1'
     $ast    = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $config).ProviderPath, [ref]$null, [ref]$null)
     $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$StateLabels' }, $false)
@@ -28,10 +16,7 @@ BeforeDiscovery {
             @{ From = $from; Label = if ($from) { $from } else { 'no label' }; Merged = $merged; How = if ($merged) { 'merged' } else { 'closed without merging' } }
         }
     }
-    # A closed issue is cleared the same way at every state label (Complete-ClosedIssue,
-    # whose own table is ClosedIssue.Tests.ps1): one row for the class, one for the
-    # boundary of no label. agent:shipped is skipped before anything is read
-    # (Test-IssueShipped), as in the rows above.
+    # A closed issue is cleared the same way at every state label: one row for the class, one for no label.
     $script:ClosedRows = @(
         @{ From = $null; Label = 'no label' }
         @{ From = 'human:approval'; Label = 'a state label (human:approval)' }
@@ -53,7 +38,6 @@ Describe 'Decision: a pull request closes' {
         { Complete-HeldPR -PRNumber 81 -Branch 'feature/80-name-the-decisions' -Merged $Merged } | Should -Not -Throw
 
         if ($From -eq 'agent:shipped') {
-            # Already shipped: nothing to do.
             Get-FakeStateLabel 80 | Should -Be 'agent:shipped'
             Get-FakeComments 80 | Should -BeNullOrEmpty
             (Get-FakeIssue 80).Body | Should -Be $before

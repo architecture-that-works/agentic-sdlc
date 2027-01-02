@@ -1,7 +1,4 @@
-"""Guards for .github/workflows/template-update.yml — a newer template, as a pull request.
-
-Static text checks (no YAML library) so they run in every project.
-"""
+"""Guards for .github/workflows/template-update.yml — a newer template, as a pull request."""
 
 import re
 from pathlib import Path
@@ -30,8 +27,7 @@ def test_starts_weekly_or_by_hand_only() -> None:
 
 
 def test_hands_the_version_over_through_an_environment_variable() -> None:
-    """The `version` input is untrusted text: it reaches the Command only through the
-    step's TEMPLATE_VERSION variable, never as an expression inside a script."""
+    """The `version` input is untrusted text, so it never stands as an expression inside a script."""
     steps = re.split(
         r"(?=^      - )", CODE.split("    steps:", 1)[1], flags=re.MULTILINE
     )[1:]
@@ -53,9 +49,7 @@ def test_hands_the_version_over_through_an_environment_variable() -> None:
 
 
 def test_signs_in_as_the_app_and_holds_no_stored_token() -> None:
-    """The job makes its own App token, limited to this repository, from GitHub's own
-    action pinned to a commit; the private key is in that step only, and the step that
-    runs the Command takes the token's output, never a stored GH_TOKEN."""
+    """The private key is in the token step only, and the Command never takes a stored GH_TOKEN."""
     assert set(re.findall(r"secrets\.(\w+)", CODE)) == {"GH_APP_PRIVATE_KEY"}
     assert not re.search(r"^env:", CODE, re.MULTILINE), "no workflow-level env"
     steps = re.split(
@@ -86,10 +80,7 @@ def test_runs_the_template_update_command() -> None:
 
 
 def test_reads_the_template_with_no_credential() -> None:
-    """The App's token is limited to this repository and never offered to the template's
-    address: every git call on the template's clone_url (its fetch and its tag listing)
-    goes through the one template call, which clears every git credential helper (gh's
-    from `gh auth setup-git` included) and cannot prompt."""
+    """The template's address never gets the App's token: its one call clears every credential helper."""
     code = without_comments(COMMAND.read_text(encoding="utf-8"))
     calls = [
         line for line in code.splitlines() if "clone_url" in line and "Git " in line

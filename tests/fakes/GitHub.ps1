@@ -1,147 +1,9 @@
 #Requires -Version 7.0
 <#
-    GitHub.ps1 — the one fake GitHub for the orchestrator's journeys.
-
-    Holds issues, labels, comments, pull requests, check runs and the project board
-    in memory, answers the `gh` calls the orchestrator makes, and records what they
-    changed. A test sets a starting state (New-FakeGitHub, Add-FakeIssue,
-    Add-FakeComment, Set-FakeChecks / Set-FakeCheckRuns for CI and its job logs), acts
-    as the owner on a pull request (Complete-FakePullRequest: merge or close it) or an
-    issue (Close-FakeIssue: close it as completed or not planned), lets
-    time pass on an issue (Set-FakeIssueIdle, or Add-FakeIssue -IdleMinutes) and on its
-    comments (Set-FakeCommentsIdle), runs a
-    journey, and reads the end state (Get-FakeIssue, Get-FakeComments,
-    Get-FakePullRequest, Get-FakePrTimeline, Get-FakeStateLabel, Get-FakeDispatches). A
-    person closes an issue by hand with Close-FakeIssue (GitHub's state_reason and the
-    closer, closed_by) and reopens it with Open-FakeIssue (a `reopened` event);
-    Add-FakeMergedPullRequest states a pull request that merged before the journey began,
-    and Add-FakePullRequest one in any state, from any head (a fork's: -HeadRepo).
-
-    The owner's feedback on a pull request (#537): Add-FakePrComment (a conversation
-    comment — read, like an issue's, from issues/<pr>/comments) and Add-FakeReview (a
-    review with its state, APPROVED, CHANGES_REQUESTED or COMMENTED, and its inline
-    comments, each with path, line and original_line), each with its author's login,
-    type and association. The reads serve them over REST: pulls/<n> (state, head ref,
-    head repository and head commit, which follows the branch on the remote), pulls/<n>/reviews and pulls/<n>/comments. The orchestrator's own
-    review (`gh pr review --comment`) is a COMMENTED review by its writer, and its line
-    on the PR (POST issues/<pr>/comments) a conversation comment, read back with
-    Get-FakeComments or Get-FakeCommentHeadings and the PR's number.
-
-    Each issue has a last-activity time (updated_at) that every change to it moves to
-    now: a label, a comment, a body edit. The repository-wide open-issues listing the
-    hourly check reads serves it.
-
-    It holds the orchestrator's workflow runs (Runs: { Id; Name; Group; Status; Conclusion }),
-    named as orchestrator.yml names them. A dispatch (`gh workflow run`) adds `<stage> #<n>`,
-    and an agent:backlog label event adds `implement #<n> <title>`; implement and ship
-    runs share the implement-ship group. GitHub keeps one pending run per group: while a
-    run of the group is in progress, a newly queued run cancels the one already waiting
-    (completed, cancelled). A journey queues, starts and ends runs by hand (Add-FakeRun, Start-FakeRun,
-    Complete-FakeRun) and reads them (Get-FakeRuns); the liveness check reads every run
-    not completed.
-
-    It also holds one project board (its fields, options and items: Get-FakeBoardItem;
-    Get-FakeBoardSettings gives the KANBAN_* settings a journey states for it), or none
-    (Project = $null) until setup creates one (`gh project create`); its Status options
-    carry a colour and description that only the GraphQL read of the field returns,
-    and the GraphQL update of the field replaces them (setup adding a lane). The
-    BoardsAhead counts other boards of the owner that `gh project list` gives before it; the
-    listing is cut to --limit, or to gh's default of 30. The
-    repository's settings, branch protection, Actions variables and labels — what the
-    Commands a person runs (setup, protect) read and write. Its labels are listed by name
-    and deleted by name over REST (setup's clean-up), and a pull request's author and
-    labels answer the listing of Dependabot's pull requests.
-
-    Install-FakeGitHub puts a global `gh` function in front of the CLI (Uninstall-FakeGitHub
-    takes it away), so the orchestrator's own code and a Command run in-process with `&` both
-    reach it unchanged, and the real CLI is never reached. With -NoPester it works in a
-    process with no Pester run too, where a journey runs an older version's Command on that
-    version's own module: New-FakeGitHub then reads that module's settings, and this file
-    keeps answering the calls the newest version's Commands make. A `gh`
-    argument shape this file does not know throws `Unknown gh call: gh <args>` and is
-    kept, so Assert-FakeGitHubClean fails the test and names it even when the
-    orchestrator caught the throw.
-
-    Every label change on an issue becomes a transition { Issue, From, To } — From and
-    To are state labels or $null — appended to $global:OrchestratorJourneyTransitions,
-    which lasts for the whole Pester run and is read by StateMachine.Tests.ps1. Set-AgentState
-    removes the old label (DELETE) before it adds the new one (POST); the fake pairs a
-    removal with the add that follows it, and a removal nothing follows becomes
-    { From = <label>; To = $null }.
-
-    The pull requests' diffs are read from the bare remote of the fake repo
-    (tests/fakes/Repo.ps1), the way GitHub reads them from the repository it hosts.
-
-    The journey's repository is one record; Repos holds the others, by slug, each with
-    the same fields (RepoSettings, Protection, Variables, RepoLabels, Secrets, Remote,
-    DefaultBranch): Add-FakeRepository states one, and `POST repos/<template>/generate`
-    creates one from a template repository, with a bare remote of its own holding the
-    template's files as one commit (start.ps1), under the login or any owner of
-    CreatableOwners (default: the login) and refused, creating nothing, under another; a
-    board `project create --owner <org>` makes is that owner's (an organization unless it
-    is the login). The repository, branch, protection and
-    secret-listing reads answer per slug (404 for an unknown one). `gh variable set`,
-    `gh variable delete` (HTTP 404 for a variable that is not there) and `gh label create`
-    take their --repo; without it they act, as `gh repo view` does, on the
-    repository of the current location's origin, and fail as gh does where there is none.
-    An owner is a user account when it is the login, an organization otherwise, unless
-    OwnerTypes names it (the `users/<owner>` read start.ps1 and setup.ps1 make); an entry
-    of '' makes that read fail (HTTP 502).
-
-    Each repository holds its direct collaborators (Collaborators: login → permission).
-    `PUT repos/<slug>/collaborators/<login> -f permission=<p>` answers as GitHub does: for
-    the login under an owner of CreatableOwners (a member of that organization) it records
-    the collaborator and answers with an empty body (GitHub's 204); for any other login it
-    records nothing and answers with an invitation (GitHub's 201); RefuseCollaborator
-    makes it fail with HTTP 403. The association GitHub reports follows: an issue or
-    comment by a direct collaborator of the repository the read names reads COLLABORATOR,
-    where it would otherwise read as an outsider (CONTRIBUTOR, NONE, …) — a private
-    organization member is such an outsider until made one.
-
-    A settings change (PATCH repos/<slug>) is answered with the repository as changed. Two
-    switches, off by default, make GitHub disagree with that: with OutdatedRepoReads every
-    read after an accepted change serves the settings from before the first one, and
-    SettingsAnswer (setting → value) makes the answer to a change that sends that setting
-    show this value, while the repository keeps the one sent.
-
-    The orchestrator reads and writes issues and comments over REST only (#645): an issue
-    (GET issues/<n>: title, body, state as REST words it, label names), its body (PATCH
-    issues/<n> with a JSON --input) and a comment on an issue or a pull request's
-    conversation (POST issues/<n>/comments with a JSON --input). The `gh issue
-    view/edit/comment` and `gh pr comment` calls are
-    not answered: one is a call the fake does not know. BodyWrites keeps every body PATCH
-    in order, { Issue; Body }. RefuseGraphql fails every call that goes through GitHub's
-    GraphQL API — `gh issue …`, `gh pr …`, `gh project …`, `gh repo view` and `gh api
-    graphql`, board calls included — with the rate-limit answer, while REST still answers:
-    the App's GraphQL limit used up (#645). RefuseTokens names the tokens GitHub no longer
-    accepts (#665): every call made with one as GH_TOKEN fails with `gh: Bad credentials
-    (HTTP 401)`, and a `gh api --include` call answers with its status line first, as
-    gh prints it (`HTTP/2.0 401 Unauthorized`; `HTTP/2.0 200 OK` for an accepted one).
-    SignIns records every call beside Calls: { Call; Token (GH_TOKEN as it was); Board
-    (whether it reads or writes the project board) }. Set-FakeUserBoard makes the board a
-    user's: from then on a board call made with any token but BoardToken is refused, as
-    GitHub refuses an App there; one with no GH_TOKEN is a person's own login and is answered.
-    `gh api --include user` answers with the scopes BoardTokenScopes in its header (#721).
-    While those lack read:org, a board call made with BoardToken is refused what GitHub
-    refuses it (#735): `gh project … --owner <login>` ends with gh's "unknown owner type", and
-    a GraphQL query that selects an organization's login with a missing-scope answer. A
-    person's own login and the App's sign-in are not refused so.
-    An issue may stand on a second board (Add-FakeBoardItem -Board). The run writes the board
-    by ids over GraphQL: CardAdds records every request to add a card, CardEdits every request
-    to set a card's field, answered or refused.
-    Set-FakeSignInEnd ends a token's hour in the middle of a run: GitHub refuses it
-    from a chosen call of that token on.
-
-    Who writes: an issue, a comment, a pull request or a merge the orchestrator makes is
-    the login's (OWNER, a user), as on a person's own gh login, until Set-FakeAppIdentity
-    names a GitHub App: from then on it is the App's bot account, '<slug>[bot]' of type
-    Bot with no association, as GitHub reports an App's installation token. A comment's
-    author is read over REST (login, type, association).
-
-    PrViewWarning is text every `gh pr view` prints on standard error while it still answers
-    and exits 0, as gh prints a notice of its own.
-
-    Dot-sourced by the journeys; no top-level param().
+    GitHub.ps1 — the one fake GitHub: a global `gh` function that answers from memory and records what changed.
+    Dot-source it, call New-FakeGitHub and Install-FakeGitHub, set a starting state and read the end state.
+    A `gh` call it does not know throws and is kept, so Assert-FakeGitHubClean fails the test even when the orchestrator caught
+    the throw.
 #>
 
 if ($null -eq $global:OrchestratorJourneyTransitions) {
@@ -156,58 +18,45 @@ $global:FakeGhSwitches = @('--paginate', '--draft', '--undo', '--name-only', '--
 $global:FakeGhJq = @{
     Author      = '{association: .author_association, login: .user.login, type: .user.type}'
     OwnerType   = '.type'
-    # A commit's sha: the template default branch's head, read by setup's claim (#639).
     Sha         = '.sha'
-    # A template's releases, every page (Read-TemplateVersion, #690).
     Releases    = '.[] | {tag_name, draft, prerelease, html_url} | @json'
     Variables   = '.variables[] | {name, value} | @json'
-    # The run context's last resort (Resolve-RepoSlug, Resolve-DefaultBranch).
     RepoName    = '.nameWithOwner'
     RepoBranch  = '.defaultBranchRef.name'
     Number      = '.number'
     ChildState  = '{state, state_reason, title}'
     Labels      = 'map(.name) | .[]'
-    # Read-Issue's one REST answer: the fields every stage reads.
     Issue       = '{title: .title, body: .body, state: .state, labels: [.labels[].name], login: .user.login, type: .user.type, association: .author_association}'
     Owner       = '.[] | {login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body} | @json'
     Bodies      = 'map(.body) | .[]'
     Issues      = '.[] | select(.pull_request == null) | .number'
     WorkflowRuns = '.workflow_runs[] | .id'
     RunJobs     = '.jobs[] | {id, name, status, conclusion, head_sha, run_id} | tojson'
-    # A pull request's changed files, a moved one's old name beside its new one.
     ChangedFiles = '.[] | {filename, previous_filename} | @json'
     Files       = '.[] | "\(.filename)\t+\(.additions) -\(.deletions)"'
     Login       = '.login'
     Survey      = '.[] | select(.pull_request == null) | {n: .number, u: .updated_at, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
-    # The implement queue's list, with each issue's open-blocker count; an issue's dependency summary; its open blockers.
     Queue       = '.[] | select(.pull_request == null) | {n: .number, b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
     DependencySummary = '.issue_dependencies_summary'
     OpenBlockers = '.[] | select(.state == "open") | {number, title} | @json'
-    # The issues one issue blocks, each with its state, labels and open-blocker count (#652).
     Blocking    = '.[] | {n: .number, s: .state, l: [.labels[].name], b: (.issue_dependencies_summary.blocked_by // 0)} | @json'
     SecretNames = '.secrets[].name'
-    # The repository's label names, and the labels Dependabot's pull requests carry (setup).
     RepoLabelNames   = '.[].name'
     DependabotLabels = '.[] | select(.user.login == "dependabot[bot]") | .labels[].name'
-    # The live orchestrator runs other than the asking run: a journey runs in no workflow run (id 0).
+    # A journey runs in no workflow run, so the asking run's id is 0.
     LiveRuns    = '[.workflow_runs[] | select(.status != "completed" and .id != 0)] | length'
-    # An issue's close: its state, GitHub's close reason, the closer, whether it is a PR, its labels.
     Close       = '{state: .state, state_reason: .state_reason, closed_by: .closed_by.login, pull_request: (.pull_request != null), labels: [.labels[].name]}'
     Reopened    = '.[] | select(.event == "reopened") | .created_at'
     MergedHeads = '.[] | select(.merged_at != null and .head.repo.full_name == .base.repo.full_name) | .head.ref'
-    # A pull request's state and head (#537), its reviews and its inline review comments.
     PRHead      = '{state: .state, ref: .head.ref, repo: .head.repo.full_name}'
     HeadSha     = '.head.sha'
     Reviews     = '.[] | {id: .id, state: .state, login: .user.login, type: .user.type, association: .author_association, created_at: .submitted_at, body: .body} | @json'
-    # The board's items over REST (orgs|users/<owner>/projectsV2/<n>/items), one JSON object a line.
     BoardItems  = '.[] | @json'
     ReviewComments = '.[] | {review_id: .pull_request_review_id, login: .user.login, type: .user.type, association: .author_association, created_at: .created_at, body: .body, path: .path, line: .line, original_line: .original_line} | @json'
 }
 
 # ── Starting state ───────────────────────────────────────────────────────────
 
-# A fresh, empty GitHub. -Remote is the bare repository pull request diffs are read
-# from; -Journey names the journey in every transition it records.
 function New-FakeGitHub {
     param([string]$Remote = '', [string]$Journey = '', [string]$Login = 'owner')
     $module = Get-Module Orchestrator
@@ -226,7 +75,6 @@ function New-FakeGitHub {
         Remote         = $Remote
         Journey        = $Journey
         Login          = $Login
-        # The owners the login may create repositories under; GitHub refuses any other.
         CreatableOwners = @($Login)
         Issues         = [ordered]@{}
         Comments       = [System.Collections.Generic.List[object]]::new()
@@ -234,70 +82,62 @@ function New-FakeGitHub {
         PrReviews      = [System.Collections.Generic.List[object]]::new()   # { Id; PR; State; Body; Login; Type; AuthorAssociation; CreatedAt }
         PrReviewComments = [System.Collections.Generic.List[object]]::new() # { ReviewId; PR; Path; Line; OriginalLine; Body; Login; Type; AuthorAssociation; CreatedAt }
         CheckRuns      = @{}          # sha → jobs; a sha without jobs gets the default jobs
-        WorkflowRuns   = @{}          # workflow run id → @{ Sha; Workflow }, as the runs listing served it
+        WorkflowRuns   = @{}          # workflow run id → @{ Sha; Workflow }
         CheckConclusion = 'success'   # every required check on every pushed commit, unless set
-        Rerun          = @{ Conclusions = @{}; Fail = $false; Requests = [System.Collections.Generic.List[string]]::new(); Jobs = [System.Collections.Generic.List[object]]::new() }   # Set-FakeRerun
-        CheckDefaults  = @{ Conclusions = @{}; Missing = @(); Runs = @() }   # Set-FakeChecks
-        Runs           = [System.Collections.Generic.List[object]]::new()   # orchestrator.yml runs: { Id; Name; Group; Status; Conclusion }
-        RefuseRuns     = $false       # every orchestrator runs listing fails (HTTP 502)
-        RefuseSurvey   = $false       # the open-issues listing the hourly check reads fails (HTTP 502)
-        RefuseIssueCreate = $false    # every new issue over REST fails (HTTP 422)
-        RefuseMergedList = $false     # the merged pull requests listing (pulls?state=closed) fails (HTTP 502)
-        RefuseBoard    = $false       # every board read fails: an issue's card (GraphQL) and the items listing (REST)
-        RefusePrReady  = $false       # every `gh pr ready` (and `--undo`) fails (HTTP 502)
-        RefuseGraphql  = $false       # every GraphQL call fails (the limit used up): gh issue/pr/project, gh repo view, gh api graphql
-        # The tokens GitHub no longer accepts (an expired sign-in, #665): every call made with
-        # one of them as GH_TOKEN fails with HTTP 401 — with --include, its status line first.
+        Rerun          = @{ Conclusions = @{}; Fail = $false; Requests = [System.Collections.Generic.List[string]]::new(); Jobs = [System.Collections.Generic.List[object]]::new() }
+        CheckDefaults  = @{ Conclusions = @{}; Missing = @(); Runs = @() }
+        Runs           = [System.Collections.Generic.List[object]]::new()   # { Id; Name; Group; Status; Conclusion }
+        RefuseRuns     = $false
+        RefuseSurvey   = $false       # the open-issues listing the hourly check reads
+        RefuseIssueCreate = $false
+        RefuseMergedList = $false
+        RefuseBoard    = $false       # an issue's card (GraphQL) and the items listing (REST)
+        RefusePrReady  = $false       # `--undo` too
+        RefuseGraphql  = $false       # the App's GraphQL limit used up (#645): REST still answers
+        # Expired sign-ins (#665): a call with one of these as GH_TOKEN fails with HTTP 401.
         RefuseTokens   = [System.Collections.Generic.List[string]]::new()
-        SignInEnds     = [System.Collections.Generic.List[object]]::new()   # Set-FakeSignInEnd: { Token; Match; After }
-        BodyWrites     = [System.Collections.Generic.List[object]]::new()   # every body PATCH, in order: { Issue; Body }
-        JobLogs        = @{}          # job id → the log `gh api …/actions/jobs/<id>/logs` answers
+        SignInEnds     = [System.Collections.Generic.List[object]]::new()   # { Token; Match; After }
+        BodyWrites     = [System.Collections.Generic.List[object]]::new()   # { Issue; Body }
+        JobLogs        = @{}          # job id → log text
         Board          = [System.Collections.Generic.List[object]]::new()
         Project        = (New-FakeProject)
-        BoardsAhead    = 0            # the owner's other boards `gh project list` gives before Project
-        PrViewWarning  = ''           # what `gh pr view` prints on standard error beside its answer
-        FieldListError = ''           # gh's text when `gh project field-list` fails (a login without the project scope)
-        # The repository's REST answer (GET repos/<slug>). A journey adds name, description
-        # and template_repository for a repository created from the template; without
-        # template_repository it is the template itself (is_template marks it one).
+        BoardsAhead    = 0            # the owner's other boards, listed before Project
+        PrViewWarning  = ''           # a notice on standard error while the call still succeeds
+        FieldListError = ''           # a login without the project scope
+        # Without template_repository the repository is the template itself (is_template marks it one).
         RepoSettings   = (New-FakeRepoSettings -Settings @{ default_branch = $facts.DefaultBranch })
-        # The push runs of the template's CI workflow on its default branch, newest first
-        # ({ head_sha; conclusion }), that `gh api repos/<template>/actions/workflows/ci.yml/runs`
-        # answers for a template a repository names (template_repository), filtered by head_sha.
+        # Newest first: { head_sha; conclusion }.
         TemplateRuns   = @()
-        # That template's releases ({ tag_name; draft; prerelease; html_url }), listed at
-        # repos/<template>/releases; a tag without an entry has no release.
+        # { tag_name; draft; prerelease; html_url }; a tag without an entry has no release.
         TemplateReleases = @()
-        FailTemplateHead = $false     # the template default branch's head (repos/<template>/commits/<branch>) fails (HTTP 404)
-        # Branch protection of the default branch, as PUT, its required checks kept as
-        # required_status_checks.checks — { context; app_id } each, app_id $null for a check
-        # open to any source. A journey may seed it so, to start from such a check.
+        FailTemplateHead = $false
+        # As PUT, but each required check is { context; app_id }, app_id $null for a check open to any source.
         Protection     = $null
-        UnpinnedChecks = @()          # check names a protection PUT leaves open to any source (app_id $null)
-        RefuseSecretScanning = $false # a public repository refuses it too (a private one always does)
-        RefuseProtection = $false     # every repository refuses the branch protection PUT
-        OutdatedRepoReads = $false    # a repository read after a settings PATCH serves the settings from before it
-        SettingsAnswer = @{}          # setting → the value the answer to a PATCH sending it shows, instead of the one sent
-        RefuseCollaborator = $false   # every repository refuses the direct collaborator PUT
-        Collaborators  = [ordered]@{} # direct collaborators: login → permission
-        Variables      = [ordered]@{} # Actions repository variables
+        UnpinnedChecks = @()          # check names a protection PUT leaves open to any source
+        RefuseSecretScanning = $false # for a public repository too; a private one always refuses
+        RefuseProtection = $false
+        OutdatedRepoReads = $false    # a read after a settings PATCH serves the settings from before it
+        SettingsAnswer = @{}          # setting → the value a PATCH's answer shows instead of the one sent
+        RefuseCollaborator = $false
+        Collaborators  = [ordered]@{} # login → permission
+        Variables      = [ordered]@{}
         RepoLabels     = [ordered]@{} # label name → @{ Color; Description }
-        Secrets        = @()          # the names of the repository's Actions secrets
-        OrgSecrets     = @()          # the names of the organization secrets every repository can read
-        OrgVariables   = [ordered]@{} # the organization variables every repository can read: name → value
-        OwnerTypes     = @{}          # owner → 'User' | 'Organization' | '' (the read fails), over the default (the login a user, others organizations)
-        App            = ''           # the slug of the GitHub App the orchestrator writes as (Set-FakeAppIdentity); '' = the login
-        Repos          = [ordered]@{} # slug → the record of every other repository (Add-FakeRepository)
+        Secrets        = @()
+        OrgSecrets     = @()
+        OrgVariables   = [ordered]@{}
+        OwnerTypes     = @{}          # owner → 'User' | 'Organization' | '' (the read fails); by default only the login is a user
+        App            = ''           # the App's slug; '' = the login writes
+        Repos          = [ordered]@{} # slug → record
         Dispatches     = [System.Collections.Generic.List[object]]::new()
-        Failures       = [System.Collections.Generic.List[object]]::new()   # Set-FakeGhFailure: { Match; After; Body; Times; Exit; Message }
-        Sleeps         = [System.Collections.Generic.List[int]]::new()      # every Start-Sleep's seconds, recorded rather than waited
+        Failures       = [System.Collections.Generic.List[object]]::new()   # { Match; After; Body; Times; Exit; Message }
+        Sleeps         = [System.Collections.Generic.List[int]]::new()      # seconds asked for, never waited
         Calls          = [System.Collections.Generic.List[string]]::new()
-        SignIns        = [System.Collections.Generic.List[object]]::new()   # every call: { Call; Token; Board }
-        BoardToken     = ''           # the one token a user's board accepts (Set-FakeUserBoard)
-        BoardTokenScopes = @('project', 'repo')   # the scopes GitHub reports for a token (X-Oauth-Scopes); $null = no such header
-        CardReads      = [System.Collections.Generic.List[int]]::new()      # the issue of every board card read (GraphQL)
-        CardAdds       = [System.Collections.Generic.List[object]]::new()   # every addProjectV2ItemById: { Project; Content }
-        CardEdits      = [System.Collections.Generic.List[object]]::new()   # every updateProjectV2ItemFieldValue: { Project; Item; Field }
+        SignIns        = [System.Collections.Generic.List[object]]::new()   # { Call; Token; Board }
+        BoardToken     = ''           # the one token a user's board accepts
+        BoardTokenScopes = @('project', 'repo')   # X-Oauth-Scopes; $null = no such header
+        CardReads      = [System.Collections.Generic.List[int]]::new()      # issue numbers
+        CardAdds       = [System.Collections.Generic.List[object]]::new()   # { Project; Content }
+        CardEdits      = [System.Collections.Generic.List[object]]::new()   # { Project; Item; Field }
         Changes        = [System.Collections.Generic.List[string]]::new()
         Unknown        = [System.Collections.Generic.List[string]]::new()
         Transitions    = [System.Collections.Generic.List[object]]::new()
@@ -307,7 +147,6 @@ function New-FakeGitHub {
     return $global:FakeGitHub
 }
 
-# A repository's REST answer as a fresh repository gives it, with -Settings over it.
 function New-FakeRepoSettings {
     param([hashtable]$Settings = @{})
     $answer = [ordered]@{
@@ -320,9 +159,6 @@ function New-FakeRepoSettings {
     return $answer
 }
 
-# Another repository on the fake GitHub, beside the journey's: its REST answer
-# (-Settings over a fresh repository's) and, for one with files, its bare -Remote.
-# Returns its record.
 function Add-FakeRepository {
     param([Parameter(Mandatory)][string]$Slug, [hashtable]$Settings = @{}, [string]$Remote = '', [string]$DefaultBranch = 'main')
     $record = @{
@@ -335,21 +171,15 @@ function Add-FakeRepository {
     return $record
 }
 
-# Stands in for `gh` until Uninstall-FakeGitHub (Stop-Journey): a plain global function,
-# which the Orchestrator module and a Command run with `&` both find before the CLI. A
-# Pester mock would cost a call path many times longer on each of a run's thousands of gh
-# calls; no test asserts on the calls with Should -Invoke (the fake records them itself).
-# A test's own `Mock gh` still wins over it for that Pester block. A global gh that was
-# there before is put back by Uninstall-FakeGitHub. -NoPester: the module's Start-Sleep is
-# a plain function in its scope, for a process of its own with no Pester run, where Mock
-# does not work.
+# A plain function, not a Pester mock: a mock costs far more on each of a run's thousands of gh calls.
+# A test's own `Mock gh` still wins over it. -NoPester is for a process with no Pester run, where Mock does not work.
 function Install-FakeGitHub {
     param([switch]$NoPester)
     if ($null -eq $global:FakeGhInstalled) {
         $global:FakeGhInstalled = @{ Saved = (Get-Item -LiteralPath 'function:global:gh' -ErrorAction SilentlyContinue)?.ScriptBlock }
     }
     function global:gh { Invoke-FakeGh -Arguments $args }
-    # A retry's back-off is recorded, never waited; the CLI stand-in's count holds too.
+    # A retry's back-off is recorded, never waited.
     if ($NoPester) {
         & (Get-Module Orchestrator) { function script:Start-Sleep { param([int]$Seconds) $global:FakeGitHub.Sleeps.Add($Seconds) } }
         return
@@ -360,7 +190,6 @@ function Install-FakeGitHub {
     }
 }
 
-# Removes the stand-in `gh` of Install-FakeGitHub, putting back the global gh that was there before.
 function Uninstall-FakeGitHub {
     if ($null -eq $global:FakeGhInstalled) { return }
     Remove-Item -LiteralPath 'function:global:gh' -Force -ErrorAction SilentlyContinue
@@ -368,25 +197,18 @@ function Uninstall-FakeGitHub {
     $global:FakeGhInstalled = $null
 }
 
-# The next -Times gh calls whose command line matches the regex -Match fail the way gh
-# fails — exit -Exit with -Message — before the fake answers them; later ones answer as usual.
-# -After lets that many matching calls answer first: -After 2 fails the third, and its
-# retries while -Times lasts. -Body matches only a write whose JSON --input carries a body
-# matching that regex: one comment or one body write among many.
+# -After lets that many matching calls answer first; -Body narrows to a write whose JSON body matches.
 function Set-FakeGhFailure {
     param([Parameter(Mandatory)][string]$Match, [int]$Times = 1, [int]$After = 0, [string]$Body = '', [int]$Exit = 1, [string]$Message = 'gh: Service Unavailable (HTTP 503)')
     $global:FakeGitHub.Failures.Add(@{ Match = $Match; After = $After; Body = $Body; Times = $Times; Exit = $Exit; Message = $Message })
 }
 
-# Ends -Token's hour at a chosen call: from the next call made with it whose command line
-# matches -Match on, that call included, GitHub refuses the token (RefuseTokens). -After
-# chooses the call as in Set-FakeGhFailure.
+# The chosen call itself is refused too; -After counts as in Set-FakeGhFailure.
 function Set-FakeSignInEnd {
     param([Parameter(Mandatory)][string]$Token, [Parameter(Mandatory)][string]$Match, [int]$After = 0)
     $global:FakeGitHub.SignInEnds.Add(@{ Token = $Token; Match = $Match; After = $After })
 }
 
-# The body a write sends in its JSON --input (-Flags), '' for any other call.
 function Get-FakeInputBody {
     param([hashtable]$Flags)
     if (-not $Flags['--input'] -or -not (Test-Path -LiteralPath $Flags['--input'])) { return '' }
@@ -395,12 +217,7 @@ function Get-FakeInputBody {
     return "$($request.body)"
 }
 
-# The board a fresh GitHub holds: project 5 of 'octo' with a Status field holding the
-# four lanes (the lanes of Get-LaneVariables), a number field Estimate and a
-# single-select Priority (the options of Get-PriorityScale). -Status replaces the Status
-# options' names (a board with lanes of its own); -Priority replaces the Priority options'
-# names (a board that kept an old P0); -Fields replaces the field list (setup creates a
-# missing Estimate or Priority).
+# -Status, -Priority and -Fields make a board with lanes of its own, an old P0, or a field setup must create.
 function New-FakeProject {
     param([object[]]$Fields = $null, [string[]]$Status = @((Get-LaneVariables).Keys), [string[]]$Priority = @(Get-PriorityScale))
     $option = { param($Field, $Name) [pscustomobject]@{ id = "OPT_${Field}_$Name"; name = $Name; color = 'BLUE'; description = "The $Name option" } }
@@ -419,24 +236,18 @@ function New-FakeProject {
     }
 }
 
-# Makes the fake board one its owner's user account owns, reached with -Token only.
 function Set-FakeUserBoard {
     param([Parameter(Mandatory)][string]$Token)
     $global:FakeGitHub.OwnerTypes[$global:FakeGitHub.Project.Owner] = 'User'
     $global:FakeGitHub.BoardToken = $Token
 }
 
-# An account's type: as OwnerTypes says, else a user account for the login and an
-# organization for any other owner; '' when the read fails.
 function Get-FakeOwnerType {
     param([string]$Owner)
     if ($global:FakeGitHub.OwnerTypes.ContainsKey($Owner)) { return $global:FakeGitHub.OwnerTypes[$Owner] }
     return $(if ($Owner -eq $global:FakeGitHub.Login) { 'User' } else { 'Organization' })
 }
 
-# The KANBAN_* settings that point the orchestrator at the fake board — what
-# setup writes to the Actions variables for it. A journey that needs a board sets them in the process
-# environment (Start-Journey clears them again afterwards).
 function Get-FakeBoardSettings {
     $p = $global:FakeGitHub.Project
     $field = { param($Name) $p.Fields | Where-Object name -eq $Name | Select-Object -First 1 }
@@ -460,18 +271,13 @@ function Get-FakeBoardSettings {
     return $settings
 }
 
-# The journey's repository names board -Owner/-Number in its Actions variables, as an earlier
-# setup leaves it.
 function Set-FakeBoardVariables {
     param([string]$Number = '5', [string]$Owner = 'octo')
     $global:FakeGitHub.Variables['KANBAN_PROJECT_NUMBER'] = $Number
     $global:FakeGitHub.Variables['KANBAN_PROJECT_OWNER']  = $Owner
 }
 
-# Puts an issue on the board as it already stands there: its lane, estimate and priority.
-# -NoStatus leaves the item without a Status; -Archived archives its card (archived_at set),
-# which GitHub keeps but the board no longer shows. -Board puts the card on another board, by
-# that board's id, as a card with an id of its own.
+# An archived card stays on GitHub's board but is no longer shown; -Board is another board's id.
 function Add-FakeBoardItem {
     param([Parameter(Mandatory)][int]$Issue, [string]$Status = 'Backlog', $Estimate = $null, [string]$Priority = $null, [switch]$NoStatus, [switch]$Archived,
           [string]$Board = $global:FakeGitHub.Project.Id)
@@ -485,18 +291,12 @@ function Add-FakeBoardItem {
     $global:FakeGitHub.Board.Add($item)
 }
 
-# The item of an issue on the configured board: { id; status; estimate; priority } ($null when
-# not on it, whatever other board it is on).
 function Get-FakeBoardItem {
     param([Parameter(Mandatory)][int]$Issue)
     return @($global:FakeGitHub.Board | Where-Object { $_.content.number -eq $Issue -and $_.project -eq $global:FakeGitHub.Project.Id }) | Select-Object -First 1
 }
 
-# An issue as the owner opened it. Its last activity (updated_at) is now, unless
-# -IdleMinutes puts it that far in the past; every change the fake makes to it moves
-# it forward again, as GitHub does. -Estimate / -Priority put it on the project board
-# with those fields set, as a board the owner keeps by hand — and so state that board's
-# settings in the process environment (Get-FakeBoardSettings), as setup leaves them.
+# -Estimate and -Priority also state the board's settings in the process environment, as setup leaves them.
 function Add-FakeIssue {
     param(
         [Parameter(Mandatory)][int]$Number,
@@ -510,7 +310,6 @@ function Add-FakeIssue {
         [int]$IdleMinutes = 0,
         [int]$Estimate = 0,
         [string]$Priority = '',
-        # The issues this one is blocked by ("blocked by" relationship); open ones count as blockers.
         [int[]]$BlockedBy = @()
     )
     $global:FakeGitHub.Issues["$Number"] = [pscustomobject]@{
@@ -522,9 +321,7 @@ function Add-FakeIssue {
         Login             = $Login
         Type              = $Type
         Labels            = [System.Collections.Generic.List[string]]::new([string[]]@($Labels))
-        # When anything last touched it (-IdleMinutes ago): the hourly check reads it as updated_at.
         UpdatedAt         = Get-FakeNow
-        # A closed issue's close as REST gives it (Close-FakeIssue), and every reopen (Open-FakeIssue).
         StateReason       = $(if ($State -eq 'CLOSED') { 'completed' } else { $null })
         ClosedBy          = $(if ($State -eq 'CLOSED') { $Login } else { $null })
         Reopened          = [System.Collections.Generic.List[string]]::new()
@@ -542,15 +339,12 @@ function Add-FakeIssue {
     }
 }
 
-# The issues blocking issue -Issue that are still open, as records.
 function Get-FakeOpenBlockers {
     param([Parameter(Mandatory)]$Issue)
     return @(@($Issue.BlockedBy) | ForEach-Object { $global:FakeGitHub.Issues["$_"] } | Where-Object { $_ -and $_.State -eq 'OPEN' })
 }
 
-# A person closes the issue on GitHub's issue page: -Reason is GitHub's state_reason
-# (completed, not_planned, duplicate), -By the closer's login (default the login). Only
-# the issue changes; the closed event's job is the journey's to run (Complete-ClosedIssue).
+# Only the issue changes: the closed event's job is the journey's to run (Complete-ClosedIssue).
 function Close-FakeIssue {
     param([Parameter(Mandatory)][int]$Number, [ValidateSet('completed', 'not_planned', 'duplicate')][string]$Reason = 'completed', [string]$By = $global:FakeGitHub.Login)
     $issue = Get-FakeIssueRecord -Number $Number
@@ -559,7 +353,6 @@ function Close-FakeIssue {
     $global:FakeGitHub.Changes.Add("#${Number}: closed as $Reason by $By")
 }
 
-# A person reopens the issue: open again, with a `reopened` event at this moment.
 function Open-FakeIssue {
     param([Parameter(Mandatory)][int]$Number)
     $issue = Get-FakeIssueRecord -Number $Number
@@ -569,17 +362,13 @@ function Open-FakeIssue {
     $global:FakeGitHub.Changes.Add("#${Number}: reopened")
 }
 
-# A pull request that merged before the journey began, from -Head: only its record, for
-# the listings that read it (no branch on the remote).
+# Only its record, for the listings: no branch on the remote.
 function Add-FakeMergedPullRequest {
     param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Head)
     $null = Add-FakePullRequest -Number $Number -Head $Head -State MERGED
 }
 
-# A pull request as someone opened it, from -Head: only its record (no branch on the
-# remote). -HeadRepo is the repository its head lives in (default this one; a fork's
-# slug for a fork). -Author opens it (default the login; 'dependabot[bot]' for Dependabot's)
-# and -Labels are the labels it carries. Returns it.
+# Only its record: no branch on the remote. -HeadRepo is a fork's slug for a fork.
 function Add-FakePullRequest {
     param(
         [Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Head,
@@ -595,8 +384,7 @@ function Add-FakePullRequest {
     return $pr
 }
 
-# A conversation comment on pull request -PR, as the owner writes it (or anyone: -Login,
-# -Type 'Bot', -AuthorAssociation). GitHub keeps it with the issue comments, under the PR's number.
+# GitHub keeps it with the issue comments, under the PR's number.
 function Add-FakePrComment {
     param(
         [Parameter(Mandatory)][int]$PR, [Parameter(Mandatory)][string]$Body,
@@ -609,10 +397,7 @@ function Add-FakePrComment {
     })
 }
 
-# A review submitted on pull request -PR: -State as REST words it, -Body (may be empty),
-# and -Comments, its inline comments: @(@{ Path; Line; OriginalLine; Body }) — Line $null
-# for a line the diff no longer shows. The author (-Login, -Type, -AuthorAssociation) writes
-# the review and its inline comments. Returns the review's id.
+# In -Comments (@{ Path; Line; OriginalLine; Body }) Line is $null for a line the diff no longer shows.
 function Add-FakeReview {
     param(
         [Parameter(Mandatory)][int]$PR,
@@ -637,16 +422,13 @@ function Add-FakeReview {
     return $id
 }
 
-# Time passing with nobody touching the issue: its last activity becomes -Minutes ago.
 function Set-FakeIssueIdle {
     param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][int]$Minutes)
     $issue = Get-FakeIssueRecord -Number $Number
     $issue.UpdatedAt = (Get-Date).ToUniversalTime().AddMinutes(-$Minutes).ToString('yyyy-MM-ddTHH:mm:ssZ')
 }
 
-# Time passing on a conversation: every comment on issue or pull request -Number moves
-# back by the same amount, in order, so its newest is -Minutes ago; the issue then goes
-# idle for as long (Set-FakeIssueIdle) when it is one.
+# Every comment moves back by the same amount, so their order stays.
 function Set-FakeCommentsIdle {
     param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][int]$Minutes)
     $comments = @($global:FakeGitHub.Comments | Where-Object { $_.Issue -eq $Number })
@@ -659,9 +441,6 @@ function Set-FakeCommentsIdle {
     if ($global:FakeGitHub.Issues.Contains("$Number")) { Set-FakeIssueIdle -Number $Number -Minutes $Minutes }
 }
 
-# A comment as the owner writes it (or anyone, with -AuthorAssociation, -Login and
-# -Type 'Bot' for a bot account). The fake's clock makes every comment newer than
-# everything before it.
 function Add-FakeComment {
     param(
         [Parameter(Mandatory)][int]$Issue,
@@ -683,9 +462,7 @@ function Add-FakeComment {
     $record.UpdatedAt = $global:FakeGitHub.Comments[-1].CreatedAt
 }
 
-# The jobs of one commit, all in one workflow run: @{ name = conclusion }. Without them
-# a commit gets the default jobs (Set-FakeChecks). -Logs @{ name = '<log text>' } is
-# what the failed job's log read answers for that job.
+# @{ name = conclusion }, all in one workflow run.
 function Set-FakeCheckRuns {
     param([Parameter(Mandatory)][string]$Sha, [Parameter(Mandatory)][hashtable]$Conclusions, [hashtable]$Logs = @{})
     $id = 1000
@@ -696,19 +473,9 @@ function Set-FakeCheckRuns {
     })
 }
 
-# The jobs every pushed commit gets, whatever its sha — a journey cannot know the sha
-# before the orchestrator pushes. They sit in one workflow run of the commit unless a
-# -Runs entry sets Workflow. Each required check (RequiredChecks, read from the
-# orchestrator) concludes CheckConclusion unless:
-#   -Conclusions @{ name = 'failure' | 'neutral' | $null }  — $null: still running
-#   -Missing     @('name')                                   — no job at all
-#   -Logs        @{ name = '<log text>' }                    — that job's log
-#   -Runs        @(@{ Name; Conclusion; Status; Age; OtherCommit; Workflow }) — more jobs
-#                beside those: any check name; Age 'older' or 'newer' than the required
-#                jobs (default newer); OtherCommit for a job on another commit; Status for
-#                a status GitHub reports beside the conclusion (default from the
-#                conclusion); Workflow 'second' puts the job in a second workflow run of
-#                the commit (default: the one run the required jobs are in)
+# For every pushed commit: a journey cannot know the sha before the orchestrator pushes.
+# A conclusion of $null is a job still running. -Runs adds jobs: @{ Name; Conclusion; Status; Age; OtherCommit; Workflow }, Age
+# 'older' or 'newer' than the required jobs, Workflow 'second' for a second workflow run of the commit.
 function Set-FakeChecks {
     param([hashtable]$Conclusions = @{}, [string[]]$Missing = @(), [hashtable]$Logs = @{}, [object[]]$Runs = @())
     $fake = $global:FakeGitHub
@@ -719,20 +486,15 @@ function Set-FakeChecks {
     foreach ($name in $Logs.Keys) { $fake.JobLogs["$(Get-FakeDefaultJobId -Name $name)"] = $Logs[$name] }
 }
 
-# What a re-run of failed jobs does: the new job of each re-run name concludes
-# -Conclusions @{ name = 'failure' | $null } (default success); -Fail makes the
-# re-run request itself fail. Requests lists every run id re-run.
+# A conclusion of $null is a job still running; -Fail makes the re-run request itself fail.
 function Set-FakeRerun {
     param([hashtable]$Conclusions = @{}, [switch]$Fail)
     $global:FakeGitHub.Rerun.Conclusions = $Conclusions
     $global:FakeGitHub.Rerun.Fail = [bool]$Fail
 }
 
-# Changes the owner makes to a pull request by hand, as GitHub's pull-request page does:
-# -Merged squash-merges it on the remote and deletes its branch; otherwise it is closed
-# unmerged. -Ready first marks a draft ready (GitHub refuses to merge a draft).
-# Returns what the workflow's pull_request-closed step passes to Complete-HeldPR:
-# @{ PRNumber; Branch; Merged } — splat it.
+# Without -Merged it is closed unmerged; GitHub refuses to merge a draft, so -Ready marks it ready first.
+# Returns the parameters of Complete-HeldPR, to splat.
 function Complete-FakePullRequest {
     param([Parameter(Mandatory)][int]$Number, [switch]$Merged, [switch]$Ready)
     $fake = $global:FakeGitHub
@@ -757,8 +519,6 @@ function Complete-FakePullRequest {
     return @{ PRNumber = $Number; Branch = $pr.Head; Merged = [bool]$Merged }
 }
 
-# The orchestrator signs in as the GitHub App -Slug: every issue, comment, pull request
-# and merge it makes from now on is written by '<slug>[bot]'. -Slug '' goes back to the login.
 function Set-FakeAppIdentity {
     param([string]$Slug = '')
     $global:FakeGitHub.App = $Slug
@@ -771,8 +531,7 @@ function Get-FakeIssue {
     return Get-FakeIssueRecord -Number $Number
 }
 
-# The one state label the issue carries ($null for none). Throws when it carries
-# more than one — the orchestrator promises exactly one.
+# The orchestrator promises exactly one state label.
 function Get-FakeStateLabel {
     param([Parameter(Mandatory)][int]$Number)
     $labels = @((Get-FakeIssueRecord -Number $Number).Labels | Where-Object { $_ -in $global:FakeGitHub.StateLabels })
@@ -785,8 +544,6 @@ function Get-FakeComments {
     return @($global:FakeGitHub.Comments | Where-Object { $_.Issue -eq $Issue })
 }
 
-# The first line of every orchestrator comment on the issue, oldest first — what the
-# owner sees in the timeline: a 🤖 signal with its heading, or a · noise line.
 function Get-FakeCommentHeadings {
     param([Parameter(Mandatory)][int]$Issue)
     return @(Get-FakeComments -Issue $Issue |
@@ -801,16 +558,12 @@ function Get-FakePullRequest {
     }) | Select-Object -First 1
 }
 
-# What happened to one pull request, oldest first, as its timeline shows it:
-# 'opened as draft from <branch>', 'review comment', 'marked ready', 'back to draft',
-# 'description rewritten', 'squash-merged', 'merged by the owner', …
 function Get-FakePrTimeline {
     param([Parameter(Mandatory)][int]$Number)
     $prefix = "PR #$Number "
     return @($global:FakeGitHub.Changes | Where-Object { $_.StartsWith($prefix) } | ForEach-Object { $_.Substring($prefix.Length) })
 }
 
-# The workflow dispatches (`gh workflow run`), oldest first: { Workflow; Stage; Issue }.
 function Get-FakeDispatches {
     return @($global:FakeGitHub.Dispatches | ForEach-Object {
         $fields = @{}
@@ -819,14 +572,11 @@ function Get-FakeDispatches {
     })
 }
 
-# The orchestrator's workflow runs, oldest first: { Id; Name; Group; Status; Conclusion }.
 function Get-FakeRuns {
     return @($global:FakeGitHub.Runs)
 }
 
-# A run GitHub starts (in_progress): -Id one of Get-FakeRuns, or -Name a run of its own,
-# as for a run already going when the journey begins (in the implement-ship group
-# unless -Group says otherwise). Returns the run.
+# -Name starts a run of its own, as for one already going when the journey begins.
 function Start-FakeRun {
     param([long]$Id = 0, [string]$Name = '', [string]$Group = 'implement-ship')
     $run = if ($Id) { @($global:FakeGitHub.Runs | Where-Object Id -eq $Id)[0] } else { Add-FakeRun -Name $Name -Group $Group }
@@ -835,7 +585,6 @@ function Start-FakeRun {
     return $run
 }
 
-# A run that ends: completed, with -Conclusion (success unless given).
 function Complete-FakeRun {
     param([Parameter(Mandatory)][long]$Id, [string]$Conclusion = 'success')
     $run = @($global:FakeGitHub.Runs | Where-Object Id -eq $Id)[0]
@@ -844,13 +593,11 @@ function Complete-FakeRun {
     $run.Conclusion = $Conclusion
 }
 
-# The transitions this fake recorded since New-FakeGitHub, removals nothing followed included.
 function Get-FakeTransitions {
     Complete-FakeTransitions
     return @($global:FakeGitHub.Transitions)
 }
 
-# Throws, naming each call, when the orchestrator made a gh call the fake does not know.
 function Assert-FakeGitHubClean {
     Complete-FakeTransitions
     if ($global:FakeGitHub.Unknown.Count -gt 0) {
@@ -861,14 +608,11 @@ function Assert-FakeGitHubClean {
 # ── Internals ─────────────────────────────────────────────────────────────────
 
 function Get-FakeNow {
-    # Seconds apart, so a comment is never in the same second as what came before it
-    # (GitHub's `since` has a one-second resolution).
+    # GitHub's `since` has a one-second resolution.
     $global:FakeGitHub.Clock++
     return (Get-Date).ToUniversalTime().AddSeconds($global:FakeGitHub.Clock).ToString('yyyy-MM-ddTHH:mm:ssZ')
 }
 
-# Who the orchestrator's gh call writes as: { Login; Type; Association } — the App's bot
-# account once Set-FakeAppIdentity names one, else the login, as the owner.
 function Get-FakeWriter {
     $fake = $global:FakeGitHub
     if ($fake.App) { return @{ Login = "$($fake.App)[bot]"; Type = 'Bot'; Association = 'NONE' } }
@@ -899,7 +643,6 @@ function Complete-FakeTransitions {
     }
 }
 
-# Any change to an issue is activity: it moves the issue's updated_at to now.
 function Update-FakeActivity {
     param($Issue)
     $Issue.UpdatedAt = Get-FakeNow
@@ -934,9 +677,7 @@ function Add-FakeLabel {
     if ($Label -eq 'agent:backlog') { $null = Add-FakeRun -Name "implement #$Number $($issue.Title)" -Group 'implement-ship' }
 }
 
-# A new orchestrator run, queued in -Group. GitHub keeps one pending run per group: while
-# a run of the group is in progress, this one waits (pending) and the one that waited
-# before it is cancelled.
+# GitHub keeps one pending run per group: a new one cancels the one already waiting.
 function Add-FakeRun {
     param([string]$Name, [string]$Group)
     $fake = $global:FakeGitHub
@@ -971,7 +712,6 @@ function Get-FakeNextNumber {
     return ([int]($numbers | Measure-Object -Maximum).Maximum) + 1
 }
 
-# The record of one repository: the journey's own, another one, or $null.
 function Get-FakeRepoRecord {
     param([string]$Slug)
     $fake = $global:FakeGitHub
@@ -980,8 +720,6 @@ function Get-FakeRepoRecord {
     return $null
 }
 
-# The repository gh resolves without --repo: the one whose remote is the origin of the
-# current location, else the journey's own. With no origin there, gh fails.
 function Get-FakeLocalRepo {
     $origin = "$(git remote get-url origin 2>$null)".Trim()
     $global:LASTEXITCODE = 0
@@ -993,8 +731,7 @@ function Get-FakeLocalRepo {
     return $global:FakeGitHub
 }
 
-# The author_association GitHub reports for -Login on -Record's repository: a direct
-# collaborator reads COLLABORATOR where the given association names an outsider.
+# A direct collaborator reads COLLABORATOR; a private organization member reads as an outsider until made one.
 function Get-FakeAssociation {
     param($Record, [string]$Login, [string]$Association)
     $outsider = $Association -in @('CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'NONE')
@@ -1002,8 +739,6 @@ function Get-FakeAssociation {
     return $Association
 }
 
-# A repository GitHub generates from a template: the template's default branch as one
-# commit, in a bare remote of its own beside the journey's.
 function New-FakeGeneratedRepository {
     param([Parameter(Mandatory)]$Template, [Parameter(Mandatory)][string]$Slug, [Parameter(Mandatory)]$Request)
     $fake   = $global:FakeGitHub
@@ -1022,7 +757,6 @@ function New-FakeGeneratedRepository {
     return $record
 }
 
-# git against the bare remote; the caller's exit code is set afterwards.
 function Invoke-FakeRemoteGit {
     param([string[]]$GitArgs)
     $remote = $global:FakeGitHub.Remote
@@ -1032,8 +766,7 @@ function Invoke-FakeRemoteGit {
     return @($out | ForEach-Object { "$_" })
 }
 
-# One job of a workflow run. Workflow is the fake's own: which of the commit's workflow
-# runs holds the job (1, or 2 for a -Runs entry with Workflow); it is never served.
+# Workflow is the fake's own (which of the commit's runs holds the job) and is never served.
 function New-FakeCheckRun {
     param([int]$Id, [string]$Name, $Conclusion, [string]$Sha, [int]$Workflow = 1)
     return [pscustomobject]@{
@@ -1043,8 +776,6 @@ function New-FakeCheckRun {
     }
 }
 
-# Every job of one commit's workflow runs: its own (Set-FakeCheckRuns), else the
-# default jobs (Set-FakeChecks) while CheckConclusion is set, else none.
 function Get-FakeCommitJobs {
     param([string]$Sha)
     $fake = $global:FakeGitHub
@@ -1054,13 +785,11 @@ function Get-FakeCommitJobs {
     return @()
 }
 
-# A default run's job id: the same for one check name on every commit.
 function Get-FakeDefaultJobId {
     param([string]$Name)
     return 2001 + [array]::IndexOf([string[]]@($global:FakeGitHub.RequiredChecks), $Name)
 }
 
-# The jobs a commit without its own (Set-FakeCheckRuns) gets: Set-FakeChecks.
 function Get-FakeDefaultCheckRuns {
     param([string]$Sha)
     $fake = $global:FakeGitHub
@@ -1080,7 +809,6 @@ function Get-FakeDefaultCheckRuns {
     })
 }
 
-# A squash merge on the remote: the merged tree as one commit on the base.
 function Merge-FakePullRequest {
     param($PR, [switch]$DeleteBranch)
     $tree = @(Invoke-FakeRemoteGit -GitArgs @('merge-tree', '--write-tree', "refs/heads/$($PR.Base)", $PR.HeadSha))[0]
@@ -1102,7 +830,6 @@ function Get-FakePrDiff {
     }
 }
 
-# The PR as `gh pr list/view --json` shows it: only the fields asked for.
 function ConvertTo-FakePrJson {
     param($PR, [string[]]$Fields)
     $all = @{
@@ -1124,7 +851,6 @@ function ConvertTo-FakePrJson {
     return [pscustomobject]$o
 }
 
-# Applies `--jq '.<field>'` the way gh does for one scalar field: the raw value.
 function Select-FakeJqField {
     param($Object, [string]$Jq)
     if ($Jq -notmatch '^\.(\w+)$') { throw "jq '$Jq'" }
@@ -1133,10 +859,7 @@ function Select-FakeJqField {
 
 # ── The board's two reads and two writes ──────────────────────────────────────
 
-# The GraphQL answer for one issue's projectItems: the issue's node id (Get-FakeNodeId) and
-# its cards on every board, each with its board's id and its field values by field id — an
-# archived card only when the query asks for archived items too (GitHub's default). Every card read, refused or
-# answered, is recorded in CardReads by issue number. RefuseBoard fails it.
+# An archived card is given only when the query asks for archived items too (GitHub's default).
 function Get-FakeBoardCardAnswer {
     param([Parameter(Mandatory)]$Request)
     $fake = $global:FakeGitHub
@@ -1166,14 +889,12 @@ function Get-FakeBoardCardAnswer {
     return (@{ data = @{ repository = @{ issue = @{ id = (Get-FakeNodeId -Issue $number); projectItems = @{ nodes = $nodes } } } } } | ConvertTo-Json -Depth 10 -Compress)
 }
 
-# The GraphQL node id of an issue.
 function Get-FakeNodeId {
     param([Parameter(Mandatory)][int]$Issue)
     return "I_$Issue"
 }
 
-# addProjectV2ItemById: the issue's card on the board, both named by id — a new one, or the
-# one that is there already, as GitHub answers. An unknown board or issue id fails.
+# As on GitHub, adding an issue that is there already answers with its card.
 function Add-FakeBoardCard {
     param([Parameter(Mandatory)]$Variables)
     $fake = $global:FakeGitHub
@@ -1189,8 +910,6 @@ function Add-FakeBoardCard {
     return (@{ data = @{ addProjectV2ItemById = @{ item = @{ id = (Get-FakeBoardItem -Issue $n).id } } } } | ConvertTo-Json -Depth 5 -Compress)
 }
 
-# updateProjectV2ItemFieldValue: sets one field of a card, the board, card and field named by
-# id, to a number or to an option by its id.
 function Set-FakeBoardCardField {
     param([Parameter(Mandatory)]$Variables)
     $fake = $global:FakeGitHub
@@ -1213,12 +932,7 @@ function Set-FakeBoardCardField {
     return (@{ data = @{ updateProjectV2ItemFieldValue = @{ projectV2Item = @{ id = $item.id } } } } | ConvertTo-Json -Depth 5 -Compress)
 }
 
-# The REST listing of the board's items (GET orgs/<owner>/projectsV2/<n>/items, or
-# users/<owner>/… for a user's board; the other path of the two is a 404) under its
-# q filter — repo:, is:issue, is:closed (the fake issue's state) and -status: — each item
-# with content_type, archived_at and content.number, one JSON object a line as `--jq
-# '.[] | @json'` gives them: every page under --paginate, else the first per_page.
-# RefuseBoard fails it; any other filter term is a call the fake does not know.
+# The path must match the owner's type, as on GitHub: orgs/… for a user's board is a 404.
 function Get-FakeBoardItemListing {
     param([string]$Account, [string]$Owner, [int]$Number, [hashtable]$Query, [bool]$Paginate)
     $fake = $global:FakeGitHub
@@ -1246,15 +960,14 @@ function Get-FakeBoardItemListing {
 
 function Invoke-FakeGh {
     param([object[]]$Arguments)
-    # An unquoted list (`--json title,labels,state`) reaches a native command as one
-    # comma-joined argument, and the mock as an array.
+    # An unquoted list (`--json title,labels,state`) reaches a native command comma-joined, and this function as an array.
     $argv = @(foreach ($a in $Arguments) { if ($a -is [array]) { $a -join ',' } else { "$a" } })
     $line = "gh $($argv -join ' ')"
     $fake = $global:FakeGitHub
     if (-not $fake) { throw "The fake GitHub is not set up (New-FakeGitHub) — $line" }
     $fake.Calls.Add($line)
 
-    # Split into positionals and flags (a flag given twice keeps every value).
+    # A flag given twice keeps every value.
     $pos   = [System.Collections.Generic.List[string]]::new()
     $flags = @{}
     for ($i = 0; $i -lt $argv.Count; $i++) {
@@ -1270,7 +983,7 @@ function Invoke-FakeGh {
     $board = Test-FakeBoardCall -Pos $pos
     $fake.SignIns.Add([pscustomobject]@{ Call = $line; Token = "$env:GH_TOKEN"; Board = $board })
 
-    # A label add pairs with the removal before it; anything else settles that removal.
+    # Set-AgentState removes the old label before it adds the new one, so an add pairs with the removal before it.
     $labelAdd = ($pos.Count -ge 2 -and $pos[0] -eq 'api' -and $flags['--method'] -eq 'POST' -and $pos[1] -match '/issues/(\d+)/labels$')
     Complete-FakeTransitions -Except $(if ($labelAdd) { [int]$Matches[1] } else { 0 })
 
@@ -1318,8 +1031,6 @@ function Invoke-FakeGh {
     }
 }
 
-# Whether the gh call -Pos goes through GitHub's GraphQL API: every `gh issue`, `gh pr` and
-# `gh project` command, `gh repo view` and `gh api graphql`. Every other `gh api` call is REST.
 function Test-FakeGraphqlCall {
     param([System.Collections.Generic.List[string]]$Pos)
     if ($Pos.Count -eq 0) { return $false }
@@ -1328,15 +1039,12 @@ function Test-FakeGraphqlCall {
     return $false
 }
 
-# Whether the gh call -Pos reads or writes the project board: every `gh project` command, the
-# GraphQL calls (the fake answers only the board's) and the REST listing of a board's items.
 function Test-FakeBoardCall {
     param([System.Collections.Generic.List[string]]$Pos)
     if ($Pos.Count -lt 2) { return $false }
     return $Pos[0] -eq 'project' -or ($Pos[0] -eq 'api' -and $Pos[1] -match '^graphql$|^(orgs|users)/[^/]+/projectsV2/')
 }
 
-# A gh call that fails the way gh fails: a non-zero exit and its message.
 function Stop-FakeGh {
     param([int]$Exit, [string]$Message)
     throw "FAKE-EXIT|$Exit|$Message"
@@ -1352,10 +1060,7 @@ function Invoke-FakeGhRoute {
         '^auth status$' { return "github.com`n  ✓ Logged in to github.com account $($fake.Login) (fake)" }
 
         '^api graphql$' {
-            # One issue's cards (issue.projectItems), the add of a card and the edit of its
-            # field by ids, and the Status field's two Projects v2 calls setup makes: read its options with their colour and
-            # description, and replace them (options sent with an id keep it, a new one gets
-            # a fresh id).
+            # An option sent with an id keeps it; a new one gets a fresh id.
             if (-not $Flags['--input']) { throw 'unknown' }
             $request = Read-FakeBodyFile -Path $Flags['--input'] | ConvertFrom-Json
             if ($request.query -match '^\s*query\b' -and $request.query -match '\bprojectItems\(') {
@@ -1398,7 +1103,6 @@ function Invoke-FakeGhRoute {
                 foreach ($kv in ($Matches[2] -split '&')) { $k, $v = $kv -split '=', 2; $query[$k] = [uri]::UnescapeDataString("$v") }
             }
             if ($path -eq 'user' -and $jq -eq $global:FakeGhJq.Login) { return $fake.Login }
-            # The token's own account, asked with --include for the scopes in its headers.
             if ($path -eq 'user' -and $Flags['--include'] -and -not $jq) { return (@{ login = $fake.Login } | ConvertTo-Json -Compress) }
             if ($path -match '^users/([^/]+)$' -and $jq -eq $global:FakeGhJq.OwnerType) {
                 $type = Get-FakeOwnerType -Owner $Matches[1]
@@ -1431,7 +1135,6 @@ function Invoke-FakeGhRoute {
                 }
                 throw 'unknown'
             }
-            # The board's items over REST, filtered by q (repo:, is:issue, is:closed, -status:).
             if ($path -match '^(orgs|users)/([^/]+)/projectsV2/(\d+)/items$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.BoardItems) {
                 return Get-FakeBoardItemListing -Account $Matches[1] -Owner $Matches[2] -Number ([int]$Matches[3]) -Query $query -Paginate ([bool]$Flags['--paginate'])
             }
@@ -1439,7 +1142,6 @@ function Invoke-FakeGhRoute {
             $slug = $Matches[1]
             $rest = $Matches[2]
 
-            # A new repository from a template repository, refused as GitHub refuses it.
             if ($rest -eq 'generate' -and $method -eq 'POST' -and $Flags['--input']) {
                 $template = Get-FakeRepoRecord -Slug $slug
                 if (-not $template) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -1454,7 +1156,6 @@ function Invoke-FakeGhRoute {
                 $record = New-FakeGeneratedRepository -Template $template -Slug $new -Request $request
                 return ([ordered]@{ full_name = $new; clone_url = $record.Remote; default_branch = $record.DefaultBranch } | ConvertTo-Json -Compress)
             }
-            # One branch of a repository: 404 until its remote holds it.
             if ($rest -match '^branches/([^/]+)$' -and $method -eq 'GET' -and -not $jq) {
                 $record = Get-FakeRepoRecord -Slug $slug
                 $name = $Matches[1]
@@ -1463,15 +1164,13 @@ function Invoke-FakeGhRoute {
                 if (-not $has) { Stop-FakeGh 1 'gh: Branch not found (HTTP 404)' }
                 return (@{ name = $name } | ConvertTo-Json -Compress)
             }
-            # The names of the Actions secrets a repository can read: its own, and its organization's.
             if ($rest -match '^actions/(secrets|organization-secrets)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.SecretNames) {
                 $record = Get-FakeRepoRecord -Slug $slug
                 if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return @(if ($Matches[1] -eq 'secrets') { $record.Secrets } else { $fake.OrgSecrets })
             }
 
-            # The Actions variables a repository can read, one JSON object a line, only when every
-            # page is asked for: its own, and its organization's (none to list for a user's).
+            # Only when every page is asked for; a user has no organization variables to list.
             if ($rest -match '^actions/(variables|organization-variables)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Variables) {
                 if (-not $Flags['--paginate']) { throw 'unknown' }
                 $record = Get-FakeRepoRecord -Slug $slug
@@ -1482,20 +1181,15 @@ function Invoke-FakeGhRoute {
                 return @($listed.Keys | ForEach-Object { @{ name = $_; value = $listed[$_] } | ConvertTo-Json -Compress })
             }
 
-            # The template -Slug as the journey's repository or another one names it
-            # (template_repository), $null when none does.
             $templateRepo = @(@($fake.RepoSettings) + @($fake.Repos.Values | ForEach-Object { $_.RepoSettings }) | ForEach-Object { $_['template_repository'] } |
                 Where-Object { $_ -and "$($_.full_name)" -eq $slug -and $_.clone_url }) | Select-Object -First 1
 
-            # Its releases, one JSON object a line, only when every page is asked for.
+            # Only when every page is asked for.
             if ($templateRepo -and $rest -eq 'releases' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Releases) {
                 if (-not $Flags['--paginate'] -or $query['per_page'] -ne '100') { throw 'unknown' }
                 return @($fake.TemplateReleases | ForEach-Object { $_ | ConvertTo-Json -Compress })
             }
 
-            # Its CI push runs on its default branch, as Read-TemplateVersion lists them:
-            # head_sha keeps only the runs on that commit, and status=success only the runs
-            # that passed.
             if ($templateRepo -and $rest -eq 'actions/workflows/ci.yml/runs' -and $method -eq 'GET' -and -not $jq) {
                 if ($query['event'] -ne 'push' -or $query['branch'] -ne "$($templateRepo.default_branch)") { throw 'unknown' }
                 $runs = @($fake.TemplateRuns | Where-Object {
@@ -1506,8 +1200,6 @@ function Invoke-FakeGhRoute {
                 }) } | ConvertTo-Json -Depth 5 -Compress)
             }
 
-            # The head of its default branch, as setup's claim reads it: the tip of that
-            # branch in the template's clone_url.
             if ($rest -match '^commits/([^/]+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Sha) {
                 $branch = $Matches[1]
                 if (-not $templateRepo -or "$($templateRepo.default_branch)" -ne $branch) { throw 'unknown' }
@@ -1519,8 +1211,7 @@ function Invoke-FakeGhRoute {
             }
 
             $record = Get-FakeRepoRecord -Slug $slug
-            # A direct collaborator: added at once for a member of the owning organization
-            # (204, no body), invited otherwise (201, the invitation).
+            # A member of the owning organization is added at once (204); anyone else is invited (201).
             if ($rest -match '^collaborators/([^/]+)$' -and $method -eq 'PUT' -and $Flags['-f'] -match '^permission=(\w+)$') {
                 $permission = $Matches[1]
                 $login = ($rest -split '/')[1]
@@ -1539,9 +1230,7 @@ function Invoke-FakeGhRoute {
                 if ($method -eq 'PUT' -and $Flags['--input']) {
                     if ($fake.RefuseProtection) { Stop-FakeGh 1 'gh: Resource not accessible by integration (HTTP 403)' }
                     $body = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json -AsHashtable
-                    # GitHub keeps each required check's source: the app_id a `checks` entry
-                    # names, or none ($null) for a bare `contexts` name when no check has
-                    # reported yet — and none for a name UnpinnedChecks lists.
+                    # GitHub keeps no source (app_id $null) for a bare `contexts` name when no check has reported yet.
                     $sent = $body.required_status_checks
                     if ($sent) {
                         $checks = if ($sent.Contains('checks')) {
@@ -1559,8 +1248,8 @@ function Invoke-FakeGhRoute {
                 if ($method -eq 'GET') {
                     if (-not $record.Protection) { Stop-FakeGh 1 'gh: Branch not protected (HTTP 404)' }
                     $put = $record.Protection
-                    # GitHub answers a read in its own shape: enforce_admins as an object, the
-                    # required checks with their source and their names as contexts beside them.
+                    # GitHub answers a read in its own shape: enforce_admins as an object, the checks' names as contexts beside
+                    # them.
                     $checks = @($put.required_status_checks.checks)
                     return ([ordered]@{
                         required_status_checks        = [ordered]@{
@@ -1575,7 +1264,6 @@ function Invoke-FakeGhRoute {
                 }
                 throw 'unknown'
             }
-            # An issue as Read-Issue reads it: title, body, REST's lowercase state, label names, its author.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Issue) {
                 $issue = $fake.Issues[$Matches[1]]
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -1585,7 +1273,6 @@ function Invoke-FakeGhRoute {
                     association = Get-FakeAssociation -Record $record -Login $issue.Login -Association $issue.AuthorAssociation
                 } | ConvertTo-Json -Depth 4 -Compress)
             }
-            # The issue body written whole (Write-IssueBody), the request a JSON file.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'PATCH' -and $Flags['--input'] -and -not $jq) {
                 $issue = Get-FakeIssueRecord -Number ([int]$Matches[1])
                 $patch = Get-Content -LiteralPath $Flags['--input'] -Raw | ConvertFrom-Json -AsHashtable
@@ -1596,8 +1283,7 @@ function Invoke-FakeGhRoute {
                 $fake.Changes.Add("#$($issue.Number): body edited")
                 return ([ordered]@{ number = $issue.Number } | ConvertTo-Json -Compress)
             }
-            # A comment on an issue, or on a pull request's conversation — GitHub keeps both
-            # as issue comments under the number — by the orchestrator's writer.
+            # GitHub keeps a pull request's conversation as issue comments under its number.
             if ($rest -match '^issues/(\d+)/comments$' -and $method -eq 'POST' -and $Flags['--input'] -and -not $jq) {
                 $n = [int]$Matches[1]
                 $pr = Get-FakePullRequest -Number $n
@@ -1623,7 +1309,6 @@ function Invoke-FakeGhRoute {
                 $association = Get-FakeAssociation -Record $record -Login $issue.Login -Association $issue.AuthorAssociation
                 return ([ordered]@{ association = $association; login = $issue.Login; type = $issue.Type } | ConvertTo-Json -Compress)
             }
-            # The issue's close: state, state_reason, the closer's login, labels.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Close) {
                 $issue = $fake.Issues[$Matches[1]]
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -1632,21 +1317,17 @@ function Invoke-FakeGhRoute {
                     pull_request = $false; labels = @($issue.Labels)
                 } | ConvertTo-Json -Compress)
             }
-            # The issue's reopen events, oldest first.
             if ($rest -match '^issues/(\d+)/events$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Reopened) {
                 return @((Get-FakeIssueRecord -Number ([int]$Matches[1])).Reopened)
             }
-            # The branches of the merged pull requests (REST, all of this repository's own).
             if ($rest -eq 'pulls' -and $method -eq 'GET' -and $query['state'] -eq 'closed' -and $jq -eq $global:FakeGhJq.MergedHeads) {
                 if ($fake.RefuseMergedList) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
                 return @($fake.PullRequests | Where-Object State -eq 'MERGED' | ForEach-Object { $_.Head })
             }
-            # The repository's labels by name (setup), kept apart from an issue's labels.
             if ($rest -eq 'labels' -and $method -eq 'GET' -and $Flags['--paginate'] -and $jq -eq $global:FakeGhJq.RepoLabelNames) {
                 if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return @($record.RepoLabels.Keys)
             }
-            # A repository label deleted by its URL-encoded name: 404 for one it does not hold.
             if ($rest -match '^labels/([^/]+)$' -and $method -eq 'DELETE' -and -not $jq) {
                 $name = [uri]::UnescapeDataString($Matches[1])
                 if (-not $record -or -not $record.RepoLabels.Contains($name)) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -1654,19 +1335,16 @@ function Invoke-FakeGhRoute {
                 $fake.Changes.Add("label $name deleted")
                 return ''
             }
-            # The labels on the pull requests Dependabot opened, in every state (setup).
             if ($rest -eq 'pulls' -and $method -eq 'GET' -and $query['state'] -eq 'all' -and $Flags['--paginate'] -and $jq -eq $global:FakeGhJq.DependabotLabels) {
                 if (-not $record) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 $prs = if ($record -eq $fake) { @($fake.PullRequests) } else { @() }
                 return @($prs | Where-Object { $_.Author -eq 'dependabot[bot]' } | ForEach-Object { @($_.Labels) })
             }
-            # A child issue's state, close reason and title, as REST words them.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.ChildState) {
                 $issue = $fake.Issues[$Matches[1]]
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return ([ordered]@{ state = "$($issue.State)".ToLowerInvariant(); state_reason = $issue.StateReason; title = $issue.Title } | ConvertTo-Json -Compress)
             }
-            # A new issue over REST: title and body (-F body=@<file>), answered with its number.
             if ($rest -eq 'issues' -and $method -eq 'POST' -and $jq -eq $global:FakeGhJq.Number) {
                 $title = @($Flags['-f']) | Where-Object { "$_" -like 'title=*' } | Select-Object -First 1
                 $body  = @($Flags['-F']) | Where-Object { "$_" -like 'body=@*' } | Select-Object -First 1
@@ -1704,20 +1382,17 @@ function Invoke-FakeGhRoute {
             if ($rest -match '^issues/(\d+)/comments$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Bodies) {
                 return @(Get-FakeComments -Issue ([int]$Matches[1]) | ForEach-Object { $_.Body })
             }
-            # Every open issue with its last activity and labels: the hourly check's survey.
             if ($rest -eq 'issues' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Survey) {
                 if ($fake.RefuseSurvey) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
                 return @($fake.Issues.Values | Where-Object State -eq 'OPEN' | ForEach-Object {
                     [ordered]@{ n = $_.Number; u = $_.UpdatedAt; l = @($_.Labels); b = @(Get-FakeOpenBlockers -Issue $_).Count } | ConvertTo-Json -Compress
                 })
             }
-            # The agent:backlog queue: each open issue's number and open-blocker count.
             if ($rest -eq 'issues' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Queue) {
                 return @($fake.Issues.Values | Where-Object {
                     $_.State -eq 'OPEN' -and (-not $query['labels'] -or $_.Labels.Contains($query['labels']))
                 } | ForEach-Object { [ordered]@{ n = $_.Number; b = @(Get-FakeOpenBlockers -Issue $_).Count } | ConvertTo-Json -Compress })
             }
-            # An issue's dependency summary; the issues blocking it that are open.
             if ($rest -match '^issues/(\d+)$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.DependencySummary) {
                 $issue = $fake.Issues[$Matches[1]]
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -1728,7 +1403,6 @@ function Invoke-FakeGhRoute {
                 if (-not $issue) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return @(Get-FakeOpenBlockers -Issue $issue | ForEach-Object { [ordered]@{ number = $_.Number; title = $_.Title } | ConvertTo-Json -Compress })
             }
-            # The issues one issue blocks: every issue whose blocked-by list names it.
             if ($rest -match '^issues/(\d+)/dependencies/blocking$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Blocking) {
                 $n = [int]$Matches[1]
                 if (-not $fake.Issues["$n"]) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -1736,7 +1410,6 @@ function Invoke-FakeGhRoute {
                     [ordered]@{ n = $_.Number; s = $_.State.ToLower(); l = @($_.Labels); b = @(Get-FakeOpenBlockers -Issue $_).Count } | ConvertTo-Json -Compress
                 })
             }
-            # How many orchestrator runs are live (not completed), other than the asking run.
             if ($rest -eq 'actions/workflows/orchestrator.yml/runs' -and $fake.RefuseRuns) { Stop-FakeGh 1 'gh: Server Error (HTTP 502)' }
             if ($rest -eq 'actions/workflows/orchestrator.yml/runs' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.LiveRuns) {
                 return "$(@($fake.Runs | Where-Object Status -ne 'completed').Count)"
@@ -1747,9 +1420,7 @@ function Invoke-FakeGhRoute {
                     $_.State -eq $state -and (-not $query['labels'] -or $_.Labels.Contains($query['labels']))
                 } | ForEach-Object { "$($_.Number)" })
             }
-            # The workflow runs of one commit (Actions API): one per workflow its jobs sit in.
-            # A run's id is given once per commit and workflow, and remembered so the jobs
-            # read below finds the commit again.
+            # A run's id is remembered, so the jobs read below finds the commit again.
             if ($rest -eq 'actions/runs' -and $method -eq 'GET' -and $query['head_sha'] -and $jq -eq $global:FakeGhJq.WorkflowRuns) {
                 $sha = $query['head_sha']
                 $workflows = @(Get-FakeCommitJobs -Sha $sha | ForEach-Object { [int]$_.workflow } | Sort-Object -Unique)
@@ -1762,8 +1433,7 @@ function Invoke-FakeGhRoute {
                     $runId
                 })
             }
-            # The jobs of one workflow run (Actions API), the latest attempt's: 404 for a run
-            # the runs listing never served.
+            # 404 for a run the runs listing never served.
             if ($rest -match '^actions/runs/(\d+)/jobs$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.RunJobs) {
                 $runId = [long]$Matches[1]
                 $run = $fake.WorkflowRuns["$runId"]
@@ -1771,8 +1441,7 @@ function Invoke-FakeGhRoute {
                 return @(Get-FakeCommitJobs -Sha $run.Sha | Where-Object { [int]$_.workflow -eq $run.Workflow } |
                     ForEach-Object { $_ | Select-Object id, name, status, conclusion, head_sha, @{ n = 'run_id'; e = { $runId } } | ConvertTo-Json -Compress })
             }
-            # Re-run the failed jobs of one run: each gets a new, larger id and a scripted
-            # conclusion (Set-FakeRerun). 404 for a run the runs listing never served.
+            # A re-run job gets a new, larger id.
             if ($rest -match '^actions/runs/(\d+)/rerun-failed-jobs$' -and $method -eq 'POST') {
                 $run = $fake.WorkflowRuns[$Matches[1]]
                 if (-not $run) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -1787,12 +1456,11 @@ function Invoke-FakeGhRoute {
                 }
                 return ''
             }
-            # A job's own log, as plain text (no --jq): 404 for a job with no log scripted.
             if ($rest -match '^actions/jobs/(\d+)/logs$' -and $method -eq 'GET' -and -not $jq) {
                 if (-not $fake.JobLogs.ContainsKey($Matches[1])) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
                 return $fake.JobLogs[$Matches[1]]
             }
-            # A pull request's state and head as REST words them: open or closed (a merge too).
+            # REST says closed for a merged pull request too.
             if ($rest -match '^pulls/(\d+)$' -and $method -eq 'GET' -and $jq -in $global:FakeGhJq.PRHead, $global:FakeGhJq.HeadSha) {
                 $pr = Get-FakePullRequest -Number ([int]$Matches[1])
                 if (-not $pr) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -1805,7 +1473,6 @@ function Invoke-FakeGhRoute {
                 $headRepo = if ($pr.PSObject.Properties['HeadRepo'] -and $pr.HeadRepo) { $pr.HeadRepo } else { $fake.Repo }
                 return ([ordered]@{ state = $(if ($pr.State -eq 'OPEN') { 'open' } else { 'closed' }); ref = $pr.Head; repo = $headRepo } | ConvertTo-Json -Compress)
             }
-            # A pull request's reviews, oldest first, with their authors.
             if ($rest -match '^pulls/(\d+)/reviews$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.Reviews) {
                 $n = [int]$Matches[1]
                 return @($fake.PrReviews | Where-Object PR -eq $n | ForEach-Object {
@@ -1813,7 +1480,6 @@ function Invoke-FakeGhRoute {
                     [ordered]@{ id = $_.Id; state = $_.State; login = $_.Login; type = $_.Type; association = $association; created_at = $_.CreatedAt; body = $_.Body } | ConvertTo-Json -Compress
                 })
             }
-            # The inline comments on a pull request's diff, oldest first, with their review and line.
             if ($rest -match '^pulls/(\d+)/comments$' -and $method -eq 'GET' -and $jq -eq $global:FakeGhJq.ReviewComments) {
                 $n = [int]$Matches[1]
                 return @($fake.PrReviewComments | Where-Object PR -eq $n | ForEach-Object {
@@ -1822,7 +1488,6 @@ function Invoke-FakeGhRoute {
                         body = $_.Body; path = $_.Path; line = $_.Line; original_line = $_.OriginalLine } | ConvertTo-Json -Compress
                 })
             }
-            # The changed files by name; git's status line of a moved one holds old and new.
             if ($rest -match '^pulls/(\d+)/files$' -and $Flags['--paginate'] -and $jq -eq $global:FakeGhJq.ChangedFiles) {
                 $pr = Get-FakePullRequest -Number ([int]$Matches[1])
                 if (-not $pr) { Stop-FakeGh 1 'gh: Not Found (HTTP 404)' }
@@ -1835,8 +1500,6 @@ function Invoke-FakeGhRoute {
                     [ordered]@{ filename = @($names)[-1]; previous_filename = $(if ($status -like 'R*') { @($names)[0] }) } | ConvertTo-Json -Compress
                 })
             }
-            # A file's text at a branch or commit of the remote; 404, its status line first, when
-            # the file is not there.
             if ($rest -match '^contents/(.+)$' -and $method -eq 'GET' -and $Flags['--include'] -and $query['ref'] -and
                 $Flags['-H'] -eq 'Accept: application/vnd.github.raw+json' -and -not $jq) {
                 $file = $Matches[1]
@@ -1929,7 +1592,6 @@ function Invoke-FakeGhRoute {
             $ref = $Pos[2]
             $pr  = if ($ref -match '/pull/(\d+)$') { Get-FakePullRequest -Number ([int]$Matches[1]) } else { Get-FakePullRequest -Number ([int]$ref) }
             if (-not $pr) { Stop-FakeGh 1 "no pull requests found for $ref" }
-            # A PR's head follows its branch on the remote.
             $sha = @(Invoke-FakeRemoteGit -GitArgs @('for-each-ref', '--format=%(objectname)', "refs/heads/$($pr.Head)"))[0]
             if ($sha -and $pr.State -eq 'OPEN') { $pr.HeadSha = $sha }
             switch ($Pos[1]) {
@@ -1994,7 +1656,6 @@ function Invoke-FakeGhRoute {
             return (@{ projects = $listed; totalCount = $boards.Count } | ConvertTo-Json -Depth 4 -Compress)
         }
         '^project create$' {
-            # A new board as GitHub makes it: its Status field holds GitHub's own options.
             if ($Flags['--format'] -ne 'json' -or -not $Flags['--owner'] -or -not $Flags['--title']) { throw 'unknown' }
             $number = if ($fake.Project) { $fake.Project.Number + 1 } else { 1 }
             $fake.Project = [pscustomobject]@{

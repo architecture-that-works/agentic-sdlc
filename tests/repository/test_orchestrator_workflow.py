@@ -1,7 +1,4 @@
-"""Guards for .github/workflows/orchestrator.yml — the orchestrator, run unattended.
-
-Static checks (no gh/pwsh needed) so they run on every CI runner.
-"""
+"""Guards for .github/workflows/orchestrator.yml — the orchestrator, run unattended."""
 
 import re
 from pathlib import Path
@@ -32,14 +29,7 @@ TOKEN_ACTION = re.compile(
 
 
 def _job(name: str) -> str:
-    """Text of one top-level job, up to the next job header or its section divider.
-
-    Every job in orchestrator.yml is introduced by a `  # ── Name ──` divider. Stopping at
-    one matters: without it a job absorbed the *next* job's leading comment, so
-    describing one job's rules in prose made assertions about the job above it
-    fail — which is what adding the reconcile job's comment block did to
-    test_any_feature_pr_close_reconciles_the_issue (#278).
-    """
+    """Stops at the section divider too, so a job never takes in the next job's leading comment (#278)."""
     text = WORKFLOW.read_text(encoding="utf-8")
     match = re.search(
         rf"^  {name}:\n(.*?)(?=^  [\w-]+:\n|^  # ──|\Z)",
@@ -51,7 +41,6 @@ def _job(name: str) -> str:
 
 
 def _run_name() -> str:
-    """The top-level `run-name:` value, its folded lines included."""
     text = WORKFLOW.read_text(encoding="utf-8")
     match = re.search(r"^run-name:(.*?)(?=^\S)", text, re.MULTILINE | re.DOTALL)
     assert match, "orchestrator.yml sets no run-name"
@@ -59,8 +48,7 @@ def _run_name() -> str:
 
 
 def test_each_run_is_named_for_its_stage():
-    """The Actions list reads like the state machine: a run is named for the job its
-    trigger starts and the issue it works on, not only the issue's title (#442)."""
+    """The Actions list names a run for the job it starts and the issue it works on (#442)."""
     run_name = _run_name()
     for stage in (
         "refine",
@@ -80,7 +68,7 @@ def test_each_run_is_named_for_its_stage():
 
 
 def test_agent_backlog_label_starts_implementation():
-    """agent:backlog is the go signal: adding the label runs implement → review → ship."""
+    """agent:backlog is the go signal."""
     implement = _job("implement")
     assert "github.event.action == 'labeled'" in implement
     assert "github.event.label.name == 'agent:backlog'" in implement
@@ -93,9 +81,9 @@ def test_every_new_issue_is_refined():
 
 
 def test_a_strangers_issue_never_starts_refine():
-    """On a public repo anyone can open an issue, so the opened trigger checks the author
-    like the comment job does (#312). It lets a bot through, because the orchestrator's
-    App opens an epic's child issues; the module's door turns away any other bot."""
+    """Anyone can open an issue on a public repo (#312). A bot passes, because the App opens an epic's
+    child issues; the module's door turns away any other bot.
+    """
     refine = _job("refine")
     assert '["OWNER","MEMBER","COLLABORATOR"]' in refine
     assert "github.event.issue.author_association" in refine
@@ -103,16 +91,12 @@ def test_a_strangers_issue_never_starts_refine():
 
 
 def test_no_bot_comment_starts_a_run():
-    """The App writes every orchestrator comment in a workflow, as a bot: the comment
-    router never runs on a bot's comment, so the orchestrator never starts itself."""
+    """The App's own comments are a bot's, so the orchestrator never starts itself."""
     comment = _job("comment")
     assert "github.event.comment.user.type != 'Bot'" in comment
 
 
 def test_owner_comment_re_refines_or_retries():
-    """A comment from someone with write access is now handled by the central comment
-    router job, not the refine job. The router calls Invoke-Orchestration -From comment
-    which dispatches to refine, retry, revise, or ack based on the live state label."""
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.search(r"issue_comment:\s*\n\s*types: \[created\]", text)
     comment = _job("comment")
@@ -136,12 +120,10 @@ def test_no_decision_child_issues():
 
 
 def test_a_closed_issue_is_cleared_without_the_model():
-    """An issue closed by hand leaves the board cleanly (#522): the closed event runs
-    the issue-closed job, named `closed #<n>`, one per issue at a time. It only reads
-    the issue, removes labels, moves the board item and posts one note, so it stores no
-    credentials, installs no engine and holds no model token; no other job reacts to
-    the closed event. A second step, run whatever the clearing did, starts the
-    implement queue when the close freed a waiting agent:backlog issue (#652)."""
+    """The closed event only tidies the issue (#522), so its job stores no credentials and holds no
+    model token.
+    The queue starts whatever the clearing did (#652).
+    """
     text = WORKFLOW.read_text(encoding="utf-8")
     types = re.search(r"issues:\s*\n\s*types: \[([^\]]*)\]", text)
     assert types, "issues trigger not found"
@@ -176,8 +158,7 @@ def test_a_closed_issue_is_cleared_without_the_model():
 
 
 def test_ship_runs_only_on_the_owners_dispatch():
-    """Ship once ran on the agent:reviewing label, which review sets before it
-    approves — a cancelled or crashed run could then merge an unreviewed PR."""
+    """Review sets agent:reviewing before it approves, so the label must not start ship."""
     ship = _job("ship")
     assert (
         "if: github.event_name == 'workflow_dispatch' && inputs.stage == 'ship'" in ship
@@ -186,11 +167,9 @@ def test_ship_runs_only_on_the_owners_dispatch():
 
 
 def test_any_feature_pr_close_reconciles_the_issue():
-    """Any feature-branch PR's closed event reconciles its issue — merged outside
-    the orchestrator, merged by Invoke-Ship, or a held PR the owner merged — so a direct
-    `gh pr merge` still lands the issue on agent:shipped (#252). The job skips only
-    an issue Test-IssueShipped already reports as shipped, not merely an unheld or
-    a previously-failed one (#266/#275)."""
+    """A direct `gh pr merge` still lands the issue on agent:shipped (#252); only a shipped issue is
+    skipped (#266, #275).
+    """
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.search(r"pull_request:\s*\n\s*types: \[closed\]", text)
     job = _job("pr-closed")
@@ -203,10 +182,7 @@ def test_any_feature_pr_close_reconciles_the_issue():
 
 
 def test_the_pr_closed_job_stores_no_credentials_and_runs_no_model():
-    """Reconciling a closed PR only sets labels and posts comments through gh, so
-    the job never pushes (#349): every checkout is credential-free, and nothing that
-    existed only for the old post-merge CONTEXT.md update — a second credentialed
-    checkout, the Claude CLI, a git identity, the Claude token — is left."""
+    """The job only sets labels and posts comments, so it never pushes (#349)."""
     job = _job("pr-closed")
     checkouts = job.count("actions/checkout@")
     assert checkouts >= 1
@@ -218,10 +194,7 @@ def test_the_pr_closed_job_stores_no_credentials_and_runs_no_model():
 
 
 def test_every_merge_checks_the_held_prs_for_a_conflict():
-    """After every merged feature-branch PR, whoever merged it, the conflict-rounds
-    job starts a round for each held PR that now conflicts (#374). It is a job of
-    its own, not a step behind pr-closed's shipped-issue gate, so the orchestrator's own
-    merge — whose issue is already agent:shipped — runs it too."""
+    """A job of its own, because pr-closed skips an issue the orchestrator shipped (#374)."""
     job = _job("conflict-rounds")
     pr_closed = _job("pr-closed")
     for guard in (
@@ -234,15 +207,15 @@ def test_every_merge_checks_the_held_prs_for_a_conflict():
     assert "always()" in job and "needs: pr-closed" in job
     assert "Start-ConflictRounds -MergedPR" in job
     assert "steps.reconcile" not in job
-    # pr-closed is unchanged: its gate still guards only Complete-HeldPR.
+    # pr-closed's gate guards only Complete-HeldPR.
     assert "Start-ConflictRounds" not in pr_closed
     assert "github.event.pull_request.merged == true" not in pr_closed
 
 
 def test_conflict_checks_run_one_at_a_time_and_store_no_credentials():
-    """Two merges close together must not both see an issue at human:approval and
-    start two rounds, so every run shares one group, whatever the PR. The probe only
-    reads fetched refs, so git stores no credentials (#349)."""
+    """Two merges close together must not start two rounds, so every run shares one group. The probe
+    only reads fetched refs, so git stores no credentials (#349).
+    """
     job = _job("conflict-rounds")
     group = re.search(r"concurrency:\s*\n\s*group: (\S+)", job)
     assert group and group.group(1) == "conflict-rounds"
@@ -257,7 +230,6 @@ def test_conflict_checks_run_one_at_a_time_and_store_no_credentials():
 
 
 def _step(job: str, name: str) -> str:
-    """Text of one step of a job's text, from its `- name:` line to the next step."""
     match = re.search(
         rf"^      - name: {re.escape(name)}\n(.*?)(?=^      - |\Z)",
         job,
@@ -268,10 +240,9 @@ def _step(job: str, name: str) -> str:
 
 
 def test_recovery_runs_after_every_drain_and_closed_pr_without_the_model():
-    """Recovery does not wait on the hourly schedule alone, which GitHub drops or
-    delays: the drain at the end of every implement run and every closed feature-branch
-    PR end with the recovery pass, whatever the steps before them did (#518). Neither
-    resumes a pause, so neither holds the model token or installs the engine."""
+    """GitHub drops or delays the hourly schedule, so these jobs run the recovery pass too (#518).
+    Neither resumes a pause, so neither holds the model token or installs the engine.
+    """
     drain = _step(_job("implement"), "Drain remaining backlog")
     assert "always()" in drain
     assert "Complete-ImplementRun -ResolvedIssue" in drain
@@ -285,13 +256,12 @@ def test_recovery_runs_after_every_drain_and_closed_pr_without_the_model():
     # The drain takes the implement job's second sign-in (#665); pr-closed signs in once.
     assert "GH_TOKEN: ${{ steps.app-token-save.outputs.token }}" in drain
     assert "GH_TOKEN: ${{ steps.app-token.outputs.token }}" in after
-    # pr-closed's gate still guards only Complete-HeldPR.
+    # pr-closed's gate guards only Complete-HeldPR.
     assert "steps.reconcile" not in after
 
 
 def test_implement_and_ship_share_one_concurrency_group():
-    """An implement run ships in-process and the owner's manual ship dispatch merges too,
-    so the two jobs wait in one serial queue: neither starts while the other runs."""
+    """An implement run ships in-process and a manual ship dispatch merges too, so they never overlap."""
     groups = {}
     for name in ("implement", "ship"):
         job = _job(name)
@@ -303,10 +273,7 @@ def test_implement_and_ship_share_one_concurrency_group():
 
 
 def test_a_comment_on_a_held_issue_does_not_trigger_refine():
-    """The refine job no longer handles issue_comment events at all — the central
-    comment router job is the sole issue_comment consumer. A comment on a
-    human:approval issue triggers the router, which dispatches to 'revise' via
-    Invoke-Orchestration -From comment, never to refine directly."""
+    """The comment job routes every comment, so refine never starts from one."""
     refine = _job("refine")
     assert "github.event_name == 'issue_comment'" not in refine, (
         "refine job if: must not condition on issue_comment — the comment job handles all comments"
@@ -314,7 +281,6 @@ def test_a_comment_on_a_held_issue_does_not_trigger_refine():
 
 
 def test_comment_job_routes_owner_comment():
-    """The comment job is the sole issue_comment consumer and calls the central router."""
     comment = _job("comment")
     assert "github.event_name == 'issue_comment'" in comment
     assert "Invoke-Orchestration -From comment" in comment
@@ -326,8 +292,7 @@ def test_comment_job_routes_owner_comment():
 
 
 def test_refine_job_has_no_issue_comment_trigger():
-    """After moving all comment routing to the comment job, the refine job must
-    not trigger on issue_comment — that path is gone (#297)."""
+    """The comment job routes every comment (#297)."""
     refine = _job("refine")
     assert "github.event_name == 'issue_comment'" not in refine, (
         "refine job if: must not use issue_comment — the comment job is the sole consumer"
@@ -335,18 +300,15 @@ def test_refine_job_has_no_issue_comment_trigger():
 
 
 def test_orchestrator_comment_skipped_in_comment_job():
-    """The 🤖/· prefix filter prevents the orchestrator from reacting to its own
-    comments and must be present in the comment job's if: condition."""
+    """The prefix filter keeps the orchestrator from reacting to its own comments."""
     comment = _job("comment")
     assert "startsWith(github.event.comment.body, '🤖')" in comment
     assert "startsWith(github.event.comment.body, '·')" in comment
 
 
 def test_no_secret_in_workflow_level_env():
-    """GH_TOKEN and CLAUDE_CODE_OAUTH_TOKEN must not appear in the workflow-level
-    env block — they must be scoped to the individual steps that use them."""
+    """They are scoped to the steps that use them."""
     text = WORKFLOW.read_text(encoding="utf-8")
-    # Extract lines between the top-level "env:" key and the first "jobs:" line.
     top_env_lines: list[str] = []
     in_top_env = False
     for line in text.splitlines():
@@ -368,18 +330,11 @@ def test_no_secret_in_workflow_level_env():
 
 
 def test_installer_steps_precede_credentialed_checkouts():
-    """Every uv or npm install step must appear before any actions/checkout step
-    that stores credentials (i.e. one without persist-credentials: false).
-
-    pr-closed and reconcile use a credential-free checkout, so their installs
-    never run with a PAT stored in git config.
-    """
+    """An installer must never run with a token stored in git config."""
     text = WORKFLOW.read_text(encoding="utf-8")
 
-    # Split into job blocks (text between "  <job>:" headers).
     job_blocks = re.split(r"^  # ──.*$", text, flags=re.MULTILINE)
 
-    # Match each block to its job name via its first "  <name>:" line.
     job_name_re = re.compile(r"^\s{2}([a-zA-Z][a-zA-Z0-9_-]*):\s*$", re.MULTILINE)
 
     for block in job_blocks:
@@ -388,7 +343,7 @@ def test_installer_steps_precede_credentialed_checkouts():
             continue
         job_name = m.group(1)
 
-        # Split the block into individual steps at "      - " boundaries (6 spaces).
+        # Six spaces before the dash: a step of the job.
         steps = re.split(r"(?=^      - )", block, flags=re.MULTILINE)
 
         credentialed_checkout_indices: list[int] = []
@@ -408,7 +363,6 @@ def test_installer_steps_precede_credentialed_checkouts():
                 credentialed_checkout_indices.append(idx)
             if is_installer:
                 installer_indices.append(idx)
-                # Installer steps must not carry any known secret in their env block.
                 for secret in _secret_names:
                     assert secret not in step, (
                         f"job '{job_name}': installer step (index {idx}) "
@@ -424,14 +378,12 @@ def test_installer_steps_precede_credentialed_checkouts():
 
 
 def _steps(job: str) -> list[str]:
-    """The steps of one job, in order, without comment lines."""
     body = without_comments(job).split("    steps:\n", 1)[1]
     return [step for step in re.split(r"(?=^      - )", body, flags=re.MULTILINE)[1:]]
 
 
 def test_every_job_signs_in_as_the_app_first():
-    """Every job calls GitHub, so each starts with the token step: the token is made from
-    the App's client id and key by GitHub's own action, pinned to a commit."""
+    """Every job calls GitHub, so each starts by making its token."""
     client_id = re.search(r"AppClientIdVariable = '(\w+)'", CONFIG.read_text("utf-8"))
     assert client_id, "AppClientIdVariable not found in Config.ps1"
     for name in JOBS:
@@ -445,13 +397,11 @@ def test_every_job_signs_in_as_the_app_first():
 
 
 def _token_steps(job: str) -> list[str]:
-    """The steps of one job that make an App token, in order."""
     return [step for step in _steps(job) if TOKEN_ACTION.search(step)]
 
 
 def test_the_private_key_is_named_in_the_token_steps_only():
-    """The App's private key reaches only the steps that make a token: one per job, and
-    in the implement job a second after its build step (#665)."""
+    """One step per job makes a token, and in the implement job a second after its build step (#665)."""
     for name in JOBS:
         for step in _steps(_job(name)):
             if "GH_APP_PRIVATE_KEY" in step:
@@ -465,10 +415,7 @@ def test_the_private_key_is_named_in_the_token_steps_only():
 
 
 def test_the_implement_job_signs_in_again_after_its_build():
-    """A build may outlast the first token's hour: after the build step, whatever its
-    outcome, the implement job makes a second token with the same action, client id and
-    key, and its last step takes it. The first token reaches that step only as the value
-    it tests, and the build's outcome tells it whether to save (#665)."""
+    """A build may outlast the first token's hour (#665). The last step only tests the first one."""
     job = _job("implement")
     steps = _steps(job)
     names = [step.splitlines()[0] for step in steps]
@@ -498,8 +445,7 @@ def test_the_implement_job_signs_in_again_after_its_build():
 
 
 def test_the_board_token_reaches_exactly_the_steps_that_can_reach_the_board():
-    """Every step that can change an issue's state or read the board takes the board token in
-    its own env, and no other step does (#721)."""
+    """Only a step that can change an issue's state or read the board needs the board token (#721)."""
     line = "\n          GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}\n"
     holders = [
         (name, step.splitlines()[0].split("- name: ")[-1])
@@ -532,9 +478,6 @@ def test_the_board_token_reaches_exactly_the_steps_that_can_reach_the_board():
 
 
 def test_no_step_reads_a_stored_github_token():
-    """Every call to GitHub takes the job's App token: no step reads GH_TOKEN from the
-    secrets, and every GH_TOKEN and credentialed checkout reads a token step's output,
-    with the slug of the same token step."""
     code = without_comments(WORKFLOW.read_text(encoding="utf-8"))
     assert "secrets.GH_TOKEN" not in code
     # The relay's run token may only dispatch a workflow (its own test, below).
@@ -556,10 +499,9 @@ def test_no_step_reads_a_stored_github_token():
 
 
 def test_feedback_on_a_feature_pr_is_routed_as_an_owner_comment():
-    """The owner reviews a held PR where it lives (#537): a conversation comment on a PR
-    and a submitted review start a route; an inline comment belongs to its review, so
-    pull_request_review_comment is no trigger. The comment job still ignores PR comments:
-    pr-resolve takes them, with the comment job's author filters."""
+    """The owner reviews a held PR where it lives (#537). An inline comment belongs to its review, so
+    pull_request_review_comment is no trigger.
+    """
     text = WORKFLOW.read_text(encoding="utf-8")
     assert re.search(r"pull_request_review:\s*\n\s*types: \[submitted\]", text)
     assert "pull_request_review_comment" not in without_comments(text)
@@ -586,11 +528,9 @@ def test_feedback_on_a_feature_pr_is_routed_as_an_owner_comment():
 
 
 def test_a_review_only_relays_to_the_default_branch():
-    """pull_request_review runs the workflow of the PR's merge ref, which a held PR may
-    have changed. The job it starts holds no secret, no App token and no checkout, and
-    its run token may only dispatch: it dispatches stage=feedback on the default branch.
-    An Approve, a bot's, an outsider's or an orchestrator review never dispatches, nor
-    does one on a Dependabot, template-update, fork or closed PR."""
+    """pull_request_review runs the workflow of the PR's merge ref, which a held PR may have changed,
+    so the job holds no secret and may only dispatch.
+    """
     relay = _job(RELAY)
     code = without_comments(relay)
     for guard in (
@@ -622,11 +562,9 @@ def test_a_review_only_relays_to_the_default_branch():
 
 
 def test_pr_feedback_runs_the_default_branchs_orchestrator_without_credentials():
-    """Both jobs that handle PR feedback check out the default branch, never the PR's
-    merge ref, keep no credentials (neither pushes: a revision is queued at
-    agent:backlog, whose label event starts the implement run), and import the
-    orchestrator from that checkout. pr-feedback joins the issue's refine group, so it
-    never runs beside a refine or a comment of the same issue."""
+    """A PR's merge ref is not trusted, so both jobs run the default branch. pr-feedback joins the
+    issue's refine group, so it never runs beside a refine or a comment of the same issue.
+    """
     for name in ("pr-resolve", "pr-feedback"):
         job = without_comments(_job(name))
         checkouts = job.count("actions/checkout@")

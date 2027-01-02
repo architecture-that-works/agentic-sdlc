@@ -1,12 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-token-scope.ps1: no secret sits in orchestrator.yml's workflow-level
-    env, and no installer step runs after a checkout that stored credentials in the same
-    job, or with a secret in its own env; the App's private key is named only in a step
-    that makes the token, however many such steps a job has; GH_TOKEN is never read from
-    the secrets — in orchestrator.yml and in template-update.yml; the board token is named only
-    in the env of a run step of orchestrator.yml. Each row writes one
-    workflow, runs the check, and asserts the exit code and the violation it names.
+    check-token-scope.ps1: which steps of orchestrator.yml and template-update.yml may hold a secret or a token.
 #>
 
 BeforeAll {

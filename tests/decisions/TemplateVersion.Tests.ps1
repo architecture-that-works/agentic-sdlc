@@ -1,12 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — the template's versions (.github/orchestrator/TemplateVersion.ps1,
-    dot-sourced by update.ps1 and loaded by the module): reading `git ls-remote --tags`,
-    which published releases are versions, choosing the version a project takes, and
-    whether taking it would move the project back. Each row hands the pure functions
-    in-memory input: the lines git printed, the releases, the branch's commits, which
-    commits passed CI. The decision is not in the module, so the table needs neither the
-    module nor the fakes.
+    Which published release is a template version, and which one a project takes (.github/orchestrator/TemplateVersion.ps1).
+    The decision is not in the module, so the table needs neither the module nor the fakes.
 #>
 
 BeforeAll {
@@ -14,16 +9,14 @@ BeforeAll {
 
     function Get-Sha { param([string]$Digit) return $Digit * 40 }
 
-    # The release GitHub answers for tag -Name; its target_commitish is a branch, as GitHub may give it.
+    # GitHub may give a branch as target_commitish.
     function New-Release {
         param([string]$Name, [bool]$Draft = $false, [bool]$Prerelease = $false)
         return [pscustomobject]@{ tag_name = $Name; draft = $Draft; prerelease = $Prerelease; target_commitish = 'main'; html_url = "https://example.invalid/releases/$Name" }
     }
 
-    # The version chosen from -Tags (name = sha digit) on a branch of -Branch digits, where
-    # the commits of -Green digits passed CI; -Version names the one version to take. Every
-    # tag has a published release but those of -TagOnly; -Draft and -Prerelease name the
-    # releases that are one.
+    # Commits are digits: -Tags maps a name to one, -Branch lists them in order, -Green those whose CI passed.
+    # Every tag has a published release but those of -TagOnly.
     function Select-Case {
         param([hashtable]$Tags, [string[]]$Branch, [string[]]$Green, [string]$Version = '',
             [string[]]$TagOnly = @(), [string[]]$Draft = @(), [string[]]$Prerelease = @())

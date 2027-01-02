@@ -1,12 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-label-set.ps1: no template-owned skill, workflow or script names
-    a label outside the state labels (#642). A row per label-naming form (a gh label flag,
-    the label: search qualifier, a workflow comparison) and per skipped form (a value that
-    is not a literal, a comment, a file the check never reads). Each row writes its files
-    into a temporary repository whose update.ps1 lists the template-owned paths, runs the
-    check, and asserts the exit code and the file:line naming the label. The label set is
-    read from Get-StateLabelTable; no row copies it.
+    check-label-set.ps1: no template-owned skill, workflow or script names a label outside the state labels (#642).
+    The label set is read from Get-StateLabelTable; no row copies it.
 #>
 
 BeforeAll {
@@ -18,7 +13,6 @@ BeforeAll {
         '.github/orchestrator/TemplateRecord.ps1' = Get-Content -LiteralPath (Join-Path $script:ProjectRoot '.github/orchestrator/TemplateRecord.ps1') -Raw
         '.github/orchestrator/update.ps1'         = "#Requires -Version 7.0`n`$TemplateOwnedPaths = @(`n    $owned`n)`n"
     }
-    # The update.ps1 of a row that also lists .github/dependabot.yml as template-owned.
     $script:OwnsDependabot = "#Requires -Version 7.0`n`$TemplateOwnedPaths = @(`n    $owned`n    '.github/dependabot.yml'`n)`n"
 }
 
@@ -26,7 +20,6 @@ Describe 'Decision: check-label-set' {
     AfterEach { Remove-CheckRepo $script:root }
 
     It '<Case> — exit <Exit>' -ForEach @(
-        # The forms that name a label outside the set.
         @{ Case = 'a skill line that adds reverted'; Exit = 1; Line = ".agents/skills/ship/EXAMPLES.md:2: 'reverted' is not a state label"
            Files = @{ '.agents/skills/ship/EXAMPLES.md' = "# Ship`ngh pr edit 55 --add-label `"reverted`"`n" } }
         @{ Case = 'a skill line that lists by --label architecture'; Exit = 1; Line = ".agents/skills/architect/SKILL.md:2: 'architecture' is not a state label"
@@ -41,7 +34,6 @@ Describe 'Decision: check-label-set' {
            Files = @{ '.github/workflows/orchestrator.yml' = "jobs:`n  run:`n    if: github.event.label.name == 'planning'`n" } }
         @{ Case = 'a workflow that looks for bug among the issue''s labels'; Exit = 1; Line = ".github/workflows/ci.yml:3: 'bug' is not a state label"
            Files = @{ '.github/workflows/ci.yml' = "jobs:`n  run:`n    if: contains(github.event.issue.labels.*.name, 'bug')`n" } }
-        # The forms that pass.
         @{ Case = 'a state label added'; Exit = 0
            Files = @{ '.agents/skills/ship/SKILL.md' = "# Ship`ngh pr edit 55 --add-label agent:backlog`n" } }
         @{ Case = 'a workflow that compares the label name with a state label'; Exit = 0

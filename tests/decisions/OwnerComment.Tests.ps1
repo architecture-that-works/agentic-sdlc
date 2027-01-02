@@ -1,36 +1,13 @@
 #Requires -Version 7.0
 <#
-    Decision table — what an owner's comment leads to, by the state label the issue
-    is in. One row per class of state; each row enters through Invoke-Orchestration -From comment
-    and asserts what the owner sees: the comment the orchestrator answers with, whether the
-    label stays, and that no model was called. Then the states whose comment starts
-    something: a retry of a failed issue, and a revision of a held pull request.
-
-    The table asserts outcomes, never the OnComment values of $StateLabels
-    (lib/Config.ps1): those are written once, there (TEMPLATE.md, "One definition").
-    A comment that starts refine (human:decision, an unlabelled issue) is the Refine
-    journey's.
-
-    Then the owner's feedback on the issue's pull request (#537), entering as the
-    pr-feedback job does: Invoke-Orchestration -From comment -PRNumber, with -ReviewId for
-    a review. A conversation comment, a Comment review and a Request changes review on a
-    held PR each queue a revision; an inline comment reaches the owner-comments block under
-    its path:line, its suggestion verbatim; an Approve, a bot's review and an outsider's
-    review start nothing and post nothing. On the other labels the outcome is the issue
-    comment's. Every row's record stays on the issue, and the PR gets at most one line.
-    Then which pull request's feedback belongs to an issue at all (Resolve-PRIssue). Last,
-    what counts as the owner's decision when the review judges a change that is hard to undo
-    (Format-OwnerDecisionRule, #742): by who opened the issue and under whose name an answer is.
-
-    A held pull request is starting material, written straight into the fake GitHub and
-    the remote (Add-HeldPullRequest): no row runs an implement, review or ship round. The
-    rows still keep a temporary repository, since Invoke-Orchestration resets the working
-    tree it runs in. A whole revision after an owner's comment or review is the Held journey's.
+    What an owner's comment or pull request review leads to (#537), by the issue's state label, and what counts as the owner's
+    decision (#742). The rows assert outcomes, never the OnComment values of $StateLabels.
+    A held pull request is written straight into the fakes, so no row runs a build round; the temporary repository stays, because
+    Invoke-Orchestration resets the working tree it runs in.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
-    # The engine calls of an implement → review → ship round, which no row makes.
     function Get-BuildRoundCalls {
         return @(Get-FakeEngineCalls | Where-Object { $_.Task -in @('ImplementSmall', 'ImplementLarge', 'Review') })
     }
@@ -42,7 +19,7 @@ Describe 'Decision: an owner comment' {
 
     It 'on <Class> (<Label>) is answered with <Answer>' -ForEach @(
         @{ Class = 'a label whose run is queued or under way'; Label = 'agent:implementing'; Answer = '· comment noted' }
-        # A parent split into child issues: the comment never starts a run of it (#523).
+        # A split parent has no run a comment could start (#523).
         @{ Class = 'a split parent';                           Label = 'agent:split';        Answer = '· comment noted' }
         @{ Class = 'the terminal label';                       Label = 'agent:shipped';      Answer = 'nothing' }
         @{ Class = 'a held pull request that is gone';         Label = 'human:approval';     Answer = '· no open PR found for this issue — comment noted, but no revision started' }
@@ -55,7 +32,7 @@ Describe 'Decision: an owner comment' {
         $expected = if ($Answer -eq 'nothing') { @() } else { @($Answer) }
         @(Get-FakeCommentHeadings 30 | Where-Object { $_ -ne 'How is this going?' }) | Should -Be $expected -Because (Get-JourneyStory 30)
         Get-FakeStateLabel 30 | Should -Be $Label
-        # Every run pings the engine first (EngineCheck); no stage's model runs.
+        # Every run pings the engine first (EngineCheck).
         @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
         Get-FakeTransitions | Should -BeNullOrEmpty
         Assert-JourneyClean
@@ -98,7 +75,7 @@ Describe 'Decision: an owner comment' {
         Get-FakeStateLabel 33 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 33)
         (Get-CarrierState 33).approval_required | Should -BeTrue
         @(Get-FakeCommentHeadings 33)[-1] | Should -Be "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
-        # The label event is the implement run; no dispatch is made beside it.
+        # The label event is the implement run, so no dispatch is made beside it.
         Get-FakeDispatches | Should -BeNullOrEmpty
         @(Get-FakeRuns | Select-Object -Skip $runs | ForEach-Object Name) | Should -Be @('implement #33 Name the decisions')
         Get-BuildRoundCalls | Should -BeNullOrEmpty
@@ -110,7 +87,6 @@ Describe 'Decision: owner feedback on a pull request' {
     BeforeAll {
         $script:Link = '· Feedback routed to #33, see the issue.'
         $script:Revision = "· revision queued at agent:backlog — the implement run will pick up the owner's change request"
-        # The owner-comments block every stage prompt reads.
         function Get-OwnerBlock { param([int]$Issue) & (Get-Module Orchestrator) { param($n) Format-OwnerComments -IssueNumber $n } $Issue }
     }
     BeforeEach {
@@ -120,7 +96,6 @@ Describe 'Decision: owner feedback on a pull request' {
 
     Context 'on a held pull request' {
         BeforeEach { $script:pr = Add-HeldPullRequest -Repo $script:repo -Number 33 -Title 'Name the decisions' -Row '| Decision | A table of outcomes |' }
-        # The held pull request is seeded: no row runs an implement, review or ship round.
         AfterEach { Get-BuildRoundCalls | Should -BeNullOrEmpty }
 
         It 'a <Kind> queues a revision, keeping the hold, and links the issue on the PR' -ForEach @(
@@ -261,7 +236,6 @@ Describe 'Decision: owner feedback on a pull request' {
     }
 }
 
-# The pure rules behind the rows above, without the fake GitHub.
 Describe 'Decision: which pull request feedback counts' {
     BeforeAll {
         $script:Mod = Get-Module Orchestrator

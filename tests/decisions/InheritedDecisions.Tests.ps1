@@ -1,11 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — the owner's decisions on a parent, copied into each child of a split
-    (#667). Two pure decisions of the plan stage, one row per input class, each called in
-    the module's scope on values held in memory:
-      Format-InheritedDecisions  the parent's decided_questions → the child's section
-      Format-PlanChildBody       the child body with that section before the planner note
-    The Refine journeys carry the split end to end (an owner's decision reaching every child).
+    The owner's decisions on a parent, copied into each child of a split (#667).
 #>
 
 BeforeAll {

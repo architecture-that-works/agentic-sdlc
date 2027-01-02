@@ -1,10 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — the comment a failing verification run posts. The implement stage's
-    test run fails, and the 🤖⚠️ Tests Failing comment carries the run's full output,
-    trimmed and verbatim, in one ```text fenced block: no summary above it, nothing cut
-    (#467). Each row runs one implement round through the orchestrator, whose first
-    verification run fails and whose second passes.
+    The comment a failing verification run posts: its full output, trimmed and verbatim, in one fenced block (#467).
+    Each row runs one implement round whose first verification run fails and whose second passes.
 #>
 
 BeforeAll {
@@ -19,7 +16,7 @@ Describe 'Decision: the comment for a failing verification run' {
     It 'a failing run is posted as "<Heading>" with its full output in one fenced block' -ForEach @(
         @{
             Heading = '🤖⚠️ Tests Failing'
-            # The full output of the journey repository's stand-in test command (tests/fakes/Repo.ps1).
+            # What the journey repository's stand-in test command prints (tests/fakes/Repo.ps1).
             Output  = @(
                 'pytest  failed  0.1s'
                 'FAILED tests/app/test_main.py::test_greeting - AssertionError: the greeting names nobody'

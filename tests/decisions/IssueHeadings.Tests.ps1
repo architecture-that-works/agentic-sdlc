@@ -1,13 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — the headings an issue template gives every issue, and how each
-    section is written (its style), read by Get-IssueHeadings from
-    .github/ISSUE_TEMPLATE/issue.md: refine's body check and the epic's child issues
-    take them from there. One row per template; each row writes the template into a
-    temporary repository and asserts the headings in order, or the error that names the
-    file. Then refine's heading gate, Add-MissingIssueHeadings: one row per body, the
-    body it comes back as. Last, Get-IssueSectionLines: one row per body, the line range
-    of each list section, and Get-IssueCriteria: the checkbox items of its criteria. All are private, so each row calls them in the module's scope.
+    The headings an issue template gives every issue, how refine adds a missing one, and which lines each section holds.
+    One row per template or body.
 #>
 
 BeforeAll {

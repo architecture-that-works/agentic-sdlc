@@ -1,13 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision tables — how a review ends (#742). First what its checked answer means
-    (Get-ReviewRunResult): an approval counts only when every criterion of the issue is
-    proven and every weakened test is accounted for; one row per ending, with the fault the
-    comment names. Then the two lists of an approval (#752): whether a small finding
-    starts the pull request's one extra round, and what the comments and the prompt say of it
-    (Get-ExtraRoundStatus, Get-ReviewComments, Get-ReviewPrompt). Then the evidence text the review is given (Format-ReviewEvidence), and
-    the hold of an approval that names a change that is hard to undo (Get-HoldDecision,
-    Format-HoldComment).
+    How a review ends (#742): what its checked answer means, when an approval starts the one extra round (#752), and when it is
+    held for a change that is hard to undo.
 #>
 
 BeforeAll {
@@ -88,7 +82,7 @@ Describe 'Decision: what an approval still finds' {
         } $____Pester.CurrentTest.Data $script:Lists
         $result.Name | Should -Be $Expect
         @($result.FollowUps | ForEach-Object { $_.title }) | Should -Be $FollowUps
-        # What the review did not say waits on the owner does not; what it said, does.
+        # A follow-up waits on the owner only when the review said so.
         @($result.FollowUps | Where-Object { $_.waits_on_owner } | ForEach-Object { $_.title }) | Should -Be @($FollowUps | Where-Object { $_ -eq 'Read every page' })
         @($result.FixNow).Count | Should -Be ([int]($Expect -eq 'extra_round'))
     }

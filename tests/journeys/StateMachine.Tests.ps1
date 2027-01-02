@@ -1,25 +1,13 @@
 #Requires -Version 7.0
 <#
-    State-machine report — runs last in the Pester run (.github/orchestrator/test.ps1 orders it
-    so) and reads every label transition the fake GitHub recorded across the journeys
-    ($global:OrchestratorJourneyTransitions).
-
-    It fails, naming the transition, when a journey moved an issue into a state from a
-    label that state's AllowedFrom in $StateLabels (lib/Config.ps1) does not list.
-    The table is never widened to make it pass: a refused transition means the journey
-    left the designed path somewhere (TEMPLATE.md, "The state machine is rigid").
-
-    It then checks that every designed transition — every AllowedFrom entry — was
-    exercised: it fails, naming each one no table or journey caused. An entry nothing in
-    the orchestrator can cause is removed from the table, never kept on a list of
-    exceptions. Run alone ($global:OrchestratorJourneyStarts zero or unset: no journey
-    or table started), it lists them and passes.
+    State-machine report — reads every label transition the fake GitHub recorded, so test.ps1 runs it last. It fails on a
+    transition $StateLabels (lib/Config.ps1) refuses and on a designed one no test caused. Run alone, it only lists those.
+    Never widen the table to make it pass (TEMPLATE.md, "The state machine is rigid").
 #>
 
 BeforeDiscovery {
-    # One test per designed transition, so a failure names it. The table is read from
-    # the syntax of lib/Config.ps1, not by importing the module: an import during
-    # discovery runs before Pester's coverage is set up and hides the lines it ran.
+    # Read from the syntax of lib/Config.ps1: an import during discovery runs before Pester's coverage is set up and hides the
+    # lines it ran.
     $config = Join-Path $PSScriptRoot '../../.github/orchestrator/lib/Config.ps1'
     $ast    = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $config).ProviderPath, [ref]$null, [ref]$null)
     $assign = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and "$($n.Left)" -eq '$StateLabels' }, $false)
@@ -35,8 +23,7 @@ BeforeDiscovery {
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
 
-    # Every designed transition: one per AllowedFrom entry, { From; To }, From $null
-    # for "no state label".
+    # From $null is "no state label".
     function Get-DesignedTransitions {
         $table = & (Get-Module Orchestrator) { $StateLabels }
         foreach ($to in $table.Keys) {
@@ -51,7 +38,6 @@ BeforeAll {
         return "$from → $to"
     }
 
-    # The recorded transitions into a state label that its AllowedFrom refuses.
     function Get-RefusedTransitions {
         param([object[]]$Recorded)
         $table = & (Get-Module Orchestrator) { $StateLabels }
@@ -65,7 +51,6 @@ BeforeAll {
     $script:Seen = @{}
     foreach ($t in $script:Recorded) { $script:Seen[(Format-Transition $t)] = $true }
 
-    # True when the fake GitHub recorded the transition in this Pester run.
     function Test-Exercised {
         param($T)
         return $script:Seen.ContainsKey((Format-Transition $T))
@@ -74,7 +59,7 @@ BeforeAll {
 
 Describe 'State machine' {
     It 'refuses a transition the table does not allow' {
-        # The check itself, on a transition no state allows: agent:shipped is terminal.
+        # A transition no state allows: agent:shipped is terminal.
         $refused = Get-RefusedTransitions -Recorded @([pscustomobject]@{ Journey = 'self-check'; Issue = 1; From = 'agent:shipped'; To = 'agent:backlog' })
         @($refused).Count | Should -Be 1
     }

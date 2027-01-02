@@ -1,31 +1,16 @@
 #Requires -Version 7.0
 <#
-    Decision table — what an issue looks like once it is closed (#522). A person closes an
-    issue by hand at any label, for any of GitHub's close reasons; orchestrator.yml's
-    issue-closed job then calls Complete-ClosedIssue, and the reconciliation pass
-    (Invoke-Reconciliation, hourly and -AfterRun) repairs a close that event missed.
-
-    Closed without a merged pull request, the issue ends closed, with no agent:* or
-    human:* label, its board item in the Shipped lane, and exactly one
-    `🤖⏹ Closed without a merge` note naming GitHub's close reason and who closed it. No
-    run starts. Closed with a merged pull request on its feature branch, it is left to the
-    pr-closed job: it keeps agent:shipped and gets no close note. An issue that never
-    entered the flow (no state label, not on the board) is left alone.
-
-    One row per close reason and per boundary (agent:shipped without a merge, no state
-    label); any other state label and lane is the same class. Each row enters through the
-    exported function the workflow calls.
+    What an issue looks like once it is closed (#522), by the closed event's job or by the recovery pass that repairs a close the
+    event missed. An issue closed with a merged pull request is left to the pr-closed job.
 #>
 
 BeforeDiscovery {
-    # The state label and lane are one class (any of them is cleared the same way); the
-    # rows vary GitHub's close reason, and add the boundaries of agent:shipped without a
-    # merge and of no state label.
+    # Every state label and lane is cleared the same way, so the rows vary GitHub's close reason and add two boundaries.
     $script:Rows = @(
         @{ Label = 'human:decision';     Lane = 'Backlog';      Reason = 'not_planned'; Words = 'not planned' }
         @{ Label = 'agent:failed';       Lane = 'Backlog';      Reason = 'duplicate';   Words = 'duplicate' }
         @{ Label = 'human:approval';     Lane = 'Review';       Reason = 'completed';   Words = 'completed' }
-        # agent:shipped with no merged pull request: the orchestrator's old close of an issue it found already built.
+        # The orchestrator's old close of an issue it found already built: no merged pull request.
         @{ Label = 'agent:shipped';      Lane = 'Shipped';      Reason = 'completed';   Words = 'completed' }
         @{ Label = '';                   Lane = 'Backlog';      Reason = 'duplicate';   Words = 'duplicate' }
     )
@@ -36,7 +21,6 @@ BeforeAll {
 
     $script:Heading = '🤖⏹ Closed without a merge'
 
-    # The issue's labels that are the orchestrator's: every agent:* and human:* label.
     function Get-OrchestratorLabels {
         param([int]$Number)
         return @((Get-FakeIssue $Number).Labels | Where-Object { $_ -like 'agent:*' -or $_ -like 'human:*' })
@@ -47,7 +31,6 @@ BeforeAll {
         return @(Get-FakeComments $Number | Where-Object { $_.Body.StartsWith($script:Heading) })
     }
 
-    # Closed without a merge, as the owner sees it, and nothing started.
     function Assert-ClosedWithoutMerge {
         param([int]$Number, [string]$Words, [string]$By)
         (Get-FakeIssue $Number).State | Should -Be 'CLOSED'
@@ -86,7 +69,7 @@ Describe 'Decision: an issue is closed' {
             Assert-ClosedWithoutMerge -Number 90 -Words $Words -By 'board-keeper'
             (Get-FakeIssue 90).Labels | Should -Contain 'enhancement' -Because 'only the state labels are the orchestrator''s'
 
-            # The same event again, or the next pass: nothing more.
+            # The same event again, or the next pass.
             $changes = $global:FakeGitHub.Changes.Count
             Complete-ClosedIssue -IssueNumber 90 | Should -BeNullOrEmpty
             @(Invoke-Reconciliation -AfterRun | Where-Object Number -eq 90) | Should -BeNullOrEmpty
@@ -103,7 +86,6 @@ Describe 'Decision: an issue is closed' {
             Close-FakeIssue -Number 90 -Reason $Reason -By 'board-keeper'
             $before = @($Label | Where-Object { $_ })
 
-            # The survey changes nothing and counts the issue as work to do.
             $survey = @(Invoke-Reconciliation -WhatIf | Where-Object Number -eq 90)
             "$($survey.Action)" | Should -Be 'would-close-clear'
             @(Get-OrchestratorLabels 90) | Should -Be $before
@@ -134,7 +116,7 @@ Describe 'Decision: an issue is closed' {
             Add-FakeMergedPullRequest -Number 91 -Head 'feature/90-name-closes'
             Close-FakeIssue -Number 90 -Reason completed
 
-            # The closed event's job before the pr-closed job: left to the pr-closed job.
+            # The closed event's job can run before the pr-closed job.
             Complete-ClosedIssue -IssueNumber 90 | Should -BeNullOrEmpty
             Get-FakeStateLabel 90 | Should -Be 'human:approval'
             Complete-HeldPR -PRNumber 91 -Branch 'feature/90-name-closes' -Merged $true

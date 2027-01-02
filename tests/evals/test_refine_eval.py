@@ -1,27 +1,8 @@
-"""Eval: refine's questioning — the orchestrator-side example.
-
-Each stored case is an under-specified issue. The eval calls the questioning
-(`Invoke-Questioning -Trace`) inside the orchestrator module, so it exercises the real
-stage prompt, and gets back its result with the tools it called. The check reads both:
-every tool the case expects was called (Rule 1, codebase first); every open question has
-a recommendation and two alternatives (Rule 2); the agent brief names no source file
-or line (Rule 4); and a case with `expected_in_open_question` has an open question that
-names that value (a choice the owner decides). A case with
-`unexpected_in_open_question_pattern` has no open question whose text matches that pattern
-(a choice the project already settled). A case with `context` runs in a temporary project
-copy whose `CONTEXT.md` is that text, and `.out-of-scope.md` the case's `ledger` when it
-has one, so the repository's own files are never touched.
-
-Then refine's answer check (#589): each stored case is an issue with one open question and
-the owner's reply picking an option that overrides a requirement. The eval builds the real
-answer-check prompt (`Get-AnswerCheckPrompt`) and starts the `Refine` task's model with the
-answer-check schema, as `Invoke-AnswerCheck` does. The check reads `body_changes`: one item
-replaces the overridden requirement's exact line with text stating the chosen option, and
-no item touches a line written on its heading (Goal, Description). A case with
-`expected_status` checks the answer itself instead (#667): a reply that only points
-elsewhere ("as decided on #122") stays open with a follow-up asking for the decision, and
-one that points elsewhere and states the decision is answered with it, its decision
-matching `expected_decision_pattern` (a pattern, since the model words the value itself).
+"""Eval: refine's questioning on an under-specified issue, and its answer check on an owner's reply
+(#589, #667).
+Both use the real stage prompt. A case with `context` runs in a temporary project copy, so the
+repository's own files are never touched; `expected_decision_pattern` is a pattern because the model
+words the value itself.
 """
 
 import json
@@ -36,18 +17,13 @@ from orchestrator_call import ENGINE_TASK_TIMEOUT, REPO_ROOT, run_in_orchestrato
 GOLDENS = load_goldens("refine")
 GOLDENS_ANSWER_CHECK = load_goldens("refine_answer_check")
 
-# A file name ending in .py or .ps1, with its `:<line>` reference if any (`Util.ps1:113`).
-# A `:<digits>` counts only after such a name: a timestamp (`2026-11-21T10:15`) or a
-# port (`localhost:8080`) in a brief is not a line reference.
+# A `:<digits>` counts only after a file name: a timestamp or a port is no line reference.
 SOURCE_REFERENCE = re.compile(r"[\w*-]+\.(?:py|ps1)(?::L?\d+)?\b")
 
-# A heading written with its text on the same line (`**Goal**: ...`): an inline section
-# the answer check must never change.
+# A section with its text on the heading's line, which the answer check must never change.
 INLINE_HEADING_LINE = re.compile(r"^\*\*[^*]+\*\*:\s*\S")
 
-# The title and body come from the environment (EVAL_TITLE, EVAL_BODY), never quoted
-# into the script. The engine works from the current location, so a case with its own
-# project (EVAL_PROJECT) is questioned from that folder.
+# The engine works from the current location, so a case with its own project runs there.
 _QUESTIONING = """
     if ($env:EVAL_PROJECT) { Set-Location -LiteralPath $env:EVAL_PROJECT }
     Invoke-Questioning -Title $env:EVAL_TITLE -Body $env:EVAL_BODY -Trace |
@@ -55,13 +31,12 @@ _QUESTIONING = """
 """
 
 
-# What the questioning prompt reads, besides the CONTEXT.md and the ledger a case supplies.
+# Besides the CONTEXT.md and the ledger a case supplies.
 _PROJECT_FILES = ("AGENTS.md", "TEMPLATE.md")
 _PROJECT_FOLDERS = ("docs/adr", ".agents/skills", "src")
 
 
 def project_copy(folder: Path, context: str, ledger: str | None = None) -> Path:
-    """Copy what the questioning reads into `folder`, with the case's own documents."""
     for name in _PROJECT_FILES:
         shutil.copy(REPO_ROOT / name, folder / name)
     for name in _PROJECT_FOLDERS:
@@ -77,7 +52,6 @@ def project_copy(folder: Path, context: str, ledger: str | None = None) -> Path:
 
 
 def question(title: str, body: str, project: Path | None = None) -> dict:
-    """Run the questioning with -Trace: { result: <the checked answer>, tools_called: [...] }."""
     return run_in_orchestrator(
         _QUESTIONING,
         env={
@@ -105,7 +79,7 @@ def refine_violations(
     expected_in_open_question: str | None = None,
     unexpected_in_open_question_pattern: str | None = None,
 ) -> list[str]:
-    """The rules the questioning breaks; empty when it passes."""
+    """Empty when it passes."""
     result = run["result"]
     open_questions = result.get("open_questions") or []
     violations = [
@@ -237,10 +211,7 @@ def test_refine_violations() -> None:
         )
 
 
-# The issue, its open question and the owner's reply come from the environment
-# (EVAL_TITLE, EVAL_BODY, EVAL_QUESTION, EVAL_REPLY), never quoted into the script. The
-# prompt and schema are the ones Invoke-AnswerCheck passes; the result is cut to what the
-# check reads.
+# The case comes from the environment, never quoted into the script.
 _ANSWER_CHECK = """
     $open     = @($env:EVAL_QUESTION | ConvertFrom-Json)
     $comments = @([pscustomobject]@{
@@ -258,7 +229,6 @@ _ANSWER_CHECK = """
 
 
 def answer_check(case: dict) -> dict:
-    """Run the answer check's model call on one case: { Outcome, Answer, Cause }."""
     return run_in_orchestrator(
         _ANSWER_CHECK,
         env={
@@ -272,7 +242,7 @@ def answer_check(case: dict) -> dict:
 
 
 def answer_check_violations(answer: dict | None, case: dict) -> list[str]:
-    """The rules the answer check's body_changes breaks; empty when it passes."""
+    """Empty when it passes."""
     if not answer:
         return ["no checked answer"]
     changes = answer.get("body_changes") or []
@@ -299,7 +269,7 @@ def answer_check_violations(answer: dict | None, case: dict) -> list[str]:
 
 
 def answer_status_violations(answer: dict | None, case: dict) -> list[str]:
-    """The rules the answer check's reading of the one question breaks; empty when it passes."""
+    """Empty when it passes."""
     if not answer:
         return ["no checked answer"]
     answers = answer.get("answers") or []
@@ -311,8 +281,7 @@ def answer_status_violations(answer: dict | None, case: dict) -> list[str]:
         return [f"status is {status!r}, expected {case['expected_status']!r}"]
     if status == "open" and not (first.get("follow_up") or "").strip():
         return ["an open question has no follow_up"]
-    # A pattern, not a fixed text: the model words the decision in its own way
-    # ("5 seconds", "a 5-second limit"), and the check is that it holds the value.
+    # A pattern, not a fixed text: the model words the decision in its own way.
     pattern = case.get("expected_decision_pattern")
     if (
         status == "answered"
@@ -397,7 +366,7 @@ def test_answer_status_violations() -> None:
 
     assert answer_status_violations({"answers": [pointer]}, open_case) == []
     assert answer_status_violations({"answers": [decided]}, answered_case) == []
-    # The wording the live model gave in CI: the value, not the exact text.
+    # The value counts, not the exact text.
     hyphenated = {**decided, "decision": "Each test gets a 5-second time limit."}
     assert answer_status_violations({"answers": [hyphenated]}, answered_case) == []
 

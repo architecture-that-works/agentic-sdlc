@@ -1,9 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — whether an implement run's answer is a closing note (Get-ClosingNote,
-    #751): every item it discovered has one ending, a `follow_up` names a proposed
-    follow-up, and the change has a type and a description. One row per refused answer,
-    with the reason the attempt records.
+    Whether an implement run's answer is a closing note (#751): one row per refused answer, with the reason recorded.
 #>
 
 BeforeAll {

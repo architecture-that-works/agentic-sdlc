@@ -1,12 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — whether an issue a person holds has an owner reply nothing answered
-    (#655), which the recovery pass takes up again. First Test-UnansweredReply: one row per
-    case, the comments as Read-IssueComments gives them (login, type, association,
-    created_at, body) and the pull request feedback as Select-PRFeedback gives it, at a
-    fixed now with the setting's grace period. Then the route a reply starts
-    (Get-PickUpRoute), one row per held label, and the count it is retried under
-    (Get-ReconcileCount -Reply): per reply, and 0 for a carrier from before #655.
+    Whether an issue a person holds has an owner reply nothing answered, which the recovery pass takes up again (#655).
 #>
 
 BeforeAll {
@@ -15,8 +9,7 @@ BeforeAll {
     $script:Now    = [datetime]::new(2026, 12, 23, 12, 0, 0, [DateTimeKind]::Utc)
     $script:Grace  = Get-OrchestratorSetting -Name StuckAfterMinutes
 
-    # A comment -Ago minutes before now: the owner's, the orchestrator's (the App), or an
-    # outsider's (a person without write access).
+    # -Ago is in minutes; an outsider is a person without write access.
     function New-ReplyComment {
         param([ValidateSet('owner', 'orchestrator', 'outsider')][string]$By, [int]$Ago)
         $who = @{

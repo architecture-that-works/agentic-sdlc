@@ -1,18 +1,8 @@
 #Requires -Version 7.0
 <#
-    Decision table — whose issue the orchestrator processes (#312, #508). The door is the
-    issue's author as GitHub reports it over REST: a person whose author_association is
-    in TrustedAuthors (OWNER, MEMBER, COLLABORATOR), or the orchestrator's own GitHub App
-    ('<slug>[bot]' of type Bot). Refused: an author GitHub reports as CONTRIBUTOR or NONE
-    — someone without write access, or an organization member whose membership is private
-    and who is no direct collaborator — and any other bot, whatever its association. An
-    issue whose author cannot be read is neither: the read throws read_failed and the run
-    ends red, processing nothing (#635). start.ps1 makes the creator a direct
-    collaborator so they read as COLLABORATOR (tests/journeys/Commands.Tests.ps1).
-
-    Each row opens one issue and runs refine on it through Invoke-Orchestration, as the
-    workflow's door does; a processed issue is refined, a refused one gets no label, no
-    comment and no engine call.
+    Whose issue the orchestrator processes (#312, #508): a person with write access, or its own GitHub App.
+    An organization member whose membership is private reads as an outsider unless made a direct collaborator.
+    An author that cannot be read ends the run red, processing nothing (#635).
 #>
 
 BeforeAll {

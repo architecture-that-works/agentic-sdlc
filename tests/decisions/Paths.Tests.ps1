@@ -1,28 +1,12 @@
 #Requires -Version 7.0
 <#
-    Decision table — what happens to what the agent changes (#743). A changed path, by the
-    merge mode: merged without the owner, held for the reasons named, never staged (the
-    secrets denylist), or reverted (the retired ISSUES.md, never an implement run's stand-in
-    for follow-ups). One row per class of path and per boundary, named in the row (an exact
-    name or a glob of a list, a near-miss of the denylist); each row calls the decision,
-    Get-PathHold, in the module's scope on one path of its class. A row with no Mode has none
-    set. Below it: the merge mode a raw value sets (Get-MergeMode), the value the text of the
-    settings file holds (Get-MergeModeSetting), the text a new project starts with (Reset-MergeModeText) and the
-    commit it is read at (Get-MergeModeRef), what a changed
-    pyproject.toml or uv.lock adds (Compare-ProjectManifest, each text through ship's one
-    TOML reader), and the hold decision over all of it (Get-HoldDecision). The Build
-    journey carries the outcomes end to end: the label, the hold comment, the denylist
-    comment, and what reached the default branch.
-
-    The paths lists are written once, in lib/Config.ps1 ($OrchestratorConfig); the rows
-    assert outcomes, never the lists.
+    Whether a changed path is merged without the owner, held for a reason, never staged or reverted (#743).
+    The path lists are written once, in lib/Config.ps1; the rows assert outcomes, never the lists.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
 
-    # What the raw merge mode -Mode makes of -Path, with -CodeOwners the default branch's
-    # CODEOWNERS text: the reasons it waits, in one line, or 'merged'.
     function Get-PathOutcome {
         param([Parameter(Mandatory)][string]$Path, [string]$Mode = '', [string]$CodeOwners = '')
         $hold = InModuleScope Orchestrator -Parameters @{ Path = $Path; Mode = $Mode; Owners = $CodeOwners } {
@@ -175,7 +159,7 @@ Describe 'Decision: the merge mode' {
 
 Describe 'Decision: a changed project manifest' {
     BeforeAll {
-        # Both files as TOML texts of one side; $null is a file that does not exist.
+        # $null is a file that does not exist.
         $script:Manifest = @'
 [project]
 name = "sandbox"
@@ -206,7 +190,6 @@ version = "3.1"
 source = { git = "https://example.org/idna?tag=v3.1#aaa" }
 
 '@
-        # One side's two texts as ship reads them.
         function Read-Side {
             param([string]$Manifest, $Lock)
             return InModuleScope Orchestrator -Parameters @{ Manifest = $Manifest; Lock = $Lock } {

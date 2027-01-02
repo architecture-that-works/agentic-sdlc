@@ -20,7 +20,6 @@ _PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 
 def _editable_dir(raw: str | None) -> Path | None:
-    """The unresolved folder a direct_url.json text points at, if it is an editable install."""
     if not raw:
         return None
     info = json.loads(raw)
@@ -31,19 +30,16 @@ def _editable_dir(raw: str | None) -> Path | None:
 
 
 def _editable_from(dist: Distribution) -> Path | None:
-    """The folder an editable install of ``dist`` points at, if it is one."""
     folder = _editable_dir(dist.read_text("direct_url.json"))
     return folder.resolve() if folder else None
 
 
 def _is_project(folder: Path | None, project: Path) -> bool:
-    """Whether an editable install's folder is the project folder."""
     return folder == project
 
 
 def _own_distribution() -> Distribution:
-    """The installed distribution that provides this package: one whose files hold it,
-    or the editable install of the project folder it lives in (uv sync)."""
+    """After uv sync only the editable install of the project folder provides the package."""
     for name in packages_distributions().get(_PACKAGE, []):
         return distribution(name)
     for dist in distributions():
@@ -53,7 +49,6 @@ def _own_distribution() -> Distribution:
 
 
 def _identity_from(meta: tuple[str, str] | None, package: str) -> tuple[str, str]:
-    """The name and version on the page, given the metadata name and version, if any."""
     if meta is None:
         return package, "v0.0.0"
     name, version = meta
@@ -61,8 +56,7 @@ def _identity_from(meta: tuple[str, str] | None, package: str) -> tuple[str, str
 
 
 def _identity() -> tuple[str, str]:
-    """The name and version on the page, from the installed project's metadata, so the
-    template shows its own and a project shows its own."""
+    """From the installed project, so the template shows its own and a project shows its own."""
     try:
         meta = _own_distribution().metadata
         found: tuple[str, str] | None = (meta["Name"], meta["Version"])
@@ -72,7 +66,6 @@ def _identity() -> tuple[str, str]:
 
 
 def _route(path: str, identity: tuple[str, str]) -> tuple[int, str, bytes]:
-    """The status, content type and body that answer a GET of ``path``."""
     if path == "/":
         name, version = identity
         page = f"<html><body><h1>{name} {version}</h1></body></html>"

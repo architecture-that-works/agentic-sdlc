@@ -1,9 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — whether the full test run runs Pester, and the template record it
-    decides by (.github/orchestrator/TemplateRecord.ps1, dot-sourced by test.ps1 and
-    update.ps1). Each row hands the pure functions in-memory input — a record, the files a
-    change touches, their blob ids, the lines git printed — and asserts what they produce.
+    Whether the full test run runs Pester, and the template record it decides by (.github/orchestrator/TemplateRecord.ps1).
     The decision is not in the module, so the table needs neither the module nor the fakes.
 #>
 

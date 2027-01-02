@@ -1,8 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — the commit message, also a new pull request's title: the one line
-    Format-CommitMessage (stages/Implement.ps1) makes of a change's type and description,
-    or of `feat` and the issue's title for a commit without an answer. One row per input.
+    The commit message, also a new pull request's title: from a change's type and description, else `feat` and the issue's title.
 #>
 
 BeforeAll { . (Join-Path $PSScriptRoot '../journeys/Journey.ps1') }

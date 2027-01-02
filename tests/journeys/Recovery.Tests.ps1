@@ -1,36 +1,18 @@
 #Requires -Version 7.0
 <#
-    Recovery journeys — how the workflow gets a stalled issue moving again: an issue
-    whose label claims work nobody is doing, a spent usage allowance (at the start of a
-    run, or while refine, architect, implement, review or the answer check runs) and the resume that follows,
-    an owner's comment on a failed issue or on one the agent holds, an owner reply nothing
-    answered that the pass takes up at a label a person holds (#655), one failing issue that
-    does not stop the pass, and a parent split into child issues, which the queue never
-    takes and the pass closes with its last child.
-
-    Each journey enters through a public entry point the workflow itself calls: the
-    hourly check (Invoke-Reconciliation), the same pass at the end of another run with
-    no schedule event (Complete-ImplementRun, the drain step; Invoke-Reconciliation
-    -AfterRun, the closed PR's job), the resume of due pauses
-    (Resume-PausedIssues), or the orchestrator (Invoke-Orchestration), which pauses an
-    issue when the engine reports a spent allowance and routes an owner comment. Time
-    passes through the fakes: an issue's last activity is set in the past
-    (Set-FakeIssueIdle), and a pause is seeded with its resume time. Every limit — the
-    stuck time, the re-entry cap, the longest pause — is read from the orchestrator's
-    settings, and what counts as held by a person from $StateLabels.
+    Recovery journeys — how the workflow gets a stalled, paused, failed or split issue moving again.
+    They enter through what the workflow calls: Invoke-Reconciliation, Resume-PausedIssues, Complete-ImplementRun and
+    Invoke-Orchestration. Time passes through the fakes, and every limit is read from the orchestrator's settings.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
 
-    # The state labels a person holds, read from the one label table.
     function Get-HumanHeldStates {
         return & (Get-Module Orchestrator) { @($StateLabels.Keys | Where-Object { $StateLabels[$_].Holder -eq 'human' }) }
     }
 
-    # Asserts issue -Number is paused by a spent allowance, with no attempt counted, and
-    # that the call that met the limit (-LastCall, a Task) was the last engine call: the
-    # orchestrator asks the engine nothing about why the stage stopped.
+    # The orchestrator asks the engine nothing about why the stage stopped, so -LastCall is the last engine call.
     function Assert-Paused {
         param([int]$Number, [string]$LastCall)
         Get-FakeStateLabel $Number | Should -Be 'agent:paused' -Because (Get-JourneyStory $Number)
@@ -40,7 +22,6 @@ BeforeAll {
         if ($LastCall) { @(Get-FakeEngineCalls)[-1].Task | Should -Be $LastCall }
     }
 
-    # A refined issue that waits on the owner's answers to two questions.
     function New-WaitingIssueBody {
         param([int]$Number, [hashtable]$State = @{})
         $open = @(
@@ -62,21 +43,19 @@ Describe 'Recovery journey' {
         $cap        = Get-OrchestratorSetting -Name MaxReconcile
         Add-FakeIssue -Number 40 -Title 'Name the hourly check' -Body (New-PlannedIssueBody -Number 40) -Labels @('agent:implementing')
 
-        # Inside the stuck time the label is taken at its word: a run may still be on it.
+        # Inside the stuck time a run may still be on it.
         $null = Invoke-Reconciliation
         Get-FakeStateLabel 40 | Should -Be 'agent:implementing'
         Get-FakeComments 40 | Should -BeNullOrEmpty
 
-        # Silent past the stuck time: nobody is implementing it. A planned issue goes back
-        # to agent:backlog, whose label event starts implement again.
+        # A planned issue goes back to agent:backlog, whose label event starts implement.
         Set-FakeIssueIdle -Number 40 -Minutes ($stuckAfter + 1)
         $null = Invoke-Reconciliation
         Get-FakeStateLabel 40 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 40)
         @(Get-FakeCommentHeadings 40)[-1] | Should -BeLike '· restarting from implement (no activity for * min at agent:implementing)'
         Get-FakeDispatches | Should -BeNullOrEmpty
 
-        # Still nothing happens: agent:backlog is already the go signal, so the hourly check
-        # dispatches the implement job — as often as the cap allows.
+        # agent:backlog is already the go signal, so the hourly check dispatches the implement job.
         foreach ($pass in 1..$cap) {
             Set-FakeIssueIdle -Number 40 -Minutes ($stuckAfter + 1)
             $null = Invoke-Reconciliation
@@ -88,7 +67,6 @@ Describe 'Recovery journey' {
             $dispatches[-1].Issue | Should -Be 40
         }
 
-        # One stall too many: the hourly check stops re-entering and hands the issue to the owner.
         Set-FakeIssueIdle -Number 40 -Minutes ($stuckAfter + 1)
         $null = Invoke-Reconciliation
         Get-FakeStateLabel 40 | Should -Be 'agent:failed' -Because (Get-JourneyStory 40)
@@ -96,7 +74,6 @@ Describe 'Recovery journey' {
         (Get-FakeComments 40)[-1].Body | Should -Match "restarted it $cap time\(s\)"
         @(Get-FakeDispatches).Count | Should -Be $cap
 
-        # Held by the owner now: later passes leave it alone.
         $comments = @(Get-FakeComments 40).Count
         Set-FakeIssueIdle -Number 40 -Minutes ($stuckAfter * 10)
         $null = Invoke-Reconciliation
@@ -109,12 +86,10 @@ Describe 'Recovery journey' {
     Context 'with no schedule event' {
         BeforeEach {
             $script:stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
-            # Left at agent:implementing by a run that is gone; nothing is running.
             Add-FakeIssue -Number 40 -Title 'Name the hourly check' -Body (New-PlannedIssueBody -Number 40) -Labels @('agent:implementing') -IdleMinutes ($stuckAfter + 1)
         }
 
         It 're-enters an issue nothing works on at the end of the next drain' {
-            # The implement run of another issue ends; nothing is left at agent:backlog.
             Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @('human:approval')
 
             Complete-ImplementRun -ResolvedIssue 41
@@ -162,7 +137,7 @@ Describe 'Recovery journey' {
 
             Complete-ImplementRun -ResolvedIssue 41
 
-            # The pause falls due, but resuming probes the engine: the hourly pass does it.
+            # Resuming probes the engine, so the hourly pass does it.
             Get-FakeStateLabel 41 | Should -Be 'agent:paused'
             Get-FakeComments 41 | Should -BeNullOrEmpty
             Get-FakeEngineCalls | Should -BeNullOrEmpty
@@ -209,7 +184,6 @@ Describe 'Recovery journey' {
             $warnings.Count | Should -Be 1
             $warnings[0].Body | Should -BeLike '*listing the agent:backlog queue*3 attempts*'
             $warnings[0].Body.Contains('gh: Service Unavailable (HTTP 503)') | Should -BeTrue
-            # The recovery pass still ran its survey and re-entered the stalled issue.
             Get-FakeStateLabel 40 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 40)
             Assert-JourneyClean
         }
@@ -279,7 +253,6 @@ Describe 'Recovery journey' {
     Context 'a parent split into child issues' {
         BeforeEach {
             $script:stuckAfter = Get-OrchestratorSetting -Name StuckAfterMinutes
-            # Split long ago into three children: idle far past the stuck time.
             $body = New-PlannedIssueBody -Number 90 -State @{ children = @(91, 92, 93) }
             Add-FakeIssue -Number 90 -Title 'Greet visitors on every page' -Body $body -Labels @('agent:split') -IdleMinutes ($stuckAfter * 10)
             Add-FakeIssue -Number 91 -Title 'Greet on the home page' -Body 'Parent: #90' -Labels @('agent:backlog')
@@ -314,9 +287,8 @@ Describe 'Recovery journey' {
         }
 
         It 'resolves an unnamed implement run to the lowest queued child in the workflow''s own resolve step' {
-            # The step's script, as orchestrator.yml runs it. Import-Module is shadowed: the
-            # module is loaded already, on the fake GitHub. Get-NextQueuedIssue answers an
-            # [int], where the named issue is a string; both must reach the step's output.
+            # Import-Module is shadowed: the module is loaded already, on the fake GitHub.
+            # Get-NextQueuedIssue answers an [int], where the named issue is a string; both must reach the step's output.
             $yml   = Get-Content (Join-Path $PSScriptRoot '../../.github/workflows/orchestrator.yml')
             $at    = [array]::FindIndex($yml, [Predicate[string]] { param($l) $l -match '^\s+- name: Resolve backlog issue$' })
             $at | Should -BeGreaterThan -1
@@ -361,8 +333,7 @@ Describe 'Recovery journey' {
             $acted = @(Invoke-Reconciliation | Where-Object Number -eq 90)
             $null  = Invoke-Reconciliation
 
-            # No pull request of its own merged: closed without a merge (#522) — no state
-            # label, the Shipped lane, and one close note whose reason names every child.
+            # No pull request of its own merged, so it closes without a merge (#522).
             "$($acted.Number) $($acted.Action)" | Should -Be '90 closed-split'
             Get-FakeStateLabel 90 | Should -BeNullOrEmpty -Because (Get-JourneyStory 90)
             (Get-FakeIssue 90).State | Should -Be 'CLOSED'
@@ -384,7 +355,6 @@ Describe 'Recovery journey' {
             Add-FakeIssue -Number 60 -Title 'Greet the visitor by name'
             Add-FakeBoardItem -Issue 60 -Status 'Review'
             Close-FakeIssue -Number 60
-            # An open issue in another lane, and a closed one already in Shipped, are not strays.
             Add-FakeIssue -Number 61 -Title 'Greet the visitor by first name'
             Add-FakeBoardItem -Issue 61 -Status 'Review'
             Add-FakeIssue -Number 62 -Title 'Greet the visitor in French'
@@ -397,7 +367,6 @@ Describe 'Recovery journey' {
             @(Get-FakeCommentHeadings 60) | Should -Be @('🤖⏹ Closed without a merge')
             (Get-FakeBoardItem 61).status | Should -Be 'Review'
             @(Get-FakeComments 62) | Should -BeNullOrEmpty
-            # Asked over REST with the filter; no call lists the whole board.
             $listing = @($global:FakeGitHub.Calls | Where-Object { $_ -match 'projectsV2/\d+/items' })
             $listing.Count | Should -Be 1
             [uri]::UnescapeDataString($listing[0]) | Should -Match 'q=repo:octo/sandbox is:issue is:closed -status:Shipped'
@@ -462,11 +431,9 @@ Describe 'Recovery journey' {
 
         It 'does nothing on the board for a closed issue whose card is archived' {
             Set-JourneyBoard
-            # Left at a state label: the label half finds it, its labels are cleared, its card is left alone.
             Add-FakeIssue -Number 63 -Title 'Greet the visitor by name' -Labels @('agent:reviewing')
             Add-FakeBoardItem -Issue 63 -Status 'Review' -Archived
             Close-FakeIssue -Number 63
-            # No state label: the board half lists it, and drops it for its archived card.
             Add-FakeIssue -Number 64 -Title 'Greet the visitor in French'
             Add-FakeBoardItem -Issue 64 -Status 'Review' -Archived
             Close-FakeIssue -Number 64
@@ -494,7 +461,7 @@ Describe 'Recovery journey' {
 
             { $null = Invoke-Reconciliation } | Should -Not -Throw
 
-            # The label half still clears it; its lane move is skipped, as the board cannot be read.
+            # The label half still clears it though the board cannot be read.
             Get-FakeStateLabel 65 | Should -BeNullOrEmpty -Because (Get-JourneyStory 65)
             @(Get-FakeCommentHeadings 65) | Should -Be @('🤖⏹ Closed without a merge')
             (Get-FakeBoardItem 65).status | Should -Be 'Review'
@@ -523,8 +490,7 @@ Describe 'Recovery journey' {
 
         $null = Invoke-Reconciliation
 
-        # Never sent to agent:backlog, where the readiness gate would refuse it: its label is
-        # cleared and refine is dispatched again.
+        # The readiness gate would refuse it at agent:backlog.
         Get-FakeStateLabel 41 | Should -BeNullOrEmpty -Because (Get-JourneyStory 41)
         @(Get-FakeCommentHeadings 41) | Should -Be @('· restarting refine (no activity for ' + "$($stuckAfter + 1)" + ' min at agent:refining)')
         $dispatch = @(Get-FakeDispatches)
@@ -600,13 +566,11 @@ Describe 'Recovery journey' {
             'human:approval' { $pr = (Add-HeldPullRequest -Repo $script:repo -Number $n -Title 'Name the journeys' -Row '| Journey | A test that follows an issue |').Number }
         }
         Add-FakeComment -Issue $n -Body $Asked
-        # The owner replies — on the pull request at human:approval — and GitHub fails that run before the reply is read.
         if ($pr) { Add-FakePrComment -PR $pr -Body $Reply } else { Add-FakeComment -Issue $n -Body $Reply }
         Set-FakeGhFailure -Match "issues/$n --jq .*association" -Times 3
         { Invoke-Orchestration -IssueNumber $n -From comment -PRNumber $pr } | Should -Throw '*Could not read the author*'
         Get-FakeStateLabel $n | Should -Be $Label
 
-        # Nothing answered it: once quiet past the stuck time, the pass starts the route the reply would have started.
         Set-FakeCommentsIdle -Number $n -Minutes ($stuckAfter + 5)
         if ($pr) { Set-FakeCommentsIdle -Number $pr -Minutes ($stuckAfter + 1) }
         $acted = @(Invoke-Reconciliation)
@@ -667,7 +631,7 @@ Describe 'Recovery journey' {
 
         Get-FakeStateLabel 44 | Should -Be 'agent:paused' -Because (Get-JourneyStory 44)
         Get-FakeStateLabel 45 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 45)
-        # The stuck rows are still reached; #45's resume queued an implement run, so the in-flight #46 waits for it.
+        # #45's resume queued an implement run, so the in-flight #46 waits for it.
         @($acted | Where-Object Number -eq 46).Action | Should -Be 'deferred' -Because (Get-JourneyStory 46)
         Assert-JourneyClean
     }
@@ -691,16 +655,13 @@ Describe 'Recovery journey' {
             $until = ([datetime](Get-CarrierState $n).paused_until).ToUniversalTime()
             @(Get-FakeCommentHeadings $n) | Should -HaveCount 1
             @(Get-FakeCommentHeadings $n)[0] | Should -BeLike "🤖⏳ Paused*resumes after $($until.ToString('yyyy-MM-dd HH:mm')) UTC*"
-            # A pause is not a failure: no attempt counted, no stage named.
+            # A pause is not a failure.
             (Get-CarrierState $n).PSObject.Properties['attempts'] | Should -BeNullOrEmpty
             (Get-FakeIssue $n).Body | Should -Not -Match '## Attempts'
             $until | Should -BeLessOrEqual $after.AddHours($longest)
         }
-        # The time the engine names, to the second.
         ([datetime](Get-CarrierState 42).paused_until).ToUniversalTime().ToString('s') | Should -Be $soon.ToString('s')
-        # A later reset time is cut to the longest pause.
         ([datetime](Get-CarrierState 43).paused_until).ToUniversalTime() | Should -BeGreaterOrEqual $before.AddHours($longest).AddSeconds(-1)
-        # Only the readiness check ran: no stage reached the engine.
         @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
@@ -715,7 +676,7 @@ Describe 'Recovery journey' {
 
         Resume-PausedIssues
 
-        # Planned: back to agent:backlog, whose label event starts implement.
+        # Planned: the agent:backlog label event starts implement.
         Get-FakeStateLabel 44 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 44)
         @(Get-FakeCommentHeadings 44) | Should -Be @('· restarting from implement (usage limit lifted)')
         (Get-CarrierState 44).PSObject.Properties['paused_until'] | Should -BeNullOrEmpty
@@ -726,11 +687,9 @@ Describe 'Recovery journey' {
         $dispatch.Count | Should -Be 1
         $dispatch[0].Stage | Should -Be 'refine'
         $dispatch[0].Issue | Should -Be 45
-        # Not due yet: still paused, nothing said.
         Get-FakeStateLabel 46 | Should -Be 'agent:paused'
         Get-FakeComments 46 | Should -BeNullOrEmpty
         (Get-CarrierState 46).paused_until | Should -Not -BeNullOrEmpty
-        # One probe of the engine before resuming anything.
         @(Get-FakeEngineCalls).Task | Should -Be @('EngineCheck')
         Assert-JourneyClean
     }
@@ -761,7 +720,6 @@ Describe 'Recovery journey' {
             $null = Invoke-Orchestration -IssueNumber $n -From comment
             Assert-Paused $n -LastCall EngineCheck
         }
-        # The owner's hold is kept for ship.
         (Get-CarrierState 70).approval_required | Should -BeTrue
         @(Get-FakeEngineCalls).Task | Should -Be @('EngineCheck', 'EngineCheck', 'EngineCheck')
         Get-FakeDispatches | Should -BeNullOrEmpty
@@ -804,11 +762,9 @@ Describe 'Recovery journey' {
         $null = Invoke-Orchestration -IssueNumber 77 -From implement
 
         Assert-Paused 77 -LastCall ImplementSmall
-        # 🤖⏳ Paused is the only signal comment the run added: no 🤖❌ Implement Failed before it.
         $signals = @(Get-FakeComments 77 | Select-Object -Skip $before | Where-Object { $_.Body.StartsWith('🤖') })
         $signals.Count | Should -Be 1 -Because (Get-JourneyStory 77)
         $signals[0].Body | Should -BeLike '🤖⏳ Paused*'
-        # Until the time the engine named; no attempt counted.
         ([datetime](Get-CarrierState 77).paused_until).ToUniversalTime().ToString('s') | Should -Be $resumeAt.ToString('s')
         (Get-CarrierState 77).PSObject.Properties['attempts'] | Should -BeNullOrEmpty
         (Get-FakeIssue 77).Body | Should -Not -Match '## Attempts'
@@ -824,7 +780,6 @@ Describe 'Recovery journey' {
         Invoke-Orchestration -IssueNumber 73 -From implement
 
         Assert-Paused 73 -LastCall Review
-        # The work is kept on its pull request for the resumed round.
         @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -like 'feature/73-*' -and $_.State -eq 'OPEN' }).Count | Should -Be 1
         Assert-JourneyClean
     }
@@ -837,7 +792,7 @@ Describe 'Recovery journey' {
         $null = Invoke-Orchestration -IssueNumber 74 -From comment
 
         Assert-Paused 74 -LastCall Refine
-        # The questions stay open: the resumed refine reads the reply again.
+        # The questions stay open, so the resumed refine reads the reply again.
         @((Get-CarrierState 74).open_questions).Count | Should -Be 2
         Assert-JourneyClean
     }
@@ -845,14 +800,12 @@ Describe 'Recovery journey' {
     It 'asks again for what is still open when a paused issue that waits on answers resumes' {
         $past = @{ paused_until = (Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o') }
         Add-FakeIssue -Number 75 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 75 -State $past) -Labels @('agent:paused')
-        # The owner answered one question during the pause.
         Add-FakeComment -Issue 75 -Body '1A. Not sure about the second one yet.'
 
         Resume-PausedIssues
         Get-FakeStateLabel 75 | Should -BeNullOrEmpty -Because (Get-JourneyStory 75)
         @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 75 }).Count | Should -Be 1
 
-        # The dispatched refine run reads the reply.
         Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @(
             [ordered]@{ id = 1; status = 'answered'; decision = 'Greet by first name.' }
             [ordered]@{ id = 2; status = 'open'; follow_up = 'Pick A (the greeting of today) or B (an error).' }
@@ -866,8 +819,7 @@ Describe 'Recovery journey' {
     }
 
     It 'asks the questions a pause stopped refine from asking, once, when the issue resumes' {
-        # Refine recorded two questions in the carrier, then the allowance ran out before
-        # they were asked: no questions_asked_at, no 🤖⏸ comment, no owner reply.
+        # The allowance ran out before the questions were asked: no questions_asked_at and no comment.
         $past = @{ paused_until = (Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o') }
         Add-FakeIssue -Number 78 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 78 -State $past) -Labels @('agent:paused')
         (Get-CarrierState 78).PSObject.Properties['questions_asked_at'] | Should -BeNullOrEmpty
@@ -876,7 +828,6 @@ Describe 'Recovery journey' {
         Get-FakeStateLabel 78 | Should -BeNullOrEmpty -Because (Get-JourneyStory 78)
         @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 78 }).Count | Should -Be 1
 
-        # The dispatched refine run: no new reply, so no model call, and the questions are asked.
         $calls = @(Get-FakeEngineCalls).Count
         $null = Invoke-Orchestration -IssueNumber 78 -From refine
 
@@ -891,7 +842,6 @@ Describe 'Recovery journey' {
         (Get-FakeIssue 78).Body | Should -Match '## Decisions'
         @(Get-FakeEngineCalls | Select-Object -Skip $calls | Where-Object Task -ne 'EngineCheck') | Should -BeNullOrEmpty
 
-        # Restarted again: still human:decision, and the questions are not posted twice.
         $null = Restart-Issue -IssueNumber 78 -Reason 'retry requested'
         $null = Invoke-Orchestration -IssueNumber 78 -From refine
 
@@ -906,7 +856,7 @@ Describe 'Recovery journey' {
         Set-FakeGhFailure -Match 'issues/81 --jq .*title' -Times 3
         $body = (Get-FakeIssue 81).Body
 
-        # orchestrator.ps1 retry calls Restart-Issue; GitHub fails the body read on every attempt.
+        # orchestrator.ps1 retry calls Restart-Issue.
         { Restart-Issue -IssueNumber 81 -Reason 'retry requested' } | Should -Throw '*Could not read issue #81 (body:*after 3 attempts:*HTTP 503*'
 
         Get-FakeStateLabel 81 | Should -Be 'agent:failed' -Because (Get-JourneyStory 81)
@@ -953,8 +903,7 @@ Describe 'Recovery journey' {
     }
 
     It 'leaves the pause and the label as they are when a refine starts while the pause is not due yet' {
-        # A refine run (an issue event or a stage=refine dispatch) on a paused issue: agent:paused
-        # starts no run, so the orchestrator stops at its door. The pause resumes when it is due.
+        # agent:paused starts no run; the pause resumes when it is due.
         $future = @{ paused_until = (Get-Date).ToUniversalTime().AddHours(1).ToString('o') }
         Add-FakeIssue -Number 76 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 76 -Unplanned -State $future) -Labels @('agent:paused')
         $body = (Get-FakeIssue 76).Body
@@ -979,10 +928,8 @@ Describe 'Recovery journey' {
         $null = Invoke-Orchestration -IssueNumber 49 -From comment
         $null = Invoke-Orchestration -IssueNumber 60 -From comment
 
-        # Planned: implement starts again, with a fresh round of attempts.
         Get-FakeStateLabel 49 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 49)
         @(Get-FakeCommentHeadings 49) | Should -Be @('· restarting from implement (owner comment)')
-        # Not planned: refine runs again.
         Get-FakeStateLabel 60 | Should -BeNullOrEmpty -Because (Get-JourneyStory 60)
         @(Get-FakeCommentHeadings 60) | Should -Be @('· restarting refine (owner comment)')
         $dispatch = @(Get-FakeDispatches)

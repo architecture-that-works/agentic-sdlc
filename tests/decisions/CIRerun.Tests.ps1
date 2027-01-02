@@ -1,11 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — whether ship re-runs the failed jobs of a commit (#587). A failed
-    verdict on the commit whose failure ship last reported (ci_failed_sha), not yet
-    re-run (ci_rerun_sha), is re-run once; a first failure, a failure on another commit
-    and a failure after the re-run are reported. Then the re-run comment: a signal, never
-    an error note. Each row calls the decision in the module's scope with in-memory
-    inputs; the Build journeys follow it end to end.
+    Whether ship re-runs the failed jobs of a commit (#587): once per commit, and only after that failure was reported.
 #>
 
 BeforeAll {

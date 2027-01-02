@@ -1,14 +1,11 @@
 #Requires -Version 7.0
 <#
-    Decision table — which of a repository's own variables setup.ps1 deletes after it saved a
-    board's ids: a row per case. The board's number and owner are on the repository and not in
-    the id map in every row, and are never deleted. The run that deletes is the setup journey
-    (tests/journeys/Commands.Tests.ps1).
+    Which of a repository's own variables setup.ps1 deletes after it saved a board's ids.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
-    # The decision alone, read from setup.ps1 without running the Command.
+    # Read from setup.ps1 without running the Command.
     $setup = (Resolve-Path (Join-Path $PSScriptRoot '../../.github/orchestrator/setup.ps1')).ProviderPath
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($setup, [ref]$null, [ref]$null)
     . ([scriptblock]::Create($ast.Find({ param($n) $n.Name -eq 'Get-StaleBoardVariables' -and $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true).Extent.Text))
