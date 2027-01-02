@@ -23,10 +23,10 @@
     does not re-run alignment -- that belongs before the backlog.
 
     Decisions are pure and I/O sits at the edges (.agents/skills/implement/REFERENCE.md
-    § Coding Principles 4). A decision's comment starts with "Decision:", and it sits
-    directly above the edge that calls it; it reaches no gh, git, file, engine, clock or
-    environment and logs nothing — the repository and the default branch come in as
-    parameters. Edges do the I/O and switch only on what a decision returned.
+    § Coding Principles 4). A decision sits directly above the edge that calls it; it
+    reaches no gh, git, file, engine, clock or environment and logs nothing — the
+    repository and the default branch come in as parameters. Edges do the I/O and branch
+    only as that section allows.
 #>
 
 $ErrorActionPreference = 'Stop'

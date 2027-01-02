@@ -30,13 +30,18 @@ by path (`.agents/skills/implement/REFERENCE.md` § Coding Principles); rules ar
    - **Edge** — does one effect and is named for it: `Get-`/`Set-`/`Add-`/`Write-`/`Invoke-` in
      PowerShell, `read_`/`write_`/`send_` in Python. It may call one decision and switch on the
      value it returns, and hold its own mechanics (retry, turning an error into an exception, a
-     guard for a missing input). It never builds a condition from raw data in-line — the test is
-     "does the condition compare raw data, or the name a decision returned?" Parsing a tool's
-     raw output into records (joining the non-blank lines of an engine reply, `ConvertFrom-Json`
-     of `gh` output) is edge mechanics; any branch on that content belongs in a decision.
+     guard for a missing input). Beyond a plain check (below) it never builds a condition from
+     raw data in-line — the test is "does the condition compare raw data, or the name a decision
+     returned?" Parsing a tool's raw output into records (joining the non-blank lines of an
+     engine reply, `ConvertFrom-Json` of `gh` output) is edge mechanics; any other branch on
+     that content belongs in a decision.
    - **Composing edge** — only runs edges and decisions in a fixed order. It branches only on
      names a decision returned or on its own mechanics (exit code, retry, a guard for a missing
-     input), never on raw data. A path with a name of its own is a private edge it calls.
+     input), and on raw data only by a plain check. A path with a name of its own is a private
+     edge it calls.
+
+   One exception, for all three: a plain check (empty, equal, present) used once stays in its
+   line. A decision with more than one outcome, or a check used twice, is its own function.
 
    A class holds data or wraps exactly one external resource (the interface Dependency Inversion
    asks for); a method that decides changes no script-scope or instance state.
@@ -181,8 +186,6 @@ re-run the full test suite; repeat from the top.
    branches that no acceptance criterion and no `fixed` item (SKILL § What you discover)
    needs. Delete.
 7. **Moved code:** Any error handling or validation the move dropped. Restore it.
-8. **Comments:** Any comment that says what the code does. Delete it, or rewrite it as the
-   one-line why.
 
 ---
 

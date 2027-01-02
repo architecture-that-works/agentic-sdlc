@@ -64,15 +64,15 @@ Any of:
 - The public interface grew during REFACTOR (adds a method; tests still pass) — elevate to
   BLOCK when the method traces to no acceptance criterion and no `fixed` item
 - Moved or merged code lost its error handling or validation
-- A comment explains WHAT the code does instead of WHY
 
 ### INFO — no gate
 
-A small fault with a concrete case. It never changes the verdict; it goes on `fix_now` or
-`follow_ups` (SKILL § Step 4):
+A small fault with a concrete case. It never changes the verdict; unless its entry says
+otherwise, it goes on `fix_now` or `follow_ups` (SKILL § Step 4):
 
 - A small slowdown (work repeated in a hot loop)
 - A name, comment or document that says something untrue
+- A repeating comment (SKILL § Step 3): on `fix_now`, or left out
 - A `### Docs read` practice the code does not follow, with what goes wrong because of it
 
 ### What is not a finding
@@ -215,12 +215,6 @@ Findings in these categories are highest-drift-risk — prioritise them during r
 3. **Bounded context bleed** — Logic added to the wrong context because the correct context
    "didn't exist yet" or "was too far away." Flag as BLOCK.
 
-4. **Silent WARN drops** — WARN findings that are not fixed and not waived accumulate as
-   silent debt. Every WARN has a fix or a one-line waiver inside the finding.
-
-5. **Stale diff review** — Always review the current diff, not the diff at review start. A
-   fix in round 2 may have already resolved a finding from round 1.
-
-6. **Reviewer-added scope** — A review that asks for an abstraction, option or config the
+4. **Reviewer-added scope** — A review that asks for an abstraction, option or config the
    issue did not need grows the change it was meant to shrink. Every proposed fix is smaller
    than the problem, or deletes code.

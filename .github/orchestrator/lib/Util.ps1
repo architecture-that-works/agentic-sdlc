@@ -11,10 +11,9 @@
     (it reads $KanbanLogFile / $_Root from there).
 
     Every function is a pure decision or an edge (.agents/skills/implement/REFERENCE.md
-    § Coding Principles 4). A decision's comment starts with "Decision:" (or "Pure:"),
-    and a split one sits directly above the edge that calls it; it reaches no file,
-    process, engine, clock or environment and logs nothing. Edges do the I/O and switch
-    only on what a decision returned.
+    § Coding Principles 4). A split decision sits directly above the edge that calls it;
+    a decision reaches no file, process, engine, clock or environment and logs nothing.
+    Edges do the I/O and branch only as that section allows.
 #>
 
 # ── Logging ───────────────────────────────────────────────────────────────────

@@ -73,8 +73,9 @@ for each way a change can fail to be proven: a criterion not met, a test that pr
 data made unreadable, unchecked input from a user (#742), an item the pull request lists as
 `fixed` whose fix is missing (#751). Two more stand for the two lists an approval can fill
 (#752): a small fault in a file the change touches (a branch that can never run) and a fault in a
-file it does not touch (a lookup that reads only the first 30 entries). Any further pair comes from a change a
-reviewer really got wrong, not from an invented one.
+file it does not touch (a lookup that reads only the first 30 entries). One stands for a comment
+that only repeats the code (#771); it shares the twin `converted-data`. Any further pair comes
+from a change a reviewer really got wrong, not from an invented one.
 
 **Adding an eval**
 

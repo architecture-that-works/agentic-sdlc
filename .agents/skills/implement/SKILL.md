@@ -131,8 +131,17 @@ Once GREEN, refactor to make the implementation deep: maximum behaviour behind t
 - Keep the structure the codebase already has: its layers, interfaces and conventions. An interface the Architectural Constraints require (the I/O port behind Dependency Inversion) is structure, not speculation — keep it
 - Code you move or merge keeps its error handling and validation
 - Split a function by job, never by line count — a helper that exists only to make a function shorter is one more name the reader must chase
-- Comment only the *why* the code cannot show, in one line
 - Never cut: validation at trust boundaries, error handling that prevents data loss, security, anything the issue asked for
+- Comments and docstrings alike: none when the name and the code are clear; otherwise one line with the reason the code cannot show. What the code used to do and how a bug was found belong in the issue; its number is enough. An empty line separates steps and nothing else
+
+```python
+# ❌ Repeats the code and tells its history
+# Wait 2 seconds, then retry. This was 1 second, which failed in May.
+sleep(2)
+
+# ✅ The reason, in one line
+sleep(2)  # the API refuses a second call within 2 seconds (#88)
+```
 
 ### What you discover
 
@@ -176,15 +185,3 @@ Adding a new public method during REFACTOR is scope creep. New behaviour belongs
 
 **Test cannot be traced to the PRD.**
 Tests that aren't in the PRD represent undiscussed scope. Trace it — to a criterion or to a `fixed` item — or delete it.
-
-**Fixing the symptom in one caller.**
-The shared function stays broken for every other caller. Grep the symbol, fix the root cause once.
-
-**Lazy about the change instead of the solution.**
-The smallest diff that leaves a fixture, caller or config broken is not small — it is unfinished. The reach list from "Before you write" is the definition of done.
-
-**A helper that exists only to make a function shorter.**
-Split by job, never by line count. If the helper has one caller and no name a domain expert would use, inline it.
-
-**A dependency for a few lines.**
-Standard library first, then what is already installed. A new dependency is a supply-chain review in `ship` and a line in every fork's lockfile.

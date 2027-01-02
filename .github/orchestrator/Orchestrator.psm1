@@ -109,13 +109,12 @@ $EngineAdapterName = Select-EngineAdapterName -BaseNames @($EngineAdapters.BaseN
 # PowerShell resolve commands without loading the module.
 
 # Every function below is a pure decision, a thin edge or a composing edge
-# (.agents/skills/implement/REFERENCE.md § Coding Principles 4). A decision's comment
-# starts with "Decision:" and it sits above the edge that calls it (the attempt budget,
-# shared by both loops, above both); it reaches
+# (.agents/skills/implement/REFERENCE.md § Coding Principles 4). A decision sits above
+# the edge that calls it (the attempt budget, shared by both loops, above both); it reaches
 # no gh, git, file, clock or environment and logs nothing. Invoke-Orchestration and its
 # path edges (Invoke-CommentRoute, Invoke-RefinePath, Invoke-ImplementRound,
 # Invoke-ReturnToDefaultBranch) compose: they run edges and decisions in a fixed order
-# and branch only on the names a decision returned.
+# and branch only as that section allows.
 
 # Decision: what a run the start rule refused logs — { Message; CheckShipped }.
 # CheckShipped: an implement run on an open issue also asks whether it shipped.
