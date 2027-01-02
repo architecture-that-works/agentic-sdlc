@@ -1,23 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — a failure that would only repeat (#565). First: does a failed
-    attempt end the round at once (Get-RepeatDecision)? Only when it failed before its
-    agent ran and its reason, in the form the attempt record stores it, is the reason of
-    the attempt before it in the same round; otherwise it is retried within MaxRetries.
-
-    Then: whether a stage's ending was before the agent, as Get-StageOutcome reads it
-    from the error's data — Stop-Stage -BeforeAgent, a caught error marked with
-    Set-BeforeAgent (which keeps an outcome the error already names), or no mark at all.
-
-    Then: the attempt count across the review's extra round (#752): a run that only fixes the
-    small findings of an approval leaves it unchanged (Get-ExtraRoundAttemptCount,
-    Get-NextAttempt, Update-AttemptHistory); a failure in it counts once.
-
-    Then: the stages' checked-answer schemas are read once, when the module is imported
-    (Read-StageSchemas), and a missing or broken one stops the import, naming the path.
-
-    Each row calls the decision in the module's scope with in-memory inputs; the Build and
-    Conflict journeys follow the same decisions end to end.
+    Which failure would only repeat and so ends the round at once (#565), and how attempts are counted across the review's extra
+    round (#752). Last, a missing or broken stage schema stops the module's import.
 #>
 
 BeforeAll {
@@ -53,8 +37,8 @@ Describe 'Decision: a failed attempt ends the round at once, or is retried' {
 }
 
 Describe 'Decision: the attempt count across the extra round' {
-    # The round starts after the first build: one attempt recorded, attempt_count 1. Each step is
-    # the reason of the next recorded run ('' for a success), or 'reset' for the owner's.
+    # The round starts after the first build. Each step is the reason of the next recorded run ('' for a success), or 'reset' for
+    # the owner's.
     It '<Case> → numbered <Numbers>, then count <Count>' -ForEach @(
         @{ Case = 'the extra run succeeds';                            Steps = @('');                     Numbers = @(1);       Count = 1 }
         @{ Case = 'a restart after it succeeded';                      Steps = @('', '');                 Numbers = @(1, 1);    Count = 1 }

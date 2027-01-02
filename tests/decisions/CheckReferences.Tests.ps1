@@ -1,20 +1,12 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-references.ps1: every script a workflow runs,
-    every path an agent document — TEMPLATE.md, whose Module Map is the one map of the
-    orchestrator's files, and CONTEXT.md, the project's own map, among them — the READMEs and the orchestrator guide cite and every
-    orchestrator function an agent document or a tests guide (tests/README.md, and the
-    README beside each of the template's own test folders) names exists.
-    Each row writes the references of one class into a minimal repository and asserts the
-    exit code and each line naming a stale reference — or that prose, placeholders and worked examples
-    stay quiet, because a noisy gate gets switched off.
+    check-references.ps1: every script, path and orchestrator function a workflow or agent document names exists.
+    Prose, placeholders and worked examples stay quiet, because a noisy gate gets switched off.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
     $script:Check = 'check-references.ps1'
-    # The tree the check walks: a workflow, AGENTS.md, TEMPLATE.md, CONTEXT.md, the tests
-    # README, a skill and one orchestrator function.
     $script:Scaffold = @{
         '.github/orchestrator/lib/Fake.ps1' = "function Get-FakeContext { }`n"
         '.github/orchestrator/demo.ps1'     = "exit 0`n"

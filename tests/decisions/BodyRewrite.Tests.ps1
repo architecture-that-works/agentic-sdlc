@@ -1,11 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — the issue-body lines an owner's decision rewrites (#589): what
-    Get-BodyRewrite does with the answer check's body_changes, one row per input. A change
-    applies only to one whole line under Requirements or Acceptance Criteria, for a
-    question decided this round; every other line comes back byte for byte. Then the
-    🤖✏️ comment Get-BodyRewriteComment writes: none when nothing applied, else old → new
-    with the decision. Both are private, so each row calls them in the module's scope.
+    Which issue-body lines an owner's decision rewrites (#589), and the comment that reports it. A change applies only to one
+    whole line under Requirements or Acceptance Criteria, for a question decided this round.
 #>
 
 BeforeAll {
@@ -87,7 +83,7 @@ Describe 'Decision: the body lines a decision rewrites' {
         @($result.unapplied).Count | Should -Be ($changes.Count - $Applied)
         $expected = if ($Applied) { $script:Body.Replace($From, $To) } else { $script:Body }
         $result.body | Should -BeExactly $expected
-        # The look-alike line inside the Agent Brief is never touched.
+        # The Agent Brief holds a look-alike of the line.
         $result.body | Should -Match '(?m)^<!-- AGENT-BRIEF:BEGIN -->\n- \[ \] A request with a name gets a greeting with that name\.\n<!-- AGENT-BRIEF:END -->'
     }
 

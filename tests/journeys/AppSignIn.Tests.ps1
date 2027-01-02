@@ -1,14 +1,7 @@
 #Requires -Version 7.0
 <#
-    App sign-in journey — the orchestrator in a workflow signs in as its GitHub App
-    (SECURITY.md § GitHub App): the token step passes the App's slug in
-    GH_APP_SLUG, and everything the orchestrator writes is the App's bot account,
-    '<slug>[bot]' of type Bot, with whatever association GitHub reports for it. The journey
-    takes an issue the App opened (an epic's child issue) from refine to a merge through
-    Invoke-Orchestration, as the refine and implement jobs do, and asserts that the App
-    wrote every comment, the pull request and the merge, that it read its own history back
-    from those comments, and that none of them reached a prompt as an owner comment.
-    A bot that is not the App is turned away at the door.
+    App sign-in journey — in a workflow the orchestrator signs in as its GitHub App (SECURITY.md § GitHub App), and everything it
+    writes is the App's bot account. An issue the App opened goes from refine to a merge.
 #>
 
 BeforeAll {
@@ -34,12 +27,11 @@ Describe 'App sign-in journey' {
         Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
         Add-EngineResult -Task Plan -Answer (New-PlanAnswer -Paths @('docs/decisions.md'))
 
-        # The refine job: the App's own issue passes the door, whatever its association.
+        # The App's own issue passes the door, whatever its association.
         $null = Invoke-Orchestration -IssueNumber 90 -From refine
 
         Get-FakeStateLabel 90 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 90)
 
-        # The implement job, started by the agent:backlog label the App set.
         Add-ImplementRun -Edits @{ 'docs/decisions.md' = "# Decisions`n`nA table holds one decision.`n" } -Type docs -Description 'describe the decisions'
         Add-ReviewVerdict
         $null = Invoke-Orchestration -IssueNumber 90 -From implement
@@ -53,7 +45,6 @@ Describe 'App sign-in journey' {
         $pr.Author | Should -Be $bot
         $pr.MergedBy | Should -Be $bot
 
-        # Its own history read back from its comments, and none of them an owner comment.
         $prompt = @(Get-FakeEngineCalls -Task Review)[0].Prompt
         $prompt | Should -Match 'SIGNAL HISTORY'
         $history = $prompt.Substring($prompt.IndexOf('SIGNAL HISTORY'))

@@ -1,9 +1,4 @@
-"""Every issue an agent's work leads to is opened through one path (#536).
-
-The orchestrator's stages and library open an issue only through `New-AgentIssue`
-(`lib/GitHub.ps1`): one REST POST with a title and a body, never a label. No agent opens
-one: the plan skill teaches no `gh issue create` and no `--label`.
-"""
+"""Every issue an agent's work leads to goes through `New-AgentIssue`, without a label (#536)."""
 
 import re
 from pathlib import Path

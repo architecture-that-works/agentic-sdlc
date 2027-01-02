@@ -1,8 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-source-size.ps1: no Python module under src/ is longer than
-    300 lines. Each row writes one file of a given length, runs the check, and asserts the
-    exit code and, on a failure, the line naming the file and its length and the fix.
+    check-source-size.ps1: no Python module under src/ is longer than 300 lines.
 #>
 
 BeforeAll {

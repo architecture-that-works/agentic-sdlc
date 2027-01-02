@@ -1,22 +1,17 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-settings-read.ps1: every key of both settings tables
-    ($OrchestratorConfig in lib/Config.ps1, $EngineConfig in lib/EngineConfig.ps1) is read
-    by the orchestrator or a Command. Each row writes both tables — the one under test with
-    two settings, the other with one — and one way of reading the second setting, runs the
-    check, and asserts the exit code and the line naming a setting nothing reads.
+    check-settings-read.ps1: the orchestrator or a Command reads every key of both settings tables.
+    The table under test holds two settings, and each row is one way of reading the second.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
     $script:Check = 'check-settings-read.ps1'
-    # A table file: -Variable assigned a hashtable of -Keys (each = 1).
     function New-Table {
         param([string]$Variable, [string[]]$Keys)
         $pairs = ($Keys | ForEach-Object { "    $_ = 1" }) -join "`n"
         "#Requires -Version 7.0`n`$$Variable = @{`n$pairs`n}`n"
     }
-    # A reader of the first key of each table, and -Line.
     function New-Reader { param([string]$Line) "#Requires -Version 7.0`n`$n = `$OrchestratorConfig.MaxRetries`n`$e = `$EngineConfig.Engine`n$Line`n" }
 }
 

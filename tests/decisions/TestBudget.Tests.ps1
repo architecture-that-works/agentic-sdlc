@@ -1,13 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — the full test run's report decisions (.github/orchestrator/TestReport.ps1,
-    dot-sourced by test.ps1): which tests its outlier reports name, which exported
-    functions no test reached, and what its summary says of skipped tests. Each row hands the pure functions in-memory input: the lines
-    of a guide, a test's runner and file, a runner's measured tests, the exports and the
-    commands the coverage result lists as executed, or a result's skipped tests, and asserts what they produce. The
-    budgets here are made up for the row; the real ones are stated once, in the Test budgets
-    table of tests/journeys/README.md, and no row repeats them. The decisions are not in the
-    module, so the table needs neither the module nor the fakes.
+    What the full test run reports: tests over budget, exported functions no test reached, and skipped tests
+    (.github/orchestrator/TestReport.ps1). The budgets here are made up; the real ones are in tests/journeys/README.md.
 #>
 
 BeforeAll {

@@ -1,9 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-module-map.ps1: a new top-level src/<domain>/ in the change
-    needs a Module Map row in CONTEXT.md; a row only in TEMPLATE.md does not count. Each row commits a base and a change
-    in a temporary repository, runs the check against the base, and asserts its exit code
-    and the violation it prints.
+    check-module-map.ps1: a new top-level src/<domain>/ needs a Module Map row in CONTEXT.md; one in TEMPLATE.md does not count.
 #>
 
 BeforeAll {

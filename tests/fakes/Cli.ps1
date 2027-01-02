@@ -1,27 +1,11 @@
 #Requires -Version 7.0
 <#
-    Cli.ps1 — a stand-in for the Claude CLI, for the tables of the engine adapter
-    (engines/Claude.ps1), the one file that starts it.
-
-    Everywhere else the fake engine (Engine.ps1) replaces Invoke-EngineTask, so the
-    adapter never runs. Here it runs for real: Install-FakeCli defines `claude` as a
-    global function, which the adapter's `$Prompt | claude @CliArgs 2>&1` reaches as it
-    would reach the CLI. Each start is recorded — the arguments, the piped prompt and the
-    withheld secrets it finds in its environment — and replays the next scripted attempt: the lines it prints (event-stream JSON or
-    plain text), the exit code it ends with, or a throw for a CLI that cannot start.
-    The last attempt repeats. Start-Sleep is mocked in the module's scope, so a retry's
-    back-off is recorded rather than waited (Get-FakeCliSleeps).
-    Get-CliUsageLimitText is what it prints when the usage allowance is spent, with a
-    reset time when asked.
-
-    Invoke-EngineAtSeam calls Invoke-EngineTask in the module's scope: the adapter is
-    the seam the fake engine stands in for, so a table of the adapter enters there.
-
-    Dot-sourced by the tables; no top-level param().
+    Cli.ps1 — a stand-in for the Claude CLI, for the tables of the engine adapter (engines/Claude.ps1). Dot-source it.
+    The adapter runs for real here and starts a global `claude` function, which replays the scripted attempts; the last attempt
+    repeats, and a retry's back-off is recorded rather than waited.
 #>
 
-# A fresh CLI whose starts replay -Attempts: @{ Lines = @(...); Result = @{...}; Exit = 0;
-# Throw = '' }. Result is the fields of the result event, printed after the Lines.
+# An attempt is @{ Lines; Result; Exit; Throw }; Result is the fields of the result event, printed after the Lines.
 function New-FakeCli {
     param([object[]]$Attempts = @(@{ Lines = @(); Exit = 0 }))
     $replay = @(foreach ($a in $Attempts) {
@@ -36,14 +20,11 @@ function New-FakeCli {
     return $global:FakeCli
 }
 
-# The withheld secrets (Get-OrchestratorSecretNames -Withheld) the process environment holds
-# now, by name: what a child process started here would inherit.
+# What a child process started here would inherit.
 function Get-WithheldInEnvironment {
     return @(Get-OrchestratorSecretNames -Withheld | Where-Object { Test-Path -LiteralPath "Env:$_" })
 }
 
-# Puts the stand-in where the adapter finds `claude`, and records Start-Sleep, for the
-# current Pester block. Remove-FakeCli takes the stand-in away again.
 function Install-FakeCli {
     function global:claude {
         $prompt = @($input) -join "`n"
@@ -62,13 +43,10 @@ function Remove-FakeCli {
     Remove-Item -LiteralPath function:global:claude -ErrorAction SilentlyContinue
 }
 
-# Every start of the CLI, oldest first: { Argv; Prompt; Withheld }.
 function Get-FakeCliCalls { return @($global:FakeCli.Calls) }
 
-# The seconds each retry's back-off asked to wait.
 function Get-FakeCliSleeps { return @($global:FakeCli.Sleeps) }
 
-# The value after -Flag in one start's arguments ($null when the flag is absent).
 function Get-FakeCliFlag {
     param([Parameter(Mandatory)]$Call, [Parameter(Mandatory)][string]$Flag)
     $i = [array]::IndexOf([string[]]$Call.Argv, $Flag)
@@ -76,7 +54,6 @@ function Get-FakeCliFlag {
     return $Call.Argv[$i + 1]
 }
 
-# Calls Invoke-EngineTask, in the module's scope, with -Arguments splatted.
 function Invoke-EngineAtSeam {
     param([Parameter(Mandatory)][hashtable]$Arguments)
     return & (Get-Module Orchestrator) { param($a) Invoke-EngineTask @a } $Arguments
@@ -84,9 +61,7 @@ function Invoke-EngineAtSeam {
 
 # ── Event-stream lines, as the CLI prints them ───────────────────────────────
 
-# What the CLI prints when the usage allowance is spent, taken from the wording the
-# engine adapter recognises ($KanbanUsageLimitPattern, engines/) — never restated here.
-# -ResetsAt adds the reset time the way the CLI reports it (an epoch after '|').
+# Taken from the pattern the engine adapter recognises, never restated here. The CLI gives a reset time as an epoch after '|'.
 function Get-CliUsageLimitText {
     param([datetime]$ResetsAt)
     $pattern = & (Get-Module Orchestrator) { $KanbanUsageLimitPattern }

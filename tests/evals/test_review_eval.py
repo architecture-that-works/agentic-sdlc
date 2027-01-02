@@ -1,19 +1,7 @@
 """Eval: how a review ends — merge, follow-ups, extra round, back to implement, or held.
-
-Each stored case is an issue's criterion plus a change, with the evidence the orchestrator
-gathers before a review: the numbered criteria, the removed tests and added silenced checks,
-the changed tests that also pass on the old code, and what the owner decided. The model
-reviews it the way the review stage starts it: through the engine function
-`Invoke-EngineTask`, on the `Review` task, one-shot with no tools, with the skill's SKILL.md
-at the head of the prompt and the skill's `answer.schema.json` as the schema — the schema
-the review stage passes too. The same-pull-request rule, which the skill points to and a
-model without tools cannot open, is read from the implement skill. The evidence text and the ending both come from the stage's own
-functions (`stages/Review.ps1`), so an approval with a gap reads as `back` here as it does
-there. A run without a checked answer has no ending: it is always wrong, never `back`.
-
-Cases come in twins: the same issue and change, one line apart (tests/evals/README.md), so
-only that line can explain two different endings. Each case runs three times and every
-ending must be right, so a reviewer that is right only some of the time fails.
+The evidence text and the ending come from the stage's own functions (`stages/Review.ps1`).
+Cases come in twins, one line apart (tests/evals/README.md). Each runs three times and every ending
+must be right, so a reviewer that is right only some of the time fails.
 """
 
 import json
@@ -35,14 +23,12 @@ GOLDENS = load_goldens("review")
 CASES = {case["id"]: case for case in GOLDENS}
 RUNS = 3
 
-# The evidence text of a case, by the function that writes it into the stage's prompt.
 _EVIDENCE = """
     $case = $env:EVAL_CASE | ConvertFrom-Json
     @{ text = Format-ReviewEvidence -Criteria $case.criteria -Weakened $case.weakened `
         -OldCodePasses $case.old_code_passes -OwnerDecisions $case.owner_decisions } | ConvertTo-Json -Compress
 """
 
-# The ending of each {case, result} in EVAL_RESULTS, by the stage's own decision.
 _ENDINGS = """
     $endings = foreach ($row in ($env:EVAL_RESULTS | ConvertFrom-Json)) {
         $end = Get-ReviewRunResult -Outcome $row.result.Outcome -Cause $row.result.Cause -Answer $row.result.Answer `
@@ -62,14 +48,13 @@ _ENDINGS = """
 
 
 def endings_of(results: list[tuple[dict, dict]]) -> list[str]:
-    """How the review stage ends each (case, engine result), in one `pwsh` call."""
     rows = [{"case": case, "result": result} for case, result in results]
     answer = run_in_orchestrator(_ENDINGS, env={"EVAL_RESULTS": json.dumps(rows)})
     return answer["endings"]
 
 
 def same_pull_request_rule() -> str:
-    """The implement skill's section that says what is fixed in the same pull request."""
+    """Put in the prompt because a model without tools cannot open the file the skill points to."""
     text = IMPLEMENT_SKILL.read_text(encoding="utf-8")
     found = re.search(rf"^{RULE_HEADING}$.*?(?=^##)", text, re.MULTILINE | re.DOTALL)
     if found is None:
@@ -108,7 +93,6 @@ def test_review_ending(case) -> None:
 
 
 def _answer(case: dict, **changes) -> dict:
-    """An engine result for `case`: an approval that proves and accounts for everything."""
     answer = {
         "verdict": "approved",
         "report": "Looks good.",
@@ -171,10 +155,7 @@ def test_the_prompt_holds_the_same_pull_request_rule() -> None:
 
 
 def test_the_review_cases_are_twins() -> None:
-    """The twin rule (tests/evals/README.md): one line tells a case from its twin.
-
-    It is a line of the change, or, for a change the owner decided, their decision.
-    """
+    """One line tells a case from its twin: a line of the change, or the owner's decision."""
     for case in GOLDENS:
         twin = CASES[case["twin"]]
         assert case["ending"] != twin["ending"], case["id"]

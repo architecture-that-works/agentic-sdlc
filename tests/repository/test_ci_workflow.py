@@ -1,10 +1,4 @@
-"""Guards for .github/workflows/ci.yml — the one rule for .github/checks/.
-
-The `checks` job runs every `check-*.ps1` in the folder by pattern, so a new
-check is a new file and no check is named in the workflow. Static text checks
-(no YAML library, no pwsh) so they run on every CI runner and in every
-project.
-"""
+"""Guards for .github/workflows/ci.yml — every `check-*.ps1` runs by pattern, so none is named."""
 
 import re
 from pathlib import Path
@@ -44,10 +38,7 @@ def test_checks_job_has_full_history_on_pull_requests() -> None:
 
 
 def test_test_job_has_full_history_and_origin_head() -> None:
-    """test.ps1 scopes Pester by the merge-base with origin/HEAD, from local git only.
-
-    Without either, every project pull request falls back to the full Pester run.
-    """
+    """Without full history and origin/HEAD every project pull request runs all of Pester."""
     job = job_text(CODE, "test")
     steps = re.split(r"^      - ", job, flags=re.MULTILINE)[1:]
     checkout = next(s for s in steps if s.startswith("uses: actions/checkout@"))
@@ -68,7 +59,6 @@ def test_folder_holds_only_checks() -> None:
 
 
 def test_every_check_says_what_it_guards() -> None:
-    """Line 1 is #Requires; the SYNOPSIS opens with the one sentence on what it guards."""
     for check in sorted(CHECKS.glob("check-*.ps1")):
         lines = check.read_text(encoding="utf-8").splitlines()
         assert lines[0] == "#Requires -Version 7.0", check.name
@@ -86,7 +76,7 @@ def test_required_checks_are_jobs_of_the_workflow() -> None:
 
 
 def test_test_step_takes_its_limit_from_the_repository_variable() -> None:
-    """A project tunes the test limit with TEST_TIMEOUT_MINUTES, not a template edit."""
+    """A project tunes the limit with a variable, not a template edit."""
     job = job_text(CODE, "test")
     steps = re.split(r"^      - ", job, flags=re.MULTILINE)[1:]
     runs = [s for s in steps if ".github/orchestrator/test.ps1" in s]
@@ -103,7 +93,7 @@ def test_test_step_takes_its_limit_from_the_repository_variable() -> None:
 
 
 def test_audit_job_runs_the_dependency_audit_command() -> None:
-    """One definition: the audit job and local CI run audit.ps1; nothing runs pip-audit."""
+    """The audit job and local CI share one definition."""
     steps = re.split(r"^      - ", job_text(CODE, "audit"), flags=re.MULTILINE)[1:]
     runs = [s for s in steps if ".github/orchestrator/audit.ps1" in s]
     assert len(runs) == 1, "the audit job runs the dependency audit command in one step"
@@ -112,7 +102,6 @@ def test_audit_job_runs_the_dependency_audit_command() -> None:
 
 
 def _eval_paths() -> dict[str, str]:
-    """Every PATHS_<NAME> regex of the eval-scope job, by NAME (SHARED included)."""
     found = re.findall(
         r"^\s+PATHS_(\w+):\s*'([^']*)'", job_text(CODE, "eval-scope"), re.MULTILINE
     )
@@ -121,11 +110,7 @@ def _eval_paths() -> dict[str, str]:
 
 
 def _eval_targets_fired(changed: list[str]) -> set[str]:
-    """The eval targets a pull request changing these paths fires, as eval-scope decides.
-
-    The job greps the changed paths line by line: a PATHS_SHARED match fires every
-    target, and a PATHS_<TARGET> match fires that target.
-    """
+    """As eval-scope decides: a PATHS_SHARED match fires every target."""
     paths = _eval_paths()
     targets = {name.lower() for name in paths if name != "SHARED"}
 
@@ -146,7 +131,7 @@ GENERAL_CONFIG = ".github/orchestrator/lib/Config.ps1"
 
 
 def test_paths_shared_names_the_engine_settings_file_not_the_general_one() -> None:
-    """The engine settings file is the shared eval trigger; the general table is not (#636)."""
+    """Only the engine settings file is a shared eval trigger (#636)."""
     shared = _eval_paths()["SHARED"]
     assert re.search(shared, ENGINE_CONFIG), (
         f"PATHS_SHARED does not match {ENGINE_CONFIG}"
@@ -158,12 +143,11 @@ def test_paths_shared_names_the_engine_settings_file_not_the_general_one() -> No
 
 
 def test_a_change_to_the_general_settings_alone_fires_no_eval() -> None:
-    """A board, label or timeout edit runs no eval: no eval reads lib/Config.ps1."""
+    """No eval reads lib/Config.ps1."""
     assert _eval_targets_fired([GENERAL_CONFIG]) == set()
 
 
 def test_a_change_to_the_engine_settings_fires_every_eval() -> None:
-    """A model or tier edit in lib/EngineConfig.ps1 runs every eval target."""
     fired = _eval_targets_fired([GENERAL_CONFIG, ENGINE_CONFIG])
     assert fired == {"refine", "review", "implement"}
 
@@ -180,7 +164,6 @@ def test_a_change_to_the_implement_skill_fires_both_evals_that_read_it() -> None
 
 
 def _orchestrator_jobs() -> dict[str, str]:
-    """Every job of orchestrator.yml by name, comment lines dropped."""
     text = (ROOT / ".github" / "workflows" / "orchestrator.yml").read_text(
         encoding="utf-8"
     )
@@ -190,10 +173,7 @@ def _orchestrator_jobs() -> dict[str, str]:
 
 
 def test_orchestrator_jobs_that_run_tests_set_origin_head_after_checkout() -> None:
-    """implement and ship (and any job naming test.ps1) must set origin/HEAD (#638).
-
-    Without it test.ps1 falls back to the full Pester run in every project.
-    """
+    """Without origin/HEAD test.ps1 falls back to the full Pester run in every project (#638)."""
     jobs = _orchestrator_jobs()
     names = {"implement", "ship"} | {n for n, t in jobs.items() if "test.ps1" in t}
     for name in sorted(names):

@@ -1,7 +1,5 @@
-"""Guards for .github/workflows/devcontainer.yml — the Dev Container builds and works.
-
-The run itself proves the container; these static text checks (no YAML library) hold
-what a green run cannot show: when it starts, what it may do, and that a failure is red.
+"""Guards for .github/workflows/devcontainer.yml.
+They hold what a green run cannot show: when it starts, what it may do, and that a failure is red.
 """
 
 import re
@@ -22,7 +20,6 @@ EXEC = "devcontainer exec --workspace-folder . "
 
 
 def _commands() -> list[str]:
-    """Every line of the workflow as the shell reads it, the `run:` key dropped."""
     return [
         line.strip().removeprefix("- ").removeprefix("run: ")
         for line in CODE.splitlines()

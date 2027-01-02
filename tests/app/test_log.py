@@ -13,8 +13,6 @@ from src.utils.m_log import (
     setup_logging,
 )
 
-# Logging state is reset between tests by the autouse fixture in tests/conftest.py.
-
 
 def test_setup_logging_configures_handlers():
     setup_logging(profile="TEST")

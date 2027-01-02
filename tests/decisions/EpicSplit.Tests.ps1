@@ -1,11 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — an epic is always split, or held for the owner, never built (#564).
-    Pure decisions of the plan stage, one row per input class, each called in the
-    module's scope on values held in memory:
-      Test-IsEpic          the estimate the carrier records against DecomposeThreshold
-      Test-ChildNeedsOwner the synthesised PRD's needs_owner for one child
-    The Refine journeys carry each one end to end.
+    An epic is always split, or held for the owner, never built (#564).
 #>
 
 BeforeAll {

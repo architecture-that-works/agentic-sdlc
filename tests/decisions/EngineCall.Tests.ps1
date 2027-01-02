@@ -1,17 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — the engine call: how Invoke-EngineTask (engines/Claude.ps1) starts
-    the Claude CLI, how it reads the way a run ended (finished, out of turns, a spent
-    usage allowance with the time the engine says work may resume, no checked answer,
-    failed — retried or not), and what it reports the run did (the reply, the checked
-    answer, the tools called, the edits the engine refused).
-
-    Every journey replaces this function with the fake engine, so here it runs for real
-    against the stand-in CLI (tests/fakes/Cli.ps1), entered at the seam itself
-    (Invoke-EngineAtSeam). Each row scripts what the CLI prints and asserts the command
-    line it was started with (an agentic call with the web tool, bounded to the approved
-    documentation sites of the AllowedWebDomains setting), how many times, the back-off
-    between starts, and the returned object. The model a task runs on is the model table's (ModelTier.Tests.ps1).
+    How Invoke-EngineTask (engines/Claude.ps1) starts the Claude CLI, reads how a run ended and reports what it did.
+    Every journey replaces this function, so here it runs for real against the stand-in CLI (tests/fakes/Cli.ps1).
 #>
 
 BeforeAll {
@@ -36,7 +26,7 @@ Describe 'Decision: the engine call' {
             $call = (Get-FakeCliCalls)[0]
             $call.Argv[0] | Should -Be '-p'
             Get-FakeCliFlag $call '--model' | Should -Not -BeNullOrEmpty
-            # The approved sites are the setting's (read from its list file), never copied here.
+            # The approved sites are read from the setting, never copied here.
             $sites = @(Get-EngineSetting -Name AllowedWebDomains)
             $sites | Should -Not -BeNullOrEmpty
             $rules = @($sites | ForEach-Object { "WebFetch(domain:$_)" })

@@ -1,8 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-engine-adapter.ps1: only an engine adapter starts the engine's
-    CLI or names its flags, and nothing pins the engine by name. Each row writes one line,
-    runs the check, and asserts the exit code and the line naming the file and the rule.
+    check-engine-adapter.ps1: only an engine adapter starts the engine's CLI or names its flags, and nothing pins the engine.
 #>
 
 BeforeAll {

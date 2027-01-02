@@ -1,13 +1,8 @@
 #Requires -Version 7.0
 <#
-    Held journeys — a pull request held for the owner (human:approval), or left by a
-    failed issue, and what the owner does with it. Enters as the workflow does: an owner comment through
-    Invoke-Orchestration -From comment (a review on the PR with -PRNumber and -ReviewId, as
-    the pr-feedback job passes them), then the implement round it queued
-    (-From implement); a ship the owner runs by hand through Invoke-Ship and Resolve-PR,
-    as the workflow's stage=ship job does; a merge or close of the PR through
-    Complete-HeldPR, with the arguments the pull_request-closed step passes. Asserts
-    what the owner sees.
+    Held journeys — a pull request held for the owner (human:approval) or left by a failed issue, and what the owner does.
+    They enter as the workflow does: an owner comment or review through Invoke-Orchestration -From comment, stage=ship through
+    Invoke-Ship, and a merge or close through Complete-HeldPR.
 #>
 
 BeforeAll {
@@ -15,8 +10,7 @@ BeforeAll {
 
     $script:Row = '| Journey | A test that follows an issue through the orchestrator |'
 
-    # Rewrites the issue's carrier with its held_for_approval record replaced by -Record,
-    # or removed when -Record is $null — the carrier a hold left, or one that never had it.
+    # $null removes the record, as in a carrier that never had it.
     function Set-HoldRecord {
         param([int]$Number, $Record)
         $state = Get-CarrierState $Number
@@ -41,14 +35,13 @@ Describe 'Held journey' {
             $routed = Invoke-Orchestration -IssueNumber 50 -From comment
 
             $routed | Should -BeTrue
-            # Queued at agent:backlog, whose label event is the implement run; the hold is kept in the carrier.
+            # The agent:backlog label event is the implement run.
             Get-FakeStateLabel 50 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 50)
             (Get-CarrierState 50).approval_required | Should -BeTrue
             Get-FakeDispatches | Should -BeNullOrEmpty
             @(Get-FakeRuns | ForEach-Object Name) | Should -Be @('implement #50 Name the journeys in the glossary')
-            $pr.IsDraft | Should -BeFalse   # nothing changed the PR yet
+            $pr.IsDraft | Should -BeFalse
 
-            # The queued implement run.
             $revised = Get-GlossaryText -Rows "| Journey | A test that follows an issue through the orchestrator and asserts only what the owner sees |"
             Add-ImplementRun -Edits @{ 'CONTEXT.md' = $revised } -Type docs -Description 'say what a journey asserts'
             Add-ReviewVerdict
@@ -57,14 +50,12 @@ Describe 'Held journey' {
 
             Get-FakeStateLabel 50 | Should -Be 'human:approval' -Because (Get-JourneyStory 50)
             @($global:FakeGitHub.PullRequests).Count | Should -Be 1
-            # A draft again while the round ran, ready again once held.
             $timeline = @(Get-FakePrTimeline $pr.Number)
             $round = $timeline[$timeline.IndexOf('back to draft')..($timeline.Count - 1)]
             $round | Should -Be @('back to draft', 'description rewritten', 'review comment', 'marked ready')
             $pr.State   | Should -Be 'OPEN'
             $pr.IsDraft | Should -BeFalse
             Get-RemoteCommits $repo -Branch $pr.Head | Should -Be @('docs(#50): say what a journey asserts', 'docs(#50): name the journeys in the glossary')
-            # The revision read the owner's request.
             (Get-FakeEngineCalls -Task ImplementSmall)[-1].Prompt | Should -Match 'asserts only what the owner sees'
             $headings = Get-FakeCommentHeadings 50
             @($headings | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 2
@@ -73,7 +64,6 @@ Describe 'Held journey' {
         }
 
         It 'starts a revision on the same pull request when the owner requests changes in a review on it' {
-            # The owner reviews the held PR: a body, and one inline comment with a suggestion.
             $suggestion = "``````suggestion`n| Journey | A test that asserts only what the owner sees |`n``````"
             $review = Add-FakeReview -PR $pr.Number -State CHANGES_REQUESTED -Body 'Please also say that a journey asserts only what the owner sees.' `
                 -Comments @(@{ Path = 'CONTEXT.md'; Line = 7; Body = $suggestion })
@@ -88,7 +78,6 @@ Describe 'Held journey' {
             @(Get-FakeCommentHeadings $pr.Number) | Should -Be @('· Feedback routed to #50, see the issue.')
             @(Get-FakeRuns | ForEach-Object Name) | Should -Be @('implement #50 Name the journeys in the glossary')
 
-            # The queued implement run.
             $revised = Get-GlossaryText -Rows "| Journey | A test that follows an issue through the orchestrator and asserts only what the owner sees |"
             Add-ImplementRun -Edits @{ 'CONTEXT.md' = $revised } -Type docs -Description 'say what a journey asserts'
             Add-ReviewVerdict
@@ -99,11 +88,9 @@ Describe 'Held journey' {
             @($global:FakeGitHub.PullRequests).Count | Should -Be 1
             $pr.State | Should -Be 'OPEN'
             Get-RemoteCommits $repo -Branch $pr.Head | Should -Be @('docs(#50): say what a journey asserts', 'docs(#50): name the journeys in the glossary')
-            # The round read the review and its inline comment, the suggestion verbatim.
             $prompt = (Get-FakeEngineCalls -Task ImplementSmall)[-1].Prompt
             $prompt | Should -Match 'Please also say that a journey asserts only what the owner sees\.'
             $prompt | Should -Match ([regex]::Escape("CONTEXT.md:7`n$suggestion"))
-            # The record stays on the issue; the PR still has its one line.
             @(Get-FakeCommentHeadings 50 | Where-Object { $_ -eq '🤖⏸ Held for human approval' }).Count | Should -Be 2
             @(Get-FakeCommentHeadings $pr.Number) | Should -Be @('· Feedback routed to #50, see the issue.')
             Assert-JourneyClean
@@ -114,10 +101,8 @@ Describe 'Held journey' {
             $null = Invoke-Orchestration -IssueNumber 50 -From comment
             Get-FakeStateLabel 50 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 50)
 
-            # The owner runs stage=ship, as the workflow's ship job does. The PR is still
-            # held (the carrier's approval_required), and a queued issue is not held again
-            # in place: the state machine refuses agent:backlog → human:approval. The hold
-            # comment goes out before the label (#655), so this refused hold posts it once more.
+            # The state machine refuses agent:backlog → human:approval. The hold comment goes out before the label (#655), so this
+            # refused hold posts it once more.
             { Invoke-Ship -IssueNumber 50 -PRNumber (Resolve-PR -IssueNumber 50) } | Should -Throw '*not allowed*'
 
             Get-FakeStateLabel 50 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 50)
@@ -126,8 +111,7 @@ Describe 'Held journey' {
             $pr.State   | Should -Be 'OPEN'
             Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText).TrimEnd("`n")
 
-            # The revision's run starts and its runner is lost; the owner runs stage=ship
-            # again, and the pull request is held for them again.
+            # The run's runner is lost, and the owner runs stage=ship again.
             $null = Remove-FakeLabel -Number 50 -Label 'agent:backlog'
             Add-FakeLabel -Number 50 -Label 'agent:implementing'
             $null = Invoke-Ship -IssueNumber 50 -PRNumber (Resolve-PR -IssueNumber 50)
@@ -156,8 +140,7 @@ Describe 'Held journey' {
             Assert-JourneyClean
         }
 
-        # Already held is the label and the carrier's record for this PR — never a comment's
-        # text: a hold comment with no record behind it is announced again.
+        # Already held is the label and the carrier's record for this PR, never a comment's text.
         It 'holds and announces the PR again when the owner runs ship and <Case>' -ForEach @(
             @{ Case = 'the carrier records no hold, though a comment carries the hold heading'; Record = 'none' }
             @{ Case = 'the carrier records the hold of another PR';                             Record = 'other' }
@@ -201,7 +184,6 @@ Describe 'Held journey' {
             (Get-FakeComments 50)[-1].Body | Should -Match "PR #$($pr.Number) merged"
             $pr.State | Should -Be 'MERGED'
             Get-RemoteFileContent $repo -Branch main -Path 'CONTEXT.md' | Should -Be (Get-GlossaryText -Rows $Row).TrimEnd("`n")
-            # The workflow's closed event for an issue that already shipped changes nothing.
             $count = @(Get-FakeComments 50).Count
             Complete-HeldPR @merged
             @(Get-FakeComments 50).Count | Should -Be $count
@@ -210,19 +192,17 @@ Describe 'Held journey' {
         }
 
         It 'starts the build of the issue the held pull request blocked when the owner merges it, with no recovery pass' {
-            # Planned while #50 was held, so it waits on it; last active minutes ago, which
-            # the recovery pass would read as fresh for StuckAfterMinutes (#652).
+            # Active minutes ago, which the recovery pass would read as fresh for StuckAfterMinutes (#652).
             Add-FakeIssue -Number 51 -Title 'Name the fakes in the glossary' -Body (New-PlannedIssueBody -Number 51) -Labels @('agent:backlog') -BlockedBy 50 -IdleMinutes 4
             $merged = Complete-FakePullRequest -Number $pr.Number -Merged
 
-            # The pull_request-closed job, then the closed issue's job: clear it, start the queue.
             Complete-HeldPR @merged
             Close-FakeIssue -Number 50
             $null = Complete-ClosedIssue -IssueNumber 50
             Start-UnblockedQueue -IssueNumber 50 | Should -Be 'started'
 
             @(Get-FakeDispatches | ForEach-Object { "$($_.Stage) $($_.Issue)" }) | Should -Be @('implement 0')
-            # The dispatched run resolves issue 0 to the freed issue and passes the door.
+            # The dispatched run names no issue, so it takes the freed one from the queue.
             Get-NextQueuedIssue | Should -Be 51
             Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $Row, '| Fake | A stand-in for GitHub in the journeys |') } -Type docs -Description 'name the fakes in the glossary'
             Add-ReviewVerdict
@@ -263,7 +243,6 @@ Describe 'Held journey' {
                 Get-FakeStateLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
                 (Get-FakeCommentHeadings 50)[-1] | Should -Be "🤖⏸ PR #$($pr.Number) closed without merging"
 
-                # The pause falls due; the run that resumes due pauses leaves the issue alone.
                 $issue = Get-FakeIssue 50
                 $issue.Body = $issue.Body -replace '"paused_until":\s*"[^"]+"', "`"paused_until`": `"$((Get-Date).ToUniversalTime().AddMinutes(-5).ToString('o'))`""
                 ([datetime](Get-CarrierState 50).paused_until).ToUniversalTime() | Should -BeLessThan (Get-Date).ToUniversalTime()
@@ -293,7 +272,6 @@ Describe 'Held journey' {
         Get-FakeStateLabel 51 | Should -Be 'agent:failed' -Because (Get-JourneyStory 51)
         $failed = @($global:FakeGitHub.PullRequests)[0]
 
-        # The owner fixes the branch, marks the draft ready and merges it.
         $null = Push-RemoteCommit $repo -Branch $failed.Head -Files @{ 'docs/journeys.md' = "# Journeys`n`nFixed by hand.`n" } -Message 'docs(#51): fix by hand'
         $merged = Complete-FakePullRequest -Number $failed.Number -Merged -Ready
         Complete-HeldPR @merged

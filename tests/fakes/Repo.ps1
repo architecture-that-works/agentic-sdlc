@@ -1,58 +1,12 @@
 #Requires -Version 7.0
 <#
-    Repo.ps1 — a temporary git repository with a remote, for one journey.
-
-    New-FakeRepo gives a journey a working tree and a bare repository as its `origin`,
-    holding the files the journey starts from, committed on the default branch and
-    pushed. git runs for real, so a test reads what was pushed by asking the remote
-    (Get-RemoteBranches, Get-RemoteCommits, Get-RemoteFiles). It then makes the
-    working tree the orchestrator's: the current location, and the folder of its log
-    and lock files, so nothing a journey does reaches this repository's own clone —
-    the orchestrator resets the working tree to origin when it finishes.
-
-    Each distinct starting repository — the files, the branch, whether this
-    repository's own files are in it (-Template), and of which commit (-TemplateCommit;
-    without it, as they are on disk) — is built once per process, as an
-    original; every call copies that original's working tree and bare remote into a
-    folder of its own and points the copy's `origin` at the copy's remote, so no test
-    sees another's commits, branches, logs or lock. The originals are removed when the
-    process that built them exits (an exit hook of this file); $global:FakeRepoBuilds
-    counts the builds per starting repository.
-
-    The working tree holds a stand-in for the full test command
-    (.github/orchestrator/test.ps1): the implement stage runs that command in the tree it
-    verifies, and a journey decides what it reports (-TestExit, one exit code per run,
-    the last one repeating: @(1, 0) fails the first verification and passes the next)
-    instead of running this repository's whole suite inside its own test. The stand-in
-    reads the exit codes from the copy's root, beside the working tree, so its text is
-    the same in every original and copy. Install-FakeTestCommand runs it in the test's
-    own process; a journey that leaves it out runs it in a PowerShell process of its
-    own, as the implement stage starts it.
-
-    Copy-RepositoryFiles puts this repository's own files in a working tree, as GitHub
-    does for a repository created from the template (New-FakeRepo -Template does so in
-    the original); Save-FakeRepoWork commits the tree. Write-RepositoryFiles is the one
-    copy of those files, from disk or from a commit, and leaves this repository's own clone
-    as it is: no ref, worktree or index change.
-    New-GeneratedRemote makes the bare remote of a repository the fake GitHub generates
-    from a template: the template's default branch as one commit.
-
-    Someone else's work reaches the remote with Push-RemoteCommit (a commit on the
-    default branch, or on a feature branch), from a clone of its own. Push-RepositoryFiles
-    pushes this repository's files as they are on disk the same way, as one commit that
-    replaces the branch's whole tree. Sync-FakeRepo fetches every branch into the working
-    tree, as a workflow's full checkout does.
-
-    uv commands the stages run in the working tree (the questioning's schema check, ruff)
-    use this project's environment (UV_PROJECT).
-
-    Remove-FakeRepo puts everything back and deletes the folder.
-
-    Dot-sourced by the journeys; no top-level param().
+    Repo.ps1 — a real temporary git repository with a bare `origin`, for one journey. Dot-source it.
+    New-FakeRepo makes the working tree the current location, so the orchestrator's reset to origin never reaches this
+    repository's clone; Remove-FakeRepo puts that back. Each distinct starting repository is built once per process and copied,
+    with a stand-in for the full test command (-TestExit: one exit code per run, the last repeating).
 #>
 
-# git by its full path: called by its name, PowerShell looks through every folder of PATH on
-# each call, about 10 ms of CPU that thousands of calls add up to. It is the same git.
+# git by its full path: by name, PowerShell searches every PATH folder on each call, about 10 ms of CPU each time.
 $gitCommand = Get-Command git -CommandType Application -TotalCount 1 -ErrorAction SilentlyContinue
 if ($gitCommand) { Set-Alias -Name git -Value $gitCommand.Source -Scope Global }
 
@@ -61,10 +15,7 @@ function New-FakeRepo {
         [hashtable]$Files = @{ 'README.md' = "# Sandbox`n" },
         [int[]]$TestExit = @(0),
         [string]$Branch = 'main',
-        # This repository's own files committed over -Files, as in a repository created
-        # from the template (Copy-RepositoryFiles), pushed.
         [switch]$Template,
-        # With -Template: the files of this commit of this repository, not those on disk.
         [string]$TemplateCommit = ''
     )
     $module = Get-Module Orchestrator
@@ -80,8 +31,7 @@ function New-FakeRepo {
     $out = & git -C $work remote set-url origin $remote 2>&1
     if ($LASTEXITCODE -ne 0) { throw "git remote set-url in the copy failed: $($out | Out-String)" }
 
-    # The exit codes, one per run, wait outside the working tree, in the copy's root
-    # where the stand-in reads them; the last code repeats.
+    # Outside the working tree, so the stand-in's text is the same in every copy.
     Set-Content -LiteralPath (Join-Path $root 'test-exits.txt') -Value @($TestExit | ForEach-Object { "$_" }) -Encoding utf8NoBOM
 
     $saved = & $module { @{ Log = $KanbanLogFile; Lock = $OrchestratorLockFile } }
@@ -113,10 +63,7 @@ function Remove-FakeRepo {
     Remove-Item -LiteralPath $Repo.Root -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# The stand-in for the full test command, committed at .github/orchestrator/test.ps1 in
-# every starting repository: it prints a pytest line, a failure line when its code is not
-# 0, a Pester line, and exits with the next code of test-exits.txt in the repository's
-# root (three folders up from its own), the last code repeating.
+# Three folders up from its own is the copy's root, where the exit codes wait; the last code repeats.
 function Get-FakeTestCommandText {
     return @'
 #Requires -Version 7.0
@@ -132,8 +79,7 @@ exit $code
 '@
 }
 
-# The key of a starting repository: its files (paths and contents), its branch, whether
-# this repository's own files are in it, and of which commit ('' for those on disk). The exit codes are not part of it.
+# The exit codes are not part of the key: they wait outside the working tree.
 function Get-FakeRepoKey {
     param([hashtable]$Files, [string]$Branch, [switch]$Template, [string]$TemplateCommit = '')
     $text = [System.Text.StringBuilder]::new()
@@ -147,10 +93,6 @@ function Get-FakeRepoKey {
     return [System.Convert]::ToHexString($hash).Substring(0, 16).ToLowerInvariant()
 }
 
-# The original of a starting repository, built on its first use in this process — a
-# working tree with the files (and the stand-in) committed on -Branch, pushed to a bare
-# remote beside it — and its folder on every later use. The first original of a process
-# registers the exit hook that removes them all.
 function Get-FakeRepoOriginal {
     param([hashtable]$Files, [string]$Branch, [switch]$Template, [string]$TemplateCommit = '')
     if ($null -eq $global:FakeRepoOriginals) {
@@ -159,7 +101,7 @@ function Get-FakeRepoOriginal {
         Remove-Item -LiteralPath $parent -Recurse -Force -ErrorAction SilentlyContinue
         $global:FakeRepoOriginals = @{}
         $global:FakeRepoOriginalsRoot = $parent
-        # The folder is written into the action's text: an exit action sees no $Event data.
+        # An exit action sees no $Event data, so the folder is written into its text.
         # It may only use the Core and Utility cmdlets, so .NET deletes the folder.
         $action = @'
 try {
@@ -199,8 +141,7 @@ try {
     }
     & $git $remote @('init', '--quiet', '--bare', '-b', $Branch)
     & $git $work @('init', '--quiet', '-b', $Branch)
-    # Both repositories get an identity: the fake GitHub's squash merge runs
-    # `git commit-tree` in the bare remote, and a runner may have no global identity.
+    # The fake GitHub's squash merge runs `git commit-tree` in the bare remote, and a runner may have no global identity.
     foreach ($dir in @($work, $remote)) {
         & $git $dir @('config', 'user.name', 'Journey')
         & $git $dir @('config', 'user.email', 'journey@example.invalid')
@@ -221,7 +162,6 @@ try {
     return $root
 }
 
-# Copies the folder -From, everything in it (git's own folder included), to -To.
 function Copy-FakeRepoTree {
     param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$To)
     $null = [System.IO.Directory]::CreateDirectory($To)
@@ -234,14 +174,7 @@ function Copy-FakeRepoTree {
     }
 }
 
-# Runs the stand-in for the full test command inside the test's own process, for the
-# current Pester block: the implement stage's `pwsh -NoProfile -File
-# .github/orchestrator/test.ps1` runs the committed stand-in of the working tree it is
-# in with the call operator, its output returned and its exit code in $LASTEXITCODE.
-# Any other pwsh call starts the real process, and so does that one once
-# $global:FakeTestCommandInProcess is false (a later Start-Journey -RealTestProcess in the
-# same Pester block). $global:FakeTestCommandRuns counts the runs, and
-# $global:FakeTestCommandWithheld holds each withheld secret a run found in its environment.
+# A call with $global:FakeTestCommandInProcess false starts the real process (Start-Journey -RealTestProcess).
 function Install-FakeTestCommand {
     $global:FakeTestCommandInProcess = $true
     $global:FakeTestCommandWithheld  = [System.Collections.Generic.List[string]]::new()
@@ -258,10 +191,7 @@ function Install-FakeTestCommand {
     }
 }
 
-# Pushes one commit to -Branch on the remote, made in a clone of its own so the
-# orchestrator's working tree is not touched: -Change, given the clone's folder, edits the
-# files. A branch the remote does not have starts from the default branch. Returns the new
-# commit's sha.
+# From a clone of its own, so the orchestrator's working tree is not touched. A new branch starts from the default branch.
 function Push-CloneCommit {
     param(
         [Parameter(Mandatory)]$Repo,
@@ -295,8 +225,7 @@ function Push-CloneCommit {
     }
 }
 
-# Pushes one commit to -Branch on the remote — someone else's work. -Files
-# @{ path = content } ($null content deletes the file). Returns the new commit's sha.
+# $null content deletes the file.
 function Push-RemoteCommit {
     param(
         [Parameter(Mandatory)]$Repo,
@@ -315,10 +244,7 @@ function Push-RemoteCommit {
     }
 }
 
-# Pushes this repository's files, as they are on disk, to -Branch on the remote as one
-# commit that replaces the branch's whole tree, so a file deleted here is deleted there.
-# -Line is added to the file -AppendTo, so the commit always changes something. Returns
-# the new commit's sha.
+# Replaces the branch's whole tree, so a file deleted here is deleted there; -Line makes sure the commit changes something.
 function Push-RepositoryFiles {
     param(
         [Parameter(Mandatory)]$Repo,
@@ -335,9 +261,7 @@ function Push-RepositoryFiles {
     }
 }
 
-# Writes this repository's files into the folder -Into, over what it holds: the ones git
-# tracks or would add, as they are on disk — or, with -Commit, the files of that commit,
-# read through an index of their own so nothing in this repository's clone changes.
+# A commit's files are read through an index of their own, so nothing in this repository's clone changes.
 function Write-RepositoryFiles {
     param([Parameter(Mandatory)][string]$Into, [string]$Commit = '')
     $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
@@ -367,17 +291,13 @@ function Write-RepositoryFiles {
     }
 }
 
-# Copies this repository's files (Write-RepositoryFiles; -Commit: those of that commit)
-# into the journey's working tree over what it holds (the stand-in test command included),
-# and commits them: the files GitHub copies into a repository created from the template.
-# Returns the commit's sha.
+# Over what the tree holds, the stand-in test command included.
 function Copy-RepositoryFiles {
     param([Parameter(Mandatory)]$Repo, [string]$Message = 'chore: created from the template', [string]$Commit = '')
     Write-RepositoryFiles -Into $Repo.Work -Commit $Commit
     return Save-FakeRepoWork -Repo $Repo -Message $Message
 }
 
-# Commits everything in the journey's working tree; returns the commit's sha.
 function Save-FakeRepoWork {
     param([Parameter(Mandatory)]$Repo, [string]$Message = 'chore: change')
     $null = & git -C $Repo.Work add -A 2>&1
@@ -386,9 +306,7 @@ function Save-FakeRepoWork {
     return "$(& git -C $Repo.Work rev-parse HEAD)".Trim()
 }
 
-# A bare repository at -Into holding -Branch of the bare repository -From as one commit
-# with no parent: what GitHub makes when it creates a repository from a template.
-# Returns its path.
+# One commit with no parent, as GitHub makes when it creates a repository from a template.
 function New-GeneratedRemote {
     param([Parameter(Mandatory)][string]$From, [Parameter(Mandatory)][string]$Branch, [Parameter(Mandatory)][string]$Into)
     $git = {
@@ -407,22 +325,19 @@ function New-GeneratedRemote {
     return $Into
 }
 
-# Fetches every branch of the remote into the working tree (pruning deleted ones), as
-# a workflow job's full checkout (fetch-depth 0) has them before it calls the module.
+# As a workflow job's full checkout (fetch-depth 0) has the branches before it calls the module.
 function Sync-FakeRepo {
     param([Parameter(Mandatory)]$Repo)
     $out = & git -C $Repo.Work fetch --quiet --prune origin '+refs/heads/*:refs/remotes/origin/*' 2>&1
     if ($LASTEXITCODE -ne 0) { throw "git fetch in the working tree failed: $($out | Out-String)" }
 }
 
-# The tip commit of -Branch on the remote ($null when the remote has no such branch).
 function Get-RemoteHead {
     param([Parameter(Mandatory)]$Repo, [Parameter(Mandatory)][string]$Branch)
     $sha = @(git --git-dir $Repo.Remote for-each-ref --format='%(objectname)' "refs/heads/$Branch" 2>$null)
     return $sha | Select-Object -First 1
 }
 
-# The content of one file on -Branch of the remote ($null when it has no such file).
 function Get-RemoteFileContent {
     param([Parameter(Mandatory)]$Repo, [Parameter(Mandatory)][string]$Branch, [Parameter(Mandatory)][string]$Path)
     $out = @(git --git-dir $Repo.Remote show "refs/heads/${Branch}:$Path" 2>$null)
@@ -432,30 +347,23 @@ function Get-RemoteFileContent {
     return ($out -join "`n")
 }
 
-# Branch names on the remote.
 function Get-RemoteBranches {
     param([Parameter(Mandatory)]$Repo)
     return @(git --git-dir $Repo.Remote for-each-ref --format='%(refname:short)' refs/heads/ 2>$null)
 }
 
-# Subjects of the commits on -Branch that the default branch does not have, newest first.
 function Get-RemoteCommits {
     param([Parameter(Mandatory)]$Repo, [Parameter(Mandatory)][string]$Branch)
     return @(git --git-dir $Repo.Remote log --format=%s "refs/heads/$($Repo.Branch)..refs/heads/$Branch" 2>$null)
 }
 
-# Files -Branch changes against the default branch on the remote.
 function Get-RemoteFiles {
     param([Parameter(Mandatory)]$Repo, [Parameter(Mandatory)][string]$Branch)
     return @(git --git-dir $Repo.Remote diff --name-only "refs/heads/$($Repo.Branch)...refs/heads/$Branch" 2>$null)
 }
 
 # ── A repository for one check ────────────────────────────────────────────────
-# The check tables (tests/decisions/Check*.Tests.ps1) run a validator of .github/checks/
-# on a temporary repository of their own: the check is copied into it (a check finds the
-# repository from its own location), -Files are written — one or more @{ path = content }
-# tables, a later one overriding an earlier — and the tree is committed once (-NoGit
-# leaves it without git). Returns the repository's root; Remove-CheckRepo deletes it.
+# The check is copied in because it finds the repository from its own location. A later -Files table overrides an earlier one.
 function New-CheckRepo {
     param([Parameter(Mandatory)][string]$Check, [hashtable[]]$Files = @(), [switch]$NoGit)
     $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
@@ -472,7 +380,7 @@ function New-CheckRepo {
     return $root
 }
 
-# Writes -Files (@{ path = content }, $null deletes) into the check's repository.
+# $null content deletes the file.
 function Set-CheckFiles {
     param([Parameter(Mandatory)][string]$Root, [hashtable]$Files = @{})
     foreach ($path in $Files.Keys) {
@@ -483,7 +391,6 @@ function Set-CheckFiles {
     }
 }
 
-# Writes -Files and commits everything; returns the commit's sha.
 function Add-CheckCommit {
     param([Parameter(Mandatory)][string]$Root, [hashtable]$Files = @{}, [string]$Message = 'change')
     Set-CheckFiles -Root $Root -Files $Files
@@ -493,7 +400,6 @@ function Add-CheckCommit {
     return "$(& git -C $Root rev-parse HEAD)".Trim()
 }
 
-# Runs the check in its repository, in-process: { Exit; Lines; Output }.
 function Invoke-CheckScript {
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Check, [hashtable]$Arguments = @{})
     Push-Location -LiteralPath $Root

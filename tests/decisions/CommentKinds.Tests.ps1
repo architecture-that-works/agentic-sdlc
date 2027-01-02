@@ -1,27 +1,13 @@
 #Requires -Version 7.0
 <#
-    Decision table — the kinds of comment on an issue, and the secrets an orchestrator comment
-    never shows. A comment is orchestrator history (a 🤖 signal by the orchestrator: its
-    GitHub App, or a trusted author running it by hand), an owner comment (anything else
-    by a person with write access, passed to every agent prompt), or neither (a · noise
-    line, any bot that is not the App, or anyone without write access, whatever it starts
-    with). Each row seeds one comment on the fake GitHub (Start-Journey -NoRepo: no git
-    repository) and calls the two decisions in the module's scope — Get-SignalComments,
-    the agent prompts' SIGNAL HISTORY, and Get-OwnerComments, their OWNER COMMENTS — and
-    asserts which of them holds it. The second table runs as a workflow does, signed in
-    as the App. The Build journey's merged case carries an owner comment and a forged 🤖
-    one to the review's prompt end to end, and asserts every comment of a round starts
-    with 🤖 or ·.
-
-    Then the masking: a comment the orchestrator posts (Add-Comment) never carries the
-    value of a secret in Secrets (GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN, the App's private key).
+    Which comments are orchestrator history, which are the owner's and which are neither, and the secrets no comment shows.
+    A row seeds one comment on the fake GitHub; the second table runs as a workflow does, signed in as the App.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
 
-    # Where the comment -Body on issue -Number lands: 'signal history', 'owner comments',
-    # 'neither', or 'both' (which no row expects).
+    # No row expects 'both'.
     function Get-CommentKind {
         param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Body)
         $read = InModuleScope Orchestrator -Parameters @{ Number = $Number } { param($Number)
@@ -56,7 +42,6 @@ Describe 'Decision: a comment on the issue' {
 }
 
 Describe 'Decision: a comment on the issue, when the orchestrator signs in as its App' {
-    # A workflow run: the token step named the App, and the orchestrator writes as it.
     BeforeEach {
         $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -NoRepo
         $env:GH_APP_SLUG = 'acme-orchestrator'

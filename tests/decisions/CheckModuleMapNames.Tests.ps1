@@ -1,9 +1,6 @@
 #Requires -Version 7.0
 <#
-    Decision table — check-module-map-names.ps1: a Module Map row in TEMPLATE.md or CONTEXT.md
-    names its paths and each file's purpose, never a function. Each row writes both documents
-    into a temporary repository, runs the check, and asserts its exit code and the violations
-    it prints.
+    check-module-map-names.ps1: a Module Map row names its paths and each file's purpose, never a function.
 #>
 
 BeforeAll {

@@ -1,17 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision tables — a build that outlasted its sign-in (#665): whether the drain asks
-    GitHub about the first sign-in (Test-SaveProbeDue) and whether it saves the work
-    (Get-SaveVerdict), what follows a save (Get-SaveRestart, the recovery pass's counter and
-    MaxReconcile), the save's two comments (Format-SaveComment, Format-SaveGiveUpComment),
-    the review's approval record (New-ApprovalRecordState, Get-ApprovalRemoval,
-    Get-ApprovalNeedsOwner, Get-ApprovalFollowUps), how ship's wait for the
-    required checks takes a failed read (Get-ShipCheckVerdict on the fake gh),
-    how GitHub's answer to the first token is read (Get-HttpStatus, Get-SignInProbeVerdict,
-    and the probe Test-SignInRefused on the fake gh), and how the run's unpushed work is
-    found in git (Format-BranchSwitchStashMessage, Select-BranchSwitchStash,
-    Select-IssueBranch, Test-UnsavedWork) and pushed with the second token
-    (Get-GitCredentialConfig). One row per input; pure decisions run in the module's scope.
+    A build that outlasted its sign-in (#665): whether the drain saves its work, what follows a save, how GitHub's answer to the
+    first token is read, and how the unpushed work is found in git and pushed.
 #>
 
 BeforeAll {

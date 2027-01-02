@@ -1,32 +1,12 @@
 #Requires -Version 7.0
 <#
-    Decision table — a GitHub read that fails is never taken for an answer (#635), and a
-    write that fails never passes as saved (#645). The author read (Test-TrustedAuthor),
-    the one issue reader every stage shares (Read-Issue, over REST), the body reader on top
-    of it (Read-IssueBody), the carrier read on top of that (Get-IssueState), the start
-    rule's state read (Test-RunMayStart), the comment-list read (Read-IssueComments), the label read (Get-IssueLabel),
-    the close read (Get-IssueClose), the dependency-summary read (Get-IssueDependencySummary)
-    a split parent's child read (Get-SplitChild, through Close-SplitParent, #656), ship's
-    changed-files read (Get-PRPath, #708), its read of a file at a ref (Read-RepositoryFile, #743,
-    where a 404 is an absent file) and the review's patch read (Read-PRPatch, #713)
-    each go through Invoke-GhRead: Invoke-GhRetry's attempts and back-off, then read_failed when the
-    last attempt still exits non-zero — the step in plain words, the attempts made and
-    gh's last output verbatim. A read that succeeds decides as before: an untrusted author
-    is $false, a body with no AGENT-STATE block the default (unrefined) carrier, a block
-    that is not JSON $null, an issue with no labels @(), an issue that serves no dependency summary $null. The body write (Write-IssueBody)
-    a required comment (Add-Comment -Required) and a label added or removed (Set-IssueLabel)
-    go through Invoke-GhWrite: the same retries, then write_failed — a removal answered 404
-    is done; any other comment is retried and then only logged. A hand-over to the owner
-    (Submit-OwnerHandover, #655) whose message cannot be posted leaves the label where it was.
-
-    Each row runs the read in the module's scope on the one fake gh, its failures scripted
-    with Set-FakeGhFailure; the back-off is recorded in Sleeps, never waited.
+    A GitHub read that fails is never taken for an answer (#635), and a write that fails never passes as saved (#645).
+    Each row fails one call on the fake `gh`; the back-off is recorded, never waited.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
 
-    # The command line of each read, as the fake gh records it, for Set-FakeGhFailure.
     $script:ReadMatch = @{
         author   = 'issues/30 --jq .*association'
         issue    = 'issues/30 --jq .*title'
@@ -43,19 +23,17 @@ BeforeAll {
         file     = 'contents/docs/greet\.md\?ref=feature'
     }
 
-    # Split issue 30 into child 31, still open: the carrier records the child (#523).
+    # The carrier records the child (#523).
     function Add-SplitChild {
         (Get-FakeIssue 30).Body = New-PlannedIssueBody -Number 30 -State @{ children = @(31) }
         Add-FakeIssue -Number 31 -Title 'Greet in Welsh' -Body (New-PlannedIssueBody -Number 31)
     }
 
-    # Pull request 34, whose branch changes two files.
     function Add-ChangedFiles {
         $null = Push-RemoteCommit -Repo $script:repo -Branch 'feature/30-greet-visitor' -Files @{ 'docs/greet.md' = "# Greet`n"; 'CONTEXT.md' = "# Greet`n" }
         Add-FakePullRequest -Number 34 -Head 'feature/30-greet-visitor'
     }
 
-    # Runs read -Read on issue 30 in the module's scope: what it returned, or the error it raised.
     function Invoke-Read {
         param([Parameter(Mandatory)][string]$Read)
         return InModuleScope Orchestrator -Parameters @{ Read = $Read } {
@@ -155,7 +133,7 @@ Describe 'Decision: a GitHub read that fails' {
         @{ Read = 'issue';  Step = 'read issue #30' }
         @{ Read = 'body';   Step = 'read issue #30 (body: test)' }
         @{ Read = 'state';  Step = 'read issue #30 (body: state)' }
-        # The start rule's state read: a failed read never passes a closed issue as open (#645).
+        # A failed read never passes a closed issue as open (#645).
         @{ Read = 'start';  Step = 'read issue #30 (start rule)' }
         @{ Read = 'comments'; Step = 'read the comments on issue #30' }
         @{ Read = 'labels'; Step = 'read the labels of issue #30' }

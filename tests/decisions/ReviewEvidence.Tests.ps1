@@ -1,18 +1,14 @@
 #Requires -Version 7.0
 <#
-    Decision tables — what the review is given beside the patch (lib/ReviewEvidence.ps1,
-    #742): which removed tests and added silenced checks the weakened-test list holds
-    (Get-WeakenedTests), which application tests a patch adds or edits
-    (Get-ChangedAppTests), and which of them pass on the old code by the run's report
-    (Get-OldCodePasses, Get-OldCodeRunVerdict). One row per class of input. The real run on
-    the old code is the Build journey's.
+    What the review is given beside the patch (#742): the weakened tests, the changed application tests, and which of those also
+    pass on the old code. The real run on the old code is the Build journey's.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
     $script:module = Get-Module Orchestrator
 
-    # One file's patch: its lines as `git diff` prints them, in one hunk from line 1.
+    # In one hunk, from line 1.
     function New-FilePatch {
         param([string]$Path, [string[]]$Lines, [string]$NewPath = $Path)
         $old = @($Lines | Where-Object { $_ -notlike '+*' }).Count
@@ -77,7 +73,7 @@ Describe 'Decision: the application tests a patch changes' {
         @{ Case = 'a whole test removed between two others';      Hunk = '@@ -8,3 +7,0 @@', '-', '-def test_gone():', '-    pass'; Expect = @() }
         @{ Case = 'a module constant';                            Hunk = '@@ -3 +3 @@', '-LIMIT = 2', '+LIMIT = 3';        Expect = @() }
     ) {
-        # A hunk without context, as `git diff -U0` numbers it: a pure removal names the line before it.
+        # `git diff -U0` numbers a pure removal by the line before it.
         $lines = @($Hunk)
         if ($lines[0] -match '\+(\d+),0 @@') { $lines[0] = $lines[0] -replace '\+(\d+),0', "+$([int]$Matches[1] + 1),0" }
         $patch = @('diff --git a/tests/app/test_x.py b/tests/app/test_x.py', '--- a/tests/app/test_x.py', '+++ b/tests/app/test_x.py') + $lines -join "`n"

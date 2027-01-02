@@ -1,12 +1,7 @@
 #Requires -Version 7.0
 <#
-    Decision table — the drain's failure comment (#630): a GitHub call of the drain ran
-    out of attempts. Format-DrainFailureComment names the step in plain words and the
-    attempts made, and quotes gh's last output verbatim in the shared error block
-    (Format-ErrorBlock, #467), under the operational-warning prefix 🤖⚠️ — never 🤖❌,
-    which Restart-FailedIssue reads as a failed build's notes.
-
-    Each row calls the decision in the module's scope; the Recovery journey posts it.
+    The comment when a GitHub call of the drain ran out of attempts (#630). Its prefix is 🤖⚠️, never 🤖❌, which Restart-FailedIssue
+    reads as a failed build's notes.
 #>
 
 BeforeAll {

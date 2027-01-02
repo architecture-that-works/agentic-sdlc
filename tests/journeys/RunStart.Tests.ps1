@@ -1,21 +1,12 @@
 #Requires -Version 7.0
 <#
-    Run-start journeys — the orchestrator's door (#424). Whether a refine or an implement run
-    may start is read from StartsRun in $StateLabels, before the engine is asked, the
-    lock is taken or a label is set. A run that may not start stops there and changes
-    nothing; a refine run that finds agent:failed re-enters the issue once instead.
-
-    Each journey enters through Invoke-Orchestration the way the real run enters it: an
-    implement run with -From implement (the agent:backlog label event, a stage=implement
-    dispatch, a run on a person's machine), a refine run with -From refine (an issue
-    event, a stage=refine dispatch, the backfill).
+    Run-start journeys (#424) — whether a run may start is read from StartsRun in $StateLabels, before the engine is asked, the
+    lock is taken or a label is set. They enter through Invoke-Orchestration -From implement | refine.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot 'Journey.ps1')
 
-    # What the owner can see of an issue, and what the run did: its label, body and
-    # comments, the label transitions and dispatches, and the engine calls.
     function Get-IssueSnapshot {
         param([int]$Number)
         return [pscustomobject]@{
@@ -28,7 +19,6 @@ BeforeAll {
         }
     }
 
-    # Asserts the run changed nothing on issue -Number since -Before, and called no model.
     function Assert-Unchanged {
         param([int]$Number, $Before, [int]$NewComments = 0)
         $after = Get-IssueSnapshot $Number
@@ -52,7 +42,6 @@ Describe 'Run-start journey' {
         Add-FakeIssue -Number 83 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 83 -Unplanned -State @{ open_questions = $open }) -Labels @('human:decision')
         Add-FakeComment -Issue 83 -Body '1A'
         $before = Get-IssueSnapshot 83
-        # The owner's reply reaches the comment router; GitHub fails the issue read every time.
         Set-FakeGhFailure -Match 'issues/83 --jq .*title' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
 
         { Invoke-Orchestration -IssueNumber 83 -From comment } | Should -Throw '*Could not read issue #83 (run start) after 3 attempts:*HTTP 502*'
@@ -72,7 +61,6 @@ Describe 'Run-start journey' {
         Get-FakeStateLabel 80 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 80)
         $before = Get-IssueSnapshot 80
 
-        # A stage=implement dispatch by hand, or a run on a person's machine.
         $started = Invoke-Orchestration -IssueNumber 80 -From implement
 
         $started | Should -BeFalse
@@ -125,17 +113,13 @@ Describe 'Run-start journey' {
         Add-FakeIssue -Number 83 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 83 -Unplanned -State $failed) -Labels @('agent:failed')
         Add-FakeComment -Issue 83 -Body "🤖❌ Refine failed after 3 attempts at plan — needs you.`n``````text`nPlan returned no paths to modify.`n``````"
 
-        # A stage=refine dispatch by hand on the failed issue.
         $null = Invoke-Orchestration -IssueNumber 83 -From refine
 
-        # Re-entered through Restart-Issue: the label is cleared and refine is dispatched.
         Get-FakeStateLabel 83 | Should -BeNullOrEmpty -Because (Get-JourneyStory 83)
         $dispatch = @(Get-FakeDispatches)
         $dispatch.Count | Should -Be 1
         $dispatch[0].Stage | Should -Be 'refine'
         $dispatch[0].Issue | Should -Be 83
-        # Recorded as a re-entry from agent:failed, in the carrier and in a signal comment,
-        # with the error notes the new refine reads in the issue body.
         $reentry = @((Get-CarrierState 83).transitions | Where-Object { $_.PSObject.Properties['reason'] -and $_.reason -eq 'refine from agent:failed' })
         $reentry.Count | Should -Be 1
         $reentry[0].notes | Should -Match 'Plan returned no paths to modify\.'
@@ -143,8 +127,7 @@ Describe 'Run-start journey' {
         $headings = @(Get-FakeCommentHeadings 83)
         $headings[-2] | Should -BeLike '🤖🔁 Refine triggered from agent:failed*'
         $headings[-1] | Should -Be '· restarting refine (refine from agent:failed)'
-        # The notes hold the 🤖❌ comment's own code block, so the notes' block is fenced
-        # with more backticks than any run inside it, and stays one block to its end.
+        # The comment holds a code block of its own, so the notes need a fence with more backticks than any run inside.
         $reentryBody = @(Get-FakeComments 83)[-2].Body
         $reentryBody -match '(?s)(?<fence>`{3,})text\n(?<notes>.*)\n\k<fence>$' | Should -BeTrue -Because $reentryBody
         $fence = $Matches['fence']
@@ -161,7 +144,6 @@ Describe 'Run-start journey' {
         Add-FakeIssue -Number 85 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 85 -State $failed) -Labels @('agent:failed') -State 'CLOSED'
         $before = Get-IssueSnapshot 85
 
-        # A stage=refine dispatch by hand on the closed, failed issue.
         $started = Invoke-Orchestration -IssueNumber 85 -From refine
 
         $started | Should -BeFalse

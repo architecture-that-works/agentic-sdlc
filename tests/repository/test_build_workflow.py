@@ -1,9 +1,5 @@
 """Guards for .github/workflows/build.yml — the image is built on a release or by hand.
-
-They also guard the registry sign-in: a plain `docker login` inside the gated push
-step, fed the token through stdin, so build-only runs never touch the token.
-
-Static text checks (no YAML library) so they run in every project.
+A build-only run never touches the registry token.
 """
 
 from pathlib import Path

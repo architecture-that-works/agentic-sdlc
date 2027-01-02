@@ -1,17 +1,13 @@
 #Requires -Version 7.0
 <#
-    Decision table — the dependency audit's decision (.github/orchestrator/AuditDecision.ps1,
-    dot-sourced by audit.ps1): reading the accepted-advisories list, reading pip-audit's
-    `--format json` report, and which findings and entries fail the audit. Each row hands the
-    pure functions in-memory input: the lines of a list, the text of a stored report, today's
-    date. The decision is not in the module, so the table needs neither the module nor the fakes.
+    Which findings and accepted advisories fail the dependency audit (.github/orchestrator/AuditDecision.ps1).
+    The decision is not in the module, so the table needs neither the module nor the fakes.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../../.github/orchestrator/AuditDecision.ps1')
 
-    # A stored pip-audit 2.10 report: one pillow finding with no fixed release, a clean
-    # dependency, and one pip-audit could not audit.
+    # From pip-audit 2.10: pillow's finding has no fixed release, and one dependency could not be audited.
     $script:Report = @'
 {"dependencies": [
   {"name": "agentic-sdlc", "skip_reason": "Dependency not found on PyPI and could not be audited"},

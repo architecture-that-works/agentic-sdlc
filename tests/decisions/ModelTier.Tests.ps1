@@ -1,25 +1,12 @@
 #Requires -Version 7.0
 <#
-    Decision table — which model a task runs on: the task's tier (TaskTiers), then that
-    tier's model in the row of the engine the Engine setting names (Engines), and the
-    missing value that stops a run, naming the key to fill, instead of falling back to
-    another model. Each row starts the engine call for one task against the stand-in CLI
-    (tests/fakes/Cli.ps1) and asserts the model it was started with, or the error.
-
-    The expected model is read from the engine settings table (lib/EngineConfig.ps1) — the one place
-    it is written — never copied here.
-
-    Then: the estimate on the board chooses the implement task (ImplementLarge from
-    ImplementLargeFrom story points, ImplementSmall below it and with no estimate): each
-    row calls the decision, Get-ImplementTask, in the module's scope on the estimate. The
-    Build journey's merged case carries a board estimate to ImplementLarge end to end.
+    Which model a task runs on, by its tier and the configured engine, and which implement task an estimate chooses.
+    The expected model is read from lib/EngineConfig.ps1, never copied here; a missing value stops the run.
 #>
 
 BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
 
-    # Runs -Body with the engine setting -Name changed by -Change (a scriptblock over a
-    # copy), then puts the setting back.
     function Use-ChangedSetting {
         param([string]$Name, [scriptblock]$Change, [scriptblock]$Body)
         $saved = Get-EngineSetting -Name $Name
@@ -44,7 +31,7 @@ Describe 'Decision: the model of a task' {
         Stop-Journey $script:repo
     }
 
-    # One row over every task of TaskTiers: the task list is read from the engine settings table.
+    # One row over every task, so a new one is covered: the list is read from the settings table.
     It 'every task runs on its tier''s model' {
         $engine = Get-EngineSetting -Name Engine
         $tiers  = Get-EngineSetting -Name TaskTiers
@@ -104,8 +91,7 @@ Describe 'Decision: the engine the Engine setting names' {
     It 'an Engine with no adapter in engines/ stops the module at import, naming the setting' {
         $copy = Join-Path ([System.IO.Path]::GetTempPath()) "engine-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         try {
-            # The module beside the files it reads at import, as in a repository: the list of
-            # approved documentation sites and the stage schemas under .agents/skills/.
+            # The module reads these files at import.
             $github = Join-Path $copy '.github'
             $null = New-Item -ItemType Directory -Path $github
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../../.github/orchestrator') -Destination $github -Recurse
