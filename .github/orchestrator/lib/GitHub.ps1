@@ -255,6 +255,16 @@ function Set-PlanningState {
     Write-IssueBody -IssueNumber $IssueNumber -Body $newBody -What 'planning state'
 }
 
+# An unreadable record, or a -Change that gives nothing, saves and returns nothing: each caller has its own answer to that (#774).
+function Edit-IssueState {
+    param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][scriptblock]$Change)
+    $state = Get-IssueState -IssueNumber $IssueNumber
+    if ($state) { $state = & $Change $state }
+    if (-not $state) { return }
+    Set-PlanningState -IssueNumber $IssueNumber -State $state
+    return $state
+}
+
 # Decision: is the issue ready to be built — refined, architected and planned, with nothing open?
 # A parent split into child issues (its carrier records `children`, #523) never is: its
 # children are built, so no path — the refine run's gate, Set-AgentState's backlog gate,
@@ -341,8 +351,6 @@ function Update-PlanningReadiness {
     return $state
 }
 
-# Marks a pre-backlog stage (refine|architect|plan) complete in the issue-carried
-# state (Update-PlanningReadiness). Used by Invoke-Refine and the architect/plan stubs.
 function Set-PlanningReadiness {
     param(
         [Parameter(Mandatory)][int]$IssueNumber,
@@ -350,14 +358,12 @@ function Set-PlanningReadiness {
         [string]$StageLabel,
         [string]$PopulatedBy
     )
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($null -eq $state) {
-        Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — skipping readiness update." -Color Yellow
-        return
+    $saved = Edit-IssueState -IssueNumber $IssueNumber -Change {
+        param($State)
+        Update-PlanningReadiness -State $State -IssueNumber $IssueNumber -Stage $Stage -StageLabel $StageLabel `
+            -PopulatedBy $PopulatedBy -Now (Get-Date) -Runtime (Get-RuntimeName)
     }
-    $state = Update-PlanningReadiness -State $state -IssueNumber $IssueNumber -Stage $Stage -StageLabel $StageLabel `
-        -PopulatedBy $PopulatedBy -Now (Get-Date) -Runtime (Get-RuntimeName)
-    Set-PlanningState -IssueNumber $IssueNumber -State $state
+    if (-not $saved) { Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — skipping readiness update." -Color Yellow }
 }
 
 # Decision: the carrier with refine's questioning merged in, as a copy. Open questions are
@@ -373,21 +379,14 @@ function Merge-PlanningQuestions {
     return $state
 }
 
-# Merges refine's questioning's open_questions[] and decided_questions[] into
-# the issue-carried planning state (Merge-PlanningQuestions).
 function Set-PlanningQuestions {
     param(
         [Parameter(Mandatory)][int]$IssueNumber,
         [pscustomobject[]]$Open    = @(),
         [pscustomobject[]]$Decided = @()
     )
-
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($null -eq $state) {
-        Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — skipping question merge." -Color Yellow
-        return
-    }
-    Set-PlanningState -IssueNumber $IssueNumber -State (Merge-PlanningQuestions -State $state -Open $Open -Decided $Decided)
+    $saved = Edit-IssueState -IssueNumber $IssueNumber -Change { param($State) Merge-PlanningQuestions -State $State -Open $Open -Decided $Decided }
+    if (-not $saved) { Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — skipping question merge." -Color Yellow }
 }
 
 # ── Agent Brief writer (refine's questioning output → issue body) ────────────
@@ -1022,13 +1021,13 @@ function Add-ImplementAttempt {
         [string]$Commands         = '',
         [string]$Procedure        = ''
     )
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($null -eq $state) { return }
-    $entry = New-AttemptEntry -Stage $Stage -Reason $Reason -Attempt $Attempt -Max $Max -Now (Get-Date) `
-        -Note $Note -Commands $Commands -Procedure $Procedure
-    $state = Update-AttemptHistory -State $state -Entry $entry -Attempt $Attempt -KeptCount $KeptCount
-    Set-PlanningState -IssueNumber $IssueNumber -State $state
-    Set-AttemptsSection -IssueNumber $IssueNumber -State $state -Max $Max
+    $saved = Edit-IssueState -IssueNumber $IssueNumber -Change {
+        param($State)
+        $entry = New-AttemptEntry -Stage $Stage -Reason $Reason -Attempt $Attempt -Max $Max -Now (Get-Date) `
+            -Note $Note -Commands $Commands -Procedure $Procedure
+        Update-AttemptHistory -State $State -Entry $entry -Attempt $Attempt -KeptCount $KeptCount
+    }
+    if ($saved) { Set-AttemptsSection -IssueNumber $IssueNumber -State $saved -Max $Max }
 }
 
 # The form an attempt record stores its reason in (a decision): whitespace collapsed,
@@ -1074,13 +1073,10 @@ function Get-AttemptReset {
     return $state
 }
 
-# Starts a new round: after success, or when the owner asks for a retry (Get-AttemptReset).
 function Reset-AttemptCount {
     param([Parameter(Mandatory)][int]$IssueNumber)
-    $state = Get-AttemptReset -State (Get-IssueState -IssueNumber $IssueNumber)
-    if ($null -eq $state) { return }
-    Set-PlanningState -IssueNumber $IssueNumber -State $state
-    Set-AttemptsSection -IssueNumber $IssueNumber -State $state
+    $saved = Edit-IssueState -IssueNumber $IssueNumber -Change { param($State) Get-AttemptReset -State $State }
+    if ($saved) { Set-AttemptsSection -IssueNumber $IssueNumber -State $saved }
 }
 
 # Decision: the Attempts status line for -Count failed attempts this round, of -Max (0: unknown).
@@ -1156,10 +1152,7 @@ function Format-PauseComment {
 
 function Suspend-ForUsageLimit {
     param([Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][datetime]$Until)
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($state) {
-        Set-PlanningState -IssueNumber $IssueNumber -State (Update-PauseUntil -State $state -Until $Until.ToUniversalTime().ToString('o'))
-    }
+    $null = Edit-IssueState -IssueNumber $IssueNumber -Change { param($State) Update-PauseUntil -State $State -Until $Until.ToUniversalTime().ToString('o') }
     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:paused'
     Add-Comment -Number $IssueNumber -Body (Format-PauseComment -Until $Until)
     Write-Log "⏳ Issue #$IssueNumber paused until $($Until.ToString('o'))." -Color Yellow
@@ -1365,18 +1358,11 @@ function Update-ApprovalHold {
     return $state
 }
 
-# The one setter for every state label: the agent:* states and the two human:*
-# holds. An issue carries exactly one of them (#225) — setting one replaces whichever
-# the issue has, other labels are untouched, and the board lane follows. An owner's
-# human:approval is a merge-hold request: when a later state replaces the label, the
-# request moves into the carrier (approval_required) so ship still holds the PR.
-# What the transition is, is Get-StateTransition's answer.
+# The one setter for every state label: an issue carries exactly one (#225).
 function Set-AgentState {
     param([int]$IssueNumber, [string]$Label)
 
-    # The board option id is resolved here, not stored in the table: the KANBAN_OPT_*
-    # ids are repository variables, and freezing them into the table at load time made
-    # every lane move a no-op whenever they were set after the module loaded.
+    # Resolved on every call: the KANBAN_OPT_* variables may be set after the module loaded.
     $laneName = Get-StateLane -Label $Label
     $laneId   = if ($laneName) { Get-LaneOptionId -LaneName $laneName } else { '' }
 
@@ -1387,8 +1373,7 @@ function Set-AgentState {
         }
     }
 
-    # Read the labels via REST (Get-IssueLabel), not the GraphQL `gh issue view`.
-    # Hot path — runs on every transition.
+    # Over REST, not the GraphQL `gh issue view`: this runs on every transition.
     $current    = @(Select-StateLabels -Labels @(Get-IssueLabel -IssueNumber $IssueNumber))
     $transition = Get-StateTransition -Label $Label -Current $current
 
@@ -1398,10 +1383,8 @@ function Set-AgentState {
     }
     if ($transition.Kind -eq 'not-allowed') { throw $transition.Message }
 
-    if ($transition.CarryHold) {
-        $state = Get-IssueState -IssueNumber $IssueNumber
-        if ($state) { Set-PlanningState -IssueNumber $IssueNumber -State (Update-ApprovalHold -State $state) }
-    }
+    # The owner's human:approval asks for a hold, which ship must still see once the label is replaced.
+    if ($transition.CarryHold) { $null = Edit-IssueState -IssueNumber $IssueNumber -Change { param($State) Update-ApprovalHold -State $State } }
     foreach ($old in @($transition.Remove)) { Set-IssueLabel -Number $IssueNumber -Remove $old }
     if ($transition.Add) { Set-IssueLabel -Number $IssueNumber -Add $transition.Add }
 
@@ -1905,12 +1888,6 @@ function Get-FeatureBranchPath {
     return 'create'
 }
 
-# Decision: the work tree has leftover changes — `git status --porcelain` printed something.
-function Test-WorkTreeDirty {
-    param([object]$Porcelain)
-    return [bool]$Porcelain
-}
-
 function New-FeatureBranch {
     param([int]$Number, [string]$Title)
     $branch  = Get-BranchName -Number $Number -Title $Title
@@ -1926,15 +1903,8 @@ function New-FeatureBranch {
     if ($path -eq 'checkout-local') {
         git checkout --quiet $branch
     } elseif ($path -eq 'resume-from-origin') {
-        # Falling through to the creation path below would cut a new branch from the
-        # default, orphaning the pushed commits and guaranteeing a non-fast-forward
-        # rejection at push time. Observed on issue #154: the agent re-implemented the
-        # work, the suite passed (251 tests), then the push was refused and everything
-        # died with the runner.
-        #
-        # Fetch with an explicit refspec so refs/remotes/origin/<branch> definitely
-        # exists — HEAD then descends from the pushed tip, so the later plain push
-        # fast-forwards, and Update-Branch can compare against it.
+        # A new branch from the default would orphan the pushed commits and have its push refused (#154).
+        # The explicit refspec makes sure refs/remotes/origin/<branch> exists, which Update-Branch compares against.
         git fetch --quiet origin "+refs/heads/${branch}:refs/remotes/origin/${branch}" 2>$null
         if ($LASTEXITCODE -ne 0) { throw "Could not fetch existing remote branch $branch" }
         git checkout --quiet -B $branch "origin/$branch"
@@ -1957,8 +1927,7 @@ function New-FeatureBranch {
         Write-Log "  Created branch $branch (linked to issue #$Number)" -Color DarkGray
     }
 
-    $dirty = git status --porcelain 2>$null
-    if (Test-WorkTreeDirty -Porcelain $dirty) {
+    if (git status --porcelain 2>$null) {
         git stash push --include-untracked -m "auto-stash before retry of issue #$Number" 2>&1 | Out-Null
         Write-Log "  Stashed leftover changes on $branch before retry." -Color DarkGray
     }

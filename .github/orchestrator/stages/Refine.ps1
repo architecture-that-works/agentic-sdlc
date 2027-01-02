@@ -107,17 +107,10 @@ function Get-CarrierEstimateValue {
     return $null
 }
 
-# Records -Estimate in the issue's carrier (`estimate`), the one record plan's epic test
-# reads. A carrier that cannot be read is logged and left alone.
 function Save-RefineEstimate {
     param([int]$IssueNumber, [int]$Estimate)
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($null -eq $state) {
-        Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — estimate $Estimate not recorded." -Color Yellow
-        return
-    }
-    $state | Add-Member -NotePropertyName estimate -NotePropertyValue $Estimate -Force
-    Set-PlanningState -IssueNumber $IssueNumber -State $state
+    $saved = Edit-IssueState -IssueNumber $IssueNumber -Change { param($State) $State | Add-Member -NotePropertyName estimate -NotePropertyValue $Estimate -Force -PassThru }
+    if (-not $saved) { Write-Log "  ⚠️ Could not load planning state for #${IssueNumber} — estimate $Estimate not recorded." -Color Yellow }
 }
 
 # The already-refined pass records the estimate when the carrier has none: the board's

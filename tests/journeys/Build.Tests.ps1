@@ -62,6 +62,27 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
+    It 'sets uncommitted work aside before the build and on the return to the default branch' {
+        Add-FakeIssue -Number 48 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 48) -Labels @('agent:backlog')
+        Add-Content -LiteralPath (Join-Path $repo.Work 'README.md') -Value 'A line nobody committed.'
+        Set-Content -LiteralPath (Join-Path $repo.Work 'notes.txt') -Value 'A file nobody added.'
+        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test |') } -Description 'name the journeys in the glossary'
+        Add-ReviewVerdict
+
+        Invoke-Orchestration -IssueNumber 48 -From implement
+
+        Get-FakeStateLabel 48 | Should -Be 'human:approval' -Because (Get-JourneyStory 48)
+        Get-RemoteFiles $repo -Branch 'feature/48-name-journeys-glossary' | Should -Be @('CONTEXT.md')
+        # The round's own stash (README.md) came back although the untracked file's lay on top of it.
+        $stashes = @(git -C $repo.Work stash list --format='%s')
+        $stashes.Count | Should -Be 2 -Because ($stashes -join ' / ')
+        $stashes[0] | Should -BeLike '*: auto: pre-branch-switch from issue #48 orchestrator'
+        $stashes[1] | Should -BeLike '*: auto-stash before retry of issue #48'
+        git -C $repo.Work stash show --name-only 'stash@{0}' | Should -Be 'README.md'
+        git -C $repo.Work ls-tree --name-only 'stash@{1}^3' | Should -Be 'notes.txt'
+        Assert-JourneyClean
+    }
+
     It 'starts a second attempt after a review rejection, which is approved and held' {
         Add-FakeIssue -Number 13 -Title 'Name the journeys in the glossary' -Labels @('agent:backlog') `
             -Body (New-PlannedIssueBody -Number 13 -State @{ review_approval = @{ pr = 14; sha = 'a' * 40; at = '2026-11-01T10:10:00Z' } })

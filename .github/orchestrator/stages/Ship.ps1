@@ -687,14 +687,12 @@ function Get-ShipCheckVerdict {
     }
 }
 
-# Posts the failed required checks with their log tails and throws. The log tail is
-# what lets the next attempt fix the failure rather than guess.
+# The log tails let the next attempt fix the failure rather than guess.
 function Add-RemoteCIFailure {
     param([int]$IssueNumber, [int]$PRNumber, [string]$Sha, [object]$Verdict)
     $logs = Get-FailedJobLogs -CheckRuns $Verdict.FailedRuns
     Add-Comment -Number $IssueNumber -Body (Format-RemoteCIFailure -Failed $Verdict.Failed -Sha $Sha -Logs $logs)
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if ($state) { Set-PlanningState -IssueNumber $IssueNumber -State (Update-CICarrier -State $state -Field ci_failed_sha -Sha $Sha) }
+    $null = Edit-IssueState -IssueNumber $IssueNumber -Change { param($State) Update-CICarrier -State $State -Field ci_failed_sha -Sha $Sha }
     throw "CI checks failed for PR #${PRNumber}: $($Verdict.Failed -join ', ')"
 }
 
@@ -890,7 +888,6 @@ function Get-ClosedPROutcome {
 function Complete-HeldPR {
     param([int]$PRNumber, [string]$Branch, [bool]$Merged)
 
-    # The branch rule only (Get-BranchIssue): the pull request is closed by now.
     $issue = Get-BranchIssue -Branch $Branch
     if ($issue -eq 0) { return }
     if (Test-IssueShipped -IssueNumber $issue) {
@@ -898,9 +895,7 @@ function Complete-HeldPR {
         return
     }
 
-    # The issue's close state is read only for an unmerged PR. An issue the owner
-    # already closed has no next attempt: no agent:failed and no retry comment, which
-    # could never route on a closed issue (#522).
+    # An issue the owner already closed gets no agent:failed and no retry comment: neither routes on a closed issue (#522).
     $close = if ($Merged) { $null } else { Get-IssueClose -IssueNumber $issue }
     switch (Get-ClosedPROutcome -Merged $Merged -IssueClose $close) {
         'ship' {
@@ -911,12 +906,8 @@ function Complete-HeldPR {
             Write-Log "PR #$PRNumber closed unmerged; issue #$issue is closed — left without a state label." -Color DarkGray
         }
         default {
-            # Label first, the one agent:failed outside the owner hand-over (#655): the
-            # owner closed the PR, so they know, and their next comment must restart it.
-            $state = Get-IssueState -IssueNumber $issue
-            if ($state) {
-                Set-PlanningState -IssueNumber $issue -State (Update-FailedState -State $state -FailedAt 'review' -Reason "PR #$PRNumber was closed without merging.")
-            }
+            # Label before comment, unlike the owner hand-over (#655): the owner closed the PR, and their next comment must restart it.
+            $null = Edit-IssueState -IssueNumber $issue -Change { param($State) Update-FailedState -State $State -FailedAt 'review' -Reason "PR #$PRNumber was closed without merging." }
             Set-AgentState -IssueNumber $issue -Label 'agent:failed'
             Add-Comment -Number $issue -Body ("🤖⏸ PR #$PRNumber closed without merging`n`n" +
                 'Comment on this issue with what should change; the next attempt starts from your comment.')

@@ -275,18 +275,6 @@ function Test-IsEpic {
 }
 
 # ── Epic decomposition entry point ───────────────────────────────────────────
-# Called by Invoke-Plan (below) when the issue is an epic. It never falls through to a
-# build (#564); it returns how the plan ended, a name from $StageOutcomes on .Outcome:
-#   split   { Children = <the child numbers> } once the children exist — the refine run
-#           ends at agent:split, never agent:backlog (#523)
-#   held    the carrier still holds an open question (#667): readiness.planned is withheld,
-#           and the refine run asks the owner (human:decision); the split runs once every
-#           question is answered
-# A PRD with zero children ends the attempt 'failed'.
-#
-# The carrier's `children` is the one record of the split. A second run on an issue that
-# already has it creates nothing and ends at agent:split again; a split that created no
-# child is a retryable failure and marks nothing planned.
 
 function Invoke-PlanDecomposition {
     param([int]$IssueNumber)
@@ -303,8 +291,7 @@ function Invoke-PlanDecomposition {
     } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
     # ── 1. Open questions ───────────────────────────────────────────────────
-    # An open question is asked before the split, never after: the children are opened
-    # once the owner has answered, so every decision reaches them (#667).
+    # Asked before the split, so every decision of the owner reaches the children (#667).
     $openCount = Measure-OpenQuestions -State $state
     if ($openCount -gt 0) {
         Write-Log "  #$IssueNumber has $openCount open question(s) — the split waits on the owner." -Color Yellow
@@ -322,7 +309,6 @@ function Invoke-PlanDecomposition {
 
     # ── 4. Inherited decisions ──────────────────────────────────────────────
     $state = Get-IssueState -IssueNumber $IssueNumber
-    # The owner's decisions on this issue go into every child, from the carrier just read (#667).
     $inherited = Format-InheritedDecisions -Decided @($state.decided_questions) -ParentNumber $IssueNumber
 
     # ── 5. Child-issue emission ─────────────────────────────────────────────
@@ -345,20 +331,16 @@ function Invoke-PlanDecomposition {
         }
     }
 
-    # No child, no split: the parent is neither planned nor queued, and the attempt is retried.
     if ($created.Count -eq 0) {
         Stop-Stage -Outcome failed -Message 'Plan: no child issue could be created'
     }
 
-    # The children first, then readiness: the record of the split is never missing from
-    # a parent marked planned.
-    $state = Get-IssueState -IssueNumber $IssueNumber
-    if (-not $state) {
+    # Before readiness, so a parent marked planned never lacks the record of its split.
+    $saved = Edit-IssueState -IssueNumber $IssueNumber -Change { param($State) $State | Add-Member -NotePropertyName children -NotePropertyValue @($created) -Force -PassThru }
+    if (-not $saved) {
         Stop-Stage -Outcome blocked -Message ("Plan: created the child issues $(($created | ForEach-Object { "#$_" }) -join ', ') " +
             "but could not read the carrier of #$IssueNumber to record them — fix its AGENT-STATE block and record them under ``children``.")
     }
-    $state | Add-Member -NotePropertyName children -NotePropertyValue @($created) -Force
-    Set-PlanningState -IssueNumber $IssueNumber -State $state
 
     Add-Comment -Number $IssueNumber -Body (Format-DecompositionSummary -Emitted $emitted)
 
@@ -433,14 +415,6 @@ function Format-DocsReadSection {
 }
 
 # ── Plan (Backlog gate, third step) ───────────────────────────────────────────
-# Dispatches on issue size:
-#   * EPIC (the carrier's estimate ≥ DecomposeThreshold, Test-IsEpic) — too big to
-#     implement directly, so decompose it into child issues via Lean PRD synthesis
-#     (Invoke-PlanDecomposition, above), which returns split or held — never done.
-#   * ordinary issue — write an ordered implementation plan into the body and mark
-#     readiness.planned. A failure throws: the orchestrator's attempt loop retries it.
-# Returns how the plan ended, a name from $StageOutcomes on .Outcome: the epic's result
-# unchanged, and 'done' only for an ordinary issue that got its implementation plan.
 function Invoke-Plan {
     param([int]$Number)
     Write-Log "  Plan — issue #$Number" -Color Yellow
@@ -462,9 +436,7 @@ function Invoke-Plan {
         $schema = Get-StageSchema -Stage plan -Name Answer
     } catch { Set-BeforeAgent -ErrorRecord $_; throw }
 
-    # No plan, no readiness: a run that did not finish with a checked answer fails this
-    # attempt with the engine's cause, and the orchestrator retries. Nothing is written to
-    # the issue before the answer is in hand.
+    # Nothing is written to the issue before the checked answer is in hand.
     $run = Invoke-EngineTask -Task 'Plan' -Prompt $prompt -Label 'Plan' `
         -Tools 'Read', 'Glob', 'Grep' -MaxTurns $OrchestratorConfig.MaxTurns_Plan -Schema $schema
     Stop-StageOnUsageLimit -Run $run -Label 'Plan'
@@ -478,11 +450,10 @@ function Invoke-Plan {
 
     Set-PlanningReadiness -IssueNumber $Number -Stage 'planned' -StageLabel 'plan' -PopulatedBy "plan ($($EngineConfig.Engine))"
 
-    # Get-IssueState returns $null when the carrier cannot be parsed: nothing to clean up.
-    $state = Get-IssueState -IssueNumber $Number
-    if ($state) {
-        $update = Update-PlanCarrier -State $state
-        if ($update.Write) { Set-PlanningState -IssueNumber $Number -State $update.State }
+    $null = Edit-IssueState -IssueNumber $Number -Change {
+        param($State)
+        $update = Update-PlanCarrier -State $State
+        if ($update.Write) { $update.State }
     }
 
     Add-Comment -Number $Number -Body '· planned — implementation plan written to issue body'
