@@ -207,22 +207,21 @@ function Get-BranchUpdateMessage {
     return "chore(#${IssueNumber}): merge $DefaultBranch into $Branch"
 }
 
-# Fetches the default branch and merges it into HEAD. Returns
-# { UpToDate, Merged, Conflicts }. A clean merge is committed and pushed (plain
-# push); a conflicted one is left in progress — MERGE_HEAD and the unmerged paths
-# stay — with Conflicts naming those paths.
+# Fetches the default branch and merges it into HEAD. Returns { Conflicts }, empty
+# when the branch is already up to date or merged cleanly. A clean merge is committed
+# and pushed (plain push); a conflicted one is left in progress — MERGE_HEAD and the
+# unmerged paths stay — with Conflicts naming those paths.
 function Update-Branch {
     param([int]$IssueNumber, [string]$Branch)
 
     $default = $KanbanDefaultBranch
-    $result  = [pscustomobject]@{ UpToDate = $false; Merged = $false; Conflicts = @() }
+    $result  = [pscustomobject]@{ Conflicts = @() }
     git fetch --quiet origin $default 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not fetch $default from origin." }
 
     git merge-base --is-ancestor "origin/$default" HEAD 2>$null
     if ($LASTEXITCODE -eq 0) {
         Write-Log "  Branch $Branch already contains $default — nothing to merge." -Color DarkGray
-        $result.UpToDate = $true
         return $result
     }
 
@@ -255,7 +254,6 @@ function Update-Branch {
     if ($LASTEXITCODE -ne 0) { throw "git push after merging $default failed for branch ${Branch}:`n$($pushOut.Trim())" }
 
     Write-Log "  Merged $default into $Branch." -Color Green
-    $result.Merged = $true
     return $result
 }
 
