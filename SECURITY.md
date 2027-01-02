@@ -300,14 +300,14 @@ change to almost anything; only a human decides what reaches the default branch.
   removed that no criterion asks to remove — unless the owner decided it in their own words. The
   review names it in a checked field, ship holds the PR at `human:approval`, and a record that
   cannot be read holds it as well (guide: `.github/orchestrator/README.md` § What merges without you).
-- **Everything else is a proposal.** `Invoke-CommitAndPR` commits it like any other change, and
+- **Everything else is a proposal.** `Publish-RoundWork` commits it like any other change, and
   `Invoke-Ship` then holds the PR at `human:approval` with every file that waits listed, each with
   its reason and diffstat, and anything that alters the agent's own boundary (`lib/Config.ps1`,
   `lib/MergeRules.ps1`, `.github/orchestrator.conf`, `.github/CODEOWNERS`, `.github/workflows/`)
   flagged explicitly. Merging the PR is the approval; closing it is the rejection.
 - **The one absolute bar:** the name denylist — `.env`, `.env.*` (but `.env.example`), `*.key`,
   `*.pem`, `*.pfx`, `*secret*`, `*credential*` — is unstaged from the index by
-  `Invoke-CommitAndPR` whatever else happens. A file on it that reaches a PR another way, in a
+  `Add-RoundChanges` whatever else happens. A file on it that reaches a PR another way, in a
   commit the agent made itself, holds that PR in every mode.
 - **Fail-safe:** a wrong mode holds everything, and so does an empty `WritablePaths` in
   `controlled`; a manifest that cannot be parsed holds its PR, and a `CODEOWNERS` or

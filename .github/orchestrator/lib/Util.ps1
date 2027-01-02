@@ -319,7 +319,7 @@ function Get-IssueCriteria {
 }
 
 # ── The pull request template — the one place a PR's sections are written (#375) ──
-# Invoke-CommitAndPR fills it from the round's facts on every round. A section is a
+# Open-RoundPR fills it from the round's facts on every round. A section is a
 # `## <Name>` line; the names below say which fact goes under which section, and are
 # never written here as headings. Every HTML comment is guidance for a person and is
 # left out. There is no fallback: a missing or unfillable template stops the round.
@@ -372,20 +372,17 @@ function Format-PullRequestBody {
     param(
         [string]$Template,
         [int]$Number,
-        [string[]]$Implemented = @(),
-        [string[]]$LeftUndone = @(),
-        [object[]]$IssuesDiscovered = @(),
-        [array]$PlacementDeviations = @(),
+        [System.Collections.IDictionary]$Note = @{},
         [array]$Commands = @()
     )
     $commandLines = @($Commands | Where-Object { $_ } | ForEach-Object { "- ``$($_.Name)`` → $($_.Exit)" })
-    $deviations   = @($PlacementDeviations | Where-Object { $_ } | ForEach-Object {
+    $deviations   = @($Note['PlacementDeviations'] | Where-Object { $_ } | ForEach-Object {
         "Placement deviation: $($_.logic) → ``$($_.file)`` ($($_.module_map_row)): $($_.reason)"
     })
     $facts = @{
-        Implemented      = Format-NoteItems -Items $Implemented
-        LeftUndone       = Format-NoteItems -Items $LeftUndone
-        IssuesDiscovered = Format-NoteItems -Items (@(Format-DiscoveredItems -Items $IssuesDiscovered) + $deviations)
+        Implemented      = Format-NoteItems -Items $Note['Implemented']
+        LeftUndone       = Format-NoteItems -Items $Note['LeftUndone']
+        IssuesDiscovered = Format-NoteItems -Items (@(Format-DiscoveredItems -Items $Note['IssuesDiscovered']) + $deviations)
         Commands         = ($commandLines -join "`n")
     }
 
