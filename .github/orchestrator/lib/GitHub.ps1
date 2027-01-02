@@ -949,7 +949,7 @@ function Get-SignalComments {
 
 # ── Attempts (run history in the carrier) ────────────────────────────────────
 # Every implement run is recorded in attempts[] in AGENT-STATE — both successes
-# and failures — with the five optional fields (implemented, left_undone,
+# and failures — with the six optional fields (implemented, left_undone,
 # issues_discovered, follow_ups, commands, procedure) populated on runs that gave a
 # closing note. The three note lists are arrays holding every item of the note, a
 # discovered one as { item, ending, outcome } (plain text in attempts before #751);
@@ -959,9 +959,9 @@ function Get-SignalComments {
 # The "## Attempts" body section is re-rendered after each write.
 
 # Decision: one attempts[] entry, stamped -Now. The reason is stored in the form
-# Format-AttemptReason gives (one line, cut at 400 characters). -Note holds the closing note's lists by parameter name (Implemented,
-# LeftUndone, IssuesDiscovered): every item kept, an empty list being the agent's "none";
-# a list that is not in -Note gives no field — a failed run passes no note, and its entry
+# Format-AttemptReason gives (one line, cut at 400 characters). -Note is the closing note
+# (Get-ClosingNote), of which four lists are stored: every item kept, an empty list being
+# the agent's "none"; a list that is not in -Note gives no field — a failed run passes no note, and its entry
 # gets no note fields (#418).
 function New-AttemptEntry {
     param(
@@ -1018,18 +1018,14 @@ function Add-ImplementAttempt {
         [Parameter(Mandatory)][int]$Attempt,
         $KeptCount                = $null,
         [Parameter(Mandatory)][int]$Max,
-        [string[]]$Implemented      = @(),
-        [string[]]$LeftUndone       = @(),
-        [object[]]$IssuesDiscovered = @(),
-        [object[]]$FollowUps        = @(),
+        [System.Collections.IDictionary]$Note = @{},
         [string]$Commands         = '',
         [string]$Procedure        = ''
     )
     $state = Get-IssueState -IssueNumber $IssueNumber
     if ($null -eq $state) { return }
-    # The bound parameters carry the note: a list the caller did not pass gives no field.
     $entry = New-AttemptEntry -Stage $Stage -Reason $Reason -Attempt $Attempt -Max $Max -Now (Get-Date) `
-        -Note $PSBoundParameters -Commands $Commands -Procedure $Procedure
+        -Note $Note -Commands $Commands -Procedure $Procedure
     $state = Update-AttemptHistory -State $state -Entry $entry -Attempt $Attempt -KeptCount $KeptCount
     Set-PlanningState -IssueNumber $IssueNumber -State $state
     Set-AttemptsSection -IssueNumber $IssueNumber -State $state -Max $Max

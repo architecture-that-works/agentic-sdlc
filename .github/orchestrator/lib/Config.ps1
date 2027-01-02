@@ -167,7 +167,7 @@ $OrchestratorConfig = @{
     #
     # An empty list is fail-safe, not fatal: with no allowlist every path is a proposal. The
     # one absolute bar is the secrets denylist in Get-PathClass (its Denied flag), which
-    # Invoke-CommitAndPR never stages.
+    # Add-RoundChanges never leaves staged.
     # Matched with -like against changed relative paths (same operator as GovernancePaths).
     WritablePaths = @(
         'src/*', 'tests/*', 'docs/*', 'pyproject.toml', 'uv.lock'
