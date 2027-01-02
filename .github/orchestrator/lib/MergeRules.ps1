@@ -20,7 +20,7 @@ $MergeModes = @('manual', 'controlled', 'auto')
 $MergeModeFile = '.github/orchestrator.conf'
 
 # Why a path waits for the owner, by reason name, in the order they are given: the words the
-# hold comment and the plan's proposal show. `manual` has none: it is said once, for the
+# hold comment shows. `manual` has none: it is said once, for the
 # whole pull request (Format-MergeModeReason).
 $PathHoldReasons = [ordered]@{
     fixed      = 'protected in every mode'

@@ -160,10 +160,6 @@ Describe 'Conflict journey' {
         $drain = @(Get-FakeDispatches)
         $drain.Count | Should -Be 1
         "$($drain[0].Stage) #$($drain[0].Issue)" | Should -Be 'implement #0'
-        $signals = @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⏹') })
-        $signals.Count | Should -Be 1
-        ($signals[0].Body -split '\r?\n')[0] | Should -Be "🤖⏹ Implement run $($round.Id) was cancelled before it started (a newer run replaced it in the queue)"
-        $signals[0].Body | Should -Match 'still queued at `agent:backlog`'
 
         # The drain's run takes the oldest queued issue, #41, and settles the conflict.
         $null = Start-FakeRun -Id @(Get-FakeRuns | Where-Object Name -eq 'implement #0')[0].Id
@@ -174,9 +170,7 @@ Describe 'Conflict journey' {
         Get-FakeStateLabel 41 | Should -Be 'human:approval' -Because (Get-JourneyStory 41)
         (Get-FakeCommentHeadings 41)[-1] | Should -Be '🤖⏸ Held for human approval'
         Get-RemoteCommits $repo -Branch $prB.Head | Should -Contain "chore(#41): merge main into $($prB.Head)"
-        # A later pass names the cancelled run no second time.
-        $null = Invoke-Reconciliation -AfterRun
-        @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⏹') }).Count | Should -Be 1
+        @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⏹') }) | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 

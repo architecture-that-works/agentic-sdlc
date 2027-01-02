@@ -12,10 +12,9 @@ name: Orchestrator
 # (SECURITY.md § Board token). The App's token lasts an hour and no step renews it. The implement job alone signs in a second time
 # after its build step (app-token-save, the same action and key): its last step takes that
 # token, and saves a build that outlasted the first sign-in — commit and push to the feature
-# branch, then a restart from it (#665). One that outlasted it at agent:reviewing goes through
-# the merge step again when its review approved the pull request, or restarts (#703). Every
-# other job signs in once: a run that outlasts its token fails on its next GitHub call and
-# takes the usual failure path.
+# branch, then a restart from it (#665). One that outlasted it at agent:reviewing is left to
+# the recovery pass. Every other job signs in once: a run that outlasts its token fails on its
+# next GitHub call and takes the usual failure path.
 #
 # The issue is the interface. Every trigger is an issue event — or a feature-branch PR
 # closing, or the owner's feedback on one; the dispatch inputs are for backfill, manual
@@ -87,8 +86,7 @@ name: Orchestrator
 #   a newer one, so each run's drain step re-dispatches while agent:backlog issues
 #   remain — nothing labelled is ever skipped, oldest first. Every round (a new issue,
 #   a conflict round, an owner's revision) enters through agent:backlog for that reason.
-#   The drain then runs the recovery pass, which also names each implement run that was
-#   cancelled while it waited on its issue (#518).
+#   The drain then runs the recovery pass (#518).
 
 # Each run is named for the job its trigger starts and the issue it works on:
 # `refine #12 <title>`, `implement #12 <title>` (any label added), `comment #12 <title>`,
@@ -568,8 +566,7 @@ jobs:
           GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}
           GH_APP_SLUG: ${{ steps.app-token-save.outputs.app-slug }}
         run: |
-          # Goes on with a build that outlasted its sign-in: saves its work and restarts it, or
-          # puts its approved pull request through the merge step again (#703). Dispatches the
+          # Saves the work of a build that outlasted its sign-in and restarts it. Dispatches the
           # next run while agent:backlog issues remain, then runs the recovery pass; no
           # model token and no engine — none of them needs one (#518, #665).
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
@@ -759,8 +756,8 @@ jobs:
 
       # The recovery pass, after every close and whatever the steps above did: GitHub
       # drops or delays the hourly schedule, so an issue nothing works on is re-entered
-      # here too, and a cancelled implement run is named on its issue (#518). The same
-      # pass as the hourly one, without the paused resume: no engine, no model token.
+      # here too (#518). The same pass as the hourly one, without the paused resume: no engine,
+      # no model token.
       - name: Re-enter what nothing is working on
         if: always()
         shell: pwsh

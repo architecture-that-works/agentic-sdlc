@@ -1,13 +1,11 @@
 #Requires -Version 7.0
 <#
-    Decision tables — a build that outlasted its sign-in (#665, #703): whether the
-    drain asks GitHub about the first sign-in (Test-SaveProbeDue) and whether it saves the
-    work, merges the approved pull request or restarts the issue (Get-SaveVerdict, on the
-    review's approval record: New-ApprovalRecordState, Get-ApprovalRemoval,
-    Test-ApprovalRecorded, Get-ApprovalNeedsOwner, Get-ApprovalFollowUps), what follows a save (Get-SaveRestart, the recovery pass's counter
-    and MaxReconcile), the save's two comments (Format-SaveComment, Format-SaveGiveUpComment)
-    and those of a build with nothing to save (Format-OutlastedMergeComment,
-    Format-OutlastedRestartComment, Format-OutlastedGiveUpComment), how ship's wait for the
+    Decision tables — a build that outlasted its sign-in (#665): whether the drain asks
+    GitHub about the first sign-in (Test-SaveProbeDue) and whether it saves the work
+    (Get-SaveVerdict), what follows a save (Get-SaveRestart, the recovery pass's counter and
+    MaxReconcile), the save's two comments (Format-SaveComment, Format-SaveGiveUpComment),
+    the review's approval record (New-ApprovalRecordState, Get-ApprovalRemoval,
+    Get-ApprovalNeedsOwner, Get-ApprovalFollowUps), how ship's wait for the
     required checks takes a failed read (Get-ShipCheckVerdict on the fake gh),
     how GitHub's answer to the first token is read (Get-HttpStatus, Get-SignInProbeVerdict,
     and the probe Test-SignInRefused on the fake gh), and how the run's unpushed work is
@@ -27,6 +25,7 @@ Describe 'Decision: whether the drain saves the build' {
         @{ Outcome = 'cancelled'; Label = 'agent:implementing'; Refused = $true;  Unsaved = $true;  Expect = 'save' }
         @{ Outcome = 'skipped';   Label = 'agent:implementing'; Refused = $true;  Unsaved = $true;  Expect = 'save' }
         @{ Outcome = 'success';   Label = 'agent:implementing'; Refused = $true;  Unsaved = $true;  Expect = 'none' }
+        @{ Outcome = 'failure';   Label = 'agent:reviewing';    Refused = $true;  Unsaved = $true;  Expect = 'none' }
         @{ Outcome = 'failure';   Label = 'agent:failed';       Refused = $true;  Unsaved = $true;  Expect = 'none' }
         @{ Outcome = 'failure';   Label = 'agent:backlog';      Refused = $true;  Unsaved = $true;  Expect = 'none' }
         @{ Outcome = 'failure';   Label = 'agent:paused';       Refused = $true;  Unsaved = $true;  Expect = 'none' }
@@ -38,33 +37,10 @@ Describe 'Decision: whether the drain saves the build' {
             Should -Be $Expect
     }
 
-    It 'at agent:reviewing: <Case> → <Expect>' -ForEach @(
-        @{ Case = 'the approved commit is the newest';              Expect = 'merge' }
-        @{ Case = 'another commit was approved';                    Sha = 'b' * 40; Expect = 'restart' }
-        @{ Case = 'the approval names another pull request';        PR = 61; Expect = 'restart' }
-        @{ Case = 'no approval is recorded';                        State = @{}; Expect = 'restart' }
-        @{ Case = 'only the extra round is recorded';               State = @{ review_extra_round = @{ pr = 60; at = '2026-11-01T10:10:00Z'; attempt_count = 1; attempts = 1 } }; Expect = 'restart' }
-        @{ Case = 'the carrier cannot be read';                     State = $null; Expect = 'restart' }
-        @{ Case = 'the pull request is no longer open';             PR = 0; Expect = 'none' }
-        @{ Case = 'GitHub still accepts the first sign-in';         Refused = $false; Expect = 'none' }
-        @{ Case = 'the build succeeded';                            Outcome = 'success'; Expect = 'none' }
-        @{ Case = 'the build was cancelled, its commit approved';   Outcome = 'cancelled'; Expect = 'merge' }
-    ) {
-        $row = @{ Outcome = 'failure'; Refused = $true; PR = 60; Sha = 'a' * 40; State = @{ review_approval = @{ pr = 60; sha = 'a' * 40; at = '2026-11-01T10:10:00Z' } } }
-        foreach ($k in @($row.Keys)) { if ($____Pester.CurrentTest.Data.ContainsKey($k)) { $row[$k] = $____Pester.CurrentTest.Data[$k] } }
-        & $script:module {
-            param($r)
-            $state = if ($null -ne $r.State) { $r.State | ConvertTo-Json -Depth 4 | ConvertFrom-Json } else { $null }
-            Get-SaveVerdict -BuildOutcome $r.Outcome -Labels @('agent:reviewing') -FirstSignInRefused $r.Refused -UnsavedWork $true `
-                -PRNumber $r.PR -HeadSha $r.Sha -State $state
-        } $row | Should -Be $Expect
-    }
-
-    It 'asks GitHub about the first sign-in only after a build that did not succeed, at agent:implementing or agent:reviewing: <Outcome> at <Label> → <Expect>' -ForEach @(
+    It 'asks GitHub about the first sign-in only after a build that did not succeed, at agent:implementing: <Outcome> at <Label> → <Expect>' -ForEach @(
         @{ Outcome = 'failure'; Label = 'agent:implementing'; Expect = $true }
         @{ Outcome = 'success'; Label = 'agent:implementing'; Expect = $false }
-        @{ Outcome = 'failure'; Label = 'agent:reviewing';    Expect = $true }
-        @{ Outcome = 'success'; Label = 'agent:reviewing';    Expect = $false }
+        @{ Outcome = 'failure'; Label = 'agent:reviewing';    Expect = $false }
         @{ Outcome = 'failure'; Label = 'human:approval';     Expect = $false }
         @{ Outcome = 'failure'; Label = '';                   Expect = $false }
     ) {
@@ -73,12 +49,12 @@ Describe 'Decision: whether the drain saves the build' {
 }
 
 Describe 'Decision: the approval record' {
-    It 'records the pull request and the commit in a copy, and removes it again' {
+    It 'records the pull request in a copy, and removes it again' {
         & $script:module {
             $state    = [pscustomobject]@{ issue_number = 50 }
-            $approved = New-ApprovalRecordState -State $state -PRNumber 60 -Sha ('a' * 40) -Now ([datetime]::new(2026, 11, 1, 10, 0, 0, [DateTimeKind]::Utc))
+            $approved = New-ApprovalRecordState -State $state -PRNumber 60
             $state.PSObject.Properties['review_approval'] | Should -BeNullOrEmpty -Because 'the carrier given is not changed'
-            $approved.review_approval | ConvertTo-Json -Compress | Should -Be "{`"pr`":60,`"sha`":`"$('a' * 40)`",`"at`":`"2026-11-01T10:00:00.0000000Z`",`"needs_owner`":[],`"follow_ups`":[]}"
+            $approved.review_approval | ConvertTo-Json -Compress | Should -Be "{`"pr`":60,`"needs_owner`":[],`"follow_ups`":[]}"
             $removed = Get-ApprovalRemoval -State $approved
             $removed.PSObject.Properties.Name | Should -Be 'issue_number'
             $approved.review_approval | Should -Not -BeNullOrEmpty
@@ -87,21 +63,20 @@ Describe 'Decision: the approval record' {
 
     It 'the needs_owner entries and follow-ups of <Case>: <Expect>' -ForEach @(
         @{ Case = 'the record they were saved in';     PR = 60; Expect = @('Old orders are dropped.') }
-        @{ Case = 'a record moved to another commit';  PR = 60; Moved = $true; Expect = @('Old orders are dropped.') }
+        @{ Case = 'an older record with a commit';     PR = 60; Older = $true; Expect = @('Old orders are dropped.') }
         @{ Case = 'another pull request''s record';    PR = 61; Expect = @() }
         @{ Case = 'a removed record';                  PR = 60; Removed = $true; Expect = @() }
         @{ Case = 'a record without the field';        PR = 60; State = [pscustomobject]@{ review_approval = [pscustomobject]@{ pr = 60; sha = 'a' * 40 } }; Expect = @() }
         @{ Case = 'no carrier';                        PR = 60; State = $null; Expect = @() }
     ) {
         $entries = & $script:module { param($r)
-            $record = @{ PRNumber = 60; Now = [datetime]::UtcNow }
             $state  = if ($r.ContainsKey('State')) { $r.State } else {
-                New-ApprovalRecordState @record -State ([pscustomobject]@{ issue_number = 50 }) -Sha ('a' * 40) `
+                New-ApprovalRecordState -PRNumber 60 -State ([pscustomobject]@{ issue_number = 50 }) `
                     -NeedsOwner @(@{ kind = 'stored data is deleted or can no longer be read'; description = 'Old orders are dropped.' }) `
                     -FollowUps @(@{ title = ' Old orders are dropped. '; why = 'Say so.'; waits_on_owner = $true }) |
                     ConvertTo-Json -Depth 6 | ConvertFrom-Json
             }
-            if ($r.Moved)   { $state = New-ApprovalRecordState @record -State $state -Sha ('b' * 40) -NeedsOwner @(Get-ApprovalNeedsOwner -State $state -PRNumber 60) -FollowUps @(Get-ApprovalFollowUps -State $state -PRNumber 60) }
+            if ($r.Older)   { $state.review_approval | Add-Member -NotePropertyMembers @{ sha = 'a' * 40; at = '2026-11-01T10:10:00Z' } }
             if ($r.Removed) { $state = Get-ApprovalRemoval -State $state }
             @{ Owner = @(Get-ApprovalNeedsOwner -State $state -PRNumber $r.PR); FollowUps = @(Get-ApprovalFollowUps -State $state -PRNumber $r.PR) }
         } $____Pester.CurrentTest.Data
@@ -115,10 +90,6 @@ Describe 'Decision: the approval record' {
         @{ Case = 'no carrier'; State = $null }
     ) {
         & $script:module { param($s) Get-ApprovalRemoval -State $s } $State | Should -BeNullOrEmpty
-    }
-
-    It 'a record without a commit never matches a head that could not be read' {
-        & $script:module { Test-ApprovalRecorded -State ([pscustomobject]@{ review_approval = [pscustomobject]@{ pr = 60; sha = '' } }) -PRNumber 60 -Sha '' } | Should -BeFalse
     }
 }
 
@@ -158,42 +129,6 @@ Describe 'Decision: the save''s comments' {
         $body | Should -Match 'restarted 2 time\(s\)'
         $body.Contains('`feature/50-save-long-build`') | Should -BeTrue
         $body.Contains('`abc1234`') | Should -BeTrue
-    }
-}
-
-Describe 'Decision: the comments of a build with nothing to save' {
-    It 'the <Case> is a 🤖 signal, never 🤖❌, and says <Says>' -ForEach @(
-        @{ Case = 'merge';   Says = 'approved pull request #60 \(commit abc1234\)'; Make = { Format-OutlastedMergeComment -PRNumber 60 -Sha 'abc1234' } }
-        @{ Case = 'restart'; Says = 'had not approved the newest commit[\s\S]*restart 1 of 2'; Make = { Format-OutlastedRestartComment -Count 1 -MaxReconcile 2 } }
-    ) {
-        $body = & $script:module $Make
-        $body | Should -BeLike '🤖 Build outlasted its sign-in*'
-        $body | Should -Not -BeLike '*🤖❌*'
-        $body | Should -Match 'one-hour GitHub sign-in'
-        $body | Should -Match $Says
-    }
-
-    It 'the give-up is 🤖❌ and names the cap' {
-        $body = & $script:module { Format-OutlastedGiveUpComment -MaxReconcile 2 }
-        $body | Should -BeLike '🤖❌ Build outlasted its sign-in again — needs you*'
-        $body | Should -Match 'restarted 2 time\(s\)'
-    }
-}
-
-Describe 'Decision: a restart with nothing saved' {
-    BeforeEach { $script:repo = Start-Journey -Name "Decision: $($____Pester.CurrentTest.Name)" -NoRepo }
-    AfterEach { Stop-Journey $script:repo }
-
-    It 'hands the issue to the owner past MaxReconcile, with one message' {
-        $max = Get-OrchestratorSetting -Name MaxReconcile
-        Add-FakeIssue -Number 50 -Title 'Save the long build' -Labels @('agent:reviewing') `
-            -Body (New-PlannedIssueBody -Number 50 -State @{ reconcile_count = $max; reconciled_from = 'agent:implementing' })
-
-        & $script:module { Invoke-SaveRestart -IssueNumber 50 } | Should -BeFalse
-
-        Get-FakeStateLabel 50 | Should -Be 'agent:failed'
-        @(Get-FakeCommentHeadings 50) | Should -Be @('🤖❌ Build outlasted its sign-in again — needs you')
-        Assert-FakeGitHubClean
     }
 }
 

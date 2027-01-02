@@ -13,27 +13,9 @@ The session below continues from the `refine` and `architect` examples. See
 
 **Inputs available:**
 - Agent Brief: SSE Streaming Endpoint (from `refine`)
-- Blast-radius report: `docs/arch/blast-radius.md` (from `architect`)
+- Architecture Impact section of the issue (from `architect`)
 
-### Step 1 — Deduplicate
-
-```bash
-# Search open issues
-gh issue list --search "SSE streaming endpoint" --json number,title,state
-# → []
-
-gh issue list --search "stream Claude" --json number,title,state
-# → []
-
-# Check .out-of-scope.md
-grep "^## " .out-of-scope.md
-# → ## Embedded web framework (FastAPI/Flask) in the hello-world starter   (FastAPI rejected — not relevant to this SSE work)
-# SSE itself is not rejected — proceed.
-```
-
-No duplicates found. No rejected concepts re-proposed.
-
-### Step 2 — Publish the Lean PRD into the parent issue
+### Step 1 — Publish the Lean PRD into the parent issue
 
 The PRD is written into the parent issue's body, between the `<!-- AGENT-PRD:BEGIN -->` and
 `<!-- AGENT-PRD:END -->` markers — no new issue, and no label:
@@ -77,7 +59,7 @@ No Claude integration yet — proves SSE framing only.
 <!-- AGENT-PRD:END -->
 ```
 
-### Step 3 — Decompose into child issues
+### Step 2 — Decompose into child issues
 
 Each child is a `title`, its `sections` (one per heading of the issue template) and the
 `needs_owner` hint — never a label, estimate or priority (refine sizes each child), and never
@@ -152,7 +134,6 @@ Plan session produces:
 - 3 child issues, opened by the orchestrator without labels: 2 refined straight to the queue,
   1 with a planner note (`needs_owner`), whose question refine puts to the owner. A PR
   that waits for the owner is held at `human:approval` by ship, never by a label set at creation
-- No duplicates found; no `.out-of-scope.md` entries violated
 - Multi-turn streaming and auth appended as `## ` sections to `.out-of-scope.md` in the implementing PR
 
 **Next:** `implement` session opens Issue #1 (tracer bullet) and enters the RED phase.

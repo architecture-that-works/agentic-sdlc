@@ -70,10 +70,9 @@ $KanbanBriefBeginMarker = '<!-- AGENT-BRIEF:BEGIN -->'
 $KanbanBriefEndMarker   = '<!-- AGENT-BRIEF:END -->'
 
 # ARCH-IMPACT and PLAN are the Backlog-gate alignment artefacts (Architect and
-# Plan steps). The architectural blast-radius and the implementation
-# plan live IN the issue body — there is no .planning/ directory. Each is a
-# marker-bounded Markdown section so Set-IssueBodySection can upsert it without
-# touching the prose, the Agent Brief, or the AGENT-STATE block.
+# Plan steps). The placement and the implementation plan live IN the issue body — there
+# is no .planning/ directory. Each is a marker-bounded Markdown section so
+# Set-IssueBodySection can upsert it without touching the prose, the Agent Brief, or the AGENT-STATE block.
 $KanbanArchBeginMarker = '<!-- ARCH-IMPACT:BEGIN -->'
 $KanbanArchEndMarker   = '<!-- ARCH-IMPACT:END -->'
 $KanbanPlanBeginMarker = '<!-- PLAN:BEGIN -->'
@@ -819,32 +818,26 @@ function Format-FeedbackWhere {
 
 # The issue an open pull request of this repository belongs to (Get-PRHeadIssue). Read over
 # REST: the issue_comment payload has no head. Throws on a failed read.
-$KanbanPRHeadJq = '{state: .state, ref: .head.ref, repo: .head.repo.full_name, sha: .head.sha}'
-
 function Resolve-PRIssue {
     param([Parameter(Mandatory)][int]$PRNumber)
-    $raw = gh api "repos/$KanbanRepo/pulls/$PRNumber" --jq $KanbanPRHeadJq 2>&1 | Out-String
+    $raw = gh api "repos/$KanbanRepo/pulls/$PRNumber" --jq '{state: .state, ref: .head.ref, repo: .head.repo.full_name}' 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "Could not read pull request #${PRNumber}: $($raw.Trim())" }
     $pr = $raw | ConvertFrom-Json
     return Get-PRHeadIssue -State "$($pr.state)" -HeadRepo "$($pr.repo)" -Ref "$($pr.ref)" -Repo $KanbanRepo
 }
 
-# A pull request's state ('open' or 'closed', a merged one too), head branch and head
-# commit: { State; Branch; Sha }, from the fields of one REST answer. A read that still
-# fails after its retries, or an answer without a state or a commit, throws read_failed: it
-# never passes as closed or as another commit (#703).
+# The head commit of pull request -PRNumber. A read that still fails after its retries, or an
+# answer that is no commit, throws read_failed.
 function Read-PRHead {
     param([Parameter(Mandatory)][int]$PRNumber)
     $step = "read the head of pull request #$PRNumber"
-    $raw  = "$(Invoke-GhRead -Step $step -Block {
-        gh api "repos/$KanbanRepo/pulls/$PRNumber" --jq $KanbanPRHeadJq 2>&1 | Out-String
+    $sha  = "$(Invoke-GhRead -Step $step -Block {
+        gh api "repos/$KanbanRepo/pulls/$PRNumber" --jq '.head.sha' 2>&1 | Out-String
     })".Trim()
-    $pr = $null
-    if ($raw) { try { $pr = $raw | ConvertFrom-Json -ErrorAction Stop } catch { $pr = $null } }
-    if ($null -eq $pr -or -not "$($pr.state)" -or "$($pr.sha)" -notmatch '^[0-9a-f]{40}$') {
-        Stop-Stage -Outcome read_failed -Message "Could not ${step}: gh's answer names no state or no head commit:`n$raw"
+    if ($sha -notmatch '^[0-9a-f]{40}$') {
+        Stop-Stage -Outcome read_failed -Message "Could not ${step}: gh's answer names no head commit:`n$sha"
     }
-    return [pscustomobject]@{ State = "$($pr.state)"; Branch = "$($pr.ref)"; Sha = "$($pr.sha)" }
+    return $sha
 }
 
 # The patch of pull request -PRNumber as one text, no line of it trimmed or dropped (#713).
@@ -1866,7 +1859,7 @@ function Get-BranchName {
 }
 
 # The top of the git work tree the run is checked out in, never the module's install
-# root ($_Root): the project files a stage reads (src/, .out-of-scope.md) come from here.
+# root ($_Root): the project files a stage reads come from here.
 # Falls back to the current location when git gives nothing.
 function Get-WorkTreeRoot {
     $root = "$(git rev-parse --show-toplevel 2>$null)".Trim()
@@ -2114,7 +2107,7 @@ function Read-RepositoryFile {
 # The implement job signs in again after its build step (orchestrator.yml app-token-save).
 # Its last step asks GitHub whether the first token is still accepted, and pushes with the
 # new one rather than with the one actions/checkout stored. Ship's wait for the required
-# checks asks the same of its own token when a read of them fails (#703).
+# checks asks the same of its own token when a read of them fails.
 
 # Decision: the HTTP status of the first status line in `gh api --include` output
 # (`HTTP/2.0 401 Unauthorized`), or 0 when it has none — a call that never reached GitHub.

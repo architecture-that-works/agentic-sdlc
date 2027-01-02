@@ -422,17 +422,6 @@ function Invoke-RefinePath {
         return $true
     }
 
-    # The owner chose fold or drop for an epic's dedupe question (#564): closed without a
-    # pull request, with plan's close reason and note — neither agent:backlog nor
-    # human:decision. A dedupe hold ('held') goes on to the readiness gate below, which
-    # fails on its open question and asks the owner.
-    if ($follows -eq 'close') {
-        Set-DecisionSection -IssueNumber $IssueNumber -State $state
-        Close-WithoutMerge -IssueNumber $IssueNumber -Reason $planned.Note -CloseReason $planned.CloseReason -DuplicateOf ([int]$planned.DuplicateOf)
-        Write-Log "⏹ Issue #$IssueNumber closed as $($planned.CloseReason) — the owner's choice on its dedupe question." -Color Green
-        return $true
-    }
-
     if (Test-Readiness -State $state) {
         Set-DecisionSection -IssueNumber $IssueNumber -State $state
         Set-AgentState -IssueNumber $IssueNumber -Label 'agent:backlog'   # replaces human:decision

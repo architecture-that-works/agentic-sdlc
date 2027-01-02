@@ -48,7 +48,6 @@ function Read-StageSchemas {
         'implement/Answer'   = 'implement/answer.schema.json'      # the closing note
         'review/Answer'      = 'review/answer.schema.json'         # the verdict and the lists the merge is decided from
         'plan/Answer'        = 'plan/answer.schema.json'           # the plan
-        'plan/Dedupe'        = 'plan/dedupe.schema.json'           # the dedupe judgement (#564)
         'plan/Prd'           = 'plan/prd.schema.json'              # the epic's Lean PRD and children
         'architect/Answer'   = 'architect/answer.schema.json'      # the placement
         'refine/Questioning' = 'refine/answer.schema.json'         # refine's questioning
@@ -73,7 +72,7 @@ function Read-StageSchemas {
 $StageSchemas = Read-StageSchemas -SkillsRoot (Join-Path $PSScriptRoot '../../../.agents/skills')
 
 # The schema text of one stage's checked answer (-Stage implement|review|plan|architect|
-# refine, -Name Answer|Questioning|AnswerCheck|Structure|Dedupe|Prd), as Invoke-EngineTask -Schema takes it.
+# refine, -Name Answer|Questioning|AnswerCheck|Structure|Prd), as Invoke-EngineTask -Schema takes it.
 function Get-StageSchema {
     param([Parameter(Mandatory)][string]$Stage, [Parameter(Mandatory)][string]$Name)
     $key = "$Stage/$Name"
@@ -133,8 +132,8 @@ $OrchestratorConfig = @{
     ControlledPaths = @('CONTEXT.md', '.out-of-scope.md', 'docs/adr/*')
 
     # The orchestrator's workflow, by file name: every dispatch (gh workflow run, the
-    # drain's included — Complete-ImplementRun) and every read of its runs (the liveness
-    # check, Test-OrchestratorBusy, and the cancelled-run signal) take it from here.
+    # drain's included — Complete-ImplementRun) and the read of its runs (the liveness
+    # check, Test-OrchestratorBusy) take it from here.
     OrchestratorWorkflow = 'orchestrator.yml'
 
     # The template's CI workflow, by file name: the read of the template version to take
@@ -684,9 +683,7 @@ function Get-RunStartLabels {
 #              next   the next stage; after ship the round is over (merged or held)
 #              close  close the issue without a pull request, as closed without a merge
 #                     (Close-WithoutMerge: no state label, Shipped lane); attempts reset.
-#                     Implement's no_change (already implemented), and plan's closed —
-#                     the owner chose fold or drop for an epic's dedupe question, carried
-#                     on the result as CloseReason, DuplicateOf and Note (#564)
+#                     Implement's no_change (already implemented)
 #              split  the plan split the issue into child issues: the refine run ends at
 #                     agent:split, never agent:backlog — the children are built, the
 #                     issue itself never is
@@ -719,12 +716,10 @@ function Get-RunStartLabels {
 # before it; a repeat ends the round at once on agent:failed (Stop-RepeatedRound).
 $StageOutcomes = [ordered]@{
     done        = @{ Follows = 'next' }
-    # Plan held an epic on its dedupe question, or on a question still open before the
-    # split (#667): the refine run's readiness gate fails on the open question and asks
-    # the owner (human:decision) — never a build.
+    # Plan held an epic on a question still open before the split (#667): the refine run's
+    # readiness gate fails on it and asks the owner (human:decision) — never a build.
     held        = @{ Follows = 'next' }
     no_change   = @{ Follows = 'close' }
-    closed      = @{ Follows = 'close' }
     split       = @{ Follows = 'split' }
     shipped    = @{ Follows = 'stop' }
     usage_limit = @{ Follows = 'pause' }

@@ -5,8 +5,7 @@
 
 .DESCRIPTION
     Orchestrator library — loaded by Orchestrator.psm1. Invoke-Ship is reached only
-    after the review stage approved (the orchestrator, or the drain for a build that
-    outlasted its sign-in, Invoke-OutlastedShip) or by the owner's manual
+    after the review stage approved (the orchestrator) or by the owner's manual
     dispatch (orchestrator.yml stage=ship), so it does not re-derive approval. It merges the
     default branch into the branch (Update-Branch — a conflict ends the attempt and
     the next one settles it at implement), waits for every required check to pass
@@ -628,8 +627,7 @@ function Test-ShipAlreadyHeld {
 # the next attempt starts at implement, where the agent settles it. Returns the
 # commit the checks must pass on: HEAD after the update — the merge commit
 # Update-Branch pushed, or the head the implement stage pushed when the branch was
-# already up to date. Both are the PR's head. A clean merge of the default branch keeps the
-# review's approval: the record moves to the merge commit once it is pushed (#703).
+# already up to date. Both are the PR's head.
 function Invoke-ShipBranchUpdate {
     param([int]$IssueNumber, [int]$PRNumber)
     $featureBranch = gh pr view $PRNumber --json headRefName --jq '.headRefName' 2>&1 | Out-String | ForEach-Object { $_.Trim() }
@@ -638,7 +636,6 @@ function Invoke-ShipBranchUpdate {
         git checkout --quiet $featureBranch 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "Could not switch to feature branch $featureBranch." }
     }
-    $before = "$(git rev-parse HEAD 2>$null)".Trim()
     $update = Update-Branch -IssueNumber $IssueNumber -Branch $featureBranch
     $conflicts = @($update.Conflicts | Where-Object { $_ })
     if ($conflicts.Count -gt 0) {
@@ -648,13 +645,6 @@ function Invoke-ShipBranchUpdate {
     }
     $sha = "$(git rev-parse HEAD 2>$null)".Trim()
     if ($sha -notmatch '^[0-9a-f]{40}$') { throw "Could not read the HEAD commit of $featureBranch." }
-    if ($update.Merged) {
-        $state = Get-IssueState -IssueNumber $IssueNumber
-        if (Test-ApprovalRecorded -State $state -PRNumber $PRNumber -Sha $before) {
-            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $sha -Now (Get-Date) `
-                -NeedsOwner @(Get-ApprovalNeedsOwner -State $state -PRNumber $PRNumber) -FollowUps @(Get-ApprovalFollowUps -State $state -PRNumber $PRNumber))
-        }
-    }
     return $sha
 }
 
@@ -673,7 +663,7 @@ function Invoke-ShipLocalCI {
 # An empty or partial answer — the checks of a fresh push take seconds to appear —
 # means ask again, up to one ceiling counted from the push. So does a failed read, unless
 # GitHub refuses this run's sign-in (HTTP 401, Test-SignInRefused): no later read can
-# answer then, so the wait ends at once on read_failed (#703).
+# answer then, so the wait ends at once on read_failed, for the recovery pass.
 function Get-ShipCheckVerdict {
     param([int]$PRNumber, [string]$Sha, [long[]]$SupersededJobIds = @())
     $required = @((Get-OrchestratorContext).RequiredChecks)
@@ -774,8 +764,8 @@ function Invoke-ShipRequiredChecks {
 # with, the changed files, the default branch's CODEOWNERS (never the PR's own, which could
 # drop its hold) and, when it changed, the project manifest. A read that fails decides nothing
 # (read_failed). Holding before the merge is tried is also what keeps a code-owned path from
-# ending at agent:failed: GitHub would refuse that merge. Plan and the commit step warn from
-# the same classification (Get-PathHold).
+# ending at agent:failed: GitHub would refuse that merge. The commit step warns from the
+# same classification (Get-PathHold).
 function Invoke-ShipHold {
     param([int]$IssueNumber, [int]$PRNumber, [string]$Sha, [bool]$LocalCi)
     $mode    = Read-MergeMode
@@ -845,31 +835,6 @@ function Invoke-Ship {
 
     Invoke-ShipMerge -IssueNumber $IssueNumber -PRNumber $PRNumber
     return $true
-}
-
-# The merge step again for a build that outlasted its sign-in after its review approved
-# commit -Sha of PR -PRNumber (#703): the drain runs it with -Token, the second sign-in,
-# which git uses too, over the credential actions/checkout stored. It starts from the
-# commit GitHub holds: a merge of the default branch the refused sign-in could not push is
-# dropped and made again. A branch that moved past -Sha is not approved, so it throws.
-# Then Invoke-Ship as in any round, its hold and required checks included, and its answer.
-function Invoke-OutlastedShip {
-    param(
-        [Parameter(Mandatory)][int]$IssueNumber, [Parameter(Mandatory)][int]$PRNumber,
-        [Parameter(Mandatory)][string]$Branch, [Parameter(Mandatory)][string]$Sha, [Parameter(Mandatory)][string]$Token
-    )
-    $credential = Set-GitCredential -Token $Token
-    try {
-        $out = git fetch --quiet origin "+refs/heads/${Branch}:refs/remotes/origin/${Branch}" 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) { Stop-Stage -Outcome read_failed -Message "Could not fetch $Branch from origin:`n$($out.Trim())" }
-        $head = "$(git rev-parse "refs/remotes/origin/$Branch" 2>$null)".Trim()
-        if ($head -ne $Sha) { throw "$Branch moved from the approved commit $Sha to $head — nothing was merged." }
-        $out = git checkout --quiet -B $Branch "refs/remotes/origin/$Branch" 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0) { throw "git checkout of $Branch failed:`n$($out.Trim())" }
-        return Invoke-Ship -IssueNumber $IssueNumber -PRNumber $PRNumber
-    } finally {
-        Restore-GitCredential -Saved $credential
-    }
 }
 
 # ── After the merge ───────────────────────────────────────────────────────────
