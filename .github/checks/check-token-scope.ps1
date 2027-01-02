@@ -30,7 +30,7 @@ $secrets     = @(Get-OrchestratorSecretNames -Rows)
 $secretNames = @($secrets | ForEach-Object { $_.Name })
 
 $repo = git rev-parse --show-toplevel 2>$null
-if (-not $repo) { $repo = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent }
+if (-not $repo) { $repo = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent }
 $workflowPath = Join-Path $repo '.github' 'workflows' 'orchestrator.yml'
 
 if (-not (Test-Path $workflowPath)) {
