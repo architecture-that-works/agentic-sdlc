@@ -32,7 +32,7 @@ Describe 'Conflict journey' {
 
     It 'starts a round for the held pull request that conflicts after a merge, and leaves a clean one alone' {
         Add-FakeIssue -Number 42 -Title 'Say who reads the security policy' -Body (New-PlannedIssueBody -Number 42) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits @{ 'SECURITY.md' = "# Security`n`nThe owner reads every report.`n" } -Message 'docs(#42): say who reads the security policy'
+        Add-ImplementRun -Edits @{ 'SECURITY.md' = "# Security`n`nThe owner reads every report.`n" } -Type docs -Description 'say who reads the security policy'
         Add-ReviewVerdict
         Invoke-Orchestration -IssueNumber 42 -From implement
         Get-FakeStateLabel 42 | Should -Be 'human:approval' -Because (Get-JourneyStory 42)
@@ -110,7 +110,7 @@ Describe 'Conflict journey' {
         $ours   = "{`n  `"type`": `"object`",`n  `"description`": `"the branch's closing note`"`n}`n"
         $theirs = "{`n  `"type`": `"object`",`n  `"description`": `"main's closing note`"`n}`n"
         Add-FakeIssue -Number 46 -Title 'Describe the closing note' -Body (New-PlannedIssueBody -Number 46) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits @{ $schemaPath = $ours } -Message 'docs(#46): describe the closing note'
+        Add-ImplementRun -Edits @{ $schemaPath = $ours } -Type docs -Description 'describe the closing note'
         Add-ReviewVerdict
         Invoke-Orchestration -IssueNumber 46 -From implement
         Get-FakeStateLabel 46 | Should -Be 'human:approval' -Because (Get-JourneyStory 46)
@@ -198,7 +198,7 @@ Describe 'Conflict journey' {
 
     It 'fails the attempt when the default branch moves during the round, and the next attempt settles the conflict' {
         Add-FakeIssue -Number 43 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 43) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $RowA) } -Message 'docs(#43): name the journeys in the glossary'
+        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $RowA) } -Type docs -Description 'name the journeys in the glossary'
         # While the review runs, another change to the same lines reaches main.
         Add-ReviewVerdict -During { $null = Push-RemoteCommit $script:repo -Files @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $script:RowB) } -Message 'docs: name the fakes' }
         $settled = Get-GlossaryText -Rows $RowA, $RowB

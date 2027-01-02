@@ -115,7 +115,6 @@ jobs:
       contents: read
     outputs:
       run: ${{ steps.diff.outputs.run }}
-      run_commit: ${{ steps.diff.outputs.run_commit }}
       run_refine: ${{ steps.diff.outputs.run_refine }}
       run_review: ${{ steps.diff.outputs.run_review }}
       run_implement: ${{ steps.diff.outputs.run_implement }}
@@ -128,25 +127,21 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           PATHS_SHARED: '^(tests/evals/(eval_goldens\.py|orchestrator_call\.py)|\.github/orchestrator/lib/EngineConfig\.ps1|\.github/orchestrator/engines/Claude\.ps1)$'
-          PATHS_COMMIT: '^(tests/evals/test_commit_eval\.py|tests/evals/goldens/commit\.jsonl)$'
           PATHS_REFINE: '^(\.agents/skills/refine/SKILL\.md|\.agents/skills/refine/answer\.schema\.json|\.agents/skills/refine/answer-check\.schema\.json|\.github/orchestrator/stages/Refine\.ps1|tests/evals/test_refine_eval\.py|tests/evals/goldens/refine\.jsonl|tests/evals/goldens/refine_answer_check\.jsonl)$'
           PATHS_REVIEW: '^(\.agents/skills/review/SKILL\.md|\.agents/skills/implement/SKILL\.md|\.agents/skills/review/answer\.schema\.json|\.github/orchestrator/stages/Review\.ps1|tests/evals/test_review_eval\.py|tests/evals/goldens/review\.jsonl)$'
           PATHS_IMPLEMENT: '^(\.agents/skills/implement/SKILL\.md|\.agents/skills/implement/answer\.schema\.json|tests/evals/test_implement_eval\.py|tests/evals/goldens/implement\.jsonl)$'
         run: |
           changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
           shared=false
-          commit=false
           refine=false
           review=false
           implement=false
           if echo "$changed" | grep -qE "$PATHS_SHARED"; then shared=true; fi
-          if $shared || echo "$changed" | grep -qE "$PATHS_COMMIT"; then commit=true; fi
           if $shared || echo "$changed" | grep -qE "$PATHS_REFINE"; then refine=true; fi
           if $shared || echo "$changed" | grep -qE "$PATHS_REVIEW"; then review=true; fi
           if $shared || echo "$changed" | grep -qE "$PATHS_IMPLEMENT"; then implement=true; fi
-          if $commit || $refine || $review || $implement; then run=true; else run=false; fi
+          if $refine || $review || $implement; then run=true; else run=false; fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "run_commit=$commit" >> "$GITHUB_OUTPUT"
           echo "run_refine=$refine" >> "$GITHUB_OUTPUT"
           echo "run_review=$review" >> "$GITHUB_OUTPUT"
           echo "run_implement=$implement" >> "$GITHUB_OUTPUT"
@@ -176,11 +171,6 @@ jobs:
           key: claude-code-${{ runner.os }}-${{ env.CLAUDE_CODE_VERSION }}
       - if: steps.cli-cache.outputs.cache-hit != 'true'
         run: sudo npm install -g @anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }}
-      - name: Run commit eval
-        if: ${{ !cancelled() && needs.eval-scope.outputs.run_commit == 'true' }}
-        env:
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: uv run pytest tests/evals/test_commit_eval.py -m eval
       - name: Run refine eval
         if: ${{ !cancelled() && needs.eval-scope.outputs.run_refine == 'true' }}
         env:

@@ -294,6 +294,8 @@ The checked answer, in the shape of `answer.schema.json`; an empty list means no
       "waits_on_owner": false
     }
   ],
-  "already_met": false
+  "already_met": false,
+  "change_type": "fix",
+  "change_description": "treat an empty cell as zero"
 }
 ```

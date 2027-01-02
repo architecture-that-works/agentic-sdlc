@@ -40,7 +40,7 @@ Describe 'App sign-in journey' {
         Get-FakeStateLabel 90 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 90)
 
         # The implement job, started by the agent:backlog label the App set.
-        Add-ImplementRun -Edits @{ 'docs/decisions.md' = "# Decisions`n`nA table holds one decision.`n" } -Message 'docs(#90): describe the decisions'
+        Add-ImplementRun -Edits @{ 'docs/decisions.md' = "# Decisions`n`nA table holds one decision.`n" } -Type docs -Description 'describe the decisions'
         Add-ReviewVerdict
         $null = Invoke-Orchestration -IssueNumber 90 -From implement
 
