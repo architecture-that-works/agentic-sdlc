@@ -32,7 +32,7 @@ Describe 'Decision: check-orchestrator-api' {
         @{ Case = 'a module file in a subfolder calls the export, and nothing outside does'; Exit = 1; Line = "'Invoke-Public' is exported but nothing outside the orchestrator calls it"
            Files = @{ '.github/workflows/orchestrator.yml' = "jobs: {}`n"; '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`nfunction Invoke-Ship { Invoke-Public }`n" } }
         @{ Case = 'only workflow comments name the export'; Exit = 1; Line = "'Invoke-Public' is exported but nothing outside the orchestrator calls it"
-           Files = @{ '.github/workflows/orchestrator.yml' = "# Invoke-Public`njobs:`n  run:  # Invoke-Public`n    steps:`n      - run: |`n          # it's Invoke-Public's turn`n          echo nothing;# Invoke-Public`n          <#`n            Invoke-Public`n          #>`n" } }
+           Files = @{ '.github/workflows/orchestrator.yml' = "# Invoke-Public`njobs:`n  run:  # Invoke-Public`n    steps:`n      - run: |`n          # it's Invoke-Public's turn`n          echo nothing;# Invoke-Public`n          if (`$x) {# Invoke-Public`n          }`n          <#`n            Invoke-Public`n          #>`n" } }
         @{ Case = 'only PowerShell comments name the export'; Exit = 1; Line = "'Invoke-Public' is exported but nothing outside the orchestrator calls it"
            Files = @{ '.github/workflows/orchestrator.yml' = "jobs: {}`n"
                       '.github/orchestrator/demo.ps1' = "#Requires -Version 7.0`n<#`n.SYNOPSIS`n    Invoke-Public`n#>`n# Invoke-Public`nWrite-Output 'demo' # Invoke-Public`nWrite-Output `"`$(1 <# Invoke-Public #>)`"`n" } }

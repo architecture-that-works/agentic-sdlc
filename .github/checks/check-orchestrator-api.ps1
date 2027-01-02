@@ -44,7 +44,7 @@ function Remove-WorkflowComment([string]$Text) {
 (?x)
     ( " (?: [\\`] . | [^"\\`\r\n] )* "     # double-quoted string
     | (?<!\w) ' [^'\r\n]* ' )           # single-quoted string; the apostrophe in owner's opens none
-  | (?<![^\s;]) (?: <\# [\s\S]*? \#>      # block comment
+  | (?<![^\s;({|])(?<!\$\{) (?: <\# [\s\S]*? \#>  # block comment
                  | \# [^\r\n]* )       # comment to the end of the line
 '@
     $Text -replace $pattern, '$1'
