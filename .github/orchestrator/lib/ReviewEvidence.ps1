@@ -13,8 +13,8 @@
     reads and decides from what they return.
 
     Every function is a pure decision or an edge (.agents/skills/implement/REFERENCE.md
-    § Coding Principles 4). A decision's comment starts with "Decision:"; it reaches no gh,
-    git, file, process or environment. Edges run git and the tests.
+    § Coding Principles 4). A decision reaches no gh, git, file, process or
+    environment. Edges run git and the tests.
 #>
 
 $ErrorActionPreference = 'Stop'

@@ -11,10 +11,10 @@
     Loaded after Config.ps1 + Util.ps1.
 
     Every function is a pure decision or an edge (.agents/skills/implement/REFERENCE.md
-    § Coding Principles 4). A decision's comment starts with "Decision:", and it sits
-    directly above the edge that calls it; it reaches no gh, git, file, clock or
-    environment and logs nothing — the App slug, the repository and "now" come in as
-    parameters. Edges do the I/O and switch only on what a decision returned.
+    § Coding Principles 4). A decision sits directly above the edge that calls it; it
+    reaches no gh, git, file, clock or environment and logs nothing — the App slug, the
+    repository and "now" come in as parameters. Edges do the I/O and branch only as that
+    section allows.
 #>
 
 # ── Label helpers ─────────────────────────────────────────────────────────────

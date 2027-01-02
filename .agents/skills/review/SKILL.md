@@ -64,7 +64,7 @@ fixed in one round, a clean approval, an approval with one finding on each list,
 3. **Scale** — fine for one user, wrong for many: check-then-write races, work repeated by every process, lists that only grow, a query per item, O(n²) on big input.
 4. **Missing test** — a numbered acceptance criterion (`C1`…) or a `fixed` item that asks for behaviour, and no test that fails when that behaviour is missing. One such test is enough for each. A branch, an input or an older data format that this test does not reach is not a missing test, for stored data and security too: read that code instead. When it gives a wrong result, that is a bug or a risk; when it is right, there is no finding. This is about tests never written: a test the change removes needs a good reason in `accounted` (Step 4).
 5. **Speed** — a big slowdown is a problem; a small one is a finding only with a concrete case.
-6. **Lean** — code that breaks the shared coding principles (`.agents/skills/implement/REFERENCE.md` § Coding Principles): dead code, a helper the repo already has (name the path), stdlib doing the same, an abstraction with one implementation, near-copies that must change together, a function doing several unrelated jobs, a new test that duplicates a class an existing test covers or a new test file where a row would do (`.agents/skills/implement/REFERENCE.md` § Test Strategy). Simpler code chosen by those rules is not lean debt.
+6. **Lean** — code that breaks the shared coding principles (`.agents/skills/implement/REFERENCE.md` § Coding Principles): dead code, a helper the repo already has (name the path), stdlib doing the same, an abstraction with one implementation, near-copies that must change together, a function doing several unrelated jobs, a new test that duplicates a class an existing test covers or a new test file where a row would do (`.agents/skills/implement/REFERENCE.md` § Test Strategy). Simpler code chosen by those rules is not lean debt, nor is a repeating comment (Step 3).
 7. **Decision mixed with I/O** — every function the PR adds or changes is a pure decision, a thin edge or a composing edge (`.agents/skills/implement/REFERENCE.md` § Coding Principles 4). The Case names the decision and the I/O call that share a function; the Fix names the pure function to extract.
 8. **Placement** — logic the diff places in a file other than the owning file its Architecture Impact § Placement line names, or a file that takes on a second purpose (a Purpose risks file whose split was not followed, or any file given a second reason to change), is a **BLOCK** finding. The Case cites the placement line and the file the logic landed in; the Fix names the owning file or the split. A deviation listed as a `Placement deviation:` item in the PR's Issues discovered is judged on its reason: an accepted reason clears the finding (say so in the report), a rejected one keeps it BLOCK. Implement cannot waive it itself. When Placement reads `unknown`, or the issue has none, judge against the Module Maps instead.
 9. **Discovered items** — the PR's Issues discovered gives each item an ending (`implement` § What you discover). A change or test that traces to a `fixed` item is traceable, like one that traces to an acceptance criterion: never a finding for being unasked for. Two things are **BLOCK** findings: a `fixed` item whose fix is not in the diff or does not repair the fault, and a real fault listed as `note`, whatever its size. The Fix for both: repair it in this change, or change its ending to `follow_up` with an entry in `follow_ups`.
@@ -74,6 +74,7 @@ Plus the governance checks — the constraints in `TEMPLATE.md` and `CONTEXT.md`
 ### Step 3 — Check before you report
 
 - Every finding needs a concrete case: "this input or situation leads to this wrong result". No case, no finding.
+- A repeating comment is a small fault (INFO): a comment or docstring that only repeats the code, on a line the pull request adds or changes (the rule: `.agents/skills/implement/SKILL.md` § Refactor). Its case is the comment beside the code it repeats, no wrong result needed; its fix is to delete it. One that gives a reason the code cannot show is no fault. It goes on `fix_now`, never on `follow_ups`; once the extra round is spent, leave it out of both lists and the report.
 - Re-read the lines and confirm: the caller exists, the value can really be empty, the code really is unused (grep the whole tree, tests and fixtures included).
 - Never overrule a choice `implement` made by the shared rules: simpler code, a declared `Left undone:` that no criterion requires. A finding that asks for more code than the rules require is not a finding.
 - A finding whose Fix only adds a test names the criterion or `fixed` item that no test proves (Step 2, missing test). When each has such a test, drop the finding. "Without this branch the tests would still pass" is not a case: the branch is there.
@@ -87,7 +88,7 @@ The answer has seven fields ([answer.schema.json](answer.schema.json)); the engi
 - `criteria` — every acceptance criterion under its id, with what proves it: a named test that fails when the criterion is not met, or a file and line you read that meets or enforces it (a setting, a check, a document). Write `not_proven` when you found neither; never name a proof you did not read. A test on the list of tests that also pass on the old code proves nothing new: look for another proof, and when there is none, name the test as it is or write `not_proven`. Never cite its lines, or the lines it was meant to test, as a file proof instead. Only a criterion that itself asks for behaviour to stay the same (`asks_unchanged`) is proven by such a test.
 - `accounted` — each listed removed test or added silenced check whose reason you accept, in one line: the behaviour is gone because a criterion removes it, another test covers it (name it), the tool is wrong on that line. Look for the reason in the diff, the issue and the pull request. No good reason: leave it out, and make it a finding.
 - `needs_owner` — each deliberate change that is hard to undo, by the kinds the schema lists. Ask: once this has run, can a revert bring back what was there? Leave out what the owner decided, by the section that says so; a design choice; and a defect, which is a finding. Data lost by mistake is BLOCK; data the change means to delete, or can no longer read, is an entry, and does not by itself reject the change.
-- `fix_now` — each finding that does not block and meets the same-pull-request rule: the four conditions of the ending `fixed` in `.agents/skills/implement/SKILL.md` § What you discover. Read them there. `why` gives the place, the concrete case and the smallest fix. The pull request goes back to `implement` once for these; when the prompt says its extra round is spent, leave the list empty and put what is still a real fault in `follow_ups`.
+- `fix_now` — each finding that does not block and meets the same-pull-request rule: the four conditions of the ending `fixed` in `.agents/skills/implement/SKILL.md` § What you discover. Read them there. A repeating comment (Step 3) goes here too. `why` gives the place, the concrete case and the smallest fix. The pull request goes back to `implement` once for these; when the prompt says its extra round is spent, leave the list empty and put what is still a real fault, except a repeating comment, in `follow_ups`.
 - `follow_ups` — each real fault that does not block and does not meet that rule, one per issue, with `waits_on_owner`. You never open an issue: the orchestrator does, after the merge. Name again what an earlier review listed and is still true: only the last approval's list is opened. Leave out what the pull request already lists as a follow-up.
 
 Each finding is on at most one of these two lists, and in an approved report every numbered finding is on exactly one. A waived WARN is a real fault that does not block, so it goes on one of them by the same rule.
@@ -113,7 +114,7 @@ End with `Lean: -<N> lines possible.` when lean findings exist, then `Not checke
 
 Nothing found: `verdict` `approved`; the report is `What this change does:`, `Looks good.` and one line on what you checked.
 
-**Verdict rule.** A finding's severity (REFERENCE § Finding categories) is the reviewer's rule, never printed: `rejected`, with the report naming every BLOCK and every WARN that is not waived. A WARN is waived only when the fix would be larger than the problem; the waiver is one line inside the finding. INFO never changes the verdict. A matter of taste, or a finding without a concrete case, is on neither list, and the report does not name it.
+**Verdict rule.** A finding's severity (REFERENCE § Finding categories) is the reviewer's rule, never printed: `rejected`, with the report naming every BLOCK and every WARN that is not waived. A WARN is waived only when the fix would be larger than the problem; the waiver is one line inside the finding. INFO never changes the verdict and needs no waiver. A matter of taste, or a finding without a concrete case, is on neither list, and the report does not name it.
 
 **Do not reject for what the issue did not ask for.** An input the acceptance criteria rule out (an empty list when the criterion says the list is never empty) is not a concrete case: leave such a finding out. A real fault the issue did not ask about never changes the verdict: it goes on `fix_now` or `follow_ups`. A test the criteria do not require is no fault at all (Step 2, missing test): it never changes the verdict, is on neither list, and the report does not name it. Three kinds still block: a breach of an Architectural Constraint in `TEMPLATE.md` or `CONTEXT.md`; a Risk finding (security or data loss) on input that comes from users, because criteria cannot rule out what an attacker sends; and a discovered item with a false ending (Step 2, discovered items).
 
@@ -135,7 +136,7 @@ Severity is the reviewer's internal rule for the verdict and the findings it nam
 |---|---|---|---|
 | BLOCK | bug, security, data loss, breaks at the expected load, a `TEMPLATE.md` or `CONTEXT.md` constraint, an unmet criterion, logic placed against Architecture Impact § Placement or a file given a second purpose (no accepted deviation), a `fixed` item without its fix, a real fault listed as `note` | Merge prohibited | `implement` fixes it, or escalate |
 | WARN | a missing test (Step 2), real slowness, duplication, mixed jobs, code that should not exist | Fix, or waive with a one-line reason | Fix, or waiver inside the finding |
-| INFO | a small fault with a concrete case that is neither of the above | No gate | `fix_now` or `follow_ups`; taste is not reported |
+| INFO | a small fault with a concrete case that is neither of the above; a repeating comment (Step 3) | No gate | `fix_now` or `follow_ups`; taste is not reported |
 | Budget spent (3 rejections) | — | Merge prohibited | `agent:failed`; a human takes over |
 
 **Context sensitivity:** Low for individual commit reviews. High for the fix loop — each round should start from a compact context to avoid compounding drift.
@@ -145,20 +146,11 @@ Severity is the reviewer's internal rule for the verdict and the findings it nam
 **An approval with a gap.**
 An approval that leaves a criterion out, or an item without a reason, goes back to `implement` like a rejection. When something is not proven, reject and say in a finding what proof is missing.
 
-**Reviewing stale diff.**
-Always review the current diff, not an earlier snapshot. A fix may have already resolved the finding.
-
 **Reviewing only the diff.**
 A changed signature breaks callers the diff never shows. Grep every caller before approving.
 
-**A finding without a case.**
-"This might be slow" and "consider extracting" are not findings. Name the input and the wrong result, or drop it.
-
 **Undoing what `implement` did on purpose.**
 Simpler code or a declared `Left undone:` is a decision made by the shared rules — the same team standard the reviewer holds. One implementation needs no interface beyond what the Architectural Constraints require; three copies do (Rule of Three). The reviewer's job is to shrink the change, not to grow it.
-
-**Continuing past the rejection budget.**
-Three rounds is the cap. A fourth compounds drift and wastes context. Escalate and stop.
 
 **WARN findings silently dropped.**
 Every WARN must have either a fix or a one-line waiver inside the finding. Silent drops become silent debt.
