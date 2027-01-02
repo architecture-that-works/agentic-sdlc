@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards the Library/Runnable contract of every PowerShell script: a library
@@ -6,23 +7,18 @@
     requires PowerShell 7.
 
 .DESCRIPTION
-    Dot-sourcing a file runs its top-level param() block in the caller's scope, where its
-    defaults silently overwrite the caller's variables — that is how a probe's
-    `param([int]$Issue = 0)` once ran the whole orchestrator against issue #0. So:
+    Dot-sourcing a file runs its param() block in the caller's scope, where its defaults
+    overwrite the caller's variables; that once ran the orchestrator against issue #0. Rules:
 
     requires   every .ps1 and .psm1 holds `#Requires -Version 7.0` (or a later 7.x).
-    library    a Library — a PascalCase .ps1, or any file another script dot-sources by
-               a "$PSScriptRoot..." path — declares no top-level param().
-    runnable   a Runnable — a lowercase .ps1 — is invoked, never dot-sourced.
-    path       every "$PSScriptRoot..." path a script names resolves to a file or folder
-               inside the repository.
-    state      a Command — a Runnable beside the module in .github/orchestrator/ — that
-               uses a $Kanban* variable sets it itself: the module's run state is
-               private to it. The module's own files (lib/, stages/, engines/) are
-               not Commands.
+    library    a Library (a PascalCase .ps1, or any dot-sourced file) has no top-level param().
+    runnable   a Runnable (a lowercase .ps1) is invoked, never dot-sourced.
+    path       every "$PSScriptRoot..." path a script names exists inside the repository.
+    state      a Command beside the module sets every $Kanban* variable it uses: the module's
+               own are private to it.
 
-    Scans .github/ and .agents/skills/. Exits 0 when every rule holds; exits 1 with one
-    line per violation, naming the file, the rule and what to change.
+    Scans .github/ and .agents/skills/. Exits 0 when every rule holds; exits 1 with one line
+    per violation, naming the file, the rule and what to change.
 
 .EXAMPLE
     pwsh .github/checks/check-script-contract.ps1
@@ -48,7 +44,6 @@ function Add-Failure([string]$File, [string]$Rule, [string]$Message) {
     $failures.Add("❌ ${File}: $Rule — $Message")
 }
 
-# Parse every file once: its top-level param() and the files it dot-sources.
 $parsed  = @{}
 $sourced = @{}   # full path of a dot-sourced file → the files that dot-source it
 foreach ($f in $files) {

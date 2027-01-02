@@ -1,63 +1,29 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
-    Apply branch-protection rules to the main branch, set the repository's merge settings,
-    and switch on secret scanning and push protection.
+    Protect the main branch, set the repository's merge settings, and switch on secret scanning
+    and push protection.
 
 .DESCRIPTION
-    Configures branch protection on 'main' with:
-      - Required status checks: RequiredChecks in .github/orchestrator/lib/Config.ps1
-        (today lint, typecheck, test, audit, checks, eval; eval is skipped — reported as
-        success — on PRs that touch no model-facing path), each pinned to GitHub Actions
-        (RequiredChecksAppId), so no other app or commit status can satisfy it. The PUT
-        replaces the whole set, so a re-run pins a check left open to any source
-      - A branch need not be up to date before merging (strict off), so a pull request held
-        for the owner stays mergeable after another one merges. GitHub still blocks a merge
-        with a conflict or with a failed or missing required check, and ci.yml runs on
-        every push to the default branch, so two changes that only fail together show up on
-        the first merge
-      - Require a pull request before merging, with no bypass allowances for any user,
-        team or app — every change, the orchestrator's included, reaches the default branch
-        through a pull request
-      - Require a code owner's approving review (require_code_owner_reviews), with no
-        general approval count (0). .github/CODEOWNERS is written from GovernancePaths, so
-        GitHub asks for a person's review exactly on a pull request that changes a
-        governance path, and the orchestrator's App still merges a pull request that changes
-        only writable paths on its own. The human:approval label stays the second hold
-      - Enforce all rules for admins too (no admin bypass)
+    Run it once after setup, on your own `gh` login, which needs admin rights on the repository;
+    running it again is safe. It sets:
+      - branch protection on main, for admins too: every change goes through a pull request,
+        the checks in RequiredChecks (.github/orchestrator/lib/Config.ps1) must pass, and a
+        path in .github/CODEOWNERS needs its owner's review. A branch need not be up to date;
+      - squash merging only, and merged branches deleted;
+      - secret scanning and push protection.
 
-    GitHub's Free plan offers no branch protection for a private repository, so GitHub
-    refuses the branch rules there. The command then prints one warning that the repository
-    has no branch protection and that the human:approval label is the only hold, applies the
-    merge settings, tries secret scanning (refused with another warning unless the owner buys
-    GitHub Secret Protection) and exits 0. On a public repository a refusal of the branch
-    rules is an error. SECURITY.md § Private repository on GitHub Free says what such a
-    repository lacks and what the Team plan adds.
+    GitHub's Free plan has no branch protection for a private repository. The command then warns,
+    applies the rest and exits 0 (SECURITY.md § Private repository on GitHub Free).
 
-    It then sets the merge settings, in a call of its own, so a merge by hand lands like the
-    orchestrator's: squash merging only (no merge commits, no rebase merging), the pull
-    request's title as the squash commit's title with the commits' messages as its body,
-    merged branches deleted, and the "Update branch" button always offered.
+    It ends by reading back what it set and naming each governance path that has no code owner.
 
-    Last it switches on secret scanning and push protection, so GitHub refuses any push that holds a secret.
-    A private repository gets them only if its owner buys GitHub Secret Protection.
-
-    These are one-time settings. The owner runs this once from a terminal
-    with their own `gh` login, which needs repository admin rights. No workflow applies
-    them, and no admin-capable credential is stored as an Actions secret for it (SECURITY.md
-    § GitHub App: the orchestrator's App holds no Administration permission).
-
-    Run via:  pwsh -NoProfile -File .github/orchestrator/protect.ps1
-    It ends by naming each GovernancePaths entry that .github/CODEOWNERS leaves without a
-    code owner (.github/checks/check-codeowners.ps1 fails CI on the same).
-
-    Verify:   gh api repos/{owner}/{repo}/branches/main/protection
-              gh api repos/{owner}/{repo} --jq .security_and_analysis
-              gh api repos/{owner}/{repo}   (merge settings: allow_squash_merge, …)
+    Exit codes: 0 when the settings are applied or the plan does not offer them; 1 when the
+    repository cannot be read or GitHub refuses a setting its plan does offer.
 
 .PARAMETER Root
-    The root of the repository this Command acts on, from any folder, whose
-    .github/CODEOWNERS is read. Default: the repository this script is in.
+    The repository to act on. Default: the repository this script is in.
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/protect.ps1
@@ -69,11 +35,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\TargetFolder.ps1"
 $TargetFolder = Set-TargetFolder -Root $Root
 
-# The required check names live once, in the orchestrator config (RequiredChecks, #373):
-# ship waits for the same list on the commit it pushed.
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
-# A JSON request body, as a file gh sends with --input.
 function Write-RequestBody([string]$Json) {
     $file = [System.IO.Path]::GetTempFileName()
     Set-Content -LiteralPath $file -Value $Json -Encoding utf8NoBOM
@@ -81,45 +44,34 @@ function Write-RequestBody([string]$Json) {
 }
 
 # ── Decisions ──────────────────────────────────────────────────────────────────
-# A finding is one verification line: Ok (shown green) or not (shown yellow), and its Text.
 
 function New-Finding([bool]$Ok, [string]$Text) { [pscustomobject]@{ Ok = $Ok; Text = $Text } }
 
-# Pure: the repository a `gh api repos/{owner}/{repo}` call answered, from its output and
-# exit code — $null when the call failed or the output is not JSON.
 function ConvertTo-Repository {
     param([string]$Json, [int]$ExitCode)
     if ($ExitCode -ne 0) { return $null }
     try { return $Json | ConvertFrom-Json } catch { return $null }
 }
 
-# Pure: what a refusal to switch on secret scanning is, from the repository's visibility.
-# Only a public repository has secret scanning at no cost: there a refusal is an 'error'.
-# Private and internal ones need GitHub Secret Protection, so there it is a 'warning'.
+# Secret scanning is free on a public repository only; any other needs GitHub Secret Protection.
 function Get-SecretScanningRefusal {
     param([string]$Visibility = '')
     if ($Visibility -eq 'public') { return 'error' }
     return 'warning'
 }
 
-# Pure: what a refusal of the branch protection PUT is, from the repository's visibility —
-# the twin of Get-SecretScanningRefusal, under another plan rule. A public repository has
-# branch protection on every plan: there a refusal is an 'error'. GitHub's Free plan offers
-# none for a private or internal one, so there it is a 'warning'.
+# A public repository has branch protection on every plan; the Free plan has none for any other.
 function Get-ProtectionRefusal {
     param([string]$Visibility = '')
     if ($Visibility -eq 'public') { return 'error' }
     return 'warning'
 }
 
-# Pure: the findings of the branch protection read back — the required checks (each
-# present, and pinned to GitHub Actions: -AppId), strict off, the pull request
-# requirement, the code owner's review and enforce_admins.
 function Get-ProtectionFindings {
     param([object]$Protection, [string[]]$Required = @(), [object]$AppId)
     $checks   = @($Protection.required_status_checks.checks | Where-Object { $_ })
     $missing  = @($Required | Where-Object { $_ -notin $checks.context })
-    # A check present but open to any source (app_id null) or pinned to another app.
+    # Present, but open to any source (app_id null) or pinned to another app.
     $unpinned = @($Required | Where-Object { $_ -notin $missing } | Where-Object {
             $name = $_
             @($checks | Where-Object { $_.context -eq $name -and $null -ne $_.app_id -and $_.app_id -eq $AppId }).Count -eq 0
@@ -149,8 +101,6 @@ function Get-ProtectionFindings {
     }
 }
 
-# Pure: one finding per merge setting — the value -Settings (GitHub's answer to the change,
-# the repository with its new settings; $null when unreadable) has, against the one -Want holds.
 function Get-MergeSettingFindings {
     param([System.Collections.IDictionary]$Want, [object]$Settings)
     $text = { param($V) if ($V -is [bool]) { "$V".ToLowerInvariant() } else { "$V" } }
@@ -166,8 +116,6 @@ function Get-MergeSettingFindings {
     }
 }
 
-# Pure: one finding each for secret scanning and push protection, from -Settings: GitHub's
-# answer to the change, or the repository read after a refusal ($null when unreadable).
 function Get-SecretScanningFindings {
     param([object]$Settings)
     $security = if ($Settings) { $Settings.security_and_analysis } else { $null }
@@ -185,8 +133,6 @@ function Get-SecretScanningFindings {
     }
 }
 
-# Pure: one finding naming the GovernancePaths entries -Uncovered (Get-UncoveredGovernancePaths)
-# lists, or none when every entry has a code owner.
 function Get-CodeOwnersFindings {
     param([string[]]$Uncovered = @())
     $missing = @($Uncovered | Where-Object { $_ })
@@ -195,7 +141,6 @@ function Get-CodeOwnersFindings {
     }
 }
 
-# Prints each finding: green when it holds, yellow when it does not.
 function Write-Findings([object[]]$Findings) {
     foreach ($finding in $Findings) {
         Write-Host $finding.Text -ForegroundColor $(if ($finding.Ok) { 'Green' } else { 'Yellow' })
@@ -203,8 +148,6 @@ function Write-Findings([object[]]$Findings) {
 }
 
 # ── Resolve repo ───────────────────────────────────────────────────────────────
-# The slug comes from the run context, resolved without GraphQL; the
-# visibility from the REST repository read.
 
 $Repo = (Get-OrchestratorContext).Repo
 if (-not $Repo) {
@@ -219,13 +162,11 @@ if (-not $RepoInfo) {
 }
 
 $Branch   = "main"
-# Job names in ci.yml, from RequiredChecks in lib/Config.ps1 — the one list.
 $Required = @((Get-OrchestratorContext).RequiredChecks)
 if ($Required.Count -eq 0) {
     Write-Error "RequiredChecks in .github/orchestrator/lib/Config.ps1 is empty."
     exit 1
 }
-# The one source every required check counts from: GitHub Actions (RequiredChecksAppId).
 $AppId = (Get-OrchestratorContext).RequiredChecksAppId
 if (-not $AppId) {
     Write-Error "RequiredChecksAppId in .github/orchestrator/lib/Config.ps1 is empty."
@@ -240,20 +181,16 @@ Write-Host "   Required checks: $($Required -join ', ') — pinned to GitHub Act
 
 $BodyObject = [ordered]@{
     required_status_checks           = [ordered]@{
+        # A pull request held for the owner stays mergeable after another one merges.
         strict = $false
-        # Each check with its source: bare names (contexts) leave a check that has not yet
-        # reported open to any source (#507).
+        # Bare names (contexts) leave a check that has not yet reported open to any source (#507).
         checks = @($Required | ForEach-Object { [ordered]@{ context = $_; app_id = $AppId } })
     }
     enforce_admins                   = $true
     required_pull_request_reviews    = [ordered]@{
         required_approving_review_count = 0
         dismiss_stale_reviews           = $false
-        # true with a count of 0: GitHub requires the code owner's approval on exactly the
-        # paths .github/CODEOWNERS owns — written from GovernancePaths in lib/Config.ps1 — and
-        # no general review. A pull request that changes only writable paths has no code
-        # owner, so the orchestrator's App still merges it alone. The human:approval label
-        # stays the second hold (#615).
+        # With a count of 0 only a code owner's path needs a review, so the App still merges the rest (#615).
         require_code_owner_reviews      = $true
         require_last_push_approval      = $false
     }
@@ -282,8 +219,7 @@ if ($ProtectionApplied) {
 }
 
 # ── Merge settings ─────────────────────────────────────────────────────────────
-# A call of its own, after the branch rules and before secret scanning: a refusal of
-# secret scanning then leaves these applied. They depend on no plan, so a failure is an error.
+# Before secret scanning: a refusal there then leaves these applied.
 
 Write-Host ""
 Write-Host "🔒 Setting merge settings in '$Repo'..." -ForegroundColor Cyan
@@ -312,7 +248,6 @@ $MergeAnswer = ConvertTo-Repository -Json $MergeResult -ExitCode $Exit
 Write-Host "  ✅ Merge settings applied." -ForegroundColor Green
 
 # ── Secret scanning and push protection ────────────────────────────────────────
-# Applied after the branch rules, so even a refused run leaves main protected.
 
 Write-Host ""
 Write-Host "🔒 Switching on secret scanning and push protection in '$Repo'..." -ForegroundColor Cyan
@@ -343,8 +278,7 @@ if (-not $SecurityApplied) {
 Write-Host ""
 Write-Host "🔍 Verifying branch protection and secret scanning..." -ForegroundColor Cyan
 
-# The branch rules are read back only when they were applied: a private Free-plan
-# repository has none, and its merge settings and secret scanning are still verified.
+# A private repository on the Free plan has no branch rules to read back.
 if ($ProtectionApplied) {
     $VerifyJson = gh api "repos/$Repo/branches/$Branch/protection" 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
@@ -366,8 +300,7 @@ if ($SecurityApplied) {
 }
 Write-Findings @(Get-SecretScanningFindings -Settings $SecuritySettings)
 
-# The code owners: a governance path .github/CODEOWNERS leaves without an owner merges with
-# no review.
+# A governance path without a code owner merges with no review.
 $CodeOwnersPath = Join-Path $TargetFolder '.github/CODEOWNERS'
 $CodeOwnersText = if (Test-Path -LiteralPath $CodeOwnersPath -PathType Leaf) { Get-Content -LiteralPath $CodeOwnersPath -Raw } else { '' }
 Write-Findings @(Get-CodeOwnersFindings -Uncovered @(Get-UncoveredGovernancePaths -Text $CodeOwnersText))

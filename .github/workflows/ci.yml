@@ -9,10 +9,7 @@ on:
 jobs:
   lint:
     runs-on: ubuntu-latest
-    # The job budget covers a COLD `uv sync`: a dependency bump misses the uv
-    # cache and the install can take a couple of minutes on the first run. The
-    # ruff gate itself must stay fast — that budget (issue #120) is enforced
-    # per-step below, so a slow cold install no longer trips a false lint timeout.
+    # Room for a cold `uv sync`; ruff's own budget is on its steps (#120).
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -20,8 +17,6 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync
-      # Budget: ruff must stay well under a minute (issue #120). The step-level
-      # timeout guards ruff's own runtime, independent of install/cache cost.
       - run: uv run ruff check .
         timeout-minutes: 1
       - run: uv run ruff format --check .
@@ -40,8 +35,7 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      # Full history and origin/HEAD, so the full test command compares the change with
-      # the default branch from local git alone (actions/checkout writes no origin/HEAD).
+      # Full history and origin/HEAD let test.ps1 compare the change with the default branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -50,18 +44,8 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync
-      # The one full test command: pytest with the src/ coverage gate, then the
-      # orchestrator's decision tables and journeys in Pester (hosted runners ship pwsh and
-      # Pester 5; the command prints the version it ran on). The template, which holds no
-      # template record, runs Pester on every run. In a project, Pester runs only when the
-      # change touches a template-owned file that differs from .github/template-record.json,
-      # and the summary says whether it ran and why; `-Full` forces it (tests/README.md
-      # § When Pester runs).
-      # Budget: the template's own suite time, as the command's summary prints it, stays
-      # within the default; a project that leaves template files alone runs only its
-      # pytest within it. A project sets the TEST_TIMEOUT_MINUTES repository variable as its own
-      # tests grow (.github/orchestrator/README.md § Where a setting lives). The step-level
-      # timeout guards the suite's own runtime, independent of install/cache cost.
+      # A project raises TEST_TIMEOUT_MINUTES as its own tests grow (.github/orchestrator/README.md
+      # § Where a setting lives).
       - run: pwsh -NoProfile -File .github/orchestrator/test.ps1
         timeout-minutes: ${{ fromJSON(vars.TEST_TIMEOUT_MINUTES || '5') }}
 
@@ -75,8 +59,7 @@ jobs:
       - run: uv sync
       - run: pwsh -NoProfile -File .github/orchestrator/audit.ps1
 
-  # One rule: every .github/checks/check-*.ps1 runs here, so a new check is a new
-  # file. No check is named in this workflow (tests/repository/test_ci_workflow.py).
+  # Every .github/checks/check-*.ps1 runs: a new check is a new file, never named here.
   checks:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
@@ -99,15 +82,9 @@ jobs:
           if ($failed) { Write-Host "Failed checks: $($failed -join ', ')"; exit 1 }
 
   # ── Evals (tests/evals/README.md) ────────────────────────────────────────────
-  # Evals call Claude, so they run only on a PR that changes a file an eval reads.
-  # The skip is a job-level `if:` rather than a `paths:` filter: a job skipped by
-  # `if:` reports success, so `eval` can be a required check without blocking
-  # unrelated PRs. One rule: an eval fires when a file it reads changes. Each
-  # PATHS_<TARGET> names the component's entry file or prompt source, its eval test
-  # and its goldens. PATHS_SHARED names the files every eval reads — the harness and
-  # its pwsh call into the module, the engine adapter that starts every eval's model,
-  # and the engine settings file (lib/EngineConfig.ps1) — and fires every target. The
-  # general settings file (lib/Config.ps1) is read by no eval and fires none.
+  # A job skipped by `if:` reports success, so `eval` can be a required check; a `paths:` filter would
+  # block unrelated PRs. Each PATHS_<TARGET> lists the files that eval reads, PATHS_SHARED the files
+  # every eval reads.
   eval-scope:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request'
@@ -154,7 +131,7 @@ jobs:
     permissions:
       contents: read
     env:
-      # Pin the CLI version so the cache key is stable and the install is reproducible.
+      # Pinned: it is the cache key, and the install stays reproducible.
       CLAUDE_CODE_VERSION: 2.1.358
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards every reference a workflow, an agent document (AGENTS.md, CONTEXT.md, TEMPLATE.md,
@@ -7,42 +8,16 @@
 
 .DESCRIPTION
     A stale reference fails silently: a workflow step calls a script that moved, or a document
-    every agent session loads routes it to a file or function that is gone. Three rules, each
-    with a deliberately narrow source list and shape filter. Widening either drags prose into a
-    gate that must stay quiet.
+    sends an agent to a file that is gone. Three rules:
 
-    script    Script paths (.ps1, .psd1, .psm1, .py under .github/ or src/) named in
-              .github/workflows/*.yml exist on disk.
+    script    script paths named in a workflow exist.
+    path      paths in backticks or a link target exist, in AGENTS.md, TEMPLATE.md, CONTEXT.md,
+              README.md, the orchestrator guide and the skills. Only text that starts at a known
+              top-level folder and holds nothing but path characters counts as a path.
+    function  Verb-Noun names in backticks are defined in .github/orchestrator/, in AGENTS.md,
+              the README.md files under tests/ and the skills.
 
-    path      Repo-relative paths cited in a backtick span or a markdown link target in
-              AGENTS.md, TEMPLATE.md, CONTEXT.md, README.md, the orchestrator guide
-              (.github/orchestrator/README.md) and the skill documents exist. The Module Map
-              in TEMPLATE.md is the one map of the orchestrator's stages, files, workflows,
-              Commands, checks and skills; it and the orchestrator guide travel to every
-              project, so neither may name a file that is gone. CONTEXT.md maps the
-              project's own files. README.md is the human front
-              door of whichever repository it is in: the template's own here, the project's
-              own README in a project. A candidate counts only when it
-              starts at a known top-level directory and holds nothing but path characters. That
-              one rule, not an exclusion list (which rots exactly like the thing it guards),
-              rejects prose that merely holds a slash (`Planner/Generator/Evaluator`,
-              `text/event-stream`, `CI/CD`), URLs, relative issue-query links and template
-              placeholders (`src/<domain>/`, `src/utils/m_*.py`).
-
-    function  Backtick-quoted Verb-Noun names in AGENTS.md, every README.md under tests/ (the
-              map of the tests, and the guide beside each of the template's own test
-              folders) and the skill documents are
-              defined somewhere in .github/orchestrator/. Public and private both:
-              documents cite private stage functions (Invoke-Refine) that are real. TEMPLATE.md
-              and CONTEXT.md are excluded: they cite core cmdlets such as Import-Module in prose,
-              and check-module-map-names.ps1 keeps function names out of their Module Maps.
-
-    EXAMPLES.md is excluded from the document rules: a worked example describes a fictional
-    feature, so its paths and functions are illustrative. ADR bodies are excluded: they are
-    historical records that may cite renamed things as evidence.
-
-    Exits 0 when every reference resolves; exits 1 with one line per missing target, naming the
-    source, the kind of reference and the target.
+    Exits 0 when every reference resolves; exits 1 with one line per missing target.
 
 .EXAMPLE
     pwsh .github/checks/check-references.ps1
@@ -56,7 +31,7 @@ function Get-RelativePath([string]$FullName) {
     [IO.Path]::GetRelativePath($RepoRoot, $FullName).Replace('\', '/')
 }
 
-# Skill documents an agent must be able to trust. EXAMPLES.md excluded (see DESCRIPTION).
+# EXAMPLES.md is left out: a worked example describes a fictional feature.
 $skillDocs = @(
     Get-ChildItem -Path (Join-Path $RepoRoot '.agents/skills') -Filter '*.md' -File -Recurse -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -ne 'EXAMPLES.md' }
@@ -101,28 +76,20 @@ foreach ($file in $scriptSources) {
 
 # ── Rule 2: repo-relative paths cited in agent documents, the README and the guide ─
 
-# Session Initialisation loads AGENTS.md, CONTEXT.md and TEMPLATE.md; the Context Protocol
-# navigates by their Module Maps — TEMPLATE.md's is the one map of the orchestrator's files;
-# skills are invoked by path; README.md is the human front door of the repository it is in;
-# the orchestrator guide, like TEMPLATE.md, travels to every project.
 $pathSources = @(
     Get-Docs @('AGENTS.md', 'TEMPLATE.md', 'CONTEXT.md', 'README.md', '.github/orchestrator/README.md')
     $skillDocs
 ) | Where-Object { $_ }
 
-# Backtick-quoted spans and markdown link targets — the two ways these documents cite a path.
 $citationPatterns = @(
     '`([^`\r\n]+)`'
     '\]\(([^)\r\n]+)\)'
 )
 
-# A path starts at a known top-level directory and is built only from path characters.
-# `.claude` is not a listed root by design: it is a machine's local settings folder, not
-# part of the repository.
+# `.claude` is left out: it is a machine's local settings folder.
 $pathShape = '^(src|tests|docs|\.github|\.agents|\.devcontainer)/[\w\-./]*$'
 
-# Naming templates spelled with letters rather than angle brackets, which the path shape
-# alone cannot reject (e.g. `docs/adr/ADR-NNN-kebab-title.md`).
+# A naming template spelled with letters, such as `docs/adr/ADR-NNN-kebab-title.md`.
 $placeholderShape = 'NNN'
 
 foreach ($doc in $pathSources) {
@@ -161,16 +128,13 @@ foreach ($file in $orchestratorFiles) {
     }
 }
 
-# AGENTS.md, every tests guide (tests/README.md, and the README beside each of the template's
-# own test folders) and the skills. CONTEXT.md and TEMPLATE.md are left off (see DESCRIPTION).
+# CONTEXT.md and TEMPLATE.md are left out: they cite core cmdlets such as Import-Module.
 $functionSources = @(
     Get-Docs @('AGENTS.md')
     Get-ChildItem -Path (Join-Path $RepoRoot 'tests') -Filter 'README.md' -File -Recurse -ErrorAction SilentlyContinue
     $skillDocs
 ) | Where-Object { $_ }
 
-# Verb-Noun shape: capitalised verb, hyphen, capitalised noun/stem, word chars only. Together
-# with the backtick span it rejects media types, parameter flags, paths and prose fragments.
 $verbNounShape = '^[A-Z][a-z]+-[A-Z][\w-]*$'
 
 foreach ($doc in $functionSources) {

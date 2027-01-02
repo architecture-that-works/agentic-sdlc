@@ -1,19 +1,17 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards the engine boundary: only an engine adapter (.github/orchestrator/engines/)
     starts the engine's CLI or names its flags, and nothing pins the engine by name.
 
 .DESCRIPTION
-    Invoke-EngineTask in the adapter is the one function that starts a model; every
-    stage passes a task and a prompt, never a model or a CLI flag, and the Engine setting
-    in lib/EngineConfig.ps1 is the one place that chooses the engine. Two rules:
+    The Engine setting in .github/orchestrator/lib/EngineConfig.ps1 is the one place that
+    chooses the engine. Two rules:
 
-    cli   outside engines/, no file of the orchestrator or the skills starts `claude`
-          (`| claude`, `claude @`) or names one of its flags (--model, --tools,
-          --allowedTools, --max-turns, --output-format, --json-schema).
-    pin   no file under .github/ passes `-Engine 'claude'`: a caller that names the
-          engine overrides the one setting.
+    cli   outside engines/, no file of the orchestrator or the skills starts `claude` or names
+          one of its flags.
+    pin   no file under .github/ passes `-Engine 'claude'`, which would override the setting.
 
     Exits 0 when both hold; exits 1 with one line per violation.
 

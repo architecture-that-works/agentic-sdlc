@@ -1,98 +1,8 @@
 name: Orchestrator
 
-# The orchestrator (.github/orchestrator/), run unattended in AFK mode:
-# Refine → Architect → Plan → Implement → Review → Ship.
-# Signs in as the orchestrator's GitHub App (SECURITY.md § GitHub App). Requires the
-# Actions variable GH_APP_CLIENT_ID and the secrets GH_APP_PRIVATE_KEY and
-# CLAUDE_CODE_OAUTH_TOKEN (SECURITY.md § Secrets).
-# Every job starts with the same step: app-token makes the job's installation token,
-# limited to this repository; only a token step holds the private key. Every later
-# step that calls GitHub takes that token as GH_TOKEN. One optional stored token,
-# GH_BOARD_TOKEN, reaches each step that can read or move the board, for board calls alone
-# (SECURITY.md § Board token). The App's token lasts an hour and no step renews it. The implement job alone signs in a second time
-# after its build step (app-token-save, the same action and key): its last step takes that
-# token, and saves a build that outlasted the first sign-in — commit and push to the feature
-# branch, then a restart from it (#665). One that outlasted it at agent:reviewing is left to
-# the recovery pass. Every other job signs in once: a run that outlasts its token fails on its
-# next GitHub call and takes the usual failure path.
-#
-# The issue is the interface. Every trigger is an issue event — or a feature-branch PR
-# closing, or the owner's feedback on one; the dispatch inputs are for backfill, manual
-# overrides and the review relay.
-#
-#   issue opened by the owner, a collaborator   → refine (refine → architect → plan); an
-#     or the orchestrator's App                    outsider's or another bot's issue is
-#                                                  never processed (#312)
-#   agent:backlog label added                   → implement → review → ship
-#   owner comment on open issue                 → central router reads the live state
-#     (write-access author, not a bot, not a      label and dispatches:
-#      🤖/· orchestrator comment)                  human:decision → refine (judge the reply)
-#                                                  agent:failed   → retry the failed stage
-#                                                  human:approval + open PR → revision cycle
-#                                                    (implement → review → ship on existing
-#                                                     branch; no new PR)
-#                                                  agent-held states, agent:split →
-#                                                    '· comment noted' ack
-#                                                  no label → refine an un-refined issue
-#   owner comment on an open feature/{n}-* PR   → pr-resolve finds issue n over REST (open,
-#     (same filters as the issue comment)          head in this repository), then pr-feedback
-#                                                  routes it as an owner comment on issue n:
-#                                                  the same router, every record on the issue,
-#                                                  one '· Feedback routed to #n' line on the PR
-#                                                  (human:approval → a revision round on the
-#                                                  same PR) (#537)
-#   review submitted on an open feature/{n}-*   → pr-review-relay, which holds no secret and
-#     PR: Comment or Request changes, by the       no checkout, dispatches stage=feedback on
-#     owner or a collaborator, not a bot           the default branch; that run checks the
-#                                                  review again over REST and routes it as
-#                                                  above. An Approve starts nothing. Inline
-#                                                  comments are part of their review: no
-#                                                  trigger of their own; the round reads them
-#                                                  with path and line. A Dependabot, template-
-#                                                  update, fork or closed PR is ignored
-#   any feature/{n}-* PR closes                 → reconciles the issue regardless of who
-#                                                  merged it: merged → agent:shipped +
-#                                                  a comment, nothing pushed; closed unmerged →
-#                                                  agent:failed, your comment retries (on a
-#                                                  closed issue: no label, as when it closed).
-#                                                  Skipped only if the issue is already
-#                                                  terminal. Then
-#                                                  the recovery pass (as the hourly one, no
-#                                                  paused resume) runs whatever happened
-#   any feature/{n}-* PR merges                 → conflict check: every other held PR
-#                                                  (human:approval) that now conflicts with the
-#                                                  default branch is queued at agent:backlog
-#                                                  (implement → review → ship, which holds it
-#                                                  again) with one comment naming the merge; a
-#                                                  clean one is left alone (#374, #518)
-#   issue closed                                → a closed issue without a merged PR loses
-#                                                  every agent:*/human:* label, moves to the
-#                                                  Shipped lane and gets one close note; one
-#                                                  closed by a merged PR is left to pr-closed.
-#                                                  No engine, no model token (#522)
-#   hourly schedule                             → reconcile: re-enter any agent-held state
-#                                                  nothing is working on, and resume
-#                                                  agent:paused once the Claude usage limit
-#                                                  has reset (max 5 h pause); close each
-#                                                  agent:split parent whose last child closed.
-#                                                  Never touches a state a human holds. Also
-#                                                  repairs a closed issue the close event missed
-#   workflow_dispatch stage=refine, issue 0     → refine every issue with no agent:* label
-#   workflow_dispatch stage=implement / ship    → manual override for one issue (ship: your
-#                                                  dispatch is the approval)
-#
-# Queue behaviour:
-#   implement runs one at a time (concurrency group). A pending run can be replaced by
-#   a newer one, so each run's drain step re-dispatches while agent:backlog issues
-#   remain — nothing labelled is ever skipped, oldest first. Every round (a new issue,
-#   a conflict round, an owner's revision) enters through agent:backlog for that reason.
-#   The drain then runs the recovery pass (#518).
+# What each trigger starts: .github/orchestrator/README.md § How the orchestrator works.
+# Each job's first step makes its token; only a token step holds the private key (SECURITY.md § GitHub App).
 
-# Each run is named for the job its trigger starts and the issue it works on:
-# `refine #12 <title>`, `implement #12 <title>` (any label added), `comment #12 <title>`,
-# `pr-comment #34 <title>` and `pr-review #34` (feedback on pull request 34), `feedback #34`
-# (the review relay's dispatch), `closed #12 <title>` (the issue closed), `pr-closed #34`
-# (the pull request), `reconcile` (the schedule), and `<stage> #<n>` for a run started by hand.
 run-name: >-
   ${{
   github.event_name == 'issues' && github.event.action == 'opened' && format('refine #{0} {1}', github.event.issue.number, github.event.issue.title)
@@ -114,8 +24,7 @@ on:
     types: [created]
   pull_request:
     types: [closed]
-  # Runs on the PR's merge ref (refs/pull/<n>/merge), so a held PR could change this
-  # workflow: only the secret-free pr-review-relay job runs on it (#537).
+  # Runs the PR's own copy of this workflow: only the secret-free pr-review-relay may run on it (#537).
   pull_request_review:
     types: [submitted]
   schedule:
@@ -149,9 +58,7 @@ permissions:
   issues: write
   pull-requests: write
 
-# Shared by every job: no credential (each job makes its own token), the default branch,
-# and the board's field and option IDs (repository variables written by
-# .github/orchestrator/setup.ps1).
+# No credential here: each job makes its own token.
 env:
   CLAUDE_CODE_VERSION: 2.1.358
   GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -175,12 +82,8 @@ jobs:
   # ── Refine (refine → architect → plan → grant agent:backlog) ─────────────────
   refine:
     name: Refine issue
-    # Runs on: new issues opened by someone with write access or by a bot, and manual
-    # dispatch. On a public repo anyone can open an issue, so the author check here
-    # matches the comment job's (#312). A bot is let through because the orchestrator's
-    # own App opens an epic's child issues; no token exists yet to tell which bot it is,
-    # so the orchestrator's own door turns away every bot but the App. All
-    # owner comments are handled by the central comment router job below.
+    # Anyone can open an issue on a public repo, so the author is checked (#312). No token exists yet
+    # to tell which bot it is: the orchestrator itself turns away every bot but the App.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.stage == 'refine') ||
       (github.event_name == 'issues' && github.event.action == 'opened' &&
@@ -189,14 +92,12 @@ jobs:
        !contains(github.event.issue.labels.*.name, 'agent:backlog'))
     runs-on: ${{ vars.KANBAN_RUNNER_PROFILE == 'self-hosted' && fromJSON('["self-hosted","gha-project"]') || 'ubuntu-latest' }}
     concurrency:
-      # Per issue, shared with the comment job: an owner comment that arrives while
-      # refine runs queues behind it instead of refining the same issue in parallel.
+      # Shared with the comment job: one issue is never refined twice at the same time.
       group: refine-${{ github.event.issue.number || inputs.issue_number }}
       cancel-in-progress: false
     env:
       KANBAN_ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -234,23 +135,12 @@ jobs:
             Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
             $null = Invoke-Orchestration -From refine -IssueNumber ([int]$env:KANBAN_ISSUE)
           } else {
-            # Backfill: every open issue with no agent:* label.
             pwsh -NoProfile -File "$env:GITHUB_WORKSPACE/.github/orchestrator/orchestrator.ps1" refine
             exit $LASTEXITCODE
           }
 
   # ── Comment (central router) — owner comment on any open issue ───────────────
-  # The one consumer of comments on an issue; a comment on a pull request is
-  # pr-resolve's (#537). Filters: open issue (not a PR), write-access
-  # author, never a bot (the orchestrator's App writes as one, so its own comments never
-  # start a run), and not a person's orchestrator signal (🤖) or noise (·) comment, which
-  # a hand-run orchestrator posts on that person's login. Reads the live state
-  # label and dispatches via OnComment in $StateLabels:
-  #   human:decision → refine (judge the reply against open questions)
-  #   agent:failed   → retry the failed stage
-  #   human:approval + open PR → revision cycle (implement → review → ship)
-  #   agent-held states → '· comment noted' ack
-  #   no label → treat as refine (un-refined issue)
+  # The App's own comments come from a bot; a hand-run orchestrator's start with 🤖 or ·.
   comment:
     name: Route owner comment
     if: >-
@@ -263,14 +153,12 @@ jobs:
       !startsWith(github.event.comment.body, '·')
     runs-on: ${{ vars.KANBAN_RUNNER_PROFILE == 'self-hosted' && fromJSON('["self-hosted","gha-project"]') || 'ubuntu-latest' }}
     concurrency:
-      # The refine job's group: a comment routed to refine never runs beside the
-      # refine its issue opened with. Independent issues still run in parallel.
+      # The refine job's group: one issue is never refined twice at the same time.
       group: refine-${{ github.event.issue.number }}
       cancel-in-progress: false
     env:
       KANBAN_ISSUE: ${{ github.event.issue.number }}
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -308,13 +196,8 @@ jobs:
           $null = Invoke-Orchestration -From comment -IssueNumber ([int]$env:KANBAN_ISSUE)
 
   # ── PR review relay — a review on a feature PR, handed to the default branch ─
-  # pull_request_review runs the workflow of the PR's merge ref, which a held PR may have
-  # changed. So this job holds nothing worth taking: no App key, no Claude token, no
-  # checkout, and a run token that may only dispatch workflows. Its one step dispatches
-  # stage=feedback on the default branch, whose run checks the review again over REST
-  # (the gate below is only a cheap filter) and routes it. An Approve starts nothing:
-  # the owner's merge stays the one approval. Inline comments belong to their review and
-  # are read in the revision round with path and line, so they are no trigger (#537).
+  # A held PR may have changed the workflow this runs, so the job holds no secret and no checkout: it
+  # only dispatches the default branch, where the review is checked again (#537).
   pr-review-relay:
     name: Relay a pull request review
     if: >-
@@ -343,12 +226,7 @@ jobs:
             -f stage=feedback -f pr_number="$PR_NUMBER" -f review_id="$REVIEW_ID"
 
   # ── PR resolve — which issue a pull request's feedback belongs to ─────────────
-  # A conversation comment on a PR (issue_comment always runs the default branch's
-  # workflow; the comment job's filters) or the review relay's dispatch. Resolve-PRIssue
-  # reads the PR's head over REST: issue n for an open PR on feature/<n>-… in this
-  # repository, 0 for any other (Dependabot, template-update, a fork, a closed PR), which
-  # ends the run here. A job of its own because pr-feedback's per-issue concurrency group
-  # needs n before it starts. Credential-free checkout of the default branch: it only reads.
+  # A job of its own: pr-feedback's concurrency group needs the issue number before it starts.
   pr-resolve:
     name: Find the pull request's issue
     if: >-
@@ -366,7 +244,6 @@ jobs:
     env:
       PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -393,11 +270,7 @@ jobs:
           "issue=$issue" >> $env:GITHUB_OUTPUT
 
   # ── PR feedback — the owner's PR feedback, routed as a comment on its issue ───
-  # The comment router, unchanged (OnComment in $StateLabels): human:approval queues a
-  # revision round on the same PR at agent:backlog, whose label event starts the implement
-  # run that pushes. This job never pushes, so its checkout of the default branch keeps no
-  # credentials. Every record and acknowledgement goes on the issue; the PR gets one line.
-  # A review is checked again over REST before the engine is touched.
+  # Never pushes, so its checkout keeps no credentials (#349).
   pr-feedback:
     name: Route pull request feedback
     needs: pr-resolve
@@ -412,7 +285,6 @@ jobs:
       PR_NUMBER: ${{ github.event.issue.number || inputs.pr_number }}
       REVIEW_ID: ${{ inputs.review_id }}
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -454,7 +326,6 @@ jobs:
   # ── Implement (full run: implement → review loop → ship) ────────────────
   implement:
     name: Implement
-    # agent:backlog is the go signal: refine grants it when nothing waits on the owner.
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.stage == 'implement') ||
       (github.event_name == 'issues' && github.event.action == 'labeled' &&
@@ -466,7 +337,6 @@ jobs:
     env:
       TRIGGERED_ISSUE: ${{ github.event.issue.number || inputs.issue_number }}
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -492,17 +362,12 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
-      # test.ps1 scopes Pester by the merge-base with origin/HEAD, from local git only;
-      # a checkout leaves origin/HEAD unset, so without this every run is the full Pester run.
+      # A checkout leaves origin/HEAD unset, and without it test.ps1 always runs every Pester test.
       - name: Set origin/HEAD
         shell: bash
         run: git remote set-head origin "${{ github.event.repository.default_branch }}"
 
-      # Only picks the issue: the named one, or, when none is named, the one the
-      # orchestrator's queue takes next (Get-NextQueuedIssue — the lowest-numbered open
-      # agent:backlog issue; a parent split into child issues rests at agent:split and is
-      # never picked). Whether a run may start from the issue's label is the
-      # orchestrator's call (StartsRun in $StateLabels), so no label is checked here.
+      # The label is not checked here: the orchestrator decides whether a run may start from it.
       - name: Resolve backlog issue
         id: resolve
         shell: pwsh
@@ -515,7 +380,6 @@ jobs:
             Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
             $issue = Get-NextQueuedIssue
           }
-          # Get-NextQueuedIssue returns an [int]; the named issue is a string.
           $issue = if ($issue) { "$issue".Trim() } else { '' }
           if (-not $issue) {
             Write-Output "No agent:backlog issues found — nothing to do."
@@ -543,9 +407,7 @@ jobs:
           }
           Invoke-Orchestration -IssueNumber $ctx.IssueNumber
 
-      # The second sign-in (#665): the build may have outlasted the first token's hour.
-      # Made whatever the build's outcome, by the same pinned action with the same key —
-      # a token step is the one step that may hold it, so the build itself never does.
+      # The build may have outlasted the first token's hour (#665).
       - name: Make the App's token again for the last step
         id: app-token-save
         if: always() && steps.resolve.outputs.issue_number != ''
@@ -566,15 +428,11 @@ jobs:
           GH_BOARD_TOKEN: ${{ secrets.GH_BOARD_TOKEN }}
           GH_APP_SLUG: ${{ steps.app-token-save.outputs.app-slug }}
         run: |
-          # Saves the work of a build that outlasted its sign-in and restarts it. Dispatches the
-          # next run while agent:backlog issues remain, then runs the recovery pass; no
-          # model token and no engine — none of them needs one (#518, #665).
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           Complete-ImplementRun -ResolvedIssue ([int]$env:RESOLVED_ISSUE) -BuildOutcome $env:BUILD_OUTCOME
 
   # ── Ship (manual) — merge one issue's PR ─────────────────────────────────────
-  # The orchestrator ships in-process after review approves; this is the owner's manual
-  # override of the wait for a review. Every hold still applies, the merge mode's included.
+  # The owner's override of the wait for a review; every other hold still applies.
   ship:
     name: Ship an issue's PR
     if: github.event_name == 'workflow_dispatch' && inputs.stage == 'ship'
@@ -585,7 +443,6 @@ jobs:
     env:
       ISSUE_NUMBER: ${{ inputs.issue_number }}
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -609,8 +466,7 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
 
-      # test.ps1 scopes Pester by the merge-base with origin/HEAD, from local git only;
-      # a checkout leaves origin/HEAD unset, so without this every run is the full Pester run.
+      # A checkout leaves origin/HEAD unset, and without it test.ps1 always runs every Pester test.
       - name: Set origin/HEAD
         shell: bash
         run: git remote set-head origin "${{ github.event.repository.default_branch }}"
@@ -630,13 +486,6 @@ jobs:
           $null = Invoke-Ship -IssueNumber $issue -PRNumber (Resolve-PR -IssueNumber $issue)
 
   # ── Issue closed — no state label, Shipped lane, one close note (#522) ──────
-  # Every closed issue lands here. Complete-ClosedIssue leaves one closed by a merged
-  # feature-branch PR to pr-closed, and one that never entered the flow alone; any other
-  # loses its state labels, moves to Shipped and gets one note naming why it closed. The
-  # label removal emits `unlabeled` and the note is the App's comment on a closed issue:
-  # neither starts a run. Then, whatever that step did, an agent:backlog issue the closed
-  # one blocked and that has no open blocker left starts the implement queue once
-  # (Start-UnblockedQueue, #652). No engine and no model token.
   issue-closed:
     name: Clear a closed issue
     if: github.event_name == 'issues' && github.event.action == 'closed'
@@ -647,7 +496,6 @@ jobs:
     env:
       KANBAN_ISSUE: ${{ github.event.issue.number }}
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -655,14 +503,13 @@ jobs:
           client-id: ${{ vars.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
-      # Credential-free checkout, for Import-Module: this job only reads the issue, removes
-      # labels, moves the board item, posts one comment and may dispatch the implement
-      # queue through gh — it never pushes.
+      # Never pushes, so its checkout keeps no credentials (#349).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
+      # No model token: nothing here calls the engine.
       - name: Clear the closed issue
         shell: pwsh
         env:
@@ -674,9 +521,7 @@ jobs:
           $row = Complete-ClosedIssue -IssueNumber ([int]$env:KANBAN_ISSUE)
           if ($row) { Write-Output "#$($row.Number): $($row.Action) (was $($row.Label))." } else { Write-Output "#$($env:KANBAN_ISSUE): nothing to clear." }
 
-      # Whatever the clearing step did (#652): an agent:backlog issue this one blocked and
-      # that now has no open blocker starts the implement queue once (issue 0). A failed
-      # read or dispatch ends the job red; the recovery pass stays the fallback.
+      # Also after a failed clearing step: the issue it blocked must not wait for it (#652).
       - name: Start the queue an unblocked issue waits in
         if: always()
         shell: pwsh
@@ -691,8 +536,6 @@ jobs:
   # ── Feature-branch PR closed — reconcile the issue no matter who merged it ───
   pr-closed:
     name: Reconcile issue after PR close
-    # Every feature-branch PR close lands here; Complete-HeldPR skips only an issue
-    # Test-IssueShipped already reports as agent:shipped — see Ship.ps1 / GitHub.ps1.
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
@@ -706,7 +549,6 @@ jobs:
       PR_BRANCH: ${{ github.event.pull_request.head.ref }}
       PR_MERGED: ${{ github.event.pull_request.merged }}
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -718,19 +560,14 @@ jobs:
         with:
           enable-cache: true
 
-      # Credential-free checkout: this job only sets labels and posts comments
-      # through gh — it never pushes, so git stores no credentials (#349).
+      # Never pushes, so its checkout keeps no credentials (#349).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
 
-      # Cheap check first: skip only if Test-IssueShipped already says so — the
-      # orchestrator's own in-process merge path almost always wins that race (see
-      # Ship.ps1), so by the time this job has cold-started, the
-      # common case is already done. Calls the exact same function Complete-HeldPR
-      # itself calls (#275) — no second, hand-synced copy of the rule to drift from.
+      # The orchestrator's own merge has usually shipped the issue already (#275).
       - name: Does the issue still need reconciling?
         id: reconcile
         shell: pwsh
@@ -754,10 +591,8 @@ jobs:
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
           Complete-HeldPR -PRNumber ([int]$env:PR_NUMBER) -Branch $env:PR_BRANCH -Merged ($env:PR_MERGED -eq 'true')
 
-      # The recovery pass, after every close and whatever the steps above did: GitHub
-      # drops or delays the hourly schedule, so an issue nothing works on is re-entered
-      # here too (#518). The same pass as the hourly one, without the paused resume: no engine,
-      # no model token.
+      # GitHub drops or delays the hourly schedule, so the recovery pass runs here too (#518).
+      # No model token: this pass resumes no paused issue.
       - name: Re-enter what nothing is working on
         if: always()
         shell: pwsh
@@ -770,12 +605,9 @@ jobs:
           $null = Invoke-Reconciliation -AfterRun
 
   # ── Feature-branch PR merged — start a round for each held PR that now conflicts ─
-  # A job of its own, not a step behind pr-closed's shipped-issue gate: it must run
-  # after every merge, the orchestrator's own included (#374). Concurrency is per job,
-  # and a shared group on pr-closed would let a newer pending run replace an older
-  # one and drop its Complete-HeldPR; here a replaced pending run loses nothing,
-  # because each run checks every held PR. One group for all PRs serialises the
-  # checks, so two merges close together cannot start two rounds for one issue.
+  # A job of its own: in pr-closed's group a newer pending run would replace an older one and drop its
+  # work. Here that loses nothing, as each run checks every held PR, and one group for all keeps two
+  # merges from starting two rounds for one issue (#374).
   conflict-rounds:
     name: Start a round for held PRs that now conflict
     needs: pr-closed
@@ -792,7 +624,6 @@ jobs:
     env:
       PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -800,10 +631,7 @@ jobs:
           client-id: ${{ vars.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
 
-      # Credential-free checkout of every branch (fetch-depth 0): the conflict probe
-      # is an in-memory git merge-tree over these refs and never pushes (#349).
-      # GH_TOKEN is used only by gh — labels and the comment; the agent:backlog label
-      # event starts the round's implement run.
+      # Never pushes, so its checkout keeps no credentials (#349); the probe needs every branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
@@ -823,13 +651,8 @@ jobs:
           $rows | Format-Table IssueNumber, PRNumber, Conflicts, RoundStarted -AutoSize | Out-String | Write-Output
 
   # ── Reconcile (hourly) — states nothing is working on ───────────────────────
-  # The hourly check. Every other recovery path runs inside the orchestrator's try/catch,
-  # which a killed process never reaches: a lost runner, a cancelled job, an
-  # Actions timeout or a failed drain re-dispatch leaves an issue holding a label
-  # that claims work nobody is doing. This pass re-enters those, and resumes
-  # anything paused on the Claude usage limit. A state a human holds —
-  # human:decision, human:approval, agent:failed — is never touched while it waits
-  # on the owner (#278); only an owner reply nothing answered is taken up (#655).
+  # A killed run never reaches the orchestrator's own error handling, so its issue keeps a label that
+  # claims work nobody is doing (#278).
   reconcile:
     name: Reconcile stuck issues
     if: github.event_name == 'schedule'
@@ -838,7 +661,6 @@ jobs:
       group: reconcile
       cancel-in-progress: false
     steps:
-      # The sign-in (SECURITY.md § GitHub App) — see the header.
       - name: Make the App's token for this repository
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -850,16 +672,12 @@ jobs:
         with:
           enable-cache: true
 
-      # The default branch, for Import-Module. No credentials stored — the pre-check
-      # only reads labels; tokens are scoped to the steps that need them below.
+      # Never pushes, so its checkout keeps no credentials (#349).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Cheap check first: most hours nothing is stuck and nothing is paused, and
-      # then no tooling is installed. Reports the verdict for every open issue to
-      # the job summary either way, so a quiet hour is observably quiet rather
-      # than indistinguishable from a job that never ran.
+      # Most hours nothing is stuck, and then no tooling is installed.
       - name: Is anything stuck or paused?
         id: survey
         shell: pwsh
@@ -869,13 +687,11 @@ jobs:
           GH_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
         run: |
           Import-Module "$env:GITHUB_WORKSPACE/.github/orchestrator/Orchestrator.psd1" -Force
-          # Deferred rows are in-flight states a live run still owns — the next pass
-          # an hour from now handles them, so they are not worth an engine install.
+          # A deferred row belongs to a run that is still live.
           $todo = @(Invoke-Reconciliation -WhatIf | Where-Object { $_.Action -ne 'deferred' })
           "pending=$(($todo.Count -gt 0).ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
-      # Re-entry needs the engine: Restart-Issue can dispatch refine, and
-      # Resume-PausedIssues probes the engine before releasing a pause.
+      # Restart-Issue can start refine, and Resume-PausedIssues asks the engine whether a pause is over.
       - name: Install tooling
         if: steps.survey.outputs.pending == 'true'
         shell: bash
