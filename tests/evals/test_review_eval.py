@@ -93,7 +93,6 @@ def test_review_ending(case) -> None:
 
 
 def _answer(case: dict, **changes) -> dict:
-    """By default an approval that proves and accounts for everything."""
     answer = {
         "verdict": "approved",
         "report": "Looks good.",

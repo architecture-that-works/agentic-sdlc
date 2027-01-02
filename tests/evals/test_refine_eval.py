@@ -79,7 +79,6 @@ def refine_violations(
     expected_in_open_question: str | None = None,
     unexpected_in_open_question_pattern: str | None = None,
 ) -> list[str]:
-    """Empty when it passes."""
     result = run["result"]
     open_questions = result.get("open_questions") or []
     violations = [
@@ -242,7 +241,6 @@ def answer_check(case: dict) -> dict:
 
 
 def answer_check_violations(answer: dict | None, case: dict) -> list[str]:
-    """Empty when it passes."""
     if not answer:
         return ["no checked answer"]
     changes = answer.get("body_changes") or []
@@ -269,7 +267,6 @@ def answer_check_violations(answer: dict | None, case: dict) -> list[str]:
 
 
 def answer_status_violations(answer: dict | None, case: dict) -> list[str]:
-    """Empty when it passes."""
     if not answer:
         return ["no checked answer"]
     answers = answer.get("answers") or []
@@ -281,7 +278,6 @@ def answer_status_violations(answer: dict | None, case: dict) -> list[str]:
         return [f"status is {status!r}, expected {case['expected_status']!r}"]
     if status == "open" and not (first.get("follow_up") or "").strip():
         return ["an open question has no follow_up"]
-    # A pattern, not a fixed text: the model words the decision in its own way.
     pattern = case.get("expected_decision_pattern")
     if (
         status == "answered"

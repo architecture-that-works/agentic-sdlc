@@ -494,7 +494,6 @@ function Set-FakeRerun {
 }
 
 # Without -Merged it is closed unmerged; GitHub refuses to merge a draft, so -Ready marks it ready first.
-# Returns the parameters of Complete-HeldPR, to splat.
 function Complete-FakePullRequest {
     param([Parameter(Mandatory)][int]$Number, [switch]$Merged, [switch]$Ready)
     $fake = $global:FakeGitHub
@@ -1004,9 +1003,11 @@ function Invoke-FakeGh {
             $status = if ($flags['--include']) { "HTTP/2.0 401 Unauthorized`nContent-Type: application/json; charset=utf-8`n`n{`"message`":`"Bad credentials`",`"status`":`"401`"}`n" } else { '' }
             Stop-FakeGh 1 "${status}gh: Bad credentials (HTTP 401)"
         }
+        # GitHub refuses an App's token on a user's board (#721).
         if ($board -and $fake.BoardToken -and $env:GH_TOKEN -and $env:GH_TOKEN -ne $fake.BoardToken) {
             Stop-FakeGh 1 "GraphQL: Could not resolve to a ProjectV2 with the number $($fake.Project.Number). (user.projectV2)"
         }
+        # Without read:org GitHub refuses the board token these calls (#735).
         if ($board -and $fake.BoardToken -and $env:GH_TOKEN -eq $fake.BoardToken -and 'read:org' -notin $fake.BoardTokenScopes) {
             if ($pos[0] -eq 'project' -and $flags['--owner']) { Stop-FakeGh 1 'unknown owner type' }
             if ($flags['--input'] -and (Get-Content -LiteralPath $flags['--input'] -Raw) -match '\.\.\. on Organization \{[^}]*\blogin\b') {

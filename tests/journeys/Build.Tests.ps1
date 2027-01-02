@@ -1054,7 +1054,7 @@ Describe 'Build journey' {
         Add-FakeBoardItem -Issue 34 -Status 'Backlog'
         Add-ImplementRun -Edits @{} -AlreadyMet `
             -FollowUps @(@{ title = 'Link the journeys page'; why = 'No page links it.'; waits_on_owner = $false })
-        # Just after the close (#522), so the follow-up opened then cannot be recorded.
+        # The clean-up fails just after the close (#522), and the follow-up opened then cannot be recorded.
         $global:FakeGitHub.RefuseMergedList = $true
         Set-FakeGhFailure -Match 'PATCH' -Body '"follow_ups_opened"' -Times 99 -Message 'gh: Server Error (HTTP 502)'
 
@@ -1136,7 +1136,7 @@ Describe 'Build journey' {
         $max = Get-OrchestratorSetting -Name MaxRetries
         $pr  = New-HeldIssue -Number 31 -Title 'Name the journeys in the glossary' -Row '| Journey | A test that follows an issue through the orchestrator |'
         $implemented = @(Get-FakeEngineCalls -Task ImplementSmall).Count
-        # Every attempt fails there, before the agent runs.
+        # GitHub refuses to take the pull request back to draft, so every attempt fails before the agent runs.
         $null = Remove-FakeLabel -Number 31 -Label 'human:approval'
         Add-FakeLabel -Number 31 -Label 'agent:backlog'
         $global:FakeGitHub.RefusePrReady = $true

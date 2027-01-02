@@ -307,7 +307,7 @@ def test_orchestrator_comment_skipped_in_comment_job():
 
 
 def test_no_secret_in_workflow_level_env():
-    """They are scoped to the steps that use them."""
+    """A secret is scoped to the steps that use it."""
     text = WORKFLOW.read_text(encoding="utf-8")
     top_env_lines: list[str] = []
     in_top_env = False

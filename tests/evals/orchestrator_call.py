@@ -76,7 +76,7 @@ def run_in_orchestrator(
 
 
 def engine_task(task: str, prompt: str, schema: str) -> dict:
-    """Returns `{Outcome, Answer, Cause}`; `Answer` is set only when `Outcome` is `finished`."""
+    """`Answer` is set only when `Outcome` is `finished`."""
     return run_in_orchestrator(
         _ENGINE_TASK,
         env={"EVAL_TASK": task, "EVAL_PROMPT": prompt, "EVAL_SCHEMA": schema},

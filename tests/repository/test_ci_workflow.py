@@ -102,7 +102,6 @@ def test_audit_job_runs_the_dependency_audit_command() -> None:
 
 
 def _eval_paths() -> dict[str, str]:
-    """SHARED included."""
     found = re.findall(
         r"^\s+PATHS_(\w+):\s*'([^']*)'", job_text(CODE, "eval-scope"), re.MULTILINE
     )

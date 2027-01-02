@@ -13,7 +13,6 @@ VERSION = re.compile(r"#\s*v\d")
 
 
 def _uses() -> list[tuple[str, str]]:
-    """Comment-only lines dropped."""
     found: list[tuple[str, str]] = []
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for line in path.read_text(encoding="utf-8").splitlines():

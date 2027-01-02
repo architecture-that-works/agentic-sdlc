@@ -78,7 +78,7 @@ Set-Content -LiteralPath $Result -Value ($answer | ConvertTo-Json -Depth 8) -Enc
         return $answer | Select-Object Exit, Output, Error, RequiredChecks, Refine, ModuleRepo
     }
 
-    # Only its own origin names the journey's repository then; a second repository stands beside it.
+    # Afterwards only its own origin names the journey's repository; a second repository stands beside it.
     function Clear-NamedRepository {
         $git = {
             param([string]$Dir, [string[]]$GitArgs)
@@ -791,7 +791,6 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
         }
 
         # The template moves on by -TemplateFiles, released as -Tag; -ProjectFiles are the project's own changes ($null removes).
-        # Returns the project's own files on its default branch.
         function Start-ProjectBehindTemplate {
             param([string]$Name, [hashtable]$TemplateFiles, [hashtable]$ProjectFiles = @{}, [string]$Tag = 'v1.0.0')
             $script:repo = Start-ProjectCopy -Name $Name
@@ -885,7 +884,6 @@ Describe 'Project journey: setup makes a copy of the template the project''s own
             return -not $Shallow -and $RootsHoldJourney.Count -gt 0 -and $RootsHoldJourney -notcontains $false
         }
 
-        # $false when a read fails.
         function Test-UnclaimedCopyClone {
             param([string]$Root = $PSScriptRoot)
             $shallow = "$(git -C $Root rev-parse --is-shallow-repository 2>$null)".Trim()

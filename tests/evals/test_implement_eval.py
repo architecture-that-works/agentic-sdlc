@@ -34,7 +34,6 @@ def _has_ending(item, titles: set[str]) -> bool:
 
 
 def note_of(result: dict) -> dict | None:
-    """None unless the run finished with a checked answer."""
     if result.get("Outcome") != "finished":
         return None
     answer = result.get("Answer")

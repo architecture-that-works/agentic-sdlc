@@ -1069,7 +1069,6 @@ Describe 'Refine journey' {
 
     It 'splits an epic whose estimate only the carrier records, when the board read fails' {
         $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
-        # The estimate is at the threshold, and the board cannot be read this run.
         Add-FakeIssue -Number 40 -Title 'Greet visitors on every page' -Body (New-PlannedIssueBody -Number 40 -Unplanned -State @{ estimate = $threshold })
         Set-JourneyBoard
         $global:FakeGitHub.RefuseBoard = $true
