@@ -871,7 +871,7 @@ Describe 'Refine journey' {
     It 'splits an issue estimated as an epic into child issues written in the template''s shape, tracked by them and never queued itself' {
         $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
         Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
-        # An unrelated open issue: the duplicate search before each child must not match it.
+        # An unrelated open issue: it is no child of the split.
         Add-FakeIssue -Number 20 -Title 'Export the report as a spreadsheet' -Body 'The monthly report can be downloaded.'
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         $children = @('Greet by name on the home page', 'Greet by name on the about page', 'Greet by name on the contact page')

@@ -134,7 +134,7 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
-    It 'keeps the approval on the merge commit when the default branch moved during the review and merges in cleanly' {
+    It 'keeps the approval when the default branch moved during the review and merges in cleanly' {
         Add-FakeIssue -Number 14 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 14) -Labels @('agent:backlog')
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test |') } -Message 'docs(#14): name the journeys in the glossary'
         $global:BuildRepo = $repo

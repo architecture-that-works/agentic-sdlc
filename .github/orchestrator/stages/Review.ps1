@@ -470,7 +470,7 @@ function Invoke-Review {
     Add-Comment -Number $IssueNumber -Body "· reviewing PR #$PRNumber"
 
     $issue         = Read-Issue -IssueNumber $IssueNumber -What 'review'
-    # Before the diff: a commit pushed while the review runs is never taken as approved.
+    # The commit the evidence below is gathered from.
     $headSha       = Read-PRHead -PRNumber $PRNumber
     $diff          = Read-PRPatch -PRNumber $PRNumber
     $prDescription = gh pr view $PRNumber --json body --jq '.body' 2>$null | Out-String
