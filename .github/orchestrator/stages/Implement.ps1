@@ -316,8 +316,14 @@ function Format-TestResultComment {
     if ($ExitCode -ne 0) {
         return "🤖⚠️ Tests Failing`n`n$(Format-ErrorBlock -Raw $Output)"
     }
-    $testSummary = (($Output -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last 4) -join "`n"
-    return "🤖✅ Tests Passing`n``````text`n$($testSummary.Trim())`n``````"
+    # test.ps1 words these lines and prints its outlier reports after them.
+    $lines = $Output -split '\r?\n'
+    $verdicts = [ordered]@{ pytest = 'passed'; Pester = 'passed|skipped' }
+    $testSummary = foreach ($runner in $verdicts.Keys) {
+        $line = $lines -cmatch "^$runner  ($($verdicts[$runner]))  " | Select-Object -Last 1
+        if ($line) { $line } else { "${runner}: no summary line found in the test output" }
+    }
+    return "🤖✅ Tests Passing`n``````text`n$($testSummary -join "`n")`n``````"
 }
 
 function Invoke-Develop {
