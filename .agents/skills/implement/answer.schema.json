@@ -59,8 +59,18 @@
     "already_met": {
       "type": "boolean",
       "description": "True only when every acceptance criterion of the issue is already met by existing code on the branch, so no change was needed. False whenever you built something or could not build what was asked — a branch with no change and this false keeps the issue open for the owner."
+    },
+    "change_type": {
+      "type": "string",
+      "enum": ["feat", "fix", "refactor", "test", "docs", "chore", "perf", "ci", "build", "revert"],
+      "description": "The type of the change, as Conventional Commits names it. With change_description it becomes the commit message and the pull request's title. Filled in every answer, also when nothing was changed."
+    },
+    "change_description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the change does, in one short line in the imperative mood ('ignore unknown settings'), without the type, the issue number or a final period. About 50 characters: a longer line is cut. Filled in every answer, also when nothing was changed."
     }
   },
-  "required": ["implemented", "left_undone", "issues_discovered", "follow_ups", "already_met"],
+  "required": ["implemented", "left_undone", "issues_discovered", "follow_ups", "already_met", "change_type", "change_description"],
   "additionalProperties": false
 }

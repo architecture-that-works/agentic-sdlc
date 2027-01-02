@@ -115,9 +115,8 @@ comments, a comment it posts — starts the fakes with no repository, `Start-Jou
 A test that calls `Invoke-Orchestration` never starts with `-NoRepo`: it keeps a temporary
 repository, because the orchestrator resets the working tree it runs in to origin, and with
 `-NoRepo` that is the clone the tests run from.
-The engine call's table and the commit message's call the engine adapter the same way, at
-its seam against the stand-in CLI, because every journey replaces Invoke-EngineTask with the
-fake engine. Each outcome a table decides is also carried end to end by one journey case: the
+The engine call's table calls the engine adapter the same way, at its seam against the
+stand-in CLI, because every journey replaces Invoke-EngineTask with the fake engine. Each outcome a table decides is also carried end to end by one journey case: the
 table names the decision that broke, the journey shows what the owner sees. A table written
 before this rule may still enter through the public surface or a Command, and keeps that
 entry until it is converted. A table asserts what the decision produces, never the rows of
@@ -233,7 +232,6 @@ AfterEach   { Stop-Journey $script:repo }
 It 'holds a change to the glossary for the owner' {
     Add-FakeIssue -Number 12 -Title 'Name the journeys' -Body (New-PlannedIssueBody -Number 12) -Labels 'agent:backlog'
     Add-EngineResult -Task ImplementSmall -Edits @{ 'CONTEXT.md' = '...' } -Answer (New-ClosingNote -Implemented 'Named the journeys')
-    Add-EngineResult -Task CommitMessage -Reply 'docs(#12): name the journeys'
     Add-ReviewVerdict    # approved, its one criterion proven
     Invoke-Orchestration -IssueNumber 12 -From implement
     Get-FakeStateLabel 12 | Should -Be 'human:approval'

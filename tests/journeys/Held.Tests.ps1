@@ -50,7 +50,7 @@ Describe 'Held journey' {
 
             # The queued implement run.
             $revised = Get-GlossaryText -Rows "| Journey | A test that follows an issue through the orchestrator and asserts only what the owner sees |"
-            Add-ImplementRun -Edits @{ 'CONTEXT.md' = $revised } -Message 'docs(#50): say what a journey asserts'
+            Add-ImplementRun -Edits @{ 'CONTEXT.md' = $revised } -Type docs -Description 'say what a journey asserts'
             Add-ReviewVerdict
 
             Invoke-Orchestration -IssueNumber 50 -From implement
@@ -90,7 +90,7 @@ Describe 'Held journey' {
 
             # The queued implement run.
             $revised = Get-GlossaryText -Rows "| Journey | A test that follows an issue through the orchestrator and asserts only what the owner sees |"
-            Add-ImplementRun -Edits @{ 'CONTEXT.md' = $revised } -Message 'docs(#50): say what a journey asserts'
+            Add-ImplementRun -Edits @{ 'CONTEXT.md' = $revised } -Type docs -Description 'say what a journey asserts'
             Add-ReviewVerdict
 
             Invoke-Orchestration -IssueNumber 50 -From implement
@@ -224,7 +224,7 @@ Describe 'Held journey' {
             @(Get-FakeDispatches | ForEach-Object { "$($_.Stage) $($_.Issue)" }) | Should -Be @('implement 0')
             # The dispatched run resolves issue 0 to the freed issue and passes the door.
             Get-NextQueuedIssue | Should -Be 51
-            Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $Row, '| Fake | A stand-in for GitHub in the journeys |') } -Message 'docs(#51): name the fakes in the glossary'
+            Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $Row, '| Fake | A stand-in for GitHub in the journeys |') } -Type docs -Description 'name the fakes in the glossary'
             Add-ReviewVerdict
             $null = Invoke-Orchestration -IssueNumber 51 -From implement
 
@@ -286,7 +286,7 @@ Describe 'Held journey' {
         Add-FakeIssue -Number 51 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 51) -Labels @('agent:backlog')
         Set-FakeChecks -Conclusions @{ test = 'failure' }
         foreach ($n in 1..$max) {
-            Add-ImplementRun -Edits @{ 'docs/journeys.md' = "# Journeys`n`nTake $n.`n" } -Message "docs(#51): describe the journeys, take $n"
+            Add-ImplementRun -Edits @{ 'docs/journeys.md' = "# Journeys`n`nTake $n.`n" } -Type docs -Description "describe the journeys, take $n"
             Add-ReviewVerdict
         }
         Invoke-Orchestration -IssueNumber 51 -From implement

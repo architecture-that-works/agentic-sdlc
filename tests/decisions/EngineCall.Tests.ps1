@@ -59,7 +59,7 @@ Describe 'Decision: the engine call' {
             $null = New-FakeCli -Attempts @(@{ Lines = @(New-CliResult @{ subtype = 'success'; result = 'feat: x' }) })
             Install-FakeCli
 
-            $run = Invoke-EngineAtSeam @{ Task = 'CommitMessage'; Prompt = 'diff'; Label = 'Commit message' }
+            $run = Invoke-EngineAtSeam @{ Task = 'EngineCheck'; Prompt = 'ping'; Label = 'Engine check' }
 
             $call = (Get-FakeCliCalls)[0]
             Get-FakeCliFlag $call '--tools' | Should -Be '' -Because 'a one-shot call gets no web tool either'
@@ -293,7 +293,7 @@ Describe 'Decision: the engine call' {
             ) })
             Install-FakeCli
 
-            $run = Invoke-EngineAtSeam @{ Task = 'CommitMessage'; Prompt = 'p'; Label = 'Commit' }
+            $run = Invoke-EngineAtSeam @{ Task = 'EngineCheck'; Prompt = 'p'; Label = 'Engine check' }
 
             $run.Output | Should -Not -Match 'permissions\.allow|hasTrustDialogAccepted'
             $run.Output | Should -Match 'a real warning'

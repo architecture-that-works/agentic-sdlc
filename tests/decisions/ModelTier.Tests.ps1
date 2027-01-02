@@ -74,10 +74,10 @@ Describe 'Decision: the model of a task' {
 
     It 'a tier the engine has no model for stops the call, naming the engine''s tier' {
         $engine = Get-EngineSetting -Name Engine
-        $tier   = (Get-EngineSetting -Name TaskTiers)['CommitMessage']
+        $tier   = (Get-EngineSetting -Name TaskTiers)['EngineCheck']
         Use-ChangedSetting -Name Engines -Change { param($e) $row = $e[$engine].Clone(); $row.Remove($tier); $e[$engine] = $row; $e } -Body {
-            { Invoke-EngineAtSeam @{ Task = 'CommitMessage'; Prompt = 'p'; Label = 'Commit' } } |
-                Should -Throw "*task 'CommitMessage' is tier '$tier', and engine '$engine' has no model for it — fill Engines.$engine.$tier*"
+            { Invoke-EngineAtSeam @{ Task = 'EngineCheck'; Prompt = 'p'; Label = 'Engine check' } } |
+                Should -Throw "*task 'EngineCheck' is tier '$tier', and engine '$engine' has no model for it — fill Engines.$engine.$tier*"
         }
         Get-FakeCliCalls | Should -BeNullOrEmpty
     }

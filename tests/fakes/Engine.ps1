@@ -8,7 +8,7 @@
     included — gets what the test scripted instead. The Engine setting is not touched.
 
     A test scripts each Task (EngineCheck, Refine, Architect, Plan, ImplementLarge,
-    ImplementSmall, Review, CommitMessage) as a queue of results with Add-EngineResult:
+    ImplementSmall, Review) as a queue of results with Add-EngineResult:
     an Outcome (as the engine adapter names it: finished, max_turns, usage_limit with
     the ResumeAt the engine named, no_answer or failed), a Reply, the Output, a checked
     Answer (for a call with -Schema — the implement tasks' closing note and the review's
@@ -53,7 +53,7 @@ function Install-FakeEngine {
 #               resume (none: the engine named no time)
 function Add-EngineResult {
     param(
-        [Parameter(Mandatory)][ValidateSet('EngineCheck', 'Refine', 'Architect', 'Plan', 'ImplementLarge', 'ImplementSmall', 'Review', 'CommitMessage')]
+        [Parameter(Mandatory)][ValidateSet('EngineCheck', 'Refine', 'Architect', 'Plan', 'ImplementLarge', 'ImplementSmall', 'Review')]
         [string]$Task,
         [ValidateSet('finished', 'max_turns', 'usage_limit', 'no_answer', 'failed')][string]$Outcome = 'finished',
         [string]$Reply = '',

@@ -94,7 +94,7 @@ Describe 'Outlasted sign-in journey' {
 
         # The restart's run, on its own sign-in, finishes within the hour.
         $env:GH_TOKEN = 'third-token'
-        Add-ImplementRun -Edits @{ 'docs/rest.md' = "# The rest`n" } -Message 'docs(#50): finish the long build'
+        Add-ImplementRun -Edits @{ 'docs/rest.md' = "# The rest`n" } -Type docs -Description 'finish the long build'
         Add-ReviewVerdict
         Invoke-Orchestration -IssueNumber 50 -From implement
 
@@ -160,7 +160,7 @@ Describe 'Outlasted sign-in journey' {
         # A wait that never sees the refusal ends in seconds, not in 15 minutes.
         Set-OrchestratorSetting -Name RequiredChecksTimeoutSeconds -Value 5
         Set-FakeChecks -Conclusions @{ @(Get-OrchestratorSetting -Name RequiredChecks)[0] = $null }
-        Add-ImplementRun -Edits @{ 'docs/long.md' = "# The long build`n" } -Message 'docs(#50): describe the long build'
+        Add-ImplementRun -Edits @{ 'docs/long.md' = "# The long build`n" } -Type docs -Description 'describe the long build'
         Add-ReviewVerdict
         # The first read of the required checks answers; the second is refused.
         Set-FakeSignInEnd -Token 'first-token' -Match 'actions/runs\?head_sha=' -After 1
@@ -186,7 +186,7 @@ Describe 'Outlasted sign-in journey' {
         (Get-CarrierState 50).reconciled_from | Should -Be 'agent:reviewing'
         $pr.State | Should -Be 'OPEN'
 
-        Add-ImplementRun -Edits @{ 'docs/rest.md' = "# The rest`n" } -Message 'docs(#50): finish the long build'
+        Add-ImplementRun -Edits @{ 'docs/rest.md' = "# The rest`n" } -Type docs -Description 'finish the long build'
         Add-ReviewVerdict
         Invoke-Orchestration -IssueNumber 50 -From implement
 
@@ -199,7 +199,7 @@ Describe 'Outlasted sign-in journey' {
     Context 'within the hour' {
         It 'a build that succeeded drains with the calls it made before' {
             $env:GH_TOKEN = 'first-token'
-            Add-ImplementRun -Edits @{ 'docs/short.md' = "# Short`n" } -Message 'docs(#50): keep it short'
+            Add-ImplementRun -Edits @{ 'docs/short.md' = "# Short`n" } -Type docs -Description 'keep it short'
             Add-ReviewVerdict
             Invoke-Orchestration -IssueNumber 50 -From implement
             $env:GH_TOKEN = 'second-token'; $env:FIRST_TOKEN = 'first-token'

@@ -29,7 +29,7 @@ Describe 'Decision: the comment for a failing verification run' {
     ) {
         Add-FakeIssue -Number 80 -Title 'Describe the errors' -Body (New-PlannedIssueBody -Number 80) -Labels @('agent:backlog')
         Add-ImplementRun -Edits $script:Docs
-        Add-ImplementRun -Edits @{ 'docs/errors.md' = "# Errors`n`nA failing run is posted whole.`n" } -Message 'docs(#80): describe the errors'
+        Add-ImplementRun -Edits @{ 'docs/errors.md' = "# Errors`n`nA failing run is posted whole.`n" } -Type docs -Description 'describe the errors'
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 80 -From implement

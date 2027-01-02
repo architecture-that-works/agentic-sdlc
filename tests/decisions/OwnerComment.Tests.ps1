@@ -32,7 +32,7 @@ BeforeAll {
     . (Join-Path $PSScriptRoot '../journeys/Journey.ps1')
     # The engine calls of an implement → review → ship round, which no row makes.
     function Get-BuildRoundCalls {
-        return @(Get-FakeEngineCalls | Where-Object { $_.Task -in @('ImplementSmall', 'ImplementLarge', 'CommitMessage', 'Review') })
+        return @(Get-FakeEngineCalls | Where-Object { $_.Task -in @('ImplementSmall', 'ImplementLarge', 'Review') })
     }
 }
 

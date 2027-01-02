@@ -165,7 +165,7 @@ def test_a_change_to_the_general_settings_alone_fires_no_eval() -> None:
 def test_a_change_to_the_engine_settings_fires_every_eval() -> None:
     """A model or tier edit in lib/EngineConfig.ps1 runs every eval target."""
     fired = _eval_targets_fired([GENERAL_CONFIG, ENGINE_CONFIG])
-    assert fired == {"commit", "refine", "review", "implement"}
+    assert fired == {"refine", "review", "implement"}
 
 
 def test_a_change_to_the_review_stage_fires_the_review_eval() -> None:
