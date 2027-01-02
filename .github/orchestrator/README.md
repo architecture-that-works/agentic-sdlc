@@ -196,6 +196,8 @@ flowchart LR
   been quiet for `StuckAfterMinutes`, at `human:decision`, `human:approval` or `agent:failed`
   alike, up to `MaxReconcile` times, then `agent:failed` with a message. In a rare case a
   message arrives twice; it never stays away.
+- **One implement run at a time.** The last step of each run starts the next queued issue, the
+  lowest number first. A waiting run that GitHub replaces with a newer one therefore loses nothing.
 - **Failures retry themselves.** Test failures, review rejections, approvals that are not proven, red CI (with its log) and
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.

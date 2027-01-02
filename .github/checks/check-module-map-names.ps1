@@ -1,23 +1,17 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards the Module Map's rows: a row in TEMPLATE.md or CONTEXT.md names its paths and each
     file's purpose, never a function.
 
 .DESCRIPTION
-    Function names live in the files and in the exports of Orchestrator.psd1. Listed in the
-    Module Map, they grow every row on almost every change, conflict between open pull
-    requests and push TEMPLATE.md past its word budget. So a row names only its paths and
-    each file's one purpose.
+    Function names would grow every row on almost every change, conflict between open pull
+    requests and push TEMPLATE.md past its word budget. In the Module Map tables, a backticked
+    span is a function when it is a PowerShell Verb-Noun name or a Python name followed by '()'.
 
-    Reads the table rows between the '## Module Map' heading and the next '## ' heading of
-    TEMPLATE.md and CONTEXT.md, so the Glossary and the Issue-Type Index may still name
-    functions. In every cell, a backticked span is a function when it is a PowerShell
-    Verb-Noun name (case-sensitive: a capitalised verb, a hyphen, a capitalised noun — so
-    check-references.ps1 and ADR-000 pass) or a Python name followed by '()'.
-
-    Exits 0 when no row names a function; exits 1 with one line per violation, naming the
-    document, the row's Module cell and the name, or per missing document.
+    Exits 0 when no row names a function; exits 1 with one line per name, or per missing
+    document.
 
 .EXAMPLE
     pwsh .github/checks/check-module-map-names.ps1

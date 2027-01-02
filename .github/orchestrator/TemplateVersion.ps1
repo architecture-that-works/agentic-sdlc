@@ -1,38 +1,20 @@
 #Requires -Version 7.0
 <#
-    The template's versions, dot-sourced by the template-update Command (update.ps1),
-    loaded by the module (Orchestrator.psm1) for the shared read and setup's claim, and
-    called by their decision table (tests/decisions/TemplateVersion.Tests.ps1). Pure: no
-    git, no gh, no file, no console — the callers read the tag listing, the releases, the
-    template branch's commits, the CI runs and the ancestry answers at their edges and hand
-    them in.
-
-    A version is a published GitHub Release of the template — no draft, no pre-release —
-    whose tag is `v<major>.<minor>.<patch>` on a commit of the template's default branch
-    (orchestrator guide § Take a newer template). A tag without a release is no version. A
-    project takes only versions. Unnamed: the highest one whose commit has a passing CI
-    push run, and never one older than the template commit it already holds. Named by the
-    project's owner: exactly that version, when its commit is on the branch and passed CI —
-    also when it is older than what the project holds. A new project starts from the
-    unnamed one.
+    The template's versions, shared by update.ps1 and the module. No git, gh, file or console:
+    the callers read those. What a version is: .github/orchestrator/README.md § Take a newer
+    template.
 #>
 
-# A version tag's one form: exactly `v<major>.<minor>.<patch>`, non-negative integer parts,
-# no suffix (`v1.0.0-rc1` is no version).
 $TemplateVersionPattern = '^v(\d+)\.(\d+)\.(\d+)$'
 
-# Pure: the tag name -Name as a [version] of its three parts, so versions compare part by
-# part as numbers (v1.10.0 above v1.9.0) — or $null when -Name is no version.
+# As a [version], so the parts compare as numbers: v1.10.0 is above v1.9.0.
 function ConvertTo-TemplateVersion {
     param([AllowEmptyString()][AllowNull()][string]$Name)
     if ("$Name" -notmatch $TemplateVersionPattern) { return $null }
     try { return [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]) } catch { return $null }
 }
 
-# Pure: the version tags `git ls-remote --tags` printed (`<sha>\trefs/tags/<name>`, and
-# `<sha>\trefs/tags/<name>^{}` for the commit an annotated tag points at), as { Name; Sha }
-# with Sha the commit: an annotated tag's `^{}` line wins, a lightweight tag keeps its own
-# sha. A ref that is no version is dropped.
+# An annotated tag has two lines; the `^{}` one names its commit, so it wins.
 function ConvertFrom-TagLines {
     param([string[]]$Lines = @())
     $tags = [ordered]@{}
@@ -47,10 +29,7 @@ function ConvertFrom-TagLines {
     return @($tags.Keys | ForEach-Object { [pscustomobject]@{ Name = $_; Sha = $tags[$_] } })
 }
 
-# Pure: the template's released versions, as { Name; Sha; Url } — each of -Releases (the REST
-# fields tag_name, draft, prerelease, html_url) that is published, is no pre-release and is
-# named as a version, joined by its exact tag name to the commit of that tag in -Tags
-# (ConvertFrom-TagLines). target_commitish is not read: it may name a branch.
+# target_commitish is not read: it may name a branch.
 function Select-ReleasedVersions {
     param([object[]]$Releases = @(), [object[]]$Tags = @())
     foreach ($release in @($Releases | Where-Object { $_ -and -not $_.draft -and -not $_.prerelease })) {
@@ -61,14 +40,7 @@ function Select-ReleasedVersions {
     }
 }
 
-# Pure: the template version to take — of -Versions (Select-ReleasedVersions), those whose
-# commit is one of -BranchCommits (`git rev-list` of the template's default branch), tried
-# from the highest version down; the first whose commit -Passed (a scriptblock given the
-# sha) says passed CI, as { Sha; Version; Url }, or $null when none does.
-# With -Version, only the released version of exactly that name is considered and never
-# another: as { Sha; Version; Url } when its commit is on the branch and passed CI, else
-# { Reason } — 'no-release' (no published release of that name), 'not-on-branch' (CI is not
-# asked for either) or 'not-green'.
+# A named version is taken or refused with a Reason, never replaced by another.
 function Select-TemplateVersion {
     param([object[]]$Versions = @(), [string[]]$BranchCommits = @(), [Parameter(Mandatory)][scriptblock]$Passed,
         [AllowEmptyString()][AllowNull()][string]$Version = '')
@@ -89,11 +61,6 @@ function Select-TemplateVersion {
     return $null
 }
 
-# Pure: whether the project takes the version at -TagSha — 'take', or 'at-or-past' when the
-# template commit its record names (-BaseSha) is that commit or descends from it
-# (-BaseHasTag: the tag commit is an ancestor of the base). With no usable record (-BaseSha
-# empty) the version is taken: there is nothing to compare with. A -Named version is taken
-# as named: a base past it gives 'move-back', the same commit gives 'take'.
 function Get-MoveBackVerdict {
     param([string]$TagSha, [AllowEmptyString()][AllowNull()][string]$BaseSha, [bool]$BaseHasTag, [switch]$Named)
     if (-not $BaseSha) { return 'take' }

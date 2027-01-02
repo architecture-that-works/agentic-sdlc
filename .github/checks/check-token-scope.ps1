@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards the orchestrator's tokens in orchestrator.yml and template-update.yml: no secret
@@ -8,32 +9,26 @@
     of a run step of orchestrator.yml.
 
 .DESCRIPTION
-    The secrets are the one list, Secrets in .github/orchestrator/lib/Config.ps1, read
-    through Get-OrchestratorSecretNames. For each workflow (template-update.yml when present):
-    1. The top-level env: block must not contain an orchestrator secret.
-    2. For each job, every step whose run block contains 'uv' or 'npm install' must
-       appear before every actions/checkout step that does NOT include
-       'persist-credentials: false' (a credentialed checkout), and carries no secret.
-    3. A secret with a Step (the App's private key) is named only inside a step that
-       uses that action — never in another step, a job's env or the workflow-level env.
-    4. A secret that is not Stored (GH_TOKEN, filled from the App's token step) is never
-       read as secrets.<name>.
-    5. A Withheld secret (the board token) is named only as a key in the env of a step that
-       runs a script (run:) — never at job level, in a step that uses an action, or in
-       template-update.yml.
-    Comment lines are not read.
+    The secrets are the Secrets list in .github/orchestrator/lib/Config.ps1. Five rules:
+    1. The workflow-level env holds no secret.
+    2. A step that runs `uv` or `npm install` comes before every checkout in its job without
+       'persist-credentials: false', and holds no secret.
+    3. The App's private key is named only in the step that makes the token.
+    4. GH_TOKEN is never read from the secrets: it comes from the App's token step.
+    5. The board token is named only in the env of a run step of orchestrator.yml.
 
-    Exits 0 when every check passes; exits 1 with a descriptive message on failure.
+    Exits 0 when every rule holds; exits 1 with one line per violation.
+
+.EXAMPLE
+    pwsh -NoProfile -File .github/checks/check-token-scope.ps1
 #>
 
 $ErrorActionPreference = 'Stop'
 
-# The secret names come from the orchestrator module, imported only when it is not loaded yet.
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot/../orchestrator/Orchestrator.psd1" }
 $secrets     = @(Get-OrchestratorSecretNames -Rows)
 $secretNames = @($secrets | ForEach-Object { $_.Name })
 
-# Resolve relative to repo root regardless of CWD
 $repo = git rev-parse --show-toplevel 2>$null
 if (-not $repo) { $repo = $PSScriptRoot | Split-Path -Parent | Split-Path -Parent | Split-Path -Parent }
 $workflowPath = Join-Path $repo '.github' 'workflows' 'orchestrator.yml'
@@ -48,19 +43,16 @@ $workflows = @($workflowPath) + @(Join-Path $repo '.github' 'workflows' 'templat
 
 foreach ($path in $workflows) {
     $file  = Split-Path $path -Leaf
-    # Comment lines are blanked, keeping the line numbers: a comment may name a secret.
+    # Comment lines are blanked, not dropped, so the line numbers stay; a comment may name a secret.
     $lines = @(Get-Content $path | ForEach-Object { if ($_ -match '^\s*#') { '' } else { $_ } })
 
     # ── Check 1: no secret in the workflow-level env block ───────────────────────
-    # The workflow-level env block starts at a line that is exactly "env:" (no indent)
-    # and ends at the first line that starts a top-level key (also no indent, e.g. "jobs:").
     $inTopEnv = $false
 
     for ($i = 0; $i -lt $lines.Count; $i++) {
         $line = $lines[$i]
         if ($line -match '^env:\s*$') { $inTopEnv = $true; continue }
         if ($inTopEnv) {
-            # A non-indented line ends the block
             if ($line -match '^[a-zA-Z]') { $inTopEnv = $false; continue }
             foreach ($secret in $secretNames) {
                 if ($line -match "^\s+${secret}\s*:") {
@@ -71,15 +63,6 @@ foreach ($path in $workflows) {
     }
 
     # ── Check 2: no installer step after a credentialed checkout in the same job ─
-    # Parse jobs as ordered lists of steps, then verify relative ordering.
-    #
-    # A "credentialed checkout" is an actions/checkout step block that does NOT
-    # contain the text "persist-credentials: false" within its own step block.
-    # An "installer step" is any step whose run: block contains "uv" or "npm install".
-    #
-    # We parse by scanning for job and step boundaries in the YAML text.
-
-    # Split into job sections (lines between job-name: and the next sibling or EOF).
     $jobPattern   = [regex]'^  (?!#)([a-zA-Z][a-zA-Z0-9_-]*):\s*$'
     $jobBoundaries = @()
     for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -94,7 +77,6 @@ foreach ($path in $workflows) {
         $jobEnd   = if ($j + 1 -lt $jobBoundaries.Count) { $jobBoundaries[$j + 1].Start - 1 } else { $lines.Count - 1 }
         $jobLines = $lines[$jobStart..$jobEnd]
 
-        # Find step boundaries within the job (lines that match "      - " with 6 spaces).
         $stepPattern = [regex]'^      - '
         $stepStarts  = @()
         for ($k = 0; $k -lt $jobLines.Count; $k++) {
@@ -116,7 +98,6 @@ foreach ($path in $workflows) {
             if ($isCheckout -and -not $hasNoCreds) { $credentialedCheckoutIndices.Add($s) }
             if ($isInstaller) {
                 $installerIndices.Add($s)
-                # Check 2b: no known secret in an installer step's env block.
                 foreach ($secret in $secretNames) {
                     if ($stepBlock -match "\b${secret}\s*:") {
                         $failures.Add(
@@ -139,9 +120,6 @@ foreach ($path in $workflows) {
     }
 
     # ── Check 3: a secret with a Step is named only inside a step using that action ─
-    # Each line naming the secret must sit in a step block (from "      - " to the next one,
-    # within a job) whose text uses the action. Outside any step — a job's env, the
-    # workflow-level env — it is always out of place.
     $stepOf = @{}
     $current = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
@@ -149,7 +127,6 @@ foreach ($path in $workflows) {
         elseif ($lines[$i] -match '^ {0,4}\S') { $current = -1 }
         $stepOf[$i] = $current
     }
-    # The text of the step line -Index sits in, '' outside any step.
     $stepText = {
         param([int]$Index)
         $start = $stepOf[$Index]
@@ -177,8 +154,6 @@ foreach ($path in $workflows) {
     }
 
     # ── Check 5: a withheld secret is only a key in the env of a run step ─────────
-    # A step's env keys are the lines ten spaces deep under its `        env:`; the first
-    # line at eight spaces or fewer ends the block.
     $inStepEnv = $false
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^(        |      - )env:\s*$') { $inStepEnv = $true; continue }

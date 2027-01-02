@@ -1,74 +1,36 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
-    Bootstrap — make or read the project's board, map its lanes, write the ids
-    to the GitHub Actions variables, and provision the labels.
+    Set up the repository: its board, its Actions variables, its labels and, in a new project,
+    its own files.
 
 .DESCRIPTION
-    Uses the board -Board names, as it is, or else the one the repository's Actions variables
-    KANBAN_PROJECT_NUMBER and KANBAN_PROJECT_OWNER name. When neither names one, it creates a
-    board titled with the repository's name under the organization that owns the repository
-    (both from the run context) and sets those two variables first, so a second run uses it.
-    It never creates one on a personal account. The variables are the board's only home: no
-    file holds it. Then:
-      1. Finds the board's Status field and maps each lane (the LaneName values of
-         $StateLabels, Get-LaneVariables) to the option with exactly that name. A lane
-         the board lacks is added to Status; every other option keeps its id, colour
-         and description. It asks nothing.
-      2. Creates a missing Estimate or Priority field — Priority with the options of
-         Get-PriorityScale. An existing field keeps its options; only those on the
-         scale are mapped.
-      3. Sets the discovered IDs as GitHub Actions repository variables, which
-         orchestrator.yml passes to its runs and orchestrator.ps1 reads when run by hand
-         (the Orchestrator library's Move-ToLane reads them via env to move board lanes).
-         Then it deletes each of the repository's own board variables the board has no value
-         for, such as the id of a priority option it lacks, naming each one. Organization
-         variables and every other variable are left alone.
-      4. Provisions the labels: creates the state labels from $StateLabels (their colour
-         and description), then deletes every other label on the repository except
-         Dependabot's own ('dependencies' and each label a Dependabot pull request
-         carries), naming each one it deletes.
-      5. Makes a repository created from the template the project's own, once. It gives
-         every file the template provides the content of the template's newest release
-         and removes a file that is only on the template's unreleased main; a file you
-         added is kept. With no release to take it keeps the copy of main and says so.
-         It reads the name and description from GitHub (REST) and writes them into
-         pyproject.toml, the lock file's root package, the licence line and the
-         project's README, sets the version to 0.1.0 (ProjectStartVersion in
-         lib/Config.ps1), replaces the template's .github/CODEOWNERS, and sets MERGE_MODE
-         in .github/orchestrator.conf to controlled, whatever the template's is. It also
-         writes the first template record, .github/template-record.json: the release's
-         commit (or the head of the template's default branch) and the blob id of every
-         template-owned file there, so the full test run skips the template's Pester
-         tests on a change that touches no template file. When a read fails, or an
-         uncommitted change would be lost, it names it and claims nothing; run it again.
-         In the template repository itself, and once the project is its own, it writes
-         none of these.
-      6. Writes .github/CODEOWNERS from GovernancePaths when the project has none.
+    Run it once after creating the repository from the template, and again to change the board;
+    running it again is safe. It asks nothing and:
+      - uses the board -Board names, or else the one the repository's Actions variables name.
+        With neither it creates a board in an organization; on a personal account the project
+        then has none. It adds only the lanes and fields the board lacks;
+      - writes the board's ids to the Actions variables and deletes the repository's own board
+        variables that this board has no value for;
+      - creates the state labels and deletes every other label, except Dependabot's;
+      - makes a repository created from the template the project's own, once: the files of the
+        template's newest release, the project's name and description, its code owners,
+        MERGE_MODE=controlled and the first template record. When a read fails or an
+        uncommitted change would be lost, it claims nothing and says so; run it again.
 
-    On a personal account with no board named there is none. Setup then skips steps 1
-    and 2, sets KANBAN_RUNNER_PROFILE as the only variable, says so in one line and does the
-    rest. When -Board is malformed, when the variables cannot be read, or when they name no
-    board and setup cannot read the owner's account type, it stops before any change. When a
-    variable of the board is not saved, or a stale one cannot be listed or deleted, it stops
-    too, and prints the command that finishes the job. The unattended runs reach a personal
-    account's board with a token of its own (SECURITY.md § Board token).
+    It runs on your own `gh` login, which needs the project scope for a board
+    (.github/orchestrator/README.md § The `gh` login).
 
-    Run once after creating the repository from the template on GitHub. It needs no
-    file of settings and asks nothing. Running it again is safe.
-    It runs on your own `gh` login (it writes repository variables and reads, changes or, in
-    an organization, creates a board, which needs the project scope); the App's private key is an Actions
-    secret only and never belongs in .env (SECURITY.md § Secrets).
+    Exit codes: 0 when setup finished, also when it printed a warning; non-zero when it stopped,
+    with the reason.
 
 .PARAMETER Board
-    An existing board to use, as <owner>/<number>, such as acme-org/5; the owner @me is your
-    login, quoted in PowerShell: '@me/5'. It wins over the board the variables name, and
-    replaces it there. Left out: the variables' board, or none named.
+    The board to use, as <owner>/<number>, such as acme-org/5; @me is your login, quoted in
+    PowerShell: '@me/5'. It replaces the board the variables name.
 
 .PARAMETER Root
-    The root of the repository this Command acts on, from any folder: its labels and
-    variables are set, and its project files and .github/CODEOWNERS are written. Default:
-    the repository this script is in.
+    The repository to act on. Default: the repository this script is in.
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/setup.ps1
@@ -83,12 +45,9 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\TargetFolder.ps1"
 $_Root = Set-TargetFolder -Root $Root
 
-# The run context gives the repository slug without GraphQL; GovernancePaths
-# give the code owners.
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 
-# One Projects v2 GraphQL call (no REST equivalent): the request body goes through a
-# file, so the options travel as JSON. Stops with gh's own message when it fails.
+# Projects v2 has no REST equivalent. The body goes through a file, so the options travel as JSON.
 function Invoke-BoardGraphQL([string]$Query, [hashtable]$Variables) {
     $file = [IO.Path]::GetTempFileName()
     try {
@@ -104,15 +63,12 @@ function Invoke-BoardGraphQL([string]$Query, [hashtable]$Variables) {
 
 # ── Decisions ─────────────────────────────────────────────────────────────────
 
-# Pure: the owner and the name of an owner/name repository slug, or $null when it is not one.
 function Split-RepoSlug {
     param([string]$Slug = '')
     if ($Slug -notmatch '^([^/]+)/([^/]+)$') { return $null }
     return [pscustomobject]@{ Owner = $Matches[1]; Title = $Matches[2] }
 }
 
-# Pure: the board's Status, Estimate and Priority fields from its field list — Status and
-# Priority single-select, Estimate of any type; $null for a field the board lacks.
 function Get-BoardFieldPicks {
     param([object[]]$Fields = @())
     return [pscustomobject]@{
@@ -122,37 +78,21 @@ function Get-BoardFieldPicks {
     }
 }
 
-# Pure: the node id of board -Number among the owner's -Projects, or $null.
-function Find-ProjectNodeId {
-    param([object[]]$Projects = @(), [int]$Number)
-    return $Projects | Where-Object { $_.number -eq $Number } | Select-Object -ExpandProperty id -First 1
-}
-
-# Pure: the lanes (the keys of -Lanes) no Status option is named for.
-function Get-MissingLanes {
-    param([System.Collections.IDictionary]$Lanes, [object[]]$Options = @())
-    return @($Lanes.Keys | Where-Object { $_ -notin @($Options.name) })
-}
-
-# Pure: the repository's labels (-Names) to delete — every one that is not a state label,
-# except Dependabot's own: 'dependencies' and each label a Dependabot pull request carries
-# (-DependabotLabels). Names compare exactly, as GitHub keeps them.
+# Names compare exactly, as GitHub keeps them.
 function Get-StrayLabels {
     param([string[]]$Names = @(), [string[]]$DependabotLabels = @())
     $keep = @(Get-StateLabelTable | ForEach-Object { $_.Name }) + @('dependencies') + @($DependabotLabels)
     return @($Names | Where-Object { $_ -and $_ -cnotin $keep } | Select-Object -Unique)
 }
 
-# Pure: the repository's own variables (-Existing, by name) to delete: the board variables
-# (-BoardNames) the selected board has no value for in -Ids. Its number and owner always have one.
+# The board's number and owner always have a value, so they are never stale.
 function Get-StaleBoardVariables {
     param([string[]]$Existing = @(), [string[]]$BoardNames = @(), [System.Collections.IDictionary]$Ids = @{})
     $valued = @('KANBAN_PROJECT_NUMBER', 'KANBAN_PROJECT_OWNER') + @($Ids.Keys)
     return @($Existing | Where-Object { $_ -in $BoardNames -and $_ -notin $valued })
 }
 
-# Pure: the Status options to send back — every current one as it is, with its id, colour
-# and description, then each missing lane as a new grey option.
+# Each current option goes back with its id, so the issues on the board keep their status.
 function Get-StatusOptionsToSend {
     param([object[]]$Current = @(), [string[]]$Missing = @())
     return @(@($Current) | ForEach-Object {
@@ -160,9 +100,6 @@ function Get-StatusOptionsToSend {
         }) + @($Missing | ForEach-Object { @{ name = $_; color = 'GRAY'; description = '' } })
 }
 
-# Pure: each lane's variable (the values of -Lanes) mapped to the id of the Status option
-# with exactly the lane's name, in lane order. Missing names the first lane with no
-# option ('' when every lane has one); Ids then holds only the lanes before it.
 function Get-LaneIdMap {
     param([System.Collections.IDictionary]$Lanes, [object[]]$Options = @())
     $ids = [ordered]@{}
@@ -174,17 +111,6 @@ function Get-LaneIdMap {
     return [pscustomobject]@{ Ids = $ids; Missing = '' }
 }
 
-# Pure: the options of the Priority field that are on the priority scale (case-sensitive);
-# none when the board has no Priority field. Any other (an old P0) is never offered, set
-# or read.
-function Select-ScaleOptions {
-    param([object]$Field, [string[]]$Scale = @())
-    return @(if ($Field) { $Field.options | Where-Object { $_.name -cin $Scale } })
-}
-
-# Pure: the ids of the board as Actions variables, name → value, in write order — the Status
-# field, each lane, then the project node id, the Estimate field, the Priority field and
-# its scale options, each only when there is one.
 function Get-BoardIdVariables {
     param([string]$StatusFieldId, [System.Collections.IDictionary]$LaneIds, [object]$ProjectNodeId,
         [object]$EstimateField, [object]$PriorityField, [object[]]$ScaleOptions = @())
@@ -200,9 +126,6 @@ function Get-BoardIdVariables {
 }
 
 # ── The board ─────────────────────────────────────────────────────────────────
-# The board -Board names, else the one the repository's Actions variables name, whatever the
-# owner's account type. With none named the type decides, before any change, whether setup
-# creates one (Resolve-BoardChoice).
 
 $_Repo = (Get-OrchestratorContext).Repo
 $_slug = Split-RepoSlug -Slug "$_Repo"
@@ -228,16 +151,14 @@ if ($choice.Verdict -eq 'unknown') {
     exit 1
 }
 
-# Stops setup with -Message, naming the command that finishes the job on board -Owner/-Number
-# and this repository: without -Root it would act on the repository this script is in, which
-# for a start is the template.
+# The command names -Root: without it, it would act on the repository this script is in, which for a
+# start is the template.
 function Stop-BoardVariables([string]$Message, [string]$Owner, [int]$Number) {
     $argument = (ConvertFrom-BoardText -Text "$Owner/$Number").Argument
     Write-Error ("$Message`nThe board $Owner/$Number exists, but its variables are not all up to date. Finish with: " +
         "pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Root $(ConvertTo-FolderArgument $_Root) -Board $argument`nIn a start, run that before its start.ps1 command with -Resume, which then uses this board.")
 }
 
-# Sets the variables of board -Owner/-Number, in order. Stops at the first that is not saved.
 function Save-BoardVariables([System.Collections.IDictionary]$Variables, [string]$Owner, [int]$Number) {
     foreach ($name in $Variables.Keys) {
         try { Set-RepositoryVariable -Repo $_Repo -Name $name -Value "$($Variables[$name])" }
@@ -261,9 +182,7 @@ if ($choice.Verdict -eq 'none') {
     }
 
     if ($choice.Verdict -eq 'create') {
-        # No board named: create one titled with the repository's name under its owner, both
-        # from the run context, and record it before anything else can fail, so a
-        # second run uses it instead of creating another.
+        # The board is recorded before anything else can fail, so a second run uses it.
         $ProjectOwner = $_slug.Owner
         $_title       = $_slug.Title
         Write-Host ""
@@ -284,8 +203,7 @@ if ($choice.Verdict -eq 'none') {
     Write-Host "🔍 Querying project #$ProjectNumber (owner: $ProjectOwner)..." -ForegroundColor Cyan
 
     # ── Fetch field list ──────────────────────────────────────────────────────────
-    # The first call on a board that was named: a login without access to the board stops
-    # here, and gh's own message, passed through unchanged, names the missing scope and its fix.
+    # gh's own message is passed through: it names a missing scope and its fix.
 
     $fieldsJson = gh project field-list $ProjectNumber --owner $ProjectOwner --format json 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) {
@@ -313,7 +231,7 @@ if ($choice.Verdict -eq 'none') {
         $_projectListJson = gh project list --owner $ProjectOwner --limit 200 --format json 2>&1 | Out-String
         if ($LASTEXITCODE -eq 0) {
             try {
-                $ProjectNodeId = Find-ProjectNodeId -Projects @(($_projectListJson | ConvertFrom-Json).projects) -Number $ProjectNumber
+                $ProjectNodeId = @(($_projectListJson | ConvertFrom-Json).projects) | Where-Object { $_.number -eq $ProjectNumber } | Select-Object -ExpandProperty id -First 1
             } catch {}
         }
     }
@@ -328,7 +246,6 @@ if ($choice.Verdict -eq 'none') {
 
     # ── Auto-provision missing custom fields ──────────────────────────────────────
 
-    # The one definition of each scale (lib/Config.ps1).
     $_priorityScale = @(Get-PriorityScale)
     $_estimateScale = @(Get-EstimateScale)
 
@@ -381,13 +298,10 @@ if ($choice.Verdict -eq 'none') {
     }
 
     # ── Lanes ─────────────────────────────────────────────────────────────────────
-    # Each lane is the Status option with exactly its name. A lane the board lacks is added;
-    # the board's other options are sent back as they are, with their ids, so issues on the
-    # board keep their status.
 
     $Lanes   = Get-LaneVariables
     $options = @($statusField.options)
-    $missing = @(Get-MissingLanes -Lanes $Lanes -Options $options)
+    $missing = @($Lanes.Keys | Where-Object { $_ -notin @($options.name) })
 
     if ($missing) {
         Write-Host ""
@@ -422,7 +336,9 @@ mutation($field: ID!, $options: [ProjectV2SingleSelectFieldOptionInput!]!) {
     Write-Host ""
     Write-Host "  Setting the board's ids as GitHub Actions repository variables..." -ForegroundColor Cyan
 
-    $_scaleOptions = @(Select-ScaleOptions -Field $priorityField -Scale $_priorityScale)
+    # Move-ToLane reads these ids from a run's environment to move a card.
+    # An older option such as P0 is never mapped.
+    $_scaleOptions = @(if ($priorityField) { $priorityField.options | Where-Object { $_.name -cin $_priorityScale } })
     $boardIds = Get-BoardIdVariables -StatusFieldId $statusField.id -LaneIds $laneIds -ProjectNodeId $ProjectNodeId `
         -EstimateField $estimateField -PriorityField $priorityField -ScaleOptions $_scaleOptions
     Save-BoardVariables -Owner $ProjectOwner -Number $ProjectNumber -Variables $boardIds
@@ -454,9 +370,6 @@ try {
 Write-Host ""
 Write-Host "🏷️  Provisioning labels..." -ForegroundColor Cyan
 
-# The label set is the state labels, from $StateLabels (lib/Config.ps1) with their
-# colour and description: setup creates them, then deletes every other label but
-# Dependabot's own. Issues are written without labels (#536).
 $BaseLabels = @(Get-StateLabelTable | ForEach-Object { @{ Name = $_.Name; Color = $_.Color; Description = $_.Description } })
 foreach ($lbl in $BaseLabels) {
     $out = gh label create $lbl.Name `
@@ -471,8 +384,7 @@ foreach ($lbl in $BaseLabels) {
     }
 }
 
-# Every other label goes, read over REST by name. Dependabot's are kept: a failed read
-# of its pull requests deletes nothing, so none of its labels is removed by mistake.
+# A failed read of Dependabot's pull requests deletes nothing: its labels could not be told apart.
 $_names = @(gh api "repos/$_Repo/labels" --paginate --jq '.[].name' 2>&1)
 $_namesOk = $LASTEXITCODE -eq 0
 $_dependabot = @(gh api "repos/$_Repo/pulls?state=all&per_page=100" --paginate --jq '.[] | select(.user.login == "dependabot[bot]") | .labels[].name' 2>&1)
@@ -495,16 +407,12 @@ if (-not $_namesOk) {
 }
 
 # ── The project's own files ───────────────────────────────────────────────────
-# Only in a repository created from the template and not yet claimed (Initialize-Project),
-# the template record among them.
 
 Write-Host ""
 Write-Host "📦 Making the repository the project's own..." -ForegroundColor Cyan
 $null = Initialize-Project -Root $_Root
 
 # ── Code owners ───────────────────────────────────────────────────────────────
-# One line per GovernancePaths entry (lib/Config.ps1), owned by whoever runs setup.
-# Written only when the project has no .github/CODEOWNERS; an existing one is kept.
 
 Write-Host ""
 Write-Host "👤 Writing .github/CODEOWNERS from GovernancePaths..." -ForegroundColor Cyan

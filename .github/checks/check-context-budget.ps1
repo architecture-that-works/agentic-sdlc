@@ -1,17 +1,15 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards the size of the root documents every stage reads: AGENTS.md, TEMPLATE.md and
     CONTEXT.md each stay within its own word budget.
 
 .DESCRIPTION
-    Every stage starts by reading AGENTS.md, CONTEXT.md and the inherited constraints in
-    TEMPLATE.md (the rest of TEMPLATE.md when the task touches a template-owned path), so their size is paid for in tokens
-    every time. Counts the words of each file at the repository root (a word is a run
-    of non-whitespace characters, as Measure-Object -Word counts) and judges each file
-    on its own against its budget, declared once below.
+    Every stage reads these files first, so their size is paid for in tokens every time. Each
+    budget is set once, below.
 
-    Exits 0 when each is within budget; exits 1 with one line per file over its budget,
+    Exits 0 when each file is within its budget; exits 1 with one line per file that is over it
     or missing.
 
 .EXAMPLE

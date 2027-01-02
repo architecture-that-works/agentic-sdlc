@@ -1,17 +1,9 @@
 #Requires -Version 7.0
 <#
-    The dependency audit's decision, dot-sourced by audit.ps1 and called by its decision
-    table (tests/decisions/AuditDecision.Tests.ps1). Pure: no file, no console, no clock,
-    no pip-audit. audit.ps1 runs pip-audit, reads .github/audit-accepted.txt and takes
-    today's UTC date, and hands them in. The rule is stated once, in SECURITY.md
-    § Accepted dependency advisories.
+    The dependency audit's decision, dot-sourced by audit.ps1. No file, console, clock or
+    pip-audit. The rule is in SECURITY.md § Accepted dependency advisories.
 #>
 
-# The entries of the accepted-advisories list, from its lines. Each line is trimmed; blank
-# lines and # lines are dropped (the approved-sites convention), and the line number is kept.
-# An entry is `<advisory-id> <package> <YYYY-MM-DD> <reason…>`, whitespace-separated, the
-# reason the rest of the line. Gives { Entries = { Id; Package; ReviewBy; Reason; Line };
-# Failures = one text per line that is not an entry, naming the line }.
 function ConvertFrom-AuditAcceptedLines {
     param([AllowEmptyCollection()][AllowEmptyString()][string[]]$Lines = @())
     $entries  = [System.Collections.Generic.List[object]]::new()
@@ -40,10 +32,7 @@ function ConvertFrom-AuditAcceptedLines {
     return [pscustomobject]@{ Entries = @($entries); Failures = @($failures) }
 }
 
-# The findings of a pip-audit `--format json` report, read from its fields: one
-# { Package; Version; Id; Aliases; FixVersions } per advisory of a dependency. Takes the
-# `dependencies` wrapper pip-audit writes, or a top-level array of dependencies. Text that
-# cannot be read is a failure, never an empty pass. Gives { Findings; Failures }.
+# Text that cannot be read is a failure, never an empty pass.
 function ConvertFrom-PipAuditJson {
     param([AllowEmptyString()][string]$Text = '')
     $unreadable = { param($why) [pscustomobject]@{ Findings = @(); Failures = @("the pip-audit report cannot be read: $why") } }
@@ -67,13 +56,7 @@ function ConvertFrom-PipAuditJson {
     return [pscustomobject]@{ Findings = @($findings); Failures = @() }
 }
 
-# The audit: one text per failure, none when the audit passes. In order:
-#   (a) an entry whose review-by date is before -Today fails, matched or not;
-#   (b) a finding an entry accepts that has a fixed version fails, naming the entry and versions;
-#   (c) a finding an unexpired entry accepts with no fixed version passes;
-#   (d) a finding no entry accepts fails, naming package, version and advisory ID.
-# An entry accepts a finding when its ID is the finding's id or one of its aliases and the
-# packages are the same after PEP 503 normalisation. With no entries, any finding fails.
+# Package names compare after PEP 503 normalisation.
 function Get-AuditFailures {
     param([object[]]$Entries = @(), [object[]]$Findings = @(), [datetime]$Today)
     $norm  = { param($name) "$name".ToLowerInvariant() -replace '[-_.]+', '-' }

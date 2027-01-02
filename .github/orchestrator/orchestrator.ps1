@@ -1,48 +1,33 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
-    Start the orchestrator by hand — the one script a person runs for it.
+    Start the orchestrator by hand.
 
 .DESCRIPTION
-    GitHub starts the orchestrator through orchestrator.yml, on issue events and every hour. This
-    script starts the same runs from a terminal, in four modes named for what they start:
+    Starts the same runs as GitHub does through orchestrator.yml, from a terminal, in four modes:
 
-      refine     refine → architect → plan. With -Issue N, that one issue. Without an
-                 issue (or -Issue 0), every open issue with no agent:* label, one after
-                 the other, and a summary of how many came out ready (agent:backlog) and
-                 how many wait on the owner (human:decision). orchestrator.yml's backfill runs
-                 this mode with no issue.
-      implement  implement → review → ship, in this terminal. With -Issue N, that one
-                 issue. Without, a picker of the open issues an implement run may start
-                 from — the labels whose StartsRun is 'implement' in $StateLabels
-                 (lib/Config.ps1), read through Get-RunStartLabels. The orchestrator checks
-                 the start rule again at its door.
-      retry      -Issue N is required. Starts a new round of attempts on the issue from
-                 where it got to (Restart-Issue), as an owner's comment on an
-                 agent:failed issue does.
-      reconcile  re-enters every agent-held state nothing has worked on for longer than
-                 the grace period (Invoke-Reconciliation), as orchestrator.yml does every hour.
-                 -WhatIf reports the verdict for every issue and changes nothing.
+      refine     refine → architect → plan: one issue, or every open issue with no agent:* label.
+      implement  implement → review → ship, in this terminal: one issue, or one you pick from a
+                 list.
+      retry      a new round of attempts on an issue, as your comment on a failed issue starts.
+      reconcile  the hourly check: re-enters every issue a run stopped working on.
 
-    It takes the repository from Get-OrchestratorContext — the current folder's, where the
-    stages do their git work, unless GITHUB_REPOSITORY names it — and its board and the App's
-    slug from that repository's Actions variables, read on your own `gh` login
-    (Select-HandRunSettings; on GitHub Actions the workflow passes them instead). When they
-    cannot be read it stops before any mode starts. It sets no label itself: the orchestrator
-    sets every state label.
+    It acts on the repository of the current folder, or the one GITHUB_REPOSITORY names, on your
+    own `gh` login. It reads the board and the App's slug from that repository's Actions
+    variables, and stops when it cannot.
 
-    The cloud backfill — refine every open issue with no agent:* label, on GitHub —
-    is one command: gh workflow run orchestrator.yml --field stage=refine --field issue_number=0
+    Exit codes: 0 when the mode ran, also when there was nothing to do; 1 when it stopped, with
+    the reason. How an issue came out of its run is on the issue.
 
 .PARAMETER Mode
     refine | implement | retry | reconcile.
 
 .PARAMETER Issue
-    The issue to run on. Optional for refine and implement, required for retry, not
-    used by reconcile.
+    The issue to run on: optional for refine and implement, required for retry.
 
 .PARAMETER WhatIf
-    reconcile only: report the verdicts and change nothing.
+    reconcile only: show what it would do and change nothing.
 
 .EXAMPLE
     pwsh -NoProfile -File .github/orchestrator/orchestrator.ps1 refine -Issue 87   # refine one issue
@@ -61,8 +46,8 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# A target folder an earlier Command left in this session is not this one's: the stages work
-# in the current folder, and the module fixes its repository when it is imported.
+# An earlier Command may have left its target folder in this session, and the module fixes its
+# repository when it is imported.
 if ($env:KANBAN_TARGET_FOLDER) {
     Remove-Item -LiteralPath 'Env:KANBAN_TARGET_FOLDER'
     Remove-Module Orchestrator -ErrorAction SilentlyContinue
@@ -70,29 +55,20 @@ if ($env:KANBAN_TARGET_FOLDER) {
 if (-not (Get-Module Orchestrator)) { Import-Module "$PSScriptRoot\Orchestrator.psd1" }
 $KanbanRepo = (Get-OrchestratorContext).Repo
 
-# Run by hand, the board and the App's slug come from the repository's Actions variables, and
-# from nowhere else: a name without a value is cleared, whatever this terminal held.
+# A name without a value is cleared, whatever this terminal held.
 if (-not $env:GITHUB_ACTIONS) {
     $settings = Select-HandRunSettings -Variables (Get-RepositoryVariables -Repo $KanbanRepo)
     foreach ($name in $settings.Unset) { [Environment]::SetEnvironmentVariable($name, $null) }
     foreach ($name in $settings.Values.Keys) { [Environment]::SetEnvironmentVariable($name, $settings.Values[$name]) }
 }
 
-# The open issues, with their labels — one read; a failed read stops, never counts as none.
+# A failed read stops the run: it never counts as no issues.
 function Get-OpenIssues {
     $raw = gh issue list --repo $KanbanRepo --state open --json number,title,labels --limit 200 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Failed to read open issues (gh exited $LASTEXITCODE):`n$raw" }
     return @($raw | ConvertFrom-Json | Sort-Object number)
 }
 
-# Pure: the issues that carry no agent:* label — the ones a refine pass has never touched.
-function Select-UnlabelledIssues {
-    param([object[]]$Issues = @())
-    return @($Issues | Where-Object { -not (@($_.labels.name) | Where-Object { $_ -like 'agent:*' }) })
-}
-
-# Pure: a refine pass's tally from each issue's result (true: granted agent:backlog), and
-# its Ending — 'held' when any issue waits on the owner's decisions, else 'granted'.
 function Get-RefinePassTally {
     param([bool[]]$Results = @())
     $granted = @($Results | Where-Object { $_ }).Count
@@ -100,8 +76,6 @@ function Get-RefinePassTally {
     return [pscustomobject]@{ Granted = $granted; Held = $held; Ending = $(if ($held -gt 0) { 'held' } else { 'granted' }) }
 }
 
-# Pure: the picker's rows — each issue that carries one of -StartLabels, in -Issues order,
-# with the first of -StartLabels it carries.
 function Select-StartableIssues {
     param([object[]]$Issues = @(), [string[]]$StartLabels = @())
     foreach ($item in $Issues) {
@@ -111,8 +85,6 @@ function Select-StartableIssues {
     }
 }
 
-# Pure: the issue number the picker's raw answer picks from -Numbers (1-based), or $null
-# when the answer is not a number from 1 to the count.
 function Resolve-PickerChoice {
     param([AllowEmptyString()][string]$Raw = '', [int[]]$Numbers = @())
     $idx = 0
@@ -126,7 +98,7 @@ switch ($Mode) {
             $null = Invoke-Orchestration -From refine -IssueNumber $Issue
             exit 0
         }
-        $unaligned = @(Select-UnlabelledIssues -Issues @(Get-OpenIssues))
+        $unaligned = @(Get-OpenIssues | Where-Object { -not (@($_.labels.name) | Where-Object { $_ -like 'agent:*' }) })
         if ($unaligned.Count -eq 0) {
             Write-Log "No open issue without an agent:* label — nothing to refine." -Color Yellow
             exit 0
