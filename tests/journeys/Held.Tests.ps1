@@ -249,7 +249,7 @@ Describe 'Held journey' {
                 $comments = @(Get-FakeComments 50).Count
                 $calls    = @(Get-FakeEngineCalls).Count
 
-                Resume-PausedIssues
+                $null = Invoke-Reconciliation
 
                 Get-FakeStateLabel 50 | Should -Be 'agent:failed' -Because (Get-JourneyStory 50)
                 @(Get-FakeComments 50).Count | Should -Be $comments

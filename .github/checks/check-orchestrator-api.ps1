@@ -9,6 +9,7 @@
     The module is Orchestrator.psm1 with its lib/, stages/ and engines/. The workflows, the
     scripts beside the module and the skill scripts are outside it. A call of a private
     function breaks when it is renamed; an export nobody calls widens the API for nothing.
+    A name in a comment does not count, for either rule.
 
     Exits 0 when both hold; exits 1 with one line per violation.
 
@@ -17,6 +18,37 @@
 #>
 
 $ErrorActionPreference = 'Stop'
+
+function Remove-PowerShellComment([string]$Text) {
+    $tokens = $null
+    $null = [System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$null)
+
+    # A comment inside "$(...)" is a nested token of its string.
+    $pending = [System.Collections.Generic.Queue[object]]::new([object[]]$tokens)
+    $comments = @(while ($pending.Count) {
+        $token = $pending.Dequeue()
+        if ($token.Kind -eq 'Comment') { $token }
+        foreach ($nested in $token.NestedTokens) { $pending.Enqueue($nested) }
+    })
+
+    # Last first, so the earlier offsets stay valid.
+    foreach ($c in $comments | Sort-Object { $_.Extent.StartOffset } -Descending) {
+        $Text = $Text.Remove($c.Extent.StartOffset, $c.Extent.EndOffset - $c.Extent.StartOffset).Insert($c.Extent.StartOffset, ' ')
+    }
+    $Text
+}
+
+function Remove-WorkflowComment([string]$Text) {
+    # Quoted strings are matched first and kept, so a hash sign in one starts no comment.
+    $pattern = @'
+(?x)
+    ( " (?: [\\`] . | [^"\\`\r\n] )* "     # double-quoted string
+    | (?<!\w) ' [^'\r\n]* ' )           # single-quoted string; the apostrophe in owner's opens none
+  | (?<![^\s;]) (?: <\# [\s\S]*? \#>      # block comment
+                 | \# [^\r\n]* )       # comment to the end of the line
+'@
+    $Text -replace $pattern, '$1'
+}
 
 $RepoRoot = (Resolve-Path "$PSScriptRoot/../..").ProviderPath
 
@@ -55,8 +87,9 @@ $failures = 0
 
 foreach ($f in $callerFiles) {
     if (-not (Test-Path $f.FullName)) { continue }
-    $content = Get-Content $f.FullName -Raw
-    
+    $text = Get-Content $f.FullName -Raw
+    $content = if ($f.Extension -eq '.ps1') { Remove-PowerShellComment $text } else { Remove-WorkflowComment $text }
+
     foreach ($exp in $exports) {
         if ($content -match "\b$exp\b") {
             $calledExports[$exp] = $true

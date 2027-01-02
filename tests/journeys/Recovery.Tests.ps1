@@ -1,8 +1,8 @@
 #Requires -Version 7.0
 <#
     Recovery journeys — how the workflow gets a stalled, paused, failed or split issue moving again.
-    They enter through what the workflow calls: Invoke-Reconciliation, Resume-PausedIssues, Complete-ImplementRun and
-    Invoke-Orchestration. Time passes through the fakes, and every limit is read from the orchestrator's settings.
+    They enter through what the workflow calls: Invoke-Reconciliation (the hourly check, which also resumes due pauses),
+    Complete-ImplementRun and Invoke-Orchestration. Time passes through the fakes, and every limit is read from the orchestrator's settings.
 #>
 
 BeforeAll {
@@ -674,7 +674,7 @@ Describe 'Recovery journey' {
         Add-FakeIssue -Number 45 -Title 'Greet the visitor by title' -Body (New-PlannedIssueBody -Number 45 -Unplanned -State $past) -Labels @('agent:paused')
         Add-FakeIssue -Number 46 -Title 'Greet the visitor in Dutch' -Body (New-PlannedIssueBody -Number 46 -State $future) -Labels @('agent:paused')
 
-        Resume-PausedIssues
+        $null = Invoke-Reconciliation
 
         # Planned: the agent:backlog label event starts implement.
         Get-FakeStateLabel 44 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 44)
@@ -802,7 +802,7 @@ Describe 'Recovery journey' {
         Add-FakeIssue -Number 75 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 75 -State $past) -Labels @('agent:paused')
         Add-FakeComment -Issue 75 -Body '1A. Not sure about the second one yet.'
 
-        Resume-PausedIssues
+        $null = Invoke-Reconciliation
         Get-FakeStateLabel 75 | Should -BeNullOrEmpty -Because (Get-JourneyStory 75)
         @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 75 }).Count | Should -Be 1
 
@@ -824,7 +824,7 @@ Describe 'Recovery journey' {
         Add-FakeIssue -Number 78 -Title 'Greet the visitor by name' -Body (New-WaitingIssueBody -Number 78 -State $past) -Labels @('agent:paused')
         (Get-CarrierState 78).PSObject.Properties['questions_asked_at'] | Should -BeNullOrEmpty
 
-        Resume-PausedIssues
+        $null = Invoke-Reconciliation
         Get-FakeStateLabel 78 | Should -BeNullOrEmpty -Because (Get-JourneyStory 78)
         @(Get-FakeDispatches | Where-Object { $_.Stage -eq 'refine' -and $_.Issue -eq 78 }).Count | Should -Be 1
 

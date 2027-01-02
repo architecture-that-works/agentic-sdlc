@@ -91,10 +91,9 @@ A journey enters only through a public entry point the workflow calls — the or
 `Invoke-Orchestration -IssueNumber <n> -From refine|implement|comment`, or the function a
 workflow step calls itself: `Complete-HeldPR -PRNumber <n> -Branch <branch> -Merged <bool>`
 (orchestrator.yml `pr-closed`), `Start-ConflictRounds -MergedPR <n>` (orchestrator.yml `conflict-rounds`), and the
-hourly job's `Invoke-Reconciliation` and `Resume-PausedIssues` (orchestrator.yml `reconcile`), the drain
+hourly job's `Invoke-Reconciliation` (orchestrator.yml `reconcile`), the drain
 step's `Complete-ImplementRun -ResolvedIssue <n> -BuildOutcome <outcome>` (orchestrator.yml `implement`) and pr-closed's
-`Invoke-Reconciliation -AfterRun`. Time passes
-through the fakes, not a clock: Set-FakeIssueIdle puts an issue's last activity in the past,
+`Invoke-Reconciliation -AfterRun`. Time passes through the fakes, not a clock: Set-FakeIssueIdle puts an issue's last activity in the past,
 and a pause is seeded with its resume time (`New-PlannedIssueBody -State @{ paused_until = … }`). It
 asserts only what the owner sees: the issue's label, the kind of comments posted (a 🤖 signal
 and its heading, or a · noise line), the pull request's state, draft flag and timeline, and what

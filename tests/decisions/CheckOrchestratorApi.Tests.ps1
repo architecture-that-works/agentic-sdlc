@@ -31,6 +31,16 @@ Describe 'Decision: check-orchestrator-api' {
            Files = @{ '.github/workflows/orchestrator.yml' = "jobs: {}`n"; '.github/orchestrator/demo.ps1' = "#Requires -Version 7.0`nInvoke-Public`n" } }
         @{ Case = 'a module file in a subfolder calls the export, and nothing outside does'; Exit = 1; Line = "'Invoke-Public' is exported but nothing outside the orchestrator calls it"
            Files = @{ '.github/workflows/orchestrator.yml' = "jobs: {}`n"; '.github/orchestrator/stages/Ship.ps1' = "#Requires -Version 7.0`nfunction Invoke-Ship { Invoke-Public }`n" } }
+        @{ Case = 'only workflow comments name the export'; Exit = 1; Line = "'Invoke-Public' is exported but nothing outside the orchestrator calls it"
+           Files = @{ '.github/workflows/orchestrator.yml' = "# Invoke-Public`njobs:`n  run:  # Invoke-Public`n    steps:`n      - run: |`n          # it's Invoke-Public's turn`n          echo nothing;# Invoke-Public`n          <#`n            Invoke-Public`n          #>`n" } }
+        @{ Case = 'only PowerShell comments name the export'; Exit = 1; Line = "'Invoke-Public' is exported but nothing outside the orchestrator calls it"
+           Files = @{ '.github/workflows/orchestrator.yml' = "jobs: {}`n"
+                      '.github/orchestrator/demo.ps1' = "#Requires -Version 7.0`n<#`n.SYNOPSIS`n    Invoke-Public`n#>`n# Invoke-Public`nWrite-Output 'demo' # Invoke-Public`nWrite-Output `"`$(1 <# Invoke-Public #>)`"`n" } }
+        @{ Case = 'a workflow calls the export after a quoted hash sign'; Exit = 0
+           Files = @{ '.github/workflows/orchestrator.yml' = "jobs:`n  run:`n    steps:`n      - run: Write-Output `"issue #1`"; Write-Output 'PR #2'; Invoke-Public`n" } }
+        @{ Case = 'only comments name a private function'; Exit = 0
+           Files = @{ '.github/workflows/orchestrator.yml' = "jobs:`n  run:`n    steps:`n      - run: Invoke-Public # Get-Private`n"
+                      '.github/orchestrator/demo.ps1' = "#Requires -Version 7.0`n# Get-Private`nWrite-Output 'demo' <# Get-Private #>`n" } }
         @{ Case = 'the manifest lists no exports'; Exit = 1; Line = 'Could not parse FunctionsToExport from Orchestrator.psd1'
            Files = @{ '.github/orchestrator/Orchestrator.psd1' = "@{ RootModule = 'Orchestrator.psm1' }`n" } }
     ) {

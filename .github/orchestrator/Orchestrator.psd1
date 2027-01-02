@@ -16,11 +16,9 @@
         'Invoke-Ship'
 
         # Issue + board state
-        'Move-ToLane'
         'Resolve-PR'
 
         # Recovery and the implement queue
-        'Resume-PausedIssues'
         'Invoke-Reconciliation'
         'Restart-Issue'
         'Complete-ImplementRun'

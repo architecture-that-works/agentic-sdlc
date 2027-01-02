@@ -95,7 +95,7 @@ Describe 'Decision: a paused issue' {
         $until = if ($null -ne $Offset) { (Get-Date).ToUniversalTime().AddMinutes($Offset) } else { $null }
         Add-FakeIssue -Number 63 -Title 'Name the decisions' -Body (New-PausedBody -Number 63 -Until $until) -Labels @('agent:paused')
 
-        Resume-PausedIssues
+        InModuleScope Orchestrator { Resume-PausedIssues }
 
         if ($Outcome -eq 'left paused') {
             Get-FakeStateLabel 63 | Should -Be 'agent:paused'
@@ -115,7 +115,7 @@ Describe 'Decision: a paused issue' {
         $reset = (Get-Date).ToUniversalTime().AddHours(2)
         Add-EngineResult -Task EngineCheck -Outcome usage_limit -ResumeAt $reset
 
-        Resume-PausedIssues
+        InModuleScope Orchestrator { Resume-PausedIssues }
 
         Get-FakeStateLabel 64 | Should -Be 'agent:paused'
         [math]::Abs(((Get-PausedUntil 64) - $reset).TotalMinutes) | Should -BeLessOrEqual 1
@@ -126,7 +126,7 @@ Describe 'Decision: a paused issue' {
     It 'sends a due issue with an open question back to refine' {
         Add-FakeIssue -Number 65 -Title 'Name the decisions' -Body (New-PausedBody -Number 65 -OpenQuestion) -Labels @('agent:paused')
 
-        Resume-PausedIssues
+        InModuleScope Orchestrator { Resume-PausedIssues }
 
         Get-FakeStateLabel 65 | Should -BeNullOrEmpty
         @(Get-FakeCommentHeadings 65) | Should -Be @('· restarting refine (usage limit lifted)')
@@ -137,7 +137,7 @@ Describe 'Decision: a paused issue' {
     It 'asks the engine nothing when no issue is paused' {
         Add-FakeIssue -Number 66 -Title 'Name the decisions' -Body (New-PlannedIssueBody -Number 66) -Labels @('agent:backlog')
 
-        Resume-PausedIssues
+        InModuleScope Orchestrator { Resume-PausedIssues }
 
         Get-FakeEngineCalls | Should -BeNullOrEmpty
         Assert-JourneyClean
