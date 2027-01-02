@@ -868,7 +868,7 @@ function Invoke-Implement {
     } catch {
         # The next attempt would start on conflict markers without instructions about them.
         if (Test-MergeInProgress) { git merge --abort 2>&1 | Out-Null }
-        # A recorded attempt posted its own record, and the orchestrator announces a stop, a pause and a failed read itself (#377, #635).
+        # A recorded attempt posted its own record, the orchestrator announces a stop or a pause, and a failed read posts nothing (#377, #635).
         $ended = Get-StageOutcome -ErrorRecord $_
         if (-not $ended.AttemptRecorded -and $ended.Follows -notin 'stop', 'pause', 'rethrow') {
             $errBlock = Format-ErrorBlock -Raw "$_"
