@@ -15,8 +15,9 @@
     It never rebuilds a branch that carries a person's commit. In a repository that was not
     created from a template it changes nothing.
 
-    Exit codes: 0 when the pull request is up to date or there is nothing to take; non-zero when
-    the run stopped, with the reason, also when the version named with -Version cannot be taken.
+    Exit codes: 0 when the pull request is up to date, when there is nothing to take, or when it
+    carries a person's commit and is left alone; non-zero when the run stopped, with the reason,
+    also when the version named with -Version cannot be taken.
 
 .PARAMETER Root
     The repository to act on. Default: the repository this script is in.
@@ -118,7 +119,6 @@ function Test-GitAncestor {
     return $is
 }
 
-# One "<heading>`t<key>" per table row (its first cell) or bullet (its bold lead) under a '## ' heading.
 function Get-ContextKeys {
     param([string]$Text)
     $lines   = @($Text -split "\r?\n")

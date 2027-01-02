@@ -509,6 +509,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
+      # No model token: nothing here calls the engine.
       - name: Clear the closed issue
         shell: pwsh
         env:
@@ -591,6 +592,7 @@ jobs:
           Complete-HeldPR -PRNumber ([int]$env:PR_NUMBER) -Branch $env:PR_BRANCH -Merged ($env:PR_MERGED -eq 'true')
 
       # GitHub drops or delays the hourly schedule, so the recovery pass runs here too (#518).
+      # No model token: this pass resumes no paused issue.
       - name: Re-enter what nothing is working on
         if: always()
         shell: pwsh
