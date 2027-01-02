@@ -15,8 +15,8 @@
     An approval counts only when its lists prove it (Get-ReviewRunResult): every criterion
     of the issue proven, every weakened test accounted for.
     How the review ends is a stage outcome ($StageOutcomes, lib/Config.ps1):
-    verdict approved and proven → the approved commit and its needs_owner entries recorded
-                       in the carrier (review_approval, #703, #742); returns Outcome 'done';
+    verdict approved and proven → the approval and its needs_owner entries recorded
+                       in the carrier (review_approval, #742); returns Outcome 'done';
                        label agent:reviewing, Review lane. Ship holds one with entries.
                        Entries that cannot be recorded end on 'blocked': nothing merges.
                        The record also keeps its follow_ups, opened after the merge (#752).
@@ -343,19 +343,19 @@ function Get-ReviewComments {
     }
 }
 
-# ── The approval record (#703) ────────────────────────────────────────────────
-# Which commit of which pull request the review approved: the carrier's review_approval,
-# { pr; sha; at; needs_owner; follow_ups }: the changes ship holds for the owner (#742) and
-# the follow-ups opened after the merge (#752). The drain reads it to finish an approved pull request whose build
-# outlasted its sign-in; the comments never say it to code.
+# ── The approval record (#742) ────────────────────────────────────────────────
+# What the review's approval of a pull request leaves for ship: the carrier's
+# review_approval, { pr; needs_owner; follow_ups }: the changes ship holds for the owner
+# (#742) and the follow-ups opened after the merge (#752). An older record's further fields
+# are ignored.
 
-# Decision: the carrier with the approval of PR -PRNumber at commit -Sha recorded at -Now
-# (ISO-8601 UTC) with its needs_owner entries -NeedsOwner and its follow-ups -FollowUps, as a copy.
+# Decision: the carrier with the approval of PR -PRNumber recorded with its needs_owner
+# entries -NeedsOwner and its follow-ups -FollowUps, as a copy.
 function New-ApprovalRecordState {
     param([Parameter(Mandatory)][pscustomobject]$State, [Parameter(Mandatory)][int]$PRNumber,
-          [Parameter(Mandatory)][string]$Sha, [Parameter(Mandatory)][datetime]$Now, [object[]]$NeedsOwner = @(), [object[]]$FollowUps = @())
+          [object[]]$NeedsOwner = @(), [object[]]$FollowUps = @())
     $state  = $State.PSObject.Copy()
-    $record = [pscustomobject]@{ pr = $PRNumber; sha = $Sha; at = (ConvertTo-UtcTime -Value $Now).ToString('o')
+    $record = [pscustomobject]@{ pr = $PRNumber
         needs_owner = @($NeedsOwner | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ kind = "$($_.kind)"; description = "$($_.description)" } })
         follow_ups  = @($FollowUps | Where-Object { $_ } | ForEach-Object { [pscustomobject]@{ title = "$($_.title)".Trim(); why = "$($_.why)".Trim(); waits_on_owner = [bool]$_.waits_on_owner } }) }
     $state | Add-Member -NotePropertyName review_approval -NotePropertyValue $record -Force
@@ -372,17 +372,8 @@ function Get-ApprovalRemoval {
     return $state
 }
 
-# Decision: the review approved commit -Sha of PR -PRNumber — the carrier's record names
-# both. A missing or unreadable record is not an approval.
-function Test-ApprovalRecorded {
-    param($State, [int]$PRNumber, [string]$Sha)
-    $record = if ($State) { $State.review_approval } else { $null }
-    return ($null -ne $record -and $PRNumber -gt 0 -and [bool]$Sha -and
-        "$($record.pr)" -eq "$PRNumber" -and "$($record.sha)" -eq $Sha)
-}
-
-# Decision: the needs_owner entries of PR -PRNumber's approval record, whichever commit it
-# names; none for another pull request's record, no record or one without the field.
+# Decision: the needs_owner entries of PR -PRNumber's approval record; none for another pull
+# request's record, no record or one without the field.
 function Get-ApprovalNeedsOwner {
     param($State, [int]$PRNumber)
     $record = if ($State) { $State.review_approval } else { $null }
@@ -480,7 +471,7 @@ function Invoke-Review {
 
     $issue         = Read-Issue -IssueNumber $IssueNumber -What 'review'
     # Before the diff: a commit pushed while the review runs is never taken as approved.
-    $headSha       = (Read-PRHead -PRNumber $PRNumber).Sha
+    $headSha       = Read-PRHead -PRNumber $PRNumber
     $diff          = Read-PRPatch -PRNumber $PRNumber
     $prDescription = gh pr view $PRNumber --json body --jq '.body' 2>$null | Out-String
     if ($LASTEXITCODE -ne 0) { $prDescription = '(the pull request description could not be read)' }
@@ -519,12 +510,11 @@ function Invoke-Review {
         { $_ -in 'no_answer', 'failed', 'invalid_verdict' } { throw $result.Message }
     }
 
-    # Before the comments and the label. No approval is recorded: a build that outlasts its
-    # sign-in would merge a recorded one without the extra round.
+    # Before the comments and the label. No approval is recorded: the change is reviewed again.
     if ($result.Name -eq 'extra_round') { Set-PlanningState -IssueNumber $IssueNumber -State (New-ExtraRoundState -State $state -PRNumber $PRNumber -Now (Get-Date)) }
     if ($result.Name -eq 'approved') {
         if ($state) {
-            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $headSha -Now (Get-Date) -NeedsOwner $result.NeedsOwner -FollowUps $result.FollowUps)
+            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -NeedsOwner $result.NeedsOwner -FollowUps $result.FollowUps)
         } elseif ($result.NeedsOwner.Count -gt 0) {
             # Unrecorded, ship would not see them and merge a change that waits for the owner.
             Stop-Stage -Outcome blocked -Message "The review of PR #$PRNumber found a change that is hard to undo, and the state of issue #$IssueNumber could not be loaded to record it — nothing was merged." `

@@ -200,8 +200,7 @@ deletion as finding 9.
 
 ## Example 4: Placement for an Issue (orchestrated)
 
-**Context:** Issue "Greet a returning visitor by name" reaches the architect stage. `src/` holds
-four `.py` files, so the fan-in analysis does not run and the call gets the below-threshold note.
+**Context:** Issue "Greet a returning visitor by name" reaches the architect stage.
 The agent reads the Module Maps of `CONTEXT.md` and `TEMPLATE.md`, then `src/main.py`,
 `src/config.py` and `src/utils/`.
 
@@ -234,14 +233,9 @@ greeting text and the cookie handling are two reasons to change `src/main.py`. I
 }
 ```
 
-The orchestrator renders it under the fan-in lines of the Architecture Impact section:
+The orchestrator renders it as the Architecture Impact section:
 
 ```
-**At-risk:** none (4 .py file(s) in src/ — below the analysis threshold)
-**Safe:** all modules
-
-**Recommendation:** proceed
-
 **Placement:**
 - Read the visitor's name from the request cookie → main, `src/main.py`, reuse: parse_cookie (`src/utils/m_cookies.py`)
 - The greeting setting for a returning visitor → config, `src/config.py`, reuse: none

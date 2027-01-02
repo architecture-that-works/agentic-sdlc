@@ -11,7 +11,7 @@
     "paths_to_modify": {
       "type": "array",
       "items": { "type": "string" },
-      "description": "Every relative repository path the plan creates or changes: a file found in the repository, or one the plan creates. Those that wait for the owner in the project's merge mode are named in the Proposal comment."
+      "description": "Every relative repository path the plan creates or changes: a file found in the repository, or one the plan creates."
     },
     "docs_read": {
       "description": "The official docs read for the plan, written under the Implementation Plan as its 'Docs read' subsection. Exactly one shape: 'entries' (one per package new to the repository or central to the change), or 'none_reason' when no package qualifies and nothing was read.",

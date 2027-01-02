@@ -9,7 +9,8 @@ or line (Rule 4); and a case with `expected_in_open_question` has an open questi
 names that value (a choice the owner decides). A case with
 `unexpected_in_open_question_pattern` has no open question whose text matches that pattern
 (a choice the project already settled). A case with `context` runs in a temporary project
-copy whose `CONTEXT.md` is that text, so the repository's own file is never touched.
+copy whose `CONTEXT.md` is that text, and `.out-of-scope.md` the case's `ledger` when it
+has one, so the repository's own files are never touched.
 
 Then refine's answer check (#589): each stored case is an issue with one open question and
 the owner's reply picking an option that overrides a requirement. The eval builds the real
@@ -54,13 +55,13 @@ _QUESTIONING = """
 """
 
 
-# What the questioning prompt reads, besides the CONTEXT.md a case supplies.
+# What the questioning prompt reads, besides the CONTEXT.md and the ledger a case supplies.
 _PROJECT_FILES = ("AGENTS.md", "TEMPLATE.md")
 _PROJECT_FOLDERS = ("docs/adr", ".agents/skills", "src")
 
 
-def project_copy(folder: Path, context: str) -> Path:
-    """Copy what the questioning reads into `folder`, with `context` as its CONTEXT.md."""
+def project_copy(folder: Path, context: str, ledger: str | None = None) -> Path:
+    """Copy what the questioning reads into `folder`, with the case's own documents."""
     for name in _PROJECT_FILES:
         shutil.copy(REPO_ROOT / name, folder / name)
     for name in _PROJECT_FOLDERS:
@@ -70,6 +71,8 @@ def project_copy(folder: Path, context: str) -> Path:
             ignore=shutil.ignore_patterns("__pycache__"),
         )
     (folder / "CONTEXT.md").write_text(context, encoding="utf-8")
+    if ledger:
+        (folder / ".out-of-scope.md").write_text(ledger, encoding="utf-8")
     return folder
 
 
@@ -147,7 +150,11 @@ def refine_violations(
 @pytest.mark.eval
 @pytest.mark.parametrize("case", GOLDENS, ids=[g["id"] for g in GOLDENS])
 def test_refine_questioning(case, tmp_path) -> None:
-    project = project_copy(tmp_path, case["context"]) if "context" in case else None
+    project = (
+        project_copy(tmp_path, case["context"], case.get("ledger"))
+        if "context" in case
+        else None
+    )
     run = question(case["title"], case["input"], project)
     violations = refine_violations(
         run,

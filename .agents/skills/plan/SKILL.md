@@ -1,28 +1,28 @@
 ---
 name: plan
-description: Use when synthesising a Lean PRD from an Agent Brief, decomposing requirements into GitHub Issues, or checking scope against existing issues and out-of-scope decisions
+description: Use when synthesising a Lean PRD from an Agent Brief or decomposing requirements into GitHub Issues
 ---
 
 # Plan
 
 ## Overview
 
-Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Brief into a structured Lean PRD, then breaking it into child issues — opened by the orchestrator, unlabelled — before any code is written.
+Prevents unbounded scope by turning the Agent Brief into a structured Lean PRD, then breaking it into child issues — opened by the orchestrator, unlabelled — before any code is written.
 
 **Primary artifact:** Lean PRD published as a GitHub Issue, decomposed into grabbable child issues.
 
 ## Scope
 
-**Owns:** Lean PRD synthesis, tracer bullet framing, user story format, issue decomposition and the needs-the-owner hint of each child, deduplication against open issues and `.out-of-scope.md`, testing decisions per behaviour.
+**Owns:** Lean PRD synthesis, tracer bullet framing, user story format, issue decomposition and the needs-the-owner hint of each child, testing decisions per behaviour.
 
-**Does not own:** Domain glossary or shared language (→ `refine`), static analysis or blast-radius data (→ `architect`), code implementation (→ `implement`), PR creation or branch naming (the orchestrator).
+**Does not own:** Domain glossary or shared language (→ `refine`), the check against `.out-of-scope.md` (→ `refine`), static analysis or placement (→ `architect`), code implementation (→ `implement`), PR creation or branch naming (the orchestrator).
 
-**Interfaces with:** `refine` — Agent Brief is the primary input. `architect` — blast-radius findings gate scope decisions. `implement` — testing decisions in the PRD define acceptance criteria for the RED phase.
+**Interfaces with:** `refine` — Agent Brief is the primary input. `architect` — its placement binds `paths_to_modify`. `implement` — testing decisions in the PRD define acceptance criteria for the RED phase.
 
 ## When to Use
 
 - Agent Brief has been signed off by `refine`
-- Architecture map and blast-radius report are available from `architect`
+- The Architecture Impact section is written by `architect`
 - Ready to break work into trackable, executable issues
 
 **Do NOT use for:** Glossary or boundary decisions (→ `refine`), topology or dependency analysis (→ `architect`), writing any code (→ `implement`).
@@ -30,10 +30,7 @@ Prevents unbounded scope and re-proposed rejected ideas by turning the Agent Bri
 ## Required Inputs
 
 - Signed-off Agent Brief (from `refine`)
-- Blast-radius report (from `architect`)
 - Architecture Impact § Placement and § Purpose risks (from `architect`) — binding for `paths_to_modify` (§ Placement)
-- Access to `gh` CLI for deduplication (read-only: plan never opens an issue itself)
-- `.out-of-scope.md` knowledge base (flat file — one `## ` heading per rejected concept)
 
 ## Primary Outputs
 
@@ -64,15 +61,7 @@ The implementation plan of an issue below the epic size records which official d
 
 ## Core Pattern
 
-### Step 1 — Deduplicate
-
-Before writing a single word of PRD:
-```bash
-gh issue list --search "<key terms>" --json number,title,state
-```
-Also check `.out-of-scope.md` for rejected concepts. If the idea was rejected before, it does not get re-proposed — reference the original rejection instead.
-
-### Step 2 — Lean PRD
+### Step 1 — Lean PRD
 
 Write the PRD as a GitHub Issue with this structure:
 
@@ -99,7 +88,7 @@ Per behaviour: the existing table or test (named by the behaviour it holds) that
 Anything explicitly deferred. Feeds `.out-of-scope.md` after merge.
 ```
 
-### Step 3 — Issue Decomposition
+### Step 2 — Issue Decomposition
 
 Break the PRD into individual GitHub Issues. Rules:
 
@@ -124,42 +113,37 @@ Break the PRD into individual GitHub Issues. Rules:
 
 | Step | Action | Tool |
 |---|---|---|
-| Deduplicate | Search open issues + `.out-of-scope.md` | `gh issue list` |
 | PRD | Publish into the parent issue body (between `<!-- AGENT-PRD:BEGIN -->` markers) | `gh issue edit` |
 | Decompose | One child per vertical slice, opened by the orchestrator | `New-AgentIssue` |
 
-**Context sensitivity:** Medium. PRD synthesis requires coherent reasoning — run in Smart Zone when possible. Deduplication queries are stateless and safe at any fill level.
+**Context sensitivity:** Medium. PRD synthesis requires coherent reasoning — run in Smart Zone when possible.
 
 ## Unattended Invocation
 
 The orchestrator runs the plan stage non-interactively via `Invoke-Plan` in `.github/orchestrator/stages/Plan.ps1`. Plan is the **third readiness stage** (refine → architect → plan) — it is not a board lane and there is no `agent:planning` label. The GitHub issue is the cross-runtime state carrier:
 
-- Architecture / blast-radius and placement are read from the issue (the `## Architecture Impact` body section the architect stage writes between `<!-- ARCH-IMPACT:BEGIN -->` markers), never from a local file.
+- The placement and the purpose risks are read from the issue (the `## Architecture Impact` body section the architect stage writes between `<!-- ARCH-IMPACT:BEGIN -->` markers), never from a local file.
 - The Lean PRD is written into the parent issue body between `<!-- AGENT-PRD:BEGIN -->` / `<!-- AGENT-PRD:END -->` markers.
 
 Standalone invocation:
 
 ```pwsh
-# For an epic (the carrier's estimate ≥ DecomposeThreshold): dedupe → PRD synthesis →
-# child emission. Returns how the plan ended: split, held (on an open question) or
-# closed (the owner chose fold or drop) — never done for an epic.
+# For an epic (the carrier's estimate ≥ DecomposeThreshold): PRD synthesis → child
+# emission. Returns how the plan ended: split or held (on an open question) — never done
+# for an epic.
 Import-Module .github/orchestrator/Orchestrator.psd1
 Invoke-Plan -IssueNumber 42
 ```
 
-The orchestrator (`Invoke-Orchestration -From refine`) calls the same function directly. On success the function marks `readiness.planned` in the issue-carried AGENT-STATE block. Sharing key terms with an open issue or an `.out-of-scope.md` heading aborts nothing: one checked call (`dedupe.schema.json` beside this skill) judges whether a candidate covers one of the epic's requirements. A covered requirement holds the epic at `human:decision` through one open question — fold into #N (A), split anyway, or drop — without flipping readiness; the owner's chosen option is carried out on the next run and never asked again. An epic whose carrier still holds an open question is held the same way: the owner is asked first, and the epic is split only once every question is answered, so each child gets the owner's decisions. A PRD with zero children fails the attempt.
+The orchestrator (`Invoke-Orchestration -From refine`) calls the same function directly. On success the function marks `readiness.planned` in the issue-carried AGENT-STATE block. An epic whose carrier still holds an open question is held at `human:decision` without flipping readiness: the owner is asked first, and the epic is split only once every question is answered, so each child gets the owner's decisions. A PRD with zero children fails the attempt.
 
 ## Planner note — when a child needs a human
 
-The orchestrator reads the blast radius from the issue carrier (`## Architecture Impact`'s
-record). No question is open at a split. When the blast radius is wide, the child
-gets a *Planner note* in its body asking refine to confirm the decisions with the owner. It is a
-note, not a label: refine decides whether a question is genuinely open.
+A child whose `needs_owner` is true gets a *Planner note* in its body asking refine to confirm
+the decision with the owner. It is a note, not a label: refine decides whether a question is
+genuinely open.
 
 ## Common Mistakes
-
-**Skipping deduplication.**
-A concept rejected in `.out-of-scope.md` will be re-proposed without this check. Always search before writing.
 
 **Horizontal slices in decomposition.**
 "Implement the data layer" is a horizontal slice — it delivers nothing observable end-to-end. Every issue must cut through all layers from schema to consumer.

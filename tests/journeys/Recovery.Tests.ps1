@@ -262,44 +262,18 @@ Describe 'Recovery journey' {
         }
     }
 
-    Context 'a cancelled implement run' {
-        It 'is named on an issue at <Label>, saying <Next>' -ForEach @(
-            @{ Label = 'agent:backlog';      Next = 'still queued at ?agent:backlog?: the drain' }
-            @{ Label = 'human:approval';     Next = 'which a person holds, so nothing queues it again — it is left to you' }
-            @{ Label = 'agent:implementing'; Next = 'the recovery pass re-enters it once nothing has worked on it for * min' }
-        ) {
-            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @($Label)
-            $running = Start-FakeRun -Name 'implement #42 Name the decisions'
-            $cancelled = Add-FakeRun -Name 'implement #41 Name the fakes' -Group 'implement-ship'
-            $null = Add-FakeRun -Name 'implement #0' -Group 'implement-ship'
-            $cancelled.Conclusion | Should -Be 'cancelled'
-            # The drain run of #0 is cancelled too, and names no issue.
-            $null = Add-FakeRun -Name 'implement #41 Name the fakes' -Group 'implement-ship'
-            Complete-FakeRun -Id $running.Id
+    It 'leaves no comment about a cancelled implement run on its issue at <_>' -ForEach 'agent:backlog', 'human:approval', 'agent:implementing' {
+        Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -Labels @($_)
+        $null = Start-FakeRun -Name 'implement #42 Name the decisions'
+        $cancelled = Add-FakeRun -Name 'implement #41 Name the fakes' -Group 'implement-ship'
+        $null = Add-FakeRun -Name 'implement #0' -Group 'implement-ship'
+        $cancelled.Conclusion | Should -Be 'cancelled'
 
-            $null = Invoke-Reconciliation -AfterRun
-            $null = Invoke-Reconciliation -AfterRun
+        $null = Invoke-Reconciliation -AfterRun
 
-            $signals = @(Get-FakeComments 41 | Where-Object { $_.Body.StartsWith('🤖⏹') } | ForEach-Object Body)
-            $signals.Count | Should -Be 1
-            $signals[0] | Should -BeLike "🤖⏹ Implement run $($cancelled.Id) was cancelled before it started (a newer run replaced it in the queue)*"
-            $signals[0] | Should -BeLike "*$Next*"
-            Get-FakeStateLabel 41 | Should -Be $Label
-            Assert-JourneyClean
-        }
-
-        It 'is not named on a closed issue' {
-            # Closed with no state label and not on the board: the closed-issue repair leaves it alone too.
-            Add-FakeIssue -Number 41 -Title 'Name the fakes' -Body (New-PlannedIssueBody -Number 41) -State 'CLOSED'
-            $null = Start-FakeRun -Name 'implement #42 Name the decisions'
-            $null = Add-FakeRun -Name 'implement #41 Name the fakes' -Group 'implement-ship'
-            $null = Add-FakeRun -Name 'implement #42 Name the decisions again' -Group 'implement-ship'
-
-            $null = Invoke-Reconciliation -AfterRun
-
-            Get-FakeComments 41 | Should -BeNullOrEmpty
-            Assert-JourneyClean
-        }
+        Get-FakeComments 41 | Should -BeNullOrEmpty
+        Get-FakeStateLabel 41 | Should -Be $_
+        Assert-JourneyClean
     }
 
     Context 'a parent split into child issues' {

@@ -17,7 +17,7 @@ Prevents structural drift and unplanned side-effects by making the dependency to
 
 **Does not own:** Domain model design decisions (→ `refine`), judging a single change (→ `review`), infrastructure, deployment topology and CI/CD configuration (`.github/workflows/`).
 
-**Interfaces with:** `refine` — topology validates the boundaries declared in `CONTEXT.md`, or in `TEMPLATE.md` for template-owned paths. `plan` — blast-radius findings gate scope decisions in the Lean PRD, and `paths_to_modify` follows Architecture Impact § Placement. `implement` — puts logic where § Placement says, or records a `placement_deviations` item (owning row and reason) in its answer. `review` — logic placed against § Placement, or a file that takes on a second purpose, is a BLOCK finding unless review accepts the deviation's reason. `review` — blast-radius report is posted as a PR comment for reviewer visibility; the repo audit reuses `review`'s finding categories and severities.
+**Interfaces with:** `refine` — topology validates the boundaries declared in `CONTEXT.md`, or in `TEMPLATE.md` for template-owned paths. `plan` — `paths_to_modify` follows Architecture Impact § Placement. `implement` — puts logic where § Placement says, or records a `placement_deviations` item (owning row and reason) in its answer. `review` — logic placed against § Placement, or a file that takes on a second purpose, is a BLOCK finding unless review accepts the deviation's reason. `review` — blast-radius report is posted as a PR comment for reviewer visibility; the repo audit reuses `review`'s finding categories and severities.
 
 ## When to Use
 
@@ -49,7 +49,7 @@ Prevents structural drift and unplanned side-effects by making the dependency to
 
 ### Placement (orchestrated)
 
-The architect stage (`.github/orchestrator/stages/Architect.ps1`) makes one judgement call per issue, before plan, over the whole repository: the application in `src/` and the PowerShell orchestrator in `.github/orchestrator/`. Its fan-in figures — computed only over `src/`'s Python, and only above five files — are one input; the Module Maps decide.
+The architect stage (`.github/orchestrator/stages/Architect.ps1`) makes one judgement call per issue, before plan, over the whole repository: the application in `src/` and the PowerShell orchestrator in `.github/orchestrator/`. The Module Maps decide.
 
 1. **Read the maps first.** The Module Map and Issue-Type Index of `CONTEXT.md` (the project's paths) and `TEMPLATE.md` (the template-owned paths), then the files the rows name. A row names its paths and each file's purpose, never a function (`.github/checks/check-module-map-names.ps1`); functions to reuse go in the placement answer, not in the map.
 2. **Place each piece of new logic.** Name the Module Map row (its Module name) that owns it and the file it goes in — the file whose one purpose it shares. A new file only under the row that owns it.
@@ -57,7 +57,7 @@ The architect stage (`.github/orchestrator/stages/Architect.ps1`) makes one judg
 4. **Name purpose risks.** A file the change would give a second purpose — a second reason to change — goes in `purpose_risks` with that purpose and a proposed split. Empty when none; never invented.
 5. **Rule of Three.** Consolidate similar code only on the third repeat, or earlier when two functions are clearly one concept (they change for the same reason). Below that, name the function to reuse rather than propose a shared helper. No duplicate-code tool is run.
 
-The orchestrator renders the answer's fields — never free text — under the fan-in lines:
+The orchestrator renders the answer's fields — never free text — as the whole Architecture Impact section:
 
 ```
 **Placement:**
@@ -66,7 +66,7 @@ The orchestrator renders the answer's fields — never free text — under the f
 - `<file>` — <second purpose> — split: <proposed split>        (or: **Purpose risks:** none)
 ```
 
-**Failure reads `unknown`, never clean.** A call that ends without a checked answer (an error, the turn budget, no answer) writes `**Placement:** unknown` and `**Purpose risks:** unknown`, posts a 🤖⚠️ comment naming the cause, and still marks the issue architected; plan then places by the Module Map. A failed fan-in analysis writes `unknown` the same way. A usage limit pauses the stage instead. The At-risk / Safe / Recommendation lines stay fan-in-derived.
+**Failure reads `unknown`, never clean.** A call that ends without a checked answer (an error, the turn budget, no answer) writes `**Placement:** unknown` and `**Purpose risks:** unknown`, posts a 🤖⚠️ comment naming the cause, and still marks the issue architected; plan then places by the Module Map. A usage limit pauses the stage instead.
 
 Existing misplaced code is realigned by its own issues, not by placement: placement decides only where the issue's *new* logic lives.
 

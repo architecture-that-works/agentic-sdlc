@@ -187,11 +187,9 @@ several keys at once, so the old one keeps working until it is deleted.
   the first sign-in and left work on the runner is saved by that last step. It commits and
   pushes the work to the issue's feature branch, through the same commit code and secrets
   denylist, and starts the issue again from there, counted against the recovery pass's
-  re-entry cap. A build whose sign-in ended after its pull request was opened, while the issue
-  was at `agent:reviewing`, goes on in that last step too: when the review approved the pull
-  request's newest commit, the step puts it through the merge step again, with the same holds
-  and the same required checks; when it did not, the issue starts again, counted
-  the same way. The step has no model token, so it builds and reviews nothing. The first token
+  re-entry cap. A build whose sign-in ended while the issue was at `agent:reviewing` is left to
+  the recovery pass, which starts the issue again: nothing merges without a new review. The
+  step has no model token, so it builds and reviews nothing. The first token
   reaches that step only as a value to test: GitHub's HTTP 401 for it tells an expired sign-in
   from any other failure. Every other job signs in once, and a run that outlasts its token takes
   the usual failure path (the hourly check re-enters it). The private key is held by the token

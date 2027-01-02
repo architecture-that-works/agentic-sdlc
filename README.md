@@ -61,17 +61,15 @@ open, the flow goes straight on to architect.
 
 ### 2. Architect
 
-Measures the blast radius of the change across `src/` and decides where its new logic lives,
-reading the whole repository. **Writes:** the Architecture Impact section (the modules at risk,
-the safe ones, a recommendation; for each piece of new logic its Module Map row, file and the
+Decides where the change's new logic lives, reading the whole repository. **Writes:** the
+Architecture Impact section (for each piece of new logic its Module Map row, file and the
 functions to reuse; any file the change would give a second purpose). What could not be
 worked out reads `unknown`, never `none`. **Waits:** never.
 
 ### 3. Plan
 
 Turns the brief into numbered steps and the files they touch. A large issue (an epic) is split
-into child issues. **Writes:** the Implementation Plan section, and a 🤖 Proposal comment when
-the plan touches files outside the paths the agent may merge on its own. **Waits:** never. The
+into child issues. **Writes:** the Implementation Plan section. **Waits:** never. The
 issue gets `agent:backlog`, and implementation starts by itself.
 
 ### 4. Implement

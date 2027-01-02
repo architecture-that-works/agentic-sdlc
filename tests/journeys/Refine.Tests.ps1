@@ -10,7 +10,7 @@
     that ends at agent:split and closes with its last child (each child holding the owner's
     decisions on it, never refine's), an epic with an open question held at human:decision
     and split only after the answer, a split run again or that creates no child, a
-    plan read from its checked answer and proposing paths outside the writable ones, the
+    plan read from its checked answer, the
     architect's placement call (placement written; unknown when it ends without an answer), its Docs
     read subsection (entries, "none", an off-site link), a plan
     that ends without a checked answer, the questioning's tools and turn
@@ -74,17 +74,6 @@ BeforeAll {
         } | ConvertTo-Json -Depth 8 -Compress | ConvertFrom-Json)
     }
 
-    # The dedupe judgement's checked answer (.agents/skills/plan/dedupe.schema.json): open
-    # issue -Ref covers the issue's one requirement (New-IssueBody's).
-    function New-DedupeOverlap {
-        param([int]$Ref)
-        return [pscustomobject]@{ overlaps = @([pscustomobject]@{
-            source = 'issue'; ref = $Ref
-            requirement = 'The greeting names the visitor when the request carries a name.'
-            covered_by  = 'The greeting names the visitor.'
-        }) }
-    }
-
     # A refine schema's text as the engine receives it.
     function Get-RefineSchemaText {
         param([string]$Name)
@@ -112,7 +101,7 @@ Describe 'Refine journey' {
         $body | Should -Match '## Implementation Plan'
         $headings = Get-FakeCommentHeadings 7
         $headings | Should -Contain '· refined — estimate=2, open_questions=0'
-        $headings | Should -Contain '· architected — blast-radius impact and placement written to issue body'
+        $headings | Should -Contain '· architected — placement written to issue body'
         $headings | Should -Contain '· planned — implementation plan written to issue body'
         $headings[-1] | Should -BeLike '🤖✅ Ready — refined, architected and planned*'
         @($headings | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty
@@ -1064,38 +1053,22 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
-    # Plan decides the blast radius on the carrier's record, never on the wording of the
-    # Architecture Impact section: -During rewrites the issue while the PRD synthesis runs,
-    # before plan reads the blast radius.
-    It 'flags every child for the owner only when the carrier''s blast radius is wide: <Case>' -ForEach @(
-        @{ Case = 'the section reworded to read wide, the record narrow'; Change = 'markdown'; NeedsOwner = $false }
-        @{ Case = 'the section unchanged, the record a failed analysis';  Change = 'record';   NeedsOwner = $true }
-    ) {
+    It 'puts the planner note only on the child the PRD marks needs_owner, whatever blast radius an older run recorded' {
         $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
-        Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
+        $older = New-PlannedIssueBody -Number 13 -Unplanned -State @{ blast_radius = @{ analysed = $true; failed = $true; at_risk = @('greeting') } }
+        Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body $older -Estimate $threshold -Priority 'P2'
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
-        $during = if ($Change -eq 'markdown') {
-            { $issue = Get-FakeIssue 13
-              $issue.Body = $issue.Body -replace '\*\*At-risk:\*\*[^\n]*', '**At-risk:** greeting (fan-in=9)' -replace '\*\*Recommendation:\*\*[^\n]*', '**Recommendation:** refactor first' }
-        } else {
-            { $issue = Get-FakeIssue 13
-              $issue.Body = $issue.Body -replace '"failed":\s*false', '"failed": true' }
-        }
-        Add-EngineResult -Task Plan -Answer (New-PrdAnswer -Titles @('Home page', 'About page', 'Contact page')) -During $during
+        $prd = New-PrdAnswer -Titles @('Home page', 'About page', 'Contact page')
+        $prd.children[1].needs_owner = $true
+        Add-EngineResult -Task Plan -Answer $prd
 
         $null = Invoke-Orchestration -IssueNumber 13 -From refine
 
         Get-FakeStateLabel 13 | Should -Be 'agent:split' -Because (Get-JourneyStory 13)
-        $record = (Get-CarrierState 13).blast_radius
-        $record.failed | Should -Be ($Change -eq 'record')
-        if ($Change -eq 'markdown') { (Get-FakeIssue 13).Body | Should -Match '\*\*At-risk:\*\* greeting \(fan-in=9\)' }
         $created = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 13 })
         $created.Count | Should -Be 3
-        foreach ($child in $created) {
-            if ($NeedsOwner) { $child.Body | Should -Match 'Planner note: wide blast radius' }
-            else             { $child.Body | Should -Not -Match 'Planner note' }
-        }
+        @($created | Where-Object { $_.Body -match 'Planner note: needs a human decision' }).Title | Should -Be 'About page'
         Assert-JourneyClean
     }
 
@@ -1184,168 +1157,24 @@ Describe 'Refine journey' {
         Assert-JourneyClean
     }
 
-    It 'splits an epic when an open issue shares its key terms but covers none of its requirements' {
+    It 'splits an epic without a question when an open issue shares its key terms' {
         $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
         Add-FakeIssue -Number 41 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
-        Add-FakeIssue -Number 42 -Title 'Greet visitors every morning with the weather' -Body 'The home page shows the weather.'
+        Add-FakeIssue -Number 42 -Title 'Greet visitors by name on every page' -Body 'The greeting names the visitor.'
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
         Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
-        Add-EngineResult -Task Plan -Answer ([pscustomobject]@{ overlaps = @() })
         Add-EngineResult -Task Plan -Answer (New-PrdAnswer -Titles @('Home page', 'About page', 'Contact page'))
 
         $null = Invoke-Orchestration -IssueNumber 41 -From refine
 
         Get-FakeStateLabel 41 | Should -Be 'agent:split' -Because (Get-JourneyStory 41)
-        # The candidate was judged against the requirements, in one checked call.
-        $judged = @(Get-FakeEngineCalls -Task Plan | Where-Object Label -eq 'Plan dedupe')
-        $judged.Count | Should -Be 1
-        $judged[0].Schema | Should -Be (Get-Content -Raw (Join-Path $PSScriptRoot '../../.agents/skills/plan/dedupe.schema.json') | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress)
-        $judged[0].Prompt | Should -Match ([regex]::Escape('issue #42: Greet visitors every morning with the weather'))
-        $judged[0].Prompt | Should -Match ([regex]::Escape('1. The greeting names the visitor when the request carries a name.'))
+        @(Get-FakeEngineCalls -Task Plan).Label | Should -Be @('PRD synthesis')
         @(Get-FakeCommentHeadings 41 | Where-Object { $_ -like '🤖❌*' -or $_ -like '🤖⏸*' }) | Should -BeNullOrEmpty
         Get-FakeIssue 42 | ForEach-Object State | Should -Be 'OPEN'
         Assert-JourneyClean
     }
 
-    It 'holds an epic at human:decision when an open issue covers one of its requirements, and runs nothing after plan' {
-        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
-        Add-FakeIssue -Number 41 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
-        Add-FakeIssue -Number 42 -Title 'Greet visitors by name on every page' -Body 'The greeting names the visitor.'
-        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
-        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
-        Add-EngineResult -Task Plan -Answer (New-DedupeOverlap -Ref 42)
-
-        $null = Invoke-Orchestration -IssueNumber 41 -From refine
-
-        Get-FakeStateLabel 41 | Should -Be 'human:decision' -Because (Get-JourneyStory 41)
-        $asks = @(Get-FakeComments 41 | Where-Object { $_.Body -like '🤖⏸*' })
-        $asks.Count | Should -Be 1
-        $ask = $asks[0].Body
-        $ask | Should -Match ([regex]::Escape('#42 Greet visitors by name on every page — The greeting names the visitor when the request carries a name.'))
-        $ask | Should -Match ([regex]::Escape('**A — recommended:** Fold into #42'))
-        $ask | Should -Match ([regex]::Escape('**B:** Split anyway'))
-        $ask | Should -Match ([regex]::Escape('**C:** Drop'))
-        $state = Get-CarrierState 41
-        $state.readiness.planned.done | Should -Not -BeTrue
-        @($state.open_questions).Count | Should -Be 1
-        $state.open_questions[0].raised_by | Should -Be 'plan'
-        # No PRD, no child, no build: plan was the last stage that ran.
-        @(Get-FakeEngineCalls -Task Plan).Label | Should -Be @('Plan dedupe')
-        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 2
-        @(Get-FakeRuns) | Should -BeNullOrEmpty
-        @(Get-FakeTransitions | Where-Object { $_.Issue -eq 41 -and $_.To -in 'agent:backlog', 'agent:split' }) | Should -BeNullOrEmpty
-        @(Get-FakeCommentHeadings 41 | Where-Object { $_ -like '🤖❌*' }) | Should -BeNullOrEmpty
-        (Get-FakeIssue 41).Body | Should -Match '### Waiting on you'
-        Assert-JourneyClean
-    }
-
-    It 'judges the out-of-scope ledger of the run''s own repository in the epic''s dedupe gate' {
-        $heading = 'Greet visitors on every page with a banner'
-        Set-Content -LiteralPath (Join-Path $script:repo.Work '.out-of-scope.md') -Value "# Out of scope`n`n## $heading`n`nRejected: no banners."
-        $null = Save-FakeRepoWork -Repo $script:repo -Message 'docs: out-of-scope ledger'
-        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
-        Add-FakeIssue -Number 41 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
-        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
-        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
-        Add-EngineResult -Task Plan -Answer ([pscustomobject]@{ overlaps = @([pscustomobject]@{
-            source = 'out_of_scope'; ref = $heading
-            requirement = 'The greeting names the visitor when the request carries a name.'
-            covered_by  = 'Rejected: no banners.'
-        }) })
-
-        $null = Invoke-Orchestration -IssueNumber 41 -From refine
-
-        Get-FakeStateLabel 41 | Should -Be 'human:decision' -Because (Get-JourneyStory 41)
-        $judged = @(Get-FakeEngineCalls -Task Plan)
-        @($judged.Label) | Should -Be @('Plan dedupe')
-        $judged[0].Prompt | Should -Match ([regex]::Escape("- out_of_scope: $heading"))
-        $state = Get-CarrierState 41
-        $state.readiness.planned.done | Should -Not -BeTrue
-        @($state.open_questions).Count | Should -Be 1
-        @($state.open_questions[0].dedupe.choices) | Should -Be @('drop', 'split')
-        $state.open_questions[0].decision | Should -Match 'out-of-scope ledger'
-        @($global:FakeGitHub.Issues.Keys).Count | Should -Be 1 -Because 'no child is opened'
-        Assert-JourneyClean
-    }
-
-    It 'carries out the owner''s choice <Choice> on the held epic: <Ends>' -ForEach @(
-        @{ Choice = 'A (fold into #42)'; Reply = 'ok';  Option = 'A'; Ends = 'closed as a duplicate of #42' }
-        @{ Choice = 'B (split anyway)';  Reply = '1B';  Option = 'B'; Ends = 'split into its children' }
-        @{ Choice = 'C (drop)';          Reply = '1C';  Option = 'C'; Ends = 'closed as not planned' }
-    ) {
-        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
-        Set-JourneyBoard
-        Add-FakeIssue -Number 41 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
-        Add-FakeIssue -Number 42 -Title 'Greet visitors by name on every page' -Body 'The greeting names the visitor.'
-        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
-        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
-        Add-EngineResult -Task Plan -Answer (New-DedupeOverlap -Ref 42)
-        $null = Invoke-Orchestration -IssueNumber 41 -From refine
-        Get-FakeStateLabel 41 | Should -Be 'human:decision' -Because (Get-JourneyStory 41)
-
-        Add-FakeComment -Issue 41 -Body $Reply
-        Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @([ordered]@{ id = 1; status = 'answered'; decision = "Option $Option."; option = $Option }))
-        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
-        if ($Option -eq 'B') { Add-EngineResult -Task Plan -Answer (New-PrdAnswer -Titles @('Home page', 'About page', 'Contact page')) }
-        $null = Invoke-Orchestration -IssueNumber 41 -From comment
-
-        # The question is answered once: it is never judged or asked again.
-        @(Get-FakeEngineCalls -Task Plan | Where-Object Label -eq 'Plan dedupe').Count | Should -Be 1
-        @(Get-FakeComments 41 | Where-Object { $_.Body -like '🤖⏸*' }).Count | Should -Be 1
-        $decided = @((Get-CarrierState 41).decided_questions | Where-Object raised_by -eq 'plan')
-        $decided.Count | Should -Be 1
-        $decided[0].chosen_option | Should -Be $Option
-        if ($Option -eq 'B') {
-            Get-FakeStateLabel 41 | Should -Be 'agent:split' -Because (Get-JourneyStory 41)
-            @((Get-CarrierState 41).children).Count | Should -Be 3
-            (Get-FakeIssue 41).State | Should -Be 'OPEN'
-        } else {
-            $issue = Get-FakeIssue 41
-            $issue.State | Should -Be 'CLOSED' -Because (Get-JourneyStory 41)
-            Get-FakeStateLabel 41 | Should -BeNullOrEmpty
-            (Get-FakeBoardItem 41).status | Should -Be 'Shipped'
-            $notes = @(Get-FakeComments 41 | Where-Object { $_.Body -like '🤖⏹ Closed without a merge*' })
-            $notes.Count | Should -Be 1
-            if ($Option -eq 'A') {
-                $issue.StateReason | Should -Be 'duplicate'
-                $issue.DuplicateOf | Should -Be 42
-                $notes[0].Body | Should -Match 'folded into #42'
-            } else {
-                $issue.StateReason | Should -Be 'not_planned'
-                $notes[0].Body | Should -Match 'dropped'
-            }
-            @($global:FakeGitHub.Issues.Keys).Count | Should -Be 2 -Because 'no child is opened'
-            (Get-FakeIssue 42).State | Should -Be 'OPEN'
-        }
-        @(Get-FakeRuns) | Should -BeNullOrEmpty
-        @(Get-FakeTransitions | Where-Object { $_.Issue -eq 41 -and $_.To -eq 'agent:backlog' }) | Should -BeNullOrEmpty
-        Assert-JourneyClean
-    }
-
-    It 'keeps the dedupe question open, asking for one of the three choices, when the owner answers it in their own words' {
-        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
-        Add-FakeIssue -Number 41 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
-        Add-FakeIssue -Number 42 -Title 'Greet visitors by name on every page' -Body 'The greeting names the visitor.'
-        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
-        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
-        Add-EngineResult -Task Plan -Answer (New-DedupeOverlap -Ref 42)
-        $null = Invoke-Orchestration -IssueNumber 41 -From refine
-
-        Add-FakeComment -Issue 41 -Body '1: keep the greeting part and move the rest into #42'
-        Add-EngineResult -Task Refine -Answer (New-AnswerCheckAnswer -Answers @([ordered]@{ id = 1; status = 'answered'; decision = 'Keep the greeting part, move the rest into #42.' }))
-        $null = Invoke-Orchestration -IssueNumber 41 -From comment
-
-        Get-FakeStateLabel 41 | Should -Be 'human:decision' -Because (Get-JourneyStory 41)
-        $open = @((Get-CarrierState 41).open_questions)
-        $open.Count | Should -Be 1
-        $open[0].follow_up | Should -Match 'Pick one of the three choices'
-        (Get-FakeComments 41)[-1].Body | Should -Match 'Pick one of the three choices'
-        @(Get-FakeEngineCalls -Task Plan).Count | Should -Be 1
-        (Get-FakeIssue 41).State | Should -Be 'OPEN'
-        Assert-JourneyClean
-    }
-
-    It 'plans with read-only tools on the plan turn budget, writes the checked plan, and posts the proposal note for its paths that wait' {
+    It 'plans with read-only tools on the plan turn budget, writes the checked plan, and posts no proposal note for a path that waits' {
         $outside = '.github/workflows/orchestrator.yml'
         @(Get-OrchestratorSetting -Name WritablePaths | Where-Object { $outside -like $_ }) | Should -BeNullOrEmpty -Because "the journey needs a path outside WritablePaths"
         Add-FakeIssue -Number 14 -Title 'Run the orchestrator on a schedule' -Body (New-IssueBody)
@@ -1368,37 +1197,13 @@ Describe 'Refine journey' {
         $call[0].Schema | Should -Be $schema
         (Get-FakeIssue 14).Body | Should -Match ([regex]::Escape("## Implementation Plan`n`n$plan"))
         $headings = Get-FakeCommentHeadings 14
-        $headings | Should -Contain '🤖 Proposal — this plan changes files that wait for your approval'
+        @($headings | Where-Object { $_ -like '🤖 Proposal*' }) | Should -BeNullOrEmpty -Because 'ship names the file when it holds the pull request'
         @($headings | Where-Object { $_ -like '🤖⏸*' }) | Should -BeNullOrEmpty
-        $note = @(Get-FakeComments 14 | Where-Object { $_.Body -like '🤖 Proposal*' })[0].Body
-        $note | Should -Match ([regex]::Escape("- ``$outside`` — protected in every mode"))
-        $note | Should -Not -Match 'src/main\.py'
-        @((Get-CarrierState 14).proposed_paths) | Should -Be @($outside)
+        (Get-CarrierState 14).PSObject.Properties['proposed_paths'] | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 
-    It 'announces in the proposal note only what the merge mode <Mode> makes ship hold' -ForEach @(
-        @{ Mode = 'auto';   Waits = @('.github/workflows/ci.yml') }
-        @{ Mode = 'manual'; Waits = @('src/main.py', 'README.md', '.github/workflows/ci.yml') }
-    ) {
-        $null = Push-RemoteCommit -Repo $script:repo -Branch main -Message 'chore: set the merge mode' -Files @{ '.github/orchestrator.conf' = "MERGE_MODE=$Mode`n" }
-        Add-FakeIssue -Number 16 -Title 'Run the orchestrator on a schedule' -Body (New-IssueBody)
-        Add-RefineEstimate
-        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
-        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
-        Add-EngineResult -Task Plan -Answer (New-PlanAnswer -Paths @('src/main.py', 'README.md', '.github/workflows/ci.yml'))
-
-        $null = Invoke-Orchestration -IssueNumber 16 -From refine
-
-        Get-FakeStateLabel 16 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 16)
-        @((Get-CarrierState 16).proposed_paths) | Should -Be $Waits
-        $note = @(Get-FakeComments 16 | Where-Object { $_.Body -like '🤖 Proposal*' })[0].Body
-        @([regex]::Matches($note, '(?m)^- `(.+?)`') | ForEach-Object { $_.Groups[1].Value }) | Should -Be $Waits
-        $note -match '`MERGE_MODE` is `manual`' | Should -Be ($Mode -eq 'manual')
-        Assert-JourneyClean
-    }
-
-    It 'places the new logic with one read-only architect call over the whole repository, and writes the placement under the fan-in lines' {
+    It 'places the new logic with one read-only architect call over the whole repository, and writes the placement' {
         Add-FakeIssue -Number 15 -Title 'Greet the visitor by name' -Body (New-IssueBody)
         Add-RefineEstimate
         Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
@@ -1415,39 +1220,27 @@ Describe 'Refine journey' {
         $call[0].MaxTurns | Should -Be (Get-OrchestratorSetting -Name MaxTurns_Architect)
         $schema = Get-Content -Raw (Join-Path $PSScriptRoot '../../.agents/skills/architect/answer.schema.json') | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress
         $call[0].Schema | Should -Be $schema
-        # It reads both Module Maps and covers the orchestrator as well as src/, with the
-        # fan-in result as an input.
+        # It reads both Module Maps and covers the orchestrator as well as src/.
         $call[0].Prompt | Should -Match 'Issue-Type Index of CONTEXT\.md \(the project''s paths\) and of TEMPLATE\.md \(the\s+template-owned paths\)'
         $call[0].Prompt | Should -Match '\.github/orchestrator/'
-        $call[0].Prompt | Should -Match 'FAN-IN ANALYSIS \(Python sources in src/ only\): not computed — 0 \.py file\(s\) in src/, below the analysis threshold'
         $call[0].Prompt | Should -Match 'ISSUE TITLE: Greet the visitor by name'
         # The Architect call runs between refine and plan.
         $tasks = @(Get-FakeEngineCalls | Where-Object Task -ne 'EngineCheck').Task
         [array]::IndexOf($tasks, 'Architect') | Should -BeLessThan ([array]::IndexOf($tasks, 'Plan'))
 
-        # The fan-in lines plan's narrow-blast test reads stay; the placement is rendered
-        # from the checked answer's fields below them.
+        # The placement is rendered from the checked answer's fields.
         $body = (Get-FakeIssue 15).Body
-        # The count is of the run's own repository, which holds no src/ — never the module's.
-        $body | Should -Match '\*\*At-risk:\*\* none \(0 \.py file\(s\) in src/ — below the analysis threshold\)'
-        $body | Should -Match '\*\*Safe:\*\* all modules'
-        $body | Should -Match '\*\*Recommendation:\*\* proceed'
         $body | Should -Match ([regex]::Escape("**Placement:**`n- Read the name from the query → main, ``src/main.py``, reuse: parse_qs (``src/utils/m_query.py``)"))
         $body | Should -Match ([regex]::Escape("**Purpose risks:**`n- ``src/main.py`` — Building the greeting text beside the HTTP handling — split: A greeting function in src/greeting/"))
         $body | Should -Match '(?s)<!-- ARCH-IMPACT:BEGIN -->.*\*\*Placement:\*\*.*<!-- ARCH-IMPACT:END -->'
         (Get-CarrierState 15).readiness.architected.done | Should -BeTrue
-        # Beside the section, the record plan decides on: below the threshold, nothing analysed or at risk.
-        $record = (Get-CarrierState 15).blast_radius
-        $record.analysed | Should -BeFalse
-        $record.failed   | Should -BeFalse
-        @($record.at_risk) | Should -BeNullOrEmpty
         @(Get-FakeCommentHeadings 15 | Where-Object { $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty
         # The plan is told the placement binds its paths.
         (Get-FakeEngineCalls -Task Plan)[0].Prompt | Should -Match 'Architecture Impact section above is binding'
         Assert-JourneyClean
     }
 
-    It 'counts the Python sources of the run''s own repository: six in src/ are analysed' {
+    It 'writes only the placement and the purpose risks, also in a project with six Python files' {
         $src = Join-Path $script:repo.Work 'src'
         $null = New-Item -ItemType Directory -Path $src -Force
         foreach ($n in 1..6) { Set-Content -LiteralPath (Join-Path $src "m_$n.py") -Value "VALUE_$n = $n" }
@@ -1461,43 +1254,10 @@ Describe 'Refine journey' {
         $null = Invoke-Orchestration -IssueNumber 17 -From refine
 
         Get-FakeStateLabel 17 | Should -Be 'agent:backlog' -Because (Get-JourneyStory 17)
-        $prompt = @(Get-FakeEngineCalls -Task Architect)[0].Prompt
-        $prompt | Should -Match 'FAN-IN ANALYSIS \(Python sources in src/ only\): fan-in per module of 6 \.py file\(s\) in src/'
-        $prompt | Should -Not -Match 'below the analysis threshold'
-        $body = (Get-FakeIssue 17).Body
-        $body | Should -Match '\*\*Recommendation:\*\* proceed'
-        $body | Should -Not -Match 'below the analysis threshold'
-        @(Get-FakeCommentHeadings 17 | Where-Object { $_ -like '🤖⚠️*' }) | Should -BeNullOrEmpty -Because 'the analysis reads the same src/ it counted'
-        $record = (Get-CarrierState 17).blast_radius
-        $record.analysed | Should -BeTrue
-        $record.failed   | Should -BeFalse
-        @($record.at_risk) | Should -BeNullOrEmpty
-        Assert-JourneyClean
-    }
-
-    It 'records a module with a high fan-in as at risk, and plan flags every child of the epic for the owner' {
-        $src = Join-Path $script:repo.Work 'src'
-        $null = New-Item -ItemType Directory -Path $src -Force
-        Set-Content -LiteralPath (Join-Path $src 'm_core.py') -Value 'VALUE = 0'
-        foreach ($n in 1..5) { Set-Content -LiteralPath (Join-Path $src "m_$n.py") -Value "import m_core`nVALUE_$n = m_core.VALUE" }
-        $null = Save-FakeRepoWork -Repo $script:repo -Message 'feat: five users of one module'
-        $threshold = Get-OrchestratorSetting -Name DecomposeThreshold
-        Add-FakeIssue -Number 13 -Title 'Greet visitors on every page' -Body (New-IssueBody) -Estimate $threshold -Priority 'P2'
-        Add-EngineResult -Task Refine -Answer (New-QuestioningAnswer)
-        Add-EngineResult -Task Architect -Answer (New-ArchitectAnswer)
-        Add-EngineResult -Task Plan -Answer (New-PrdAnswer -Titles @('Home page', 'About page', 'Contact page'))
-
-        $null = Invoke-Orchestration -IssueNumber 13 -From refine
-
-        Get-FakeStateLabel 13 | Should -Be 'agent:split' -Because (Get-JourneyStory 13)
-        (Get-FakeIssue 13).Body | Should -Match '\*\*At-risk:\*\* m_core \(fan-in=5\)'
-        $record = (Get-CarrierState 13).blast_radius
-        $record.analysed | Should -BeTrue
-        $record.failed   | Should -BeFalse
-        @($record.at_risk) | Should -Be @('m_core')
-        $created = @($global:FakeGitHub.Issues.Values | Where-Object { $_.Number -ne 13 })
-        $created.Count | Should -Be 3
-        foreach ($child in $created) { $child.Body | Should -Match 'Planner note: wide blast radius' }
+        $section = [regex]::Match((Get-FakeIssue 17).Body, '(?s)<!-- ARCH-IMPACT:BEGIN -->(.*)<!-- ARCH-IMPACT:END -->').Groups[1].Value
+        @($section -split '\r?\n' | Where-Object { $_ } | ForEach-Object { ($_ -split ' — |→')[0].Trim() }) | Should -Be @(
+            '## Architecture Impact', '**Placement:**', '- Read the name from the query', '**Purpose risks:**', '- `src/main.py`')
+        (Get-CarrierState 17).PSObject.Properties['blast_radius'] | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
 
@@ -1536,8 +1296,6 @@ Describe 'Refine journey' {
             $body | Should -Match '\*\*Purpose risks:\*\* unknown'
             $body | Should -Not -Match '\*\*Placement:\*\* none'
             $body | Should -Not -Match '\*\*Purpose risks:\*\* none'
-            # The fan-in lines still come from the fan-in analysis.
-            $body | Should -Match '\*\*Recommendation:\*\* proceed'
             $warn = @(Get-FakeComments $n | Where-Object { $_.Body -like '🤖⚠️ Architecture placement unknown*' })
             $warn.Count | Should -Be 1 -Because $outcome
             $warn[0].Body | Should -Match ([regex]::Escape(@(Get-FakeEngineCalls -Task Architect)[-1].Label))
@@ -1586,7 +1344,6 @@ Describe 'Refine journey' {
         $body = (Get-FakeIssue 22).Body
         $body | Should -Not -Match '## Implementation Plan'
         (Get-CarrierState 22).readiness.planned.done | Should -Not -BeTrue
-        @((Get-CarrierState 22).proposed_paths) | Should -BeNullOrEmpty
         Get-FakeCommentHeadings 22 | Should -Not -Contain '· planned — implementation plan written to issue body'
         Assert-JourneyClean
     }

@@ -595,15 +595,10 @@ function Get-AnswerCheckNewQuestions {
     }
 }
 
-# The follow-up for a reply to plan's question (raised_by plan) that picked none of its
-# options: plan acts on the chosen option only, read from the recorded field (#564).
-$KanbanPlanChoiceFollowUp = 'Pick one of the three choices — reply with A, B or C for this question; plan acts on the option chosen, not on your own words.'
-
 # The checked answer merged into the questions: { stillOpen; decided; answered }. An
 # answered question moves to decided, attributed to Author at Now, with the option the
 # owner chose (chosen_option) when the answer names one; any other stays open, with its
-# follow-up on a copy of the question. An answer to plan's question that names no option
-# stays open with the choice follow-up. The inputs are never changed.
+# follow-up on a copy of the question. The inputs are never changed.
 function Get-AnswerCheckMerge {
     param($State, [object[]]$Open, $Answer, $Author, $Now)
     $stillOpen = [System.Collections.Generic.List[object]]::new()
@@ -615,19 +610,12 @@ function Get-AnswerCheckMerge {
         $ans = @($Answer.answers) | Where-Object { [int]$_.id -eq ($i + 1) } | Select-Object -First 1
         $option = if ($ans -and $ans.PSObject.Properties['option'] -and "$($ans.option)" -cin 'A', 'B', 'C') { "$($ans.option)" } else { $null }
         $answered = $ans -and $ans.status -eq 'answered' -and $ans.decision
-        if ($answered -and "$($q.raised_by)" -eq 'plan' -and -not $option) {
-            $copy = $q.psobject.Copy()
-            $copy | Add-Member -NotePropertyName follow_up -NotePropertyValue $KanbanPlanChoiceFollowUp -Force
-            $stillOpen.Add($copy)
-        } elseif ($answered) {
+        if ($answered) {
             $record = [pscustomobject]@{
                 text = $q.text; raised_by = $q.raised_by; decided_by = $Author
                 decision = "$($ans.decision)".Trim(); timestamp = $Now
             }
             if ($option) { $record | Add-Member -NotePropertyName chosen_option -NotePropertyValue $option }
-            # Plan's dedupe question keeps the action behind each option and the issue its
-            # fold closes into (`dedupe`), which plan reads with chosen_option.
-            if ($q.PSObject.Properties['dedupe']) { $record | Add-Member -NotePropertyName dedupe -NotePropertyValue $q.dedupe }
             $decided.Add($record)
         } elseif ($ans -and $ans.follow_up) {
             $copy = $q.psobject.Copy()
@@ -838,6 +826,11 @@ You MUST obey these rules from .agents/skills/refine/SKILL.md:
            every choice you ask in `open_questions[]` with your recommendation;
            the evidence goes there. Every other choice stays with you, and a
            choice inside the code that no user sees is never a question.
+           When the issue asks for something an entry of `.out-of-scope.md`
+           rejects, ask the owner in one open question that names the entry by
+           its heading and recommends leaving it out as option A, unless a
+           recorded owner decision on that entry settles it: the issue asking
+           for it is no such decision.
 
   Rule 2 — ALWAYS RECOMMEND, WITH ALTERNATIVES. Every open question carries
            your recommended answer in `decision` ("<option> — because <reason>")
@@ -861,8 +854,8 @@ You MUST obey these rules from .agents/skills/refine/SKILL.md:
            is not built. A vague issue gets the smallest version, not the most
            complete one.
 
-Tooling: you may read CONTEXT.md, TEMPLATE.md, AGENTS.md, docs/adr/,
-.agents/skills/, and any src/ file. Read CONTEXT.md and TEMPLATE.md
+Tooling: you may read CONTEXT.md, TEMPLATE.md, AGENTS.md, .out-of-scope.md (when
+present), docs/adr/, .agents/skills/, and any src/ file. Read CONTEXT.md and TEMPLATE.md
 § Architectural Constraints (its first section, up to the next heading); read
 the rest of TEMPLATE.md (the template's Module Map) only when the issue touches
 template-owned paths. You must not write, edit, or commit anything — the orchestrator
@@ -901,8 +894,8 @@ $Body
 
 TASK:
 1. Read CONTEXT.md, TEMPLATE.md § Architectural Constraints (up to the next
-   heading), AGENTS.md, .agents/skills/refine/SKILL.md, the relevant ADRs, and
-   the source files implied by the issue body. Read the template's Module Map
+   heading), AGENTS.md, .out-of-scope.md (when present),
+   .agents/skills/refine/SKILL.md, the relevant ADRs, and the source files implied by the issue body. Read the template's Module Map
    (the rest of TEMPLATE.md) only when the issue touches template-owned paths.
 2. For every decision the issue raises, apply Rule 1 and its exception. Record
    a choice the exception gives the owner in open_questions[] with your

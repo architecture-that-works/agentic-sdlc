@@ -32,7 +32,8 @@ its stored cases:
   `unexpected_in_open_question_pattern` has no open question whose text matches that regex
   (case-insensitive; the recommendation and alternatives are not read). A case with `context`
   runs in a temporary project copy that holds what the prompt reads, with that text as its
-  `CONTEXT.md`; the repository's own file is never changed.
+  `CONTEXT.md` and the case's `ledger`, when it has one, as its `.out-of-scope.md`; the
+  repository's own files are never changed.
 - **Implement** runs the implement skill on a finished mini-task. The closing note, read the
   way the implement stage reads it (the checked lists of the engine function's `Answer`, under
   `.agents/skills/implement/answer.schema.json`), holds all three lists, the list `follow_ups`

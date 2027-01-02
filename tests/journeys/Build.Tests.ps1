@@ -56,10 +56,8 @@ Describe 'Build journey' {
         $held = (Get-FakeComments 12)[-1].Body
         $held | Should -Match 'It changes files that wait for you'
         $held | Should -Match '(?m)^- `CONTEXT.md` — \+1 -0 — waits in `controlled`, outside the paths that merge in `controlled`$'
-        # The carrier names the commit the review approved.
-        $approval = (Get-CarrierState 12).review_approval
-        $approval.pr  | Should -Be $pr.Number
-        $approval.sha | Should -Be (Get-RemoteHead $repo -Branch $branch)
+        # The carrier names the pull request the review approved.
+        (Get-CarrierState 12).review_approval.pr | Should -Be $pr.Number
         @($headings | Where-Object { $_ -like '🤖❌*' }) | Should -BeNullOrEmpty
         Assert-JourneyClean
     }
@@ -82,7 +80,7 @@ Describe 'Build journey' {
         $pr.State   | Should -Be 'OPEN'
         $pr.IsDraft | Should -BeFalse
         $global:ApprovalAfterRejection | Should -BeNullOrEmpty
-        (Get-CarrierState 13).review_approval.sha | Should -Be (Get-RemoteHead $repo -Branch $branch)
+        (Get-CarrierState 13).review_approval.pr | Should -Be $pr.Number
         @(Get-PullRequests).Count | Should -Be 1
         Get-RemoteCommits $repo -Branch $branch | Should -Be @('docs(#13): say what a journey follows', 'docs(#13): name the journeys in the glossary')
 
@@ -148,9 +146,7 @@ Describe 'Build journey' {
         Get-FakeStateLabel 14 | Should -Be 'human:approval' -Because (Get-JourneyStory 14)
         $branch = 'feature/14-name-journeys-glossary'
         @(Get-RemoteCommits $repo -Branch $branch)[0] | Should -Be "chore(#14): merge main into $branch"
-        $approval = (Get-CarrierState 14).review_approval
-        $approval.sha | Should -Be (Get-RemoteHead $repo -Branch $branch)
-        @($approval.needs_owner.description) | Should -Be @($entry.description)
+        @((Get-CarrierState 14).review_approval.needs_owner.description) | Should -Be @($entry.description)
         # One hold comment gives every reason.
         $held = (Get-FakeComments 14)[-1].Body
         $held | Should -Match 'It changes files that wait for you'
@@ -266,7 +262,7 @@ Describe 'Build journey' {
 
         & (Get-Module Orchestrator) { param($n) Invoke-Review -IssueNumber 48 -PRNumber $n } $pr.Number
 
-        (Get-CarrierState 48).review_approval.sha | Should -Be $pr.HeadSha
+        (Get-CarrierState 48).review_approval.pr | Should -Be $pr.Number
         Assert-JourneyClean
     }
 
@@ -279,7 +275,7 @@ Describe 'Build journey' {
         & (Get-Module Orchestrator) { param($n) Invoke-Review -PRNumber $n } $pr.Number
 
         # The issue is looked up in the description too.
-        (Get-CarrierState 48).review_approval.sha | Should -Be $pr.HeadSha
+        (Get-CarrierState 48).review_approval.pr | Should -Be $pr.Number
         $prompt = (Get-FakeEngineCalls -Task Review)[-1].Prompt
         $prompt | Should -Match ([regex]::Escape((Get-FakePullRequest -Number $pr.Number).Body.Trim()))
         $prompt | Should -Not -Match 'A new release of gh|#999'
