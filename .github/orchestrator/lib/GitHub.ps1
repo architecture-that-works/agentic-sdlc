@@ -3457,17 +3457,28 @@ function Get-RepositorySecretNames {
     return Select-SettingNames -Names @($names)
 }
 
-# Decision: the variables the listings hold, name → value, from their lines (one JSON object
-# { name, value } each): the repository's own (-Own) wins over its organization's (-Shared).
+# Decision: the variables { name, value } of a listing's lines (one JSON object each); blank
+# lines and gh's error-stream records are none.
+function ConvertFrom-VariableListing {
+    param([object[]]$Lines = @())
+    return @($Lines | Where-Object { $_ -is [string] -and $_.Trim() } | ForEach-Object { $_ | ConvertFrom-Json })
+}
+
+# Decision: the variables of two listings, name → value: the repository's own (-Own) wins over
+# its organization's (-Shared).
 function Merge-VariableListings {
     param([object[]]$Own = @(), [object[]]$Shared = @())
     $variables = @{}
-    foreach ($line in @($Shared) + @($Own)) {
-        if ($line -isnot [string] -or -not $line.Trim()) { continue }
-        $variable = $line | ConvertFrom-Json
-        $variables["$($variable.name)"] = "$($variable.value)"
-    }
+    foreach ($variable in @($Shared) + @($Own)) { $variables["$($variable.name)"] = "$($variable.value)" }
     return $variables
+}
+
+# -Repo's own Actions variables { name, value }, without its organization's; a listing that
+# fails throws (Invoke-GhRead).
+function Get-OwnRepositoryVariables {
+    param([Parameter(Mandatory)][string]$Repo)
+    $lines = Invoke-GhRead -Step "read the Actions variables of $Repo" -Block { gh api --paginate "repos/$Repo/actions/variables" --jq '.variables[] | {name, value} | @json' 2>&1 }
+    return ConvertFrom-VariableListing -Lines @($lines)
 }
 
 # The Actions variables -Repo can read, name → value: its own and the ones its organization
@@ -3475,18 +3486,24 @@ function Merge-VariableListings {
 # (Invoke-GhRead) and never counts as that. A user's repository has no organization to list.
 function Get-RepositoryVariables {
     param([Parameter(Mandatory)][string]$Repo)
-    $jq   = '.variables[] | {name, value} | @json'
-    $own  = Invoke-GhRead -Step "read the Actions variables of $Repo" -Block { gh api --paginate "repos/$Repo/actions/variables" --jq $jq 2>&1 }
+    $jq     = '.variables[] | {name, value} | @json'
+    $own    = Get-OwnRepositoryVariables -Repo $Repo
     $shared = if ((Get-OwnerType -Owner ($Repo -split '/')[0]) -ne 'User') {
         Invoke-GhRead -Step "read the organization's Actions variables $Repo can use" -Block { gh api --paginate "repos/$Repo/actions/organization-variables" --jq $jq 2>&1 }
     }
-    return Merge-VariableListings -Own @($own) -Shared @($shared)
+    return Merge-VariableListings -Own @($own) -Shared @(ConvertFrom-VariableListing -Lines @($shared))
 }
 
 # Sets the Actions variable -Name of -Repo; throws when it was not saved (Invoke-GhWrite).
 function Set-RepositoryVariable {
     param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Name, [Parameter(Mandatory)][string]$Value)
     $null = Invoke-GhWrite -Step "set the Actions variable $Name of $Repo" -Block { gh variable set $Name --repo $Repo --body $Value 2>&1 }
+}
+
+# Deletes -Repo's own Actions variable -Name; throws when it was not deleted (Invoke-GhWrite).
+function Remove-RepositoryVariable {
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)][string]$Name)
+    $null = Invoke-GhWrite -Step "delete the Actions variable $Name of $Repo" -Block { gh variable delete $Name --repo $Repo 2>&1 }
 }
 
 # What kind of account -Owner is, as REST says it: 'Organization' or 'User' ('' when unreadable).

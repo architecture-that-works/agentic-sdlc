@@ -686,6 +686,33 @@ Describe 'Command journey: setup' {
         Assert-FakeGitHubClean
     }
 
+    It 'deletes the repository''s board variables the board -Board names has no value for, and no other' {
+        $script:repo = Start-Journey -Name 'Commands: setup -Board without P4'
+        $global:FakeGitHub.Project = New-FakeProject -Priority @('P1', 'P2', 'P3')
+        foreach ($name in Get-BoardVariableNames) { $global:FakeGitHub.Variables[$name] = "OLD_$name" }
+        Set-FakeBoardVariables -Number '9' -Owner 'other'
+        $others = [ordered]@{ KANBAN_RUNNER_PROFILE = 'hosted'; GH_APP_SLUG = 'app'; UNRELATED = 'kept'; KANBAN_PRIORITY_OPT_P0 = 'OLD_P0' }
+        foreach ($name in $others.Keys) { $global:FakeGitHub.Variables[$name] = $others[$name] }
+        $global:FakeGitHub.OrgVariables['KANBAN_PRIORITY_OPT_P4'] = 'ORG_P4'
+
+        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work; Board = 'octo/5' }
+
+        $run.Exit | Should -Be 0 -Because $run.Output
+        $global:FakeGitHub.Variables.Contains('KANBAN_PRIORITY_OPT_P4') | Should -BeFalse
+        @($run.Output -split '\r?\n' | Where-Object { $_ -match 'Deleted variable' }) | Should -HaveCount 1
+        $run.Output | Should -Match 'Deleted variable KANBAN_PRIORITY_OPT_P4'
+        $board = Get-FakeBoardSettings
+        foreach ($key in $board.Keys) { $global:FakeGitHub.Variables[$key] | Should -Be $board[$key] -Because $key }
+        foreach ($name in $others.Keys) { $global:FakeGitHub.Variables[$name] | Should -Be $others[$name] -Because $name }
+        $global:FakeGitHub.OrgVariables['KANBAN_PRIORITY_OPT_P4'] | Should -Be 'ORG_P4'
+        Assert-FakeGitHubClean
+
+        $again = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+
+        $again.Exit | Should -Be 0 -Because $again.Output
+        $again.Output | Should -Not -Match 'Deleted variable'
+    }
+
     It 'stops before any change when <Case>' -ForEach @(
         @{ Case = '-Board is malformed';                Board = 'octo#5'; Says = "-Board 'octo#5' is not <owner>/<number>" }
         @{ Case = '-Board is empty';                    Board = '';       Says = "-Board '' is not <owner>/<number>" }
@@ -721,16 +748,26 @@ Describe 'Command journey: setup' {
         $global:FakeGitHub.Variables.Count | Should -Be 0
     }
 
-    It 'stops when <Variable> is not saved, naming the command that finishes the job on the board it created' -ForEach @(
-        @{ Variable = 'KANBAN_PROJECT_NUMBER' }, @{ Variable = 'KANBAN_OPT_REVIEW' }
+    It 'stops when <Case>, naming the command that finishes the job on that board' -ForEach @(
+        @{ Case = 'KANBAN_PROJECT_NUMBER is not saved'; Match = 'variable set KANBAN_PROJECT_NUMBER '; Existing = $false; Creates = 1 }
+        @{ Case = 'KANBAN_OPT_REVIEW is not saved'; Match = 'variable set KANBAN_OPT_REVIEW '; Existing = $false; Creates = 1 }
+        @{ Case = 'a stale variable is not deleted'; Match = 'variable delete KANBAN_PRIORITY_OPT_P4 '; Existing = $true; Creates = 0 }
+        @{ Case = 'the variables to delete cannot be listed'; Match = '/actions/variables'; Existing = $true; Creates = 0 }
     ) {
-        $script:repo = Start-Journey -Name "Commands: setup cannot save $Variable"
-        $global:FakeGitHub.Project = $null
-        Set-FakeGhFailure -Match "variable set $Variable " -Times 3
+        $script:repo = Start-Journey -Name "Commands: setup stops, $Case"
+        if ($Existing) {
+            $global:FakeGitHub.Project = New-FakeProject -Priority @('P1', 'P2', 'P3')
+            $global:FakeGitHub.Variables['KANBAN_PRIORITY_OPT_P4'] = 'OLD_P4'
+        } else {
+            $global:FakeGitHub.Project = $null
+        }
+        Set-FakeGhFailure -Match $Match -Times 3
+        $given = if ($Existing) { @{ Board = 'octo/5' } } else { @{} }
 
-        $run = Invoke-Command setup -Arguments @{ Root = $script:repo.Work }
+        $run = Invoke-Command setup -Arguments (@{ Root = $script:repo.Work } + $given)
 
         $run.Exit | Should -Be 1
+        $run.Error | Should -Match 'HTTP 503'
         $board = "octo/$($global:FakeGitHub.Project.Number)"
         $run.Error | Should -Match ([regex]::Escape("pwsh -NoProfile -File .github/orchestrator/setup.ps1 -Root $($script:repo.Work) -Board $board"))
         $global:FakeGitHub.RepoLabels.Count | Should -Be 0
@@ -740,7 +777,8 @@ Describe 'Command journey: setup' {
         $again.Exit | Should -Be 0 -Because $again.Output
         $settings = Get-FakeBoardSettings
         foreach ($key in $settings.Keys) { $global:FakeGitHub.Variables[$key] | Should -Be $settings[$key] -Because $key }
-        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount 1
+        $global:FakeGitHub.Variables.Contains('KANBAN_PRIORITY_OPT_P4') | Should -Be (-not $Existing)
+        @($global:FakeGitHub.Calls | Where-Object { $_ -like 'gh project create *' }) | Should -HaveCount $Creates
     }
 
     It 'only warns when the runner profile is not saved' {
