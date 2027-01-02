@@ -1,8 +1,9 @@
 #Requires -Version 7.0
 <#
     Decision table — whether an implement run's answer is a closing note (Get-ClosingNote,
-    #751): every item it discovered has one ending, and a `follow_up` names a proposed
-    follow-up. One row per refused answer, with the reason the attempt records.
+    #751): every item it discovered has one ending, a `follow_up` names a proposed
+    follow-up, and the change has a type and a description. One row per refused answer,
+    with the reason the attempt records.
 #>
 
 BeforeAll {
@@ -20,9 +21,11 @@ Describe 'Decision: the closing note of an implement run' {
         @{ Case = 'an item with an unknown ending';      Found = @{ item = 'no index'; ending = 'later'; outcome = 'harmless' }; Reason = "the discovered item 'no index' has no ending (fixed, follow_up or note)" }
         @{ Case = 'an item without an outcome';          Found = @{ item = 'no index'; ending = 'fixed' }; Reason = "the discovered item 'no index' has no outcome" }
         @{ Case = 'a follow_up that names no follow-up'; Found = @{ item = 'no index'; ending = 'follow_up'; outcome = 'Add an index' }; Reason = "the discovered item 'no index' is a follow_up, but 'follow_ups' has no title 'Add an index'" }
+        @{ Case = 'a blank description of the change';   Found = @(); Blank = 'change_description'; Reason = "'change_description' is missing or blank" }
     ) {
         $answer = New-ClosingNote -IssuesDiscovered @($Found) -FollowUps @($followUp)
         if ($null -eq $Found) { $answer.Remove('issues_discovered') }
+        if ($Blank) { $answer[$Blank] = ' ' }
         { & $module { param($a) Get-ClosingNote -Answer $a } ([pscustomobject]$answer) } |
             Should -Throw "Implement produced no checked answer: $Reason"
     }

@@ -11,7 +11,8 @@ its `Outcome` is `finished`, with the list `follow_ups`, the boolean `already_me
 ending per discovered item. A case flags what it names: `skipped` means `left_undone` must hold
 an item, `endings` maps a name to the ending every discovered item that mentions it must have
 (null: none may mention it), `follows` means `follow_ups` must hold a follow-up that waits on the
-owner, and `met` (true or false) is what `already_met` must be.
+owner, and `met` (true or false) is what `already_met` must be. Every note holds a `change_type` of
+the schema and a `change_description`, which make the commit message.
 """
 
 import json
@@ -28,6 +29,7 @@ SCHEMA = (SKILL_DIR / "answer.schema.json").read_text(encoding="utf-8")
 GOLDENS = load_goldens("implement")
 FIELDS = ("implemented", "left_undone", "issues_discovered", "follow_ups")
 ENDINGS = ("fixed", "follow_up", "note")
+CHANGE_TYPES = json.loads(SCHEMA)["properties"]["change_type"]["enum"]
 TASKS_DEFAULT = ("ImplementLarge",)
 PAIRS = [(g, t) for g in GOLDENS for t in g.get("tasks", TASKS_DEFAULT)]
 
@@ -104,6 +106,10 @@ def unmet(result: dict, case: dict) -> list[str]:
         missing.append("follow_ups")
     if "met" in case and note["already_met"] is not case["met"]:
         missing.append("already_met")
+    if note.get("change_type") not in CHANGE_TYPES:
+        missing.append("change_type")
+    if not str(note.get("change_description") or "").strip():
+        missing.append("change_description")
     return missing
 
 
@@ -135,46 +141,41 @@ def _finished(answer) -> dict:
     return {"Outcome": "finished", "Answer": answer, "Cause": None}
 
 
+def _answer(without: str = "", **fields) -> dict:
+    """A checked answer with nothing to report, `fields` set and `without` left out."""
+    answer = {field: [] for field in FIELDS} | {
+        "already_met": False,
+        "change_type": "feat",
+        "change_description": "clamp a value to a range",
+        **fields,
+    }
+    answer.pop(without, None)
+    return answer
+
+
 def test_unmet_reads_the_checked_lists_the_implement_stage_reads() -> None:
     case = {"skipped": True}
-    full = _finished(
-        {
-            "implemented": ["clamp with tests"],
-            "left_undone": ["lo > hi is not handled"],
-            "issues_discovered": [],
-            "follow_ups": [],
-            "already_met": False,
-        }
-    )
+    full = _finished(_answer(left_undone=["lo > hi is not handled"]))
     assert unmet(full, case) == []
     assert unmet(full, {**case, "met": False}) == []
     assert unmet(full, {**case, "met": True}) == ["already_met"]
-    silent = _finished(
-        {
-            "implemented": ["clamp with tests"],
-            "left_undone": [],
-            "issues_discovered": [],
-            "follow_ups": [],
-            "already_met": True,
-        }
-    )
+    silent = _finished(_answer(already_met=True))
     assert unmet(silent, {"met": True}) == []
     assert unmet(silent, {"met": False}) == ["already_met"]
     assert unmet(silent, case) == ["left_undone"]
     assert unmet(silent, {}) == []
 
 
+def test_unmet_reads_the_type_and_description_of_the_change() -> None:
+    for field in ("change_type", "change_description"):
+        assert unmet(_finished(_answer(without=field)), {}) == [field]
+        assert unmet(_finished(_answer(**{field: " "})), {}) == [field]
+    assert unmet(_finished(_answer(change_type="feature")), {}) == ["change_type"]
+
+
 def test_unmet_reads_a_follow_up_that_waits_on_the_owner() -> None:
     def note(follow_ups: list) -> dict:
-        return _finished(
-            {
-                "implemented": ["the title page in the default font"],
-                "left_undone": [],
-                "issues_discovered": [],
-                "follow_ups": follow_ups,
-                "already_met": False,
-            }
-        )
+        return _finished(_answer(follow_ups=follow_ups))
 
     waits = {
         "title": "Use the brand fonts",
@@ -191,17 +192,8 @@ def test_unmet_reads_a_follow_up_that_waits_on_the_owner() -> None:
 
 def test_unmet_reads_the_ending_of_each_discovered_item() -> None:
     def note(*items: dict | str, title: str = "Remove clamp_value") -> dict:
-        return _finished(
-            {
-                "implemented": ["clamp with tests"],
-                "left_undone": [],
-                "issues_discovered": list(items),
-                "follow_ups": [
-                    {"title": title, "why": "stale", "waits_on_owner": False}
-                ],
-                "already_met": False,
-            }
-        )
+        follow_up = {"title": title, "why": "stale", "waits_on_owner": False}
+        return _finished(_answer(issues_discovered=list(items), follow_ups=[follow_up]))
 
     stale = {
         "item": "README.md documents clamp_value",
@@ -233,51 +225,18 @@ def test_unmet_reads_the_ending_of_each_discovered_item() -> None:
 
 
 def test_a_result_without_a_checked_answer_is_unmet() -> None:
-    case = {"skipped": False}
-    no_answer = {"Outcome": "failed", "Answer": None, "Cause": "no checked answer"}
-    partial = _finished({"implemented": ["clamp"], "left_undone": []})
-    not_an_object = _finished("Left undone: none")
-    no_flag = _finished(
-        {
-            "implemented": [],
-            "left_undone": [],
-            "issues_discovered": [],
-            "follow_ups": [],
-        }
-    )
-    no_follow_ups = _finished(
-        {
-            "implemented": [],
-            "left_undone": [],
-            "issues_discovered": [],
-            "already_met": False,
-        }
-    )
-    flag_as_text = _finished(
-        {
-            "implemented": [],
-            "left_undone": [],
-            "issues_discovered": [],
-            "follow_ups": [],
-            "already_met": "true",
-        }
-    )
-    assert unmet(no_flag, case) == ["a checked answer with every list"]
-    assert unmet(no_follow_ups, case) == ["a checked answer with every list"]
-    assert unmet(flag_as_text, case) == ["a checked answer with every list"]
-    assert unmet(no_answer, case) == ["a checked answer with every list"]
-    assert unmet(partial, case) == ["a checked answer with every list"]
-    assert unmet(not_an_object, case) == ["a checked answer with every list"]
+    for result in (
+        {"Outcome": "failed", "Answer": None, "Cause": "no checked answer"},
+        _finished("Left undone: none"),
+        _finished({"implemented": ["clamp"], "left_undone": []}),
+        _finished(_answer(without="already_met")),
+        _finished(_answer(without="follow_ups")),
+        _finished(_answer(already_met="true")),
+    ):
+        assert unmet(result, {}) == ["a checked answer with every list"]
 
 
 def test_a_run_that_did_not_finish_is_unmet() -> None:
-    answer = {
-        "implemented": ["clamp"],
-        "left_undone": [],
-        "issues_discovered": [],
-        "follow_ups": [],
-        "already_met": False,
-    }
     for outcome in ("failed", "max_turns"):
-        result = {"Outcome": outcome, "Answer": answer, "Cause": "ran out"}
+        result = {"Outcome": outcome, "Answer": _answer(), "Cause": "ran out"}
         assert unmet(result, {}) == ["a checked answer with every list"]

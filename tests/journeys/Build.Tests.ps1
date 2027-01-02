@@ -29,7 +29,7 @@ Describe 'Build journey' {
     It 'implements and reviews a change to a file that waits, then holds it ready for the owner' {
         Add-FakeIssue -Number 12 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 12) -Labels @('agent:backlog')
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue through the orchestrator |') } `
-            -Message 'docs(#12): name the journeys in the glossary'
+            -Type docs -Description 'name the journeys in the glossary'
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 12 -From implement
@@ -65,11 +65,11 @@ Describe 'Build journey' {
     It 'starts a second attempt after a review rejection, which is approved and held' {
         Add-FakeIssue -Number 13 -Title 'Name the journeys in the glossary' -Labels @('agent:backlog') `
             -Body (New-PlannedIssueBody -Number 13 -State @{ review_approval = @{ pr = 14; sha = 'a' * 40; at = '2026-11-01T10:10:00Z' } })
-        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test |') } -Message 'docs(#13): name the journeys in the glossary'
+        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test |') } -Type docs -Description 'name the journeys in the glossary'
         Add-ReviewVerdict -Verdict rejected -Report 'Fix 1. The definition does not say what a journey follows.'
         # An approval of an earlier round is gone while a new review judges, and a rejection leaves none.
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue through the orchestrator |') } `
-            -Message 'docs(#13): say what a journey follows' -During { $global:ApprovalAfterRejection = (Get-CarrierState 13).review_approval }
+            -Type docs -Description 'say what a journey follows' -During { $global:ApprovalAfterRejection = (Get-CarrierState 13).review_approval }
         Add-ReviewVerdict -Report 'Fix 1 is done; every criterion is met.'
 
         Invoke-Orchestration -IssueNumber 13 -From implement
@@ -101,9 +101,9 @@ Describe 'Build journey' {
         $fix   = @{ title = 'Say what a table tests'; why = 'docs/journeys.md names the tables and not what they test.' }
         $later = @{ title = 'Link the journeys page'; why = 'No index links the page.'; waits_on_owner = $false }
         $again = @{ title = 'Date the journeys page'; why = 'The page has no date.' }
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#44): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict -FixNow $fix -Report 'The first report.'
-        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A table tests a decision.') -Message 'docs(#44): say what a table tests' `
+        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A table tests a decision.') -Type docs -Description 'say what a table tests' `
             -During { $global:InExtraRound = Get-CarrierState 44 }
         # The second approval still names a small finding: no second round, it becomes an issue.
         Add-ReviewVerdict -FixNow $again -FollowUps $later -During { $global:CountAtReview = (Get-CarrierState 44).attempt_count }
@@ -136,7 +136,7 @@ Describe 'Build journey' {
 
     It 'keeps the approval when the default branch moved during the review and merges in cleanly' {
         Add-FakeIssue -Number 14 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 14) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test |') } -Message 'docs(#14): name the journeys in the glossary'
+        Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test |') } -Type docs -Description 'name the journeys in the glossary'
         $global:BuildRepo = $repo
         $entry = @{ kind = 'a feature is removed that no criterion asks to remove'; description = 'The old glossary row is gone.' }
         Add-ReviewVerdict -NeedsOwner $entry -During { $null = Push-RemoteCommit -Repo $global:BuildRepo -Files @{ 'docs/other.md' = "# Other`n" } }
@@ -166,14 +166,14 @@ Describe 'Build journey' {
             Add-FakeIssue -Number 43 -Title 'Greet the visitor by name' -Body (New-PlannedIssueBody -Number 43) -Labels @('agent:backlog')
             $named = "from src.naming import greet_by_name`n`n`ndef test_named():`n    assert greet_by_name('Ada') == 'Hello Ada'`n"
             $source = "def greet_by_name(name):`n    return f'Hello {name}'`n"
-            Add-ImplementRun -Message 'feat(#43): greet by name' -Edits @{
+            Add-ImplementRun -Type feat -Description 'greet by name' -Edits @{
                 'src/naming.py' = $source
                 'tests/app/test_greeting.py' = "from src.greeting import greet`n`n`ndef test_greets():`n    assert greet()`n`n`ndef test_old():`n    assert True`n"
             }
             $weak = 'tests/app/test_greeting.py::test_greets'
             Add-ReviewVerdict -Proof @{ test = $weak }
             # A module only the branch has: it must not be found on the old code.
-            Add-ImplementRun -Message 'test(#43): prove the name' -Edits @{ 'tests/app/test_naming.py' = $named }
+            Add-ImplementRun -Type test -Description 'prove the name' -Edits @{ 'tests/app/test_naming.py' = $named }
             Add-ReviewVerdict -Proof @{ test = 'tests/app/test_naming.py::test_named' }
 
             Invoke-Orchestration -IssueNumber 43 -From implement
@@ -200,9 +200,9 @@ Describe 'Build journey' {
         Stop-Journey $script:repo
         $script:repo = Start-Journey -Name "Build: $($____Pester.CurrentTest.Name)" -Files ((Get-JourneyFiles) + @{ 'tests/app/test_page.py' = "def test_page():`n    pass`n`n`ndef test_stays():`n    pass`n" })
         Add-FakeIssue -Number 44 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 44) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits @{ 'tests/app/test_page.py' = "def test_stays():`n    pass`n" } -Message 'test(#44): drop the page test'
+        Add-ImplementRun -Edits @{ 'tests/app/test_page.py' = "def test_stays():`n    pass`n" } -Type test -Description 'drop the page test'
         Add-ReviewVerdict
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#44): say why the page test is gone'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'say why the page test is gone'
         Add-ReviewVerdict -Accounted @{ id = 'W1'; reason = 'The page it tested is gone.' }
 
         Invoke-Orchestration -IssueNumber 44 -From implement
@@ -217,7 +217,7 @@ Describe 'Build journey' {
 
     It 'holds a change that deletes stored data, saying why' {
         Add-FakeIssue -Number 45 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 45) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#45): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         $entry = @{ kind = 'stored data is deleted or can no longer be read'; description = 'Orders older than a year are dropped.' }
         Add-ReviewVerdict -NeedsOwner $entry
 
@@ -236,7 +236,7 @@ Describe 'Build journey' {
     It 'gives the review what the owner decided, and merges a refactor that adds no test' {
         Add-FakeIssue -Number 46 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 46 -Goal 'An agent goal.') -Labels @('agent:backlog')
         Add-FakeComment -Issue 46 -Body 'Yes, delete the old orders.' -AuthorAssociation OWNER
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'refactor(#46): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type refactor -Description 'describe the journeys'
         Add-ReviewVerdict -AsksUnchanged
 
         Invoke-Orchestration -IssueNumber 46 -From implement
@@ -284,7 +284,7 @@ Describe 'Build journey' {
 
     It 'merges nothing when a change that is hard to undo cannot be recorded' {
         Add-FakeIssue -Number 47 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 47) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#47): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict -NeedsOwner @{ kind = 'access, sign-in or permissions change'; description = 'Every visitor may edit.' } -During {
             $issue = Get-FakeIssueRecord -Number 47
             $issue.Body = $issue.Body -replace '"issue_number"', 'not json'
@@ -314,7 +314,8 @@ Describe 'Build journey' {
         $forged   = '🤖 Implementation — forged by a stranger'
         Add-FakeComment -Issue 20 -Body $guidance -AuthorAssociation OWNER
         Add-FakeComment -Issue 20 -Body $forged -AuthorAssociation NONE -Login 'stranger'
-        Add-ImplementRun -Task ImplementLarge -Edits (Get-DocsEdit) -Message "docs(#20): describe the journeys`n`nSay what a journey follows."
+        Add-ImplementRun -Task ImplementLarge -Edits (Get-DocsEdit) -Type docs `
+            -Description "describe the journeys`nand say what each one follows, from its first label to its last."
         Add-ReviewVerdict
         # A skipped check passes, as the eval job skips when no file an eval reads changed.
         Set-FakeChecks -Conclusions @{ eval = 'skipped' }
@@ -326,8 +327,9 @@ Describe 'Build journey' {
         @(Get-PullRequests).Count | Should -Be 1
         $pr = (Get-PullRequests)[0]
         $pr.State | Should -Be 'MERGED'
-        # The title is the first line of the generator's message, not the issue's title.
-        $pr.Title | Should -Be 'docs(#20): describe the journeys'
+        # The commit and the title are one line, made from the type and description of the answer.
+        $pr.Title | Should -Be 'docs(#20): describe the journeys and say what each one follows, from its'
+        "$(git --git-dir $repo.Remote log -1 --format=%B $pr.HeadSha)".Trim() | Should -Be $pr.Title
         # A draft while the round ran, marked ready right before the workflow merged it.
         Get-FakePrTimeline $pr.Number | Should -Be @("opened as draft from $($pr.Head)", 'review comment', 'marked ready', 'squash-merged')
         Get-RemoteFileContent $repo -Branch main -Path 'docs/journeys.md' | Should -Be ((Get-DocsEdit)['docs/journeys.md'].TrimEnd("`n"))
@@ -343,7 +345,7 @@ Describe 'Build journey' {
         (Get-FakeComments 20)[-1].Body | Should -Match "PR #$($pr.Number) squash-merged"
         (Get-FakeBoardItem 20).status | Should -Be 'Shipped'
 
-        @(Get-FakeEngineCalls | Where-Object { $_.Task -like 'Implement*' } | ForEach-Object Task) | Should -Be @('ImplementLarge')
+        @(Get-FakeEngineCalls | Where-Object { $_.Task -ne 'EngineCheck' } | ForEach-Object Task) | Should -Be @('ImplementLarge', 'Review')
         $review = @(Get-FakeEngineCalls -Task Review)[0].Prompt
         $review | Should -Match "OWNER COMMENTS[\s\S]*$([regex]::Escape($guidance))"
         $review | Should -Not -Match ([regex]::Escape($forged))
@@ -363,7 +365,7 @@ Describe 'Build journey' {
             [ordered]@{ item = 'the page is the first under docs/'; ending = 'note'; outcome = 'nothing reads the folder as a list' }
         )
         $shown = ($found | ForEach-Object { "- **$($_.ending)** — $($_.item): $($_.outcome)" }) -join "`n"
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#25): describe the journeys' `
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys' `
             -Implemented 'Described the journeys in docs/journeys.md' -IssuesDiscovered $found -FollowUps @($index)
         Add-ReviewVerdict
 
@@ -397,7 +399,7 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 40 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 40) -Labels @('agent:backlog')
         $fonts = @{ title = 'Set the journeys page in the brand fonts'; why = 'The page should use the brand fonts, and only the owner can supply the font files.'; waits_on_owner = $true }
         $index = @{ title = 'Link the journeys page from a docs index'; why = 'docs/ has no index page that links the new journeys page.'; waits_on_owner = $false }
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#40): describe the journeys' -FollowUps @($fonts, $index)
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys' -FollowUps @($fonts, $index)
         # The review names one of its own, and one of implement's in other letters.
         $date   = @{ title = 'Date the journeys page'; why = 'The page does not say when it was written.'; waits_on_owner = $false }
         $shared = @{ title = $fonts.title.ToUpper(); why = 'Seen by the review too.'; waits_on_owner = $true }
@@ -462,7 +464,7 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 41 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 41) -Labels @('agent:backlog')
         $follow = @{ title = 'Name the decision tables in the glossary'; why = 'The glossary names the journeys but not the decision tables.'; waits_on_owner = $false }
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue |') } `
-            -Message 'docs(#41): name the journeys in the glossary' -FollowUps @($follow)
+            -Type docs -Description 'name the journeys in the glossary' -FollowUps @($follow)
         $found = @{ title = 'Name the evals in the glossary'; why = 'The glossary does not name the evals.'; waits_on_owner = $false }
         # Implement's entry wins a shared title, and it waits on the owner when either says so.
         Add-ReviewVerdict -FollowUps $found, @{ title = $follow.title.ToUpper(); why = 'Seen by the review too.'; waits_on_owner = $true }
@@ -496,7 +498,7 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 42 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 42) -Labels @('agent:backlog')
         $edits = Get-DocsEdit
         $edits['ISSUES.md'] = "# Issues`n`nISSUE: Link the journeys page`nEND_ISSUE`n"
-        Add-ImplementRun -Edits $edits -Message 'docs(#42): describe the journeys'
+        Add-ImplementRun -Edits $edits -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 42 -From implement
@@ -517,7 +519,7 @@ Describe 'Build journey' {
             logic = 'The journey index'; module_map_row = 'contributor docs'; file = 'docs/journeys.md'
             reason = 'The README the placement named is the front door; an index of journeys does not belong there.'
         }
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#27): describe the journeys' -PlacementDeviations @($deviation)
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys' -PlacementDeviations @($deviation)
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 27 -From implement
@@ -541,7 +543,7 @@ Describe 'Build journey' {
         # The first run ends without an answer; the second gives a discovered item no ending.
         Add-EngineResult -Task ImplementSmall -Edits (Get-DocsEdit)
         Add-ImplementRun -Edits (Get-DocsEdit) -IssuesDiscovered @{ item = 'docs/ has no index'; outcome = 'a page is missing' }
-        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Message 'docs(#26): describe the journeys' `
+        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Type docs -Description 'describe the journeys' `
             -LeftUndone 'the index of docs/'
         Add-ReviewVerdict
 
@@ -571,7 +573,7 @@ Describe 'Build journey' {
     It 'retries an implement run that used its whole turn budget, and the next attempt goes on from the branch' {
         Add-FakeIssue -Number 28 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 28) -Labels @('agent:backlog')
         Add-EngineResult -Task ImplementSmall -Outcome max_turns -Edits (Get-DocsEdit)
-        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Message 'docs(#28): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 28 -From implement
@@ -588,7 +590,7 @@ Describe 'Build journey' {
 
     It 'ends the round at once when the review used its whole turn budget' {
         Add-FakeIssue -Number 29 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 29) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#29): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         Add-EngineResult -Task Review -Outcome max_turns
 
         Invoke-Orchestration -IssueNumber 29 -From implement
@@ -609,7 +611,7 @@ Describe 'Build journey' {
         $script:repo = Start-Journey -Name 'Build: verification fails, then passes' -Files (Get-JourneyFiles) -TestExit 1, 0
         Add-FakeIssue -Number 21 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 21) -Labels @('agent:backlog')
         Add-ImplementRun -Edits (Get-DocsEdit)
-        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Message 'docs(#21): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 21 -From implement
@@ -634,7 +636,7 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 22 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 22) -Labels @('agent:backlog')
         Set-FakeChecks -Conclusions @{ test = 'failure' } -Logs @{ test = "collected 12 items`nFAILED tests/app/test_main.py::test_greeting - AssertionError: no name`n1 failed, 11 passed" }
         foreach ($n in 1..$max) {
-            Add-ImplementRun -Edits (Get-DocsEdit -Line "Attempt ${n}: a journey follows an issue.") -Message "docs(#22): describe the journeys, take $n"
+            Add-ImplementRun -Edits (Get-DocsEdit -Line "Attempt ${n}: a journey follows an issue.") -Type docs -Description "describe the journeys, take $n"
             Add-ReviewVerdict
         }
 
@@ -666,7 +668,7 @@ Describe 'Build journey' {
         Set-FakeChecks -Conclusions @{ eval = 'failure' }
         $edit = Get-DocsEdit -Line 'A journey follows an issue.'
         # The retry builds the same change: nothing new to commit, nothing pushed.
-        Add-ImplementRun -Edits $edit -Message 'docs(#23): describe the journeys' -Implemented @('Changed docs/journeys.md')
+        Add-ImplementRun -Edits $edit -Type docs -Description 'describe the journeys' -Implemented @('Changed docs/journeys.md')
         Add-ReviewVerdict
         Add-ImplementRun -Edits $edit -Implemented @('Changed docs/journeys.md')
         Add-ReviewVerdict
@@ -690,7 +692,7 @@ Describe 'Build journey' {
         Set-FakeChecks -Conclusions @{ eval = 'failure' }
         Set-FakeRerun -Conclusions @{ eval = 'failure' }
         $edit = Get-DocsEdit -Line 'A journey follows an issue.'
-        Add-ImplementRun -Edits $edit -Message 'docs(#24): describe the journeys' -Implemented @('Changed docs/journeys.md')
+        Add-ImplementRun -Edits $edit -Type docs -Description 'describe the journeys' -Implemented @('Changed docs/journeys.md')
         Add-ReviewVerdict
         foreach ($n in 2..(Get-OrchestratorSetting -Name MaxRetries)) {
             Add-ImplementRun -Edits $edit -Implemented @('Changed docs/journeys.md')
@@ -710,7 +712,7 @@ Describe 'Build journey' {
         Set-FakeChecks -Conclusions @{ eval = 'failure' }
         Set-FakeRerun -Fail
         $edit = Get-DocsEdit -Line 'A journey follows an issue.'
-        Add-ImplementRun -Edits $edit -Message 'docs(#25): describe the journeys' -Implemented @('Changed docs/journeys.md')
+        Add-ImplementRun -Edits $edit -Type docs -Description 'describe the journeys' -Implemented @('Changed docs/journeys.md')
         Add-ReviewVerdict
         foreach ($n in 2..(Get-OrchestratorSetting -Name MaxRetries)) {
             Add-ImplementRun -Edits $edit -Implemented @('Changed docs/journeys.md')
@@ -731,7 +733,7 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 23 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 23) -Labels @('agent:backlog')
         Set-FakeChecks -Missing 'eval' -Conclusions @{ audit = $null; typecheck = 'neutral' }
         foreach ($n in 1..$max) {
-            Add-ImplementRun -Edits (Get-DocsEdit -Line "Attempt $n.") -Message "docs(#23): describe the journeys, take $n"
+            Add-ImplementRun -Edits (Get-DocsEdit -Line "Attempt $n.") -Type docs -Description "describe the journeys, take $n"
             Add-ReviewVerdict
         }
 
@@ -762,7 +764,7 @@ Describe 'Build journey' {
             'Makefile'                  = "all:`n"
             '.github/workflows/ci.yml'  = "name: ci`n"
             'docs/journeys.md'          = "# Journeys`n"
-        } -Message 'ci(#27): run the journeys in CI'
+        } -Type ci -Description 'run the journeys in CI'
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 27 -From implement
@@ -815,7 +817,7 @@ Describe 'Build journey' {
 
     It 'ends the round at once and names the files when the engine refuses an edit' {
         Add-FakeIssue -Number 24 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 24) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#24): describe the journeys' `
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys' `
             -RefusedEdits '.devcontainer/devcontainer.json', '.claude/settings.json'
 
         Invoke-Orchestration -IssueNumber 24 -From implement
@@ -835,6 +837,7 @@ Describe 'Build journey' {
         $branch.Count | Should -Be 1
         $refusal | Should -Match ([regex]::Escape("branch ``$($branch[0])``"))
         Get-RemoteFiles $repo -Branch $branch[0] | Should -Be @('docs/journeys.md')
+        Get-RemoteCommits $repo -Branch $branch[0] | Should -Be @('docs(#24): describe the journeys')
         Assert-JourneyClean
     }
 
@@ -947,7 +950,7 @@ Describe 'Build journey' {
         # estimate of 3 chooses the implement task (ImplementLargeFrom).
         Reset-JourneyBoardCache
         $task = if (3 -ge (Get-OrchestratorSetting -Name ImplementLargeFrom)) { 'ImplementLarge' } else { 'ImplementSmall' }
-        Add-ImplementRun -Task $task -Edits (Get-DocsEdit) -Message 'docs(#21): describe the journeys'
+        Add-ImplementRun -Task $task -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
         Set-FakeChecks -Conclusions @{ eval = 'skipped' }
 
@@ -973,7 +976,7 @@ Describe 'Build journey' {
         Set-JourneyUserBoard
         Add-FakeIssue -Number 23 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 23) -Labels @('agent:backlog')
         Add-FakeBoardItem -Issue 23 -Status 'Backlog'
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#23): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
         Set-FakeChecks -Conclusions @{ eval = 'skipped' }
         # An agent can write a git hook: the commit's one says whether it finds the board token.
@@ -1012,7 +1015,7 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 24 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 24) -Labels @('agent:backlog')
         Add-FakeBoardItem -Issue 24 -Status 'Backlog'
         & $Break
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#24): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
         Set-FakeChecks -Conclusions @{ eval = 'skipped' }
 
@@ -1037,7 +1040,7 @@ Describe 'Build journey' {
         Set-JourneyUserBoard
         $global:FakeGitHub.RefuseBoard = $true
         Add-FakeIssue -Number 25 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 25) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#25): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
         Set-FakeChecks -Conclusions @{ eval = 'skipped' }
 
@@ -1064,7 +1067,7 @@ Describe 'Build journey' {
         @(Get-FakeEngineCalls -Task Refine | Where-Object Label -eq 'Refine body')[0].Prompt | Should -Not -Match 'ASSIGN priority'
 
         $task = if (3 -ge (Get-OrchestratorSetting -Name ImplementLargeFrom)) { 'ImplementLarge' } else { 'ImplementSmall' }
-        Add-ImplementRun -Task $task -Edits (Get-DocsEdit) -Message 'docs(#22): describe the journeys'
+        Add-ImplementRun -Task $task -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
         Set-FakeChecks -Conclusions @{ eval = 'skipped' }
 
@@ -1109,18 +1112,22 @@ Describe 'Build journey' {
         Assert-JourneyClean
     }
 
-    It 'fails the attempt of an implement run whose closing note does not say whether the criteria were already met' {
+    It 'fails the attempt of an implement run whose closing note lacks <Field>' -ForEach @(
+        @{ Field = 'already_met'; Reason = 'is not a boolean' }
+        @{ Field = 'change_type'; Reason = 'is missing or blank' }
+    ) {
         Add-FakeIssue -Number 33 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 33) -Labels @('agent:backlog')
-        Add-EngineResult -Task ImplementSmall -Edits (Get-DocsEdit) `
-            -Answer @{ implemented = @('Described the journeys'); left_undone = @(); issues_discovered = @() }
-        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Message 'docs(#33): describe the journeys'
+        $answer = New-ClosingNote -Implemented 'Described the journeys'
+        $answer.Remove($Field)
+        Add-EngineResult -Task ImplementSmall -Edits (Get-DocsEdit) -Answer $answer
+        Add-ImplementRun -Edits (Get-DocsEdit -Line 'A journey follows one issue.') -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 33 -From implement
 
         Get-FakeStateLabel 33 | Should -Be 'agent:shipped' -Because (Get-JourneyStory 33)
         $max = Get-OrchestratorSetting -Name MaxRetries
-        (Get-FakeCommentHeadings 33) | Should -Contain "🤖🔁 Attempt 1/$max failed at **implement** — Implement produced no checked answer: 'already_met' is not a boolean"
+        (Get-FakeCommentHeadings 33) | Should -Contain "🤖🔁 Attempt 1/$max failed at **implement** — Implement produced no checked answer: '$Field' $Reason"
         Assert-JourneyClean
     }
 
@@ -1140,7 +1147,7 @@ Describe 'Build journey' {
             'certs/site.pem'             = "-----BEGIN CERTIFICATE-----`n"
             'certs/site.pfx'             = "binary`n"
             'config/old_secret.txt'      = $null   # a deletion is never held back
-        } -Message 'docs(#25): name the journeys in the glossary'
+        } -Type docs -Description 'name the journeys in the glossary'
         Add-ReviewVerdict
 
         Invoke-Orchestration -IssueNumber 25 -From implement
@@ -1227,7 +1234,7 @@ Describe 'Build journey' {
 
     It 'ends a round red before ship merges, with the label as it was, and no error comment, when the issue cannot be read after the review' {
         Add-FakeIssue -Number 37 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 37) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#37): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         # GitHub stops answering the issue read while the review runs, on every attempt.
         $script:labelAtFailure = $null
         Add-ReviewVerdict -During {
@@ -1249,7 +1256,7 @@ Describe 'Build journey' {
     It 'merges nothing when the changed files of a pull request that changes a file that waits cannot be read' {
         Add-FakeIssue -Number 38 -Title 'Name the journeys in the glossary' -Body (New-PlannedIssueBody -Number 38) -Labels @('agent:backlog')
         Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows '| Journey | A test that follows an issue |') } `
-            -Message 'docs(#38): name the journeys in the glossary'
+            -Type docs -Description 'name the journeys in the glossary'
         Add-ReviewVerdict
         # Only the names read: the review's read of the patch answers.
         Set-FakeGhFailure -Match '--paginate .*pulls/\d+/files' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
@@ -1267,7 +1274,7 @@ Describe 'Build journey' {
 
     It 'judges nothing when the patch of the pull request cannot be read' {
         Add-FakeIssue -Number 39 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 39) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#39): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         # Only the patch read: the names read answers.
         Set-FakeGhFailure -Match 'pr diff \d+' -Times 3 -Message 'gh: Bad Gateway (HTTP 502)'
 
@@ -1289,11 +1296,11 @@ Describe 'Build journey' {
         Add-FakeIssue -Number 26 -Title 'Describe the journeys in the docs' -Body (New-PlannedIssueBody -Number 26) -Labels @('agent:backlog')
         # The first attempt opens the PR; its CI fails.
         Set-FakeChecks -Conclusions @{ lint = 'failure' }
-        Add-ImplementRun -Edits (Get-DocsEdit) -Message 'docs(#26): describe the journeys'
+        Add-ImplementRun -Edits (Get-DocsEdit) -Type docs -Description 'describe the journeys'
         Add-ReviewVerdict
         # While the second attempt's agent runs, the owner merges the PR by hand, and the
         # workflow's pull_request-closed step reconciles the issue.
-        Add-ImplementRun -Edits (Get-DocsEdit -Line 'Take two.') -Message 'docs(#26): describe the journeys again' -During {
+        Add-ImplementRun -Edits (Get-DocsEdit -Line 'Take two.') -Type docs -Description 'describe the journeys again' -During {
             $closed = Complete-FakePullRequest -Number $global:FakeGitHub.PullRequests[0].Number -Merged -Ready
             Complete-HeldPR @closed
         }

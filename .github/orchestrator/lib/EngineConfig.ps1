@@ -83,7 +83,6 @@ $EngineConfig = @{
         ImplementLarge = 'complex'    # implement, estimate >= ImplementLargeFrom
         ImplementSmall = 'standard'   # implement, a smaller estimate or none
         Review         = 'complex'    # review
-        CommitMessage  = 'routine'    # the commit message
         EngineCheck    = 'routine'    # the check before a run that the engine answers
     }
 

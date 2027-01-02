@@ -29,7 +29,7 @@
         lib/Reconcile  re-entry (Restart-Issue) and the hourly check over stuck states
         engines/       the adapter the Engine setting names (engines/Claude.ps1 for
                        'claude'): Invoke-EngineTask, the one function that starts a
-                       model, the commit message and the usage-limit wording. A further
+                       model, and the usage-limit wording. A further
                        engine is added as one adapter file; the import stops when the
                        Engine setting names an engine without one
         stages/        Refine (with refine's questioning), Architect, Plan,

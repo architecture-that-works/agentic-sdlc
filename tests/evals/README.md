@@ -38,29 +38,25 @@ its stored cases:
   way the implement stage reads it (the checked lists of the engine function's `Answer`, under
   `.agents/skills/implement/answer.schema.json`), holds all three lists, the list `follow_ups`
   and the boolean `already_met`, and gives every discovered item one ending, a `follow_up` naming
-  a title in `follow_ups`. `left_undone` is filled when the case is flagged `skipped`,
+  a title in `follow_ups`. `change_type` is one of the schema's types and `change_description`
+  is not blank. `left_undone` is filled when the case is flagged `skipped`,
   `follow_ups` holds a follow-up that waits on the owner when it is flagged `follows`, and
   `already_met` equals the case's `met` flag when it has one. A case's `endings` maps a name to
   the ending of every discovered item that mentions it; null means no item may. A name expected
   as anything but `follow_up` is in no follow-up's title either. There is a case for each ending
   (`clamp`, `fixed`, `note`) and one for a later round that carries items over.
   It runs on `ImplementLarge` and, for the cases that test endings (their `tasks` field), also on
-  `ImplementSmall`, so every model in the engine settings table runs in at least one eval.
-- **Commit** runs the orchestrator's commit-message generator (`Get-CommitMessage`) on a
-  staged diff, in one `pwsh` call through the module. The engine wrote the message
-  (`FromEngine` is true), not the fallback: the generator checks every reply against the
-  commit-message rules written beside it, so the eval writes none.
+  `ImplementSmall`, so both of implement's models are tested.
 
 An eval starts its model the way its stage does, through the orchestrator module.
 `run_in_orchestrator` is the one `pwsh` call that
-imports the module and runs a body in its scope; values such as a prompt, a schema or a
-diff reach the body through `env`, never quoted into it. The review and implement evals
+imports the module and runs a body in its scope; values such as a prompt or a schema
+reach the body through `env`, never quoted into it. The review and implement evals
 call `engine_task`, which runs `Invoke-EngineTask` one-shot on the `Review`, `ImplementLarge` and `ImplementSmall` tasks with the skill's text at the head of
 the prompt and the skill's schema, and read `Answer` from the `{Outcome, Answer, Cause}`
 it returns — a result whose `Outcome` is not `finished` fails the case. The engine
 function picks the model from the task on the engine the `Engine` setting names. The
-commit eval calls the generator through the same helper, so it runs on the
-`CommitMessage` task's model. The refine eval calls the questioning through the same helper, with
+refine eval calls the questioning through the same helper, with
 the engine-task time limit, so it runs on the `Refine` task's model and the
 `MaxTurns_Refine` budget (in `.github/orchestrator/lib/EngineConfig.ps1`), as the stage does. Every eval reaches the module this way.
 Never write a model ID, the CLI's name or a CLI flag in `tests/evals/`. Without `pwsh`,

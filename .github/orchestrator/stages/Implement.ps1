@@ -15,7 +15,7 @@
     Phase 1 Develop -- the engine implements every requirement; verifies with
                        the full test command (.github/orchestrator/test.ps1),
                        which decides itself whether Pester runs.
-    Phase 2 PR      -- commits (engine-generated message), pushes, opens the PR or
+    Phase 2 PR      -- commits (the message is made from the answer), pushes, opens the PR or
                        rewrites its description, from the pull request template.
 
     Invoke-Implement opens with a thin readiness re-check (belt-and-suspenders):
@@ -126,10 +126,11 @@ function Format-ChangedFiles {
 # existing code already meets every acceptance criterion (#516) — and FollowUps, the
 # follow-up issues it proposes (#536), each { title, why, waits_on_owner }; the
 # orchestrator opens them after the merge, or after the issue is closed as already
-# implemented; the agent never does. The fields are
+# implemented; the agent never does — and ChangeType and ChangeDescription, which make
+# the commit message (Format-CommitMessage). The fields are
 # described in .agents/skills/implement/answer.schema.json. Throws when the answer
-# lacks a list, the flag or a well-formed follow-up, or holds a discovered item without
-# one ending or whose `follow_up` names no proposed follow-up, so nothing is recorded as
+# lacks a list, the flag, the change's type or description or a well-formed follow-up, or
+# holds a discovered item without one ending or whose `follow_up` names no proposed follow-up, so nothing is recorded as
 # `none` — or as met — that the agent did not say, and no fault is only written down.
 function Get-ClosingNote {
     param($Answer)
@@ -202,6 +203,11 @@ function Get-ClosingNote {
         $deviations = @($value | Where-Object { $null -ne $_ })
     }
     $note['PlacementDeviations'] = $deviations
+    $texts = [ordered]@{ ChangeType = 'change_type'; ChangeDescription = 'change_description' }
+    foreach ($key in $texts.Keys) {
+        $note[$key] = "$(& $get $Answer $texts[$key])".Trim()
+        if (-not $note[$key]) { throw "Implement produced no checked answer: '$($texts[$key])' is missing or blank" }
+    }
     return $note
 }
 
@@ -354,6 +360,7 @@ ${ConflictInstructions}INSTRUCTIONS:
    § What you discover, and carry over what is still true of the last closing note recorded in
    ``attempts`` in the issue's AGENT-STATE block, as that section says. Set ``already_met`` true only when existing code already
    meets every acceptance criterion, so no change was needed, as the schema describes.
+   ``change_type`` and ``change_description`` become the commit message and the pull request's title.
 9. Never open, label or edit a GitHub issue, and never edit ``ISSUES.md``. Each follow-up issue
    the work needs goes only in ``follow_ups`` — its title, why it is needed, and whether it waits
    on the owner. The orchestrator opens them after the pull request merges, or after the issue is
@@ -473,6 +480,8 @@ function Invoke-Develop {
             IssuesDiscovered = $note.IssuesDiscovered
             PlacementDeviations = $note.PlacementDeviations
             AlreadyMet       = $note.AlreadyMet
+            ChangeType       = $note.ChangeType
+            ChangeDescription = $note.ChangeDescription
             FollowUps        = $note.FollowUps
             PhaseOneCommands = @()
             AgentsMdRead     = $proc.agentsMdRead
@@ -521,6 +530,8 @@ function Invoke-Develop {
         IssuesDiscovered = $note.IssuesDiscovered
         PlacementDeviations = $note.PlacementDeviations
         AlreadyMet       = $note.AlreadyMet
+        ChangeType       = $note.ChangeType
+        ChangeDescription = $note.ChangeDescription
         FollowUps        = $note.FollowUps
         PhaseOneCommands = $phaseOneCommands
         AgentsMdRead     = $proc.agentsMdRead
@@ -591,12 +602,36 @@ function Get-PRAction {
     return 'create'
 }
 
+# The limit of the commit message's one line. It is a new pull request's title too, and a
+# squash merge puts it on the default branch with " (#<pr>)" behind it.
+$CommitFirstLineLimit = 72
+$CommitTrailerPattern = '(?i)^\s*(Co-Authored-By|Signed-off-by)\s*:'
+
+# Decision: the commit message `<Type>(#<Number>): <Description>` — one line within the limit,
+# cut at a word, without trailer lines, markdown fences or a final period. A description with
+# no text left names the issue.
+function Format-CommitMessage {
+    param(
+        [Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Type,
+        [AllowEmptyString()][string]$Description
+    )
+    $prefix = "${Type}(#${Number}): "
+    $room   = $CommitFirstLineLimit - $prefix.Length
+    $lines  = @($Description -split '\r?\n' | Where-Object { $_ -notmatch $CommitTrailerPattern }) -replace '^\s*```[\w+#.-]*\s*$'
+    $text   = ($lines -join ' ' -replace '```' -replace '\s+', ' ').Trim().TrimEnd('.', ' ')
+    if ($text.Length -gt $room) {
+        $last = $text.LastIndexOf(' ', $room)
+        $text = $text.Substring(0, ($last -gt 0 ? $last : $room)).TrimEnd('.', ' ')
+    }
+    if (-not $text) { $text = "implement issue #$Number" }
+    return "$prefix$text"
+}
+
 function Invoke-CommitAndPR {
     # -NoPR commits and pushes only (#346): a round the engine's refusal ended keeps
     # the rest of its work on the branch for the owner, without a PR or a review.
-    # -FallbackMessage writes the commit with the fallback message (Get-CommitFallback)
-    # and starts no model: the save of a build that outlasted its sign-in runs in a step
-    # with no model token (#665).
+    # -ChangeType and -ChangeDescription come from the round's checked answer. The save of a
+    # build that outlasted its sign-in (#665) has none: `feat` and the issue's title stand in.
     #
     # The PR description is filled from the pull request template (#375) with the
     # round's facts: the closing note's three lists, its placement deviations and every command run — those
@@ -604,7 +639,8 @@ function Invoke-CommitAndPR {
     # checked before anything is staged, so a broken one stops the round before any
     # commit or push; it is filled after the push, so Validation lists the push too.
     param(
-        [int]$Number, [string]$Title, [string]$Branch, [switch]$NoPR, [switch]$FallbackMessage,
+        [int]$Number, [string]$Title, [string]$Branch, [switch]$NoPR,
+        [string]$ChangeType = '', [string]$ChangeDescription = '',
         [string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [object[]]$IssuesDiscovered = @(),
         [array]$PlacementDeviations = @(), [array]$PriorCommands = @()
     )
@@ -687,14 +723,10 @@ function Invoke-CommitAndPR {
         Add-Comment -Number $Number -Body ("🤖 Secrets Denylist`n`n" + ($lines -join "`n"))
     }
 
-    # The pull request's title is the first line of the message written for the commit
-    # it is opened on (#417); without a new commit of this round, the fallback's.
-    $prTitle = $null
+    # One line for the commit and for a new pull request's title (#417).
+    $message = if ($ChangeType -and $ChangeDescription) { Format-CommitMessage -Number $Number -Type $ChangeType -Description $ChangeDescription }
+               else { Format-CommitMessage -Number $Number -Type 'feat' -Description $Title }
     if (Test-StagedChange -Staged (git diff --cached --name-only 2>&1)) {
-        $diff    = git diff --staged 2>&1 | Out-String
-        $message = if ($FallbackMessage) { Get-CommitFallback -Number $Number -Title $Title }
-                   else { (Get-CommitMessage -Diff $diff -Number $Number -Title $Title).Message }
-        $prTitle = @($message -split '\r?\n')[0]
         $msgFile = New-TemporaryFile
         try {
             $message | Out-File $msgFile.FullName -Encoding utf8
@@ -723,7 +755,6 @@ function Invoke-CommitAndPR {
         }
 
         Write-Log "  ✅ No new changes this run — prior commits on branch. Proceeding to PR." -Color Green
-        $prTitle = @((Get-CommitFallback -Number $Number -Title $Title) -split '\r?\n')[0]
     }
 
     # Capture stderr so any push rejection (workflow scope, branch protection,
@@ -773,7 +804,7 @@ function Invoke-CommitAndPR {
             # the PR before the workflow releases it (ship marks it ready). A repository
             # without drafts refuses --draft; only then is it opened ready.
             Assert-NotShipped -IssueNumber $Number
-            $createArgs = @('pr', 'create', '--title', $prTitle, '--body-file', $tmp.FullName, '--head', $Branch)
+            $createArgs = @('pr', 'create', '--title', $message, '--body-file', $tmp.FullName, '--head', $Branch)
             $createOut  = gh @createArgs --draft 2>&1 | Out-String
             if ($LASTEXITCODE -ne 0 -and (Test-DraftUnsupported -Output $createOut)) {
                 Write-Log "  ⚠️ This repository does not support draft pull requests — opening the PR ready for review." -Color Yellow
@@ -847,7 +878,7 @@ function Get-UnsavedWork {
 # Saves the work of issue -IssueNumber's build that outlasted its sign-in: checks out the
 # issue's local feature branch with plain git (New-FeatureBranch would stash the work
 # away again), restores the branch-switch stash, then commits and pushes through
-# Invoke-CommitAndPR -NoPR -FallbackMessage — the formatter, the ISSUES.md revert, the
+# Invoke-CommitAndPR -NoPR — the formatter, the ISSUES.md revert, the
 # secrets denylist and the shipped guard all apply, no pull request is opened and no model
 # starts. git pushes with -Token, the second sign-in, over the credential actions/checkout
 # stored. Returns { Pushed; Branch; Commit }. A step that fails throws, naming it, with
@@ -868,7 +899,7 @@ function Save-OutlastedRound {
             if ($LASTEXITCODE -ne 0) { throw "git stash pop of $($work.Stash) on $($work.Branch) failed:`n$($out.Trim())" }
         }
         Write-Log "  Saving the work of #$IssueNumber's build on $($work.Branch) (stash: $(if ($work.Stash) { $work.Stash } else { 'none' }); $($work.Ahead) local commit(s))." -Color Yellow
-        $result = Invoke-CommitAndPR -Number $IssueNumber -Title $title -Branch $work.Branch -NoPR -FallbackMessage
+        $result = Invoke-CommitAndPR -Number $IssueNumber -Title $title -Branch $work.Branch -NoPR
         $commit = "$(git rev-parse --short HEAD 2>$null)".Trim()
         return [pscustomobject]@{ Pushed = [bool]$result.Pushed; Branch = $work.Branch; Commit = $commit }
     } finally {
@@ -1070,7 +1101,8 @@ function Invoke-Implement {
             $pushNote = ''
             $commitCmds = @()
             try {
-                $commitResult = Invoke-CommitAndPR -Number $IssueNumber -Title $meta.title -Branch $branch -NoPR
+                $commitResult = Invoke-CommitAndPR -Number $IssueNumber -Title $meta.title -Branch $branch -NoPR `
+                    -ChangeType $devResult.ChangeType -ChangeDescription $devResult.ChangeDescription
                 $commitCmds   = @($commitResult.Commands)
                 if (-not $commitResult.Pushed) { $pushNote = "The attempt changed nothing else, so nothing was pushed." }
             } catch {
@@ -1105,6 +1137,7 @@ function Invoke-Implement {
         }
 
         $commitResult = Invoke-CommitAndPR -Number $IssueNumber -Title $meta.title -Branch $branch `
+            -ChangeType $devResult.ChangeType -ChangeDescription $devResult.ChangeDescription `
             -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
             -IssuesDiscovered $devResult.IssuesDiscovered -PlacementDeviations @($devResult.PlacementDeviations) `
             -PriorCommands @($devResult.PhaseOneCommands)

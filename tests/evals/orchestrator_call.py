@@ -1,8 +1,7 @@
 """The one pwsh call from an eval into the orchestrator module.
 
 An eval starts its model the way its stage does: through the module — the engine
-function `Invoke-EngineTask`, or a function that calls it such as the commit-message
-generator. The model comes from the task's name inside the module, so no CLI name, flag
+function `Invoke-EngineTask`, or a function that calls it such as refine's questioning. The model comes from the task's name inside the module, so no CLI name, flag
 or model is written in `tests/evals/`.
 """
 
@@ -51,7 +50,7 @@ def run_in_orchestrator(
 ) -> dict:
     """Runs `body` inside the orchestrator module in one pwsh call; its last JSON line.
 
-    `env` is added to the call's environment — how a value such as a diff reaches the
+    `env` is added to the call's environment — how a value such as a prompt reaches the
     body without being quoted into it. Raises RuntimeError rather than fall back: an
     eval that cannot read the orchestrator must fail, not skip.
     """

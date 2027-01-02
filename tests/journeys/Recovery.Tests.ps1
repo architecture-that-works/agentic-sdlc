@@ -818,7 +818,7 @@ Describe 'Recovery journey' {
 
     It 'pauses an implement round whose review stopped while the allowance was spent' {
         Add-FakeIssue -Number 73 -Title 'Describe the decisions' -Body (New-PlannedIssueBody -Number 73) -Labels @('agent:backlog')
-        Add-ImplementRun -Edits @{ 'docs/decisions.md' = "# Decisions`n" } -Message 'docs(#73): describe the decisions'
+        Add-ImplementRun -Edits @{ 'docs/decisions.md' = "# Decisions`n" } -Type docs -Description 'describe the decisions'
         Add-EngineResult -Task Review -Outcome usage_limit
 
         Invoke-Orchestration -IssueNumber 73 -From implement

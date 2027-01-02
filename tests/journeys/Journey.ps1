@@ -438,8 +438,7 @@ function Get-GlossaryText {
 # and -IssuesDiscovered (each @{ item; ending; outcome }), the three lists of the closing
 # note (one item naming the edited files, and two empty lists, unless given), and -AlreadyMet, its flag. An empty
 # -Edits is a run that changes nothing: it only runs a test, and -Implemented is empty
-# unless given. -Message scripts the commit message the run's commit asks for; leave it
-# out when the run commits nothing.
+# unless given. -Type and -Description are the change the note names, for the commit message.
 # -RefusedEdits and -During go to the fake engine as they are (tests/fakes/Engine.ps1).
 # -Task is the implement task the run is scripted for (ImplementSmall unless the estimate
 # makes it ImplementLarge).
@@ -447,7 +446,8 @@ function Add-ImplementRun {
     param(
         [Parameter(Mandatory)][AllowEmptyCollection()][hashtable]$Edits,
         [ValidateSet('ImplementSmall', 'ImplementLarge')][string]$Task = 'ImplementSmall',
-        [string]$Message = '',
+        [string]$Type = 'docs',
+        [string]$Description = 'describe the change',
         [string[]]$RefusedEdits = @(),
         [scriptblock]$During = $null,
         [string[]]$Implemented = @(),
@@ -469,21 +469,22 @@ function Add-ImplementRun {
     }
     Add-EngineResult -Task $Task -Edits $Edits -ToolCalls $calls -RefusedEdits $RefusedEdits -During $During `
         -Answer (New-ClosingNote -Implemented $Implemented -LeftUndone $LeftUndone -IssuesDiscovered $IssuesDiscovered `
-            -FollowUps $FollowUps -PlacementDeviations $PlacementDeviations -AlreadyMet:$AlreadyMet)
-    if ($Message) { Add-EngineResult -Task CommitMessage -Reply $Message }
+            -FollowUps $FollowUps -PlacementDeviations $PlacementDeviations -AlreadyMet:$AlreadyMet -Type $Type -Description $Description)
 }
 
 # The implement task's checked answer: the closing note's three lists (a discovered item is
 # @{ item; ending; outcome }), its follow-ups
-# (each @{ title; why; waits_on_owner }) and its already_met flag, as the engine returns
-# it for .agents/skills/implement/answer.schema.json; with -PlacementDeviations, the
+# (each @{ title; why; waits_on_owner }), its already_met flag and the change's type and
+# description, as the engine returns it for .agents/skills/implement/answer.schema.json; with -PlacementDeviations, the
 # optional placement_deviations list (left out otherwise).
 function New-ClosingNote {
     param([string[]]$Implemented = @(), [string[]]$LeftUndone = @(), [object[]]$IssuesDiscovered = @(),
-        [object[]]$FollowUps = @(), [object[]]$PlacementDeviations = $null, [switch]$AlreadyMet)
+        [object[]]$FollowUps = @(), [object[]]$PlacementDeviations = $null, [switch]$AlreadyMet,
+        [string]$Type = 'docs', [string]$Description = 'describe the change')
     $note = @{
         implemented = @($Implemented); left_undone = @($LeftUndone); issues_discovered = @($IssuesDiscovered)
         follow_ups  = @($FollowUps); already_met = [bool]$AlreadyMet
+        change_type = $Type; change_description = $Description
     }
     if ($null -ne $PlacementDeviations) { $note['placement_deviations'] = @($PlacementDeviations) }
     return $note
@@ -494,7 +495,7 @@ function New-ClosingNote {
 function Invoke-BuildRound {
     param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][hashtable]$Edits, [string]$Title = 'Describe the decisions')
     Add-FakeIssue -Number $Number -Title $Title -Body (New-PlannedIssueBody -Number $Number) -Labels @('agent:backlog')
-    Add-ImplementRun -Edits $Edits -Message "docs(#$Number): $($Title.ToLower())"
+    Add-ImplementRun -Edits $Edits -Description $Title.ToLower()
     Add-ReviewVerdict
     Invoke-Orchestration -IssueNumber $Number -From implement
     return @($global:FakeGitHub.PullRequests | Where-Object { $_.Head -like "feature/$Number-*" })[0]
@@ -528,7 +529,7 @@ function Add-ReviewVerdict {
 function New-HeldIssue {
     param([Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string]$Title, [Parameter(Mandatory)][string]$Row)
     Add-FakeIssue -Number $Number -Title $Title -Body (New-PlannedIssueBody -Number $Number) -Labels @('agent:backlog')
-    Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $Row) } -Message "docs(#$Number): $($Title.ToLower())"
+    Add-ImplementRun -Edits @{ 'CONTEXT.md' = (Get-GlossaryText -Rows $Row) } -Description $Title.ToLower()
     Add-ReviewVerdict
     Invoke-Orchestration -IssueNumber $Number -From implement
     $label = Get-FakeStateLabel $Number

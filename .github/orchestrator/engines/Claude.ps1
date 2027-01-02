@@ -5,9 +5,8 @@
     Invoke-EngineTask is the only function in the orchestrator that starts a model:
     every stage calls it with a task name and a prompt, never with a model or a CLI
     flag. It builds the CLI's arguments, reads its event stream and returns one
-    engine-neutral object (see below). The commit-message generator and the
-    usage-limit wording — the words and the reset time — also live here, since both
-    are about this engine.
+    engine-neutral object (see below). The usage-limit wording — the words and the reset
+    time — also lives here, since it is about this engine.
 
     A further engine adds its own adapter in engines/ with the same functions; the
     module loads the adapter the Engine setting names (Orchestrator.psm1).
@@ -65,8 +64,7 @@ function Format-ToolLine {
 
 # The CLI prints a workspace-trust warning to stderr when .claude/settings.json
 # carries permissions.allow entries on an untrusted runner. Captured via 2>&1 it
-# leaks into the output — and as the first line of a commit message it once became
-# the squash-merge title on main. These known non-content lines are dropped; real
+# leaks into the output. These known non-content lines are dropped; real
 # errors are kept. Pure.
 function Test-EngineNoiseLine {
     param([string]$Line)
@@ -432,168 +430,4 @@ function Invoke-EngineTask {
 
     return Invoke-EngineCall -Prompt $Prompt -CliArgs $cli.Args -OnToolCall $OnToolCall `
         -Label $Label -MaxTurns $MaxTurns -SchemaAsked ([bool]$Schema)
-}
-
-# ── Commit message ────────────────────────────────────────────────────────────
-#
-# The rules of a commit message, written once (#417). The generator's prompt states
-# them, every reply is checked against them, and the fallback meets them too. A pull
-# request's title is the first line of the message, and a squash merge puts it on the
-# default branch with " (#<pr>)" behind it; the limit is on the title.
-#   Name   what a broken rule is called in a log
-#   Text   the rule as the prompt states it; {0} is the caller's issue number
-#   Broken { param($FirstLine, $Message, $Number) } — $true when the rule is broken
-$CommitMessageTypes   = @('feat', 'fix', 'refactor', 'test', 'docs', 'chore', 'perf', 'ci', 'build', 'revert')
-$CommitFirstLineLimit = 72
-$CommitTrailerPattern = '(?im)^\s*(Co-Authored-By|Signed-off-by)\s*:'
-$CommitMessageRules   = @(
-    @{ Name = 'format'
-       Text = "The first line is ``<type>(#{0}): <description>`` — <type> is one of $($CommitMessageTypes -join ', '); the scope is the issue number #{0}; the description is in the imperative mood."
-       Broken = { param($FirstLine, $Message, $Number) $FirstLine -cnotmatch "^($($CommitMessageTypes -join '|'))\(#$Number\): \S" } }
-    @{ Name = 'length'
-       Text = "The whole first line is at most $CommitFirstLineLimit characters."
-       Broken = { param($FirstLine, $Message, $Number) $FirstLine.Length -gt $CommitFirstLineLimit } }
-    @{ Name = 'period'
-       Text = 'The first line does not end with a period.'
-       Broken = { param($FirstLine, $Message, $Number) $FirstLine.EndsWith('.') } }
-    @{ Name = 'fence'
-       Text = 'The message holds no markdown fence (```) — it is the message alone, with no explanation around it.'
-       Broken = { param($FirstLine, $Message, $Number) $Message.Contains('```') } }
-    @{ Name = 'trailer'
-       Text = 'The message holds no Co-Authored-By or Signed-off-by trailer.'
-       Broken = { param($FirstLine, $Message, $Number) $Message -match $CommitTrailerPattern } }
-)
-
-# Pure: the first rule -Message breaks, as { Name; Text } with the number filled in,
-# or $null when it meets every rule.
-function Get-CommitRuleBroken {
-    param([AllowEmptyString()][string]$Message, [Parameter(Mandatory)][int]$Number)
-    $first = @("$Message" -split '\r?\n')[0]
-    foreach ($rule in $CommitMessageRules) {
-        if (& $rule.Broken $first "$Message" $Number) {
-            return [pscustomobject]@{ Name = $rule.Name; Text = ($rule.Text -f $Number) }
-        }
-    }
-    return $null
-}
-
-# Pure: -Message without its Co-Authored-By and Signed-off-by lines, trimmed.
-function Remove-CommitTrailers {
-    param([AllowEmptyString()][string]$Message)
-    $lines = @("$Message" -split '\r?\n' | Where-Object { $_ -notmatch $CommitTrailerPattern })
-    return ($lines -join "`n").Trim()
-}
-
-# Pure: the message used when the engine gives none — `feat(#<Number>): <Title>`,
-# the title cut at the last word boundary that keeps the line within the limit, with
-# trailing spaces and periods removed. It meets every rule.
-function Get-CommitFallback {
-    param([Parameter(Mandatory)][int]$Number, [AllowEmptyString()][string]$Title)
-    $prefix = "feat(#${Number}): "
-    $room   = $CommitFirstLineLimit - $prefix.Length
-    $text   = (("$Title" -replace '```', '') -replace '\s+', ' ').Trim().TrimEnd('.', ' ')
-    if ($text.Length -gt $room) {
-        $cut  = $text.Substring(0, $room + 1)
-        $last = $cut.LastIndexOf(' ')
-        $text = if ($last -gt 0) { $cut.Substring(0, $last) } else { $text.Substring(0, $room) }
-        $text = $text.TrimEnd('.', ' ')
-    }
-    if (-not $text) { $text = "implement issue #$Number" }
-    return "$prefix$text"
-}
-
-# Pure: the first prompt of the commit-message generator, stating every rule.
-function Get-CommitPrompt {
-    param([AllowEmptyString()][string]$Diff, [Parameter(Mandatory)][int]$Number)
-
-    $rules = ($CommitMessageRules | ForEach-Object { "- $($_.Text -f $Number)" }) -join "`n"
-    return @"
-Generate a conventional commit message for the following staged diff of issue #$Number.
-
-Rules:
-$rules
-- Add a blank line + body only if the change is complex or non-obvious.
-- Return ONLY the commit message.
-
-DIFF:
-$Diff
-"@
-}
-
-# Pure: the prompt that asks again — -Prompt, the -Broken rule ({ Name; Text }) and
-# the -Message that broke it.
-function Get-CommitReask {
-    param([string]$Prompt, [Parameter(Mandatory)]$Broken, [string]$Message)
-    return @"
-$Prompt
-
-Your previous reply broke this rule: $($Broken.Text)
-Your previous reply was:
-$Message
-
-Write the commit message again, meeting every rule.
-"@
-}
-
-# Pure: the verdict on one engine reply. -Reply is { Outcome; Reply; Number; Round;
-# Prompt; Title }. Returns { Name; Message; Broken; NextAsk; Fallback }:
-#   Name 'none'      the engine gave no message
-#        'accepted'  Message meets every rule
-#        'broken'    Message breaks the rule Broken; NextAsk asks again
-# Fallback is the message to use when the engine's replies are spent.
-function Get-CommitReplyVerdict {
-    param([Parameter(Mandatory)]$Reply)
-
-    $verdict = @{
-        Name = 'none'; Message = $null; Broken = $null; NextAsk = $null
-        Fallback = (Get-CommitFallback -Number $Reply.Number -Title $Reply.Title)
-    }
-    if ($Reply.Outcome -ne 'finished' -or -not "$($Reply.Reply)".Trim()) { return [pscustomobject]$verdict }
-
-    $verdict.Message = Remove-CommitTrailers -Message $Reply.Reply
-    $verdict.Broken  = Get-CommitRuleBroken -Message $verdict.Message -Number $Reply.Number
-    if (-not $verdict.Broken) {
-        $verdict.Name = 'accepted'
-        return [pscustomobject]$verdict
-    }
-    $verdict.Name    = 'broken'
-    $verdict.NextAsk = Get-CommitReask -Prompt $Reply.Prompt -Broken $verdict.Broken -Message $verdict.Message
-    return [pscustomobject]$verdict
-}
-
-# Edge: asks the engine for the message up to twice, as Get-CommitReplyVerdict says.
-function Invoke-CommitRounds {
-    param([string]$Prompt, [int]$Number, [AllowEmptyString()][string]$Title)
-
-    $ask = $Prompt
-    for ($round = 1; $round -le 2; $round++) {
-        $run = Invoke-EngineTask -Task 'CommitMessage' -Prompt $ask -Label 'Commit message'
-        $verdict = Get-CommitReplyVerdict -Reply ([pscustomobject]@{
-            Outcome = $run.Outcome; Reply = $run.Reply; Number = $Number; Round = $round; Prompt = $Prompt; Title = $Title
-        })
-        if ($verdict.Name -eq 'none') {
-            Write-Log "  Engine gave no commit message — using the issue title fallback." -Color Yellow
-            break
-        }
-        if ($verdict.Name -eq 'accepted') {
-            Write-Log "  Commit message via the engine." -Color DarkGray
-            return [pscustomobject]@{ Message = $verdict.Message; FromEngine = $true }
-        }
-        Write-Log "  Commit message breaks the rule '$($verdict.Broken.Name)' (reply $round of 2)." -Color Yellow
-        $ask = $verdict.NextAsk
-    }
-    return [pscustomobject]@{ Message = $verdict.Fallback; FromEngine = $false }
-}
-
-# Commit message — the engine first, checked against the rules; asked once more,
-# naming the broken rule, when a reply breaks one; the fallback otherwise.
-# Returns { Message; FromEngine } — FromEngine says whether the engine wrote it.
-# An edge: Get-CommitPrompt's text goes to Invoke-CommitRounds.
-function Get-CommitMessage {
-    param(
-        [AllowEmptyString()][string]$Diff,
-        [Parameter(Mandatory)][int]$Number,
-        [Parameter(Mandatory)][AllowEmptyString()][string]$Title
-    )
-    return Invoke-CommitRounds -Prompt (Get-CommitPrompt -Diff $Diff -Number $Number) -Number $Number -Title $Title
 }
