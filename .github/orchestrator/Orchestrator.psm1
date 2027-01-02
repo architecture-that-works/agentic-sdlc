@@ -91,7 +91,6 @@ function Get-AttemptStart {
     }
 }
 
-# -SpentBody and -SpentLog are the path's own texts for a spent budget, each given the new attempt count.
 function Complete-FailedAttempt {
     param([int]$IssueNumber, [string]$Stage, $Ended, [int]$Attempt, [int]$Max, [scriptblock]$SpentBody, [scriptblock]$SpentLog)
     # Read before this attempt is recorded. A failure before the agent ran that repeats the last one would only repeat again (#565).
@@ -186,7 +185,6 @@ function Get-AnswerCheckVerdict {
     return 'answered'
 }
 
-# Returns whether the run goes on to refine, architect and plan.
 function Resolve-OwnerReply {
     param([int]$IssueNumber, $State)
     if (-not (Test-WaitsOnDecisions -State $State)) { return $true }
@@ -217,7 +215,6 @@ function Resolve-OwnerReply {
     return $verdict -eq 'answered'
 }
 
-# Returns how plan ended, or $null when the round ended before that.
 function Invoke-PlanningStages {
     param([int]$IssueNumber, $State, [hashtable]$Run)
     $MaxRetries = $OrchestratorConfig.MaxRetries
@@ -254,7 +251,6 @@ function Invoke-PlanningStages {
     }
 }
 
-# Returns whether nothing waits on the owner.
 function Complete-Planning {
     param([int]$IssueNumber, $Planned)
     Reset-AttemptCount -IssueNumber $IssueNumber
