@@ -64,6 +64,7 @@ Describe 'Decision: check-token-scope' {
            Line = "template-update.yml: 'GH_BOARD_TOKEN' at line 9 is outside the env of a run step" }
         @{ Case = 'a comment naming the private key and GH_TOKEN''s secret'; Exit = 0; Shape = 'token'
            Env = "  # GH_APP_PRIVATE_KEY and secrets.GH_TOKEN are named in a comment only`n  LOG: info`n" }
+        @{ Case = 'a valid orchestrator.yml in a repository without Git'; Exit = 0; Shape = 'install,checkout'; NoGit = $true }
     ) {
         $steps = @($Shape -split ',' | ForEach-Object {
             switch ($_) {
@@ -90,7 +91,7 @@ Describe 'Decision: check-token-scope' {
             $files['.github/workflows/template-update.yml'] = "name: update`non: push`njobs:`n  update:`n    runs-on: ubuntu-latest`n    steps:`n" +
                 $(if ($Update -eq 'board') { $script:Board } else { $script:StoredToken })
         }
-        $script:root = New-CheckRepo -Check $script:Check -Files $files
+        $script:root = New-CheckRepo -Check $script:Check -Files $files -NoGit:([bool]$NoGit)
 
         $run = Invoke-CheckScript -Root $script:root -Check $script:Check
 
