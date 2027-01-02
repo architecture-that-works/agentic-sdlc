@@ -651,7 +651,8 @@ function Invoke-ShipBranchUpdate {
     if ($update.Merged) {
         $state = Get-IssueState -IssueNumber $IssueNumber
         if (Test-ApprovalRecorded -State $state -PRNumber $PRNumber -Sha $before) {
-            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $sha -Now (Get-Date) -NeedsOwner @(Get-ApprovalNeedsOwner -State $state -PRNumber $PRNumber))
+            Set-PlanningState -IssueNumber $IssueNumber -State (New-ApprovalRecordState -State $state -PRNumber $PRNumber -Sha $sha -Now (Get-Date) `
+                -NeedsOwner @(Get-ApprovalNeedsOwner -State $state -PRNumber $PRNumber) -FollowUps @(Get-ApprovalFollowUps -State $state -PRNumber $PRNumber))
         }
     }
     return $sha
@@ -874,7 +875,7 @@ function Invoke-OutlastedShip {
 # ── After the merge ───────────────────────────────────────────────────────────
 # Shared by the orchestrator's own merge and the owner's merge of a held PR: the issue
 # reaches agent:shipped and gets its signal comment, then the follow-ups its last
-# implement attempt proposed are opened (Open-FollowUps, #536) — so a PR the owner
+# implement attempt and the review's approval proposed are opened (Open-FollowUps, #536, #752) — so a PR the owner
 # merges by hand gets its follow-ups too, and one that never merges gets none. A
 # follow-up that cannot be opened never un-ships the issue. Ship makes no
 # commit, push or branch switch after the merge: knowledge reaches the default branch
@@ -886,7 +887,7 @@ function Complete-Ship {
     Set-AgentState -IssueNumber $IssueNumber -Label 'agent:shipped'
     Add-Comment -Number $IssueNumber -Body "🤖✅ Merged`n`nPR #$PRNumber $How. Issue closed."
     try {
-        $null = Open-FollowUps -IssueNumber $IssueNumber
+        $null = Open-FollowUps -IssueNumber $IssueNumber -PRNumber $PRNumber
     } catch {
         Write-Log "  ⚠️ Could not open the follow-ups of #${IssueNumber}: $_" -Color Yellow
     }

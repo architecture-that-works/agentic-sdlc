@@ -146,6 +146,8 @@ Leave out what the workflow already says itself, such as that the pull request w
 
 **Later rounds.** Your answer replaces the last one, so start from the last closing note recorded in the issue's `attempts`. Carry over each discovered item that is still true, with its ending, and each `follow_ups` entry still needed, with its title, reason and owner flag. An item you have fixed since becomes `fixed` and its follow-up is dropped; an item that no longer holds is left out.
 
+**The extra round.** When the latest review comment is `🤖 One extra round before the merge`, the review approved the change and named small findings in it. Fix each one it names, and nothing else; give each an item in `issues_discovered` with the ending `fixed`, so that the next review can trace the change to it. Repeat every `follow_ups` entry still needed, as in any later round: only the last answer's list is opened.
+
 ### Acceptance Criteria Traceability
 
 Each acceptance criterion is covered by a test, existing or new, at the lowest level that can catch it ([REFERENCE.md](REFERENCE.md) § Test Strategy); a docs or config criterion is verified by its check. The full rules, and what to do with a test that traces to no criterion, are in [REFERENCE.md](REFERENCE.md) § Acceptance Criteria Traceability — Full Rules.

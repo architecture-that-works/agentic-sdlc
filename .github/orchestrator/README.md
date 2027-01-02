@@ -163,6 +163,7 @@ flowchart LR
     P -- last child closes --> C([closed without a merge: no label, Shipped lane])
     B -- starts automatically --> I([implement → review → ship])
     I -- failed attempt, up to 3 --> I
+    I -- approved with small findings, once --> I
     I -- merged --> S([agent:shipped])
     I -- human:approval --> H([held: you approve and merge the PR])
     H -- you approve and merge --> S
@@ -198,6 +199,11 @@ flowchart LR
 - **Failures retry themselves.** Test failures, review rejections, approvals that are not proven, red CI (with its log) and
   refine errors (a questioning that gives no usable answer included) each count as one attempt; the next attempt re-implements with every earlier
   failure in view. After 3 (`MaxRetries` in `lib/Config.ps1`) the issue lands on `agent:failed`.
+- **An approval with small findings goes back once.** When the review approves a change and still
+  names small faults that belong in the same pull request (`fix_now` in its answer), implement
+  fixes them in one extra round and the review runs again. The `🤖 One extra round` comment names
+  each one. It happens at most once per pull request and is not a failed attempt; a failure inside
+  the round is retried like any other.
 - **Labels are the orchestrator's, not yours.** Write issues without labels. Refine sets
   `agent:backlog`, `human:decision` or `agent:split`; ship sets `human:approval`. The label
   set is `$StateLabels` in `lib/Config.ps1`: a new label is a change to that table, held at
@@ -211,7 +217,9 @@ flowchart LR
   same pull request), `follow_up` (needs its own build or your choice, so it is opened as an
   issue) or `note` (nothing to do). The review sends a real fault listed as `note` back.
 - **No agent opens an issue.** The implementing agent proposes each follow-up in its closing
-  note: a title, why it is needed, and whether it waits on you. Once the pull request merges
+  note: a title, why it is needed, and whether it waits on you. The review lists the same for a
+  larger fault it still finds in a change it approves (`follow_ups` in its answer); a title on both
+  lists opens one issue. Once the pull request merges
   (by the workflow or by you), or the issue is closed as already implemented, the orchestrator
   opens each one without labels, ending with `Parent: #N`, and posts one `🤖 Follow-ups opened`
   note on the parent. Plan's child issues are opened the same way. A follow-up that waits on you
@@ -358,6 +366,8 @@ orchestrator decides that, and what is hard to undo, from the lists in the revie
   acceptance criterion has no proof or is left out, when its only proof is a test that also passes
   on the old code — unless the criterion asks for behaviour to stay the same — or when a listed
   test or check has no reason. The comment names each one.
+- **A proven approval with a small finding goes back once** (`🤖 One extra round`, no failed
+  attempt) before it is held or merged, and the next approval decides.
 - **An approval is held at `human:approval`** when the change is hard to undo: stored data is
   deleted or can no longer be read; something is sent, published or paid outside the project;
   access, sign-in or permissions change; or a feature goes that no criterion asks to remove. The

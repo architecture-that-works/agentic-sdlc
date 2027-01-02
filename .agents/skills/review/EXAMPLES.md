@@ -69,7 +69,7 @@ signal history (5 passed).
 ```
 
 Its lists, beside the report — both criteria proven by a test, the one listed item accounted for,
-nothing for the owner:
+nothing for the owner, nothing to fix and no follow-up:
 
 ```json
 "criteria": [
@@ -81,7 +81,9 @@ nothing for the owner:
 "accounted": [
   {"id": "W1", "reason": "test_order_total_with_no_items mocked the calculator; test_empty_order_totals_zero covers the case without the mock."}
 ],
-"needs_owner": []
+"needs_owner": [],
+"fix_now": [],
+"follow_ups": []
 ```
 
 ---
@@ -96,22 +98,63 @@ Answer: `verdict` `approved`; `report`:
 What this change does: Adds DEFAULT_TIMEOUT (30 s) to Settings, its default in src/config.py
 like every other field, with one test for the default and one for the override.
 
-1. **Why 30 seconds** (`src/config.py:L22`)
-   - **Defect:** Nothing says where the 30 s default came from.
-   - **Case:** The next reader "tunes" it without knowing the upstream API itself times out
-     at 30 s.
-   - **Fix:** One comment: `# 30 s: the upstream API's own timeout — never wait longer than it does`.
-
 Looks good. Checked: the one caller of Settings, extra="ignore" still set, the two tests.
 ```
 
-A suggestion like this never changes the verdict; a rejected report names only what must be
-fixed. The one criterion is proven by its test and nothing was listed, so the orchestrator
-proceeds to `ship`.
+```json
+"needs_owner": [],
+"fix_now": [],
+"follow_ups": []
+```
+
+That no comment says where the 30 s came from is taste: no input gives a wrong result, so it is
+on neither list and the report does not name it. The one criterion is proven by its test and
+nothing was listed, so the orchestrator proceeds to `ship`.
 
 ---
 
-## Example 3: Escalation After Three Rejections
+## Example 3: An Approval That Still Finds Something
+
+**Context:** PR #58 adds `format_total(amount)` to `src/totals.py`. Every criterion is proven.
+
+Answer: `verdict` `approved`; `report`:
+
+```
+What this change does: Adds format_total(), which writes an amount with two decimals and the
+currency, and uses it on the receipt.
+
+1. **The docstring names the wrong currency** (`src/totals.py:L9`)
+   - **Defect:** The docstring says the result ends in "USD"; the code appends "EUR".
+   - **Case:** A caller who reads only the docstring strips "USD" and keeps "EUR" in the amount.
+   - **Fix:** Write "EUR" in the docstring. One word.
+
+2. **The export leaves out orders after the 100th** (`src/export.py:L22`)
+   - **Defect:** export_orders(), which this change does not touch, reads only the first page of
+     the order list.
+   - **Case:** A shop with 130 orders exports 100 of them, and nothing says so.
+   - **Fix:** Follow the next-page link until there is none.
+```
+
+```json
+"needs_owner": [],
+"fix_now": [
+  {"title": "The docstring names the wrong currency",
+   "why": "src/totals.py:9 says the result ends in \"USD\" while the code appends \"EUR\", so a caller who strips \"USD\" keeps the currency in the amount. Write \"EUR\" in the docstring."}
+],
+"follow_ups": [
+  {"title": "Export every page of the order list",
+   "why": "export_orders() in src/export.py reads only the first page of 100 orders, so a shop with 130 orders exports 100 of them without a warning.",
+   "waits_on_owner": false}
+]
+```
+
+Finding 1 is small and sits in a file the change touches; finding 2 is in a file it does not touch.
+The pull request goes back to `implement` once for finding 1. The next review finds it fixed, leaves
+`fix_now` empty and names finding 2 in `follow_ups` again, so it is opened as an issue after the merge.
+
+---
+
+## Example 4: Escalation After Three Rejections
 
 **Context:** PR #61 moves response formatting into `src/utils/m_response.py`, which now
 imports from `src/domain/` — a bounded-context bleed (`src/utils/` is generic, TEMPLATE.md).

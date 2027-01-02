@@ -87,7 +87,9 @@ Judges the pull request against the issue: requirements, constraints, tests. An 
 only when every acceptance criterion is proven and every removed test or silenced check has a
 reason; a new test that also passes on the old code proves nothing. **Writes:** its verdict on
 the issue, as a 🤖✅ Review Approved, 🤖❌ Review Rejected or 🤖❌ Review Not Proven comment. The last
-two count as a failed attempt and go back to implement. **Waits:** never.
+two count as a failed attempt and go back to implement. An approval that still finds small faults
+goes back once as well, with a 🤖 One extra round comment; that is not a failed attempt. A larger
+fault becomes its own issue after the merge. **Waits:** never.
 
 ### 6. Ship
 

@@ -695,6 +695,8 @@ function Get-RunStartLabels {
 #                     🤖❌ comment (Suspend-ForUsageLimit)
 #              fail   the round ends on agent:failed at once, no retry
 #              retry  an attempt is counted; a retry within MaxRetries
+#              again  implement runs once more on the same pull request — no attempt, no
+#                     failure recorded, no 🤖🔁 comment
 #              rethrow  the run ends red as it is: no label, no attempt, no 🤖❌ comment —
 #                     a GitHub read that failed after its retries (read_failed, #635), or
 #                     a body write, label write or required comment that did
@@ -740,6 +742,9 @@ $StageOutcomes = [ordered]@{
     # agent:refining, where the recovery pass restarts it (up to MaxReconcile, then
     # agent:failed with a message); a new owner comment starts it at once.
     unchecked_reply = @{ Follows = 'rethrow' }
+    # A proven approval whose small findings are fixed before the merge (#752), at most once
+    # per pull request.
+    extra_round = @{ Follows = 'again' }
     failed      = @{ Follows = 'retry' }
 }
 

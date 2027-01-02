@@ -9,6 +9,10 @@
     from the error's data — Stop-Stage -BeforeAgent, a caught error marked with
     Set-BeforeAgent (which keeps an outcome the error already names), or no mark at all.
 
+    Then: the attempt count across the review's extra round (#752): a run that only fixes the
+    small findings of an approval leaves it unchanged (Get-ExtraRoundAttemptCount,
+    Get-NextAttempt, Update-AttemptHistory); a failure in it counts once.
+
     Then: the stages' checked-answer schemas are read once, when the module is imported
     (Read-StageSchemas), and a missing or broken one stops the import, naming the path.
 
@@ -45,6 +49,44 @@ Describe 'Decision: a failed attempt ends the round at once, or is retried' {
             $state = [pscustomobject]@{ attempt_count = $Count; attempts = @([pscustomobject]@{ reason = 'first' }, [pscustomobject]@{ reason = 'second' }) }
             Get-PreviousAttemptReason -State $state
         } | Should -Be $Expected
+    }
+}
+
+Describe 'Decision: the attempt count across the extra round' {
+    # The round starts after the first build: one attempt recorded, attempt_count 1. Each step is
+    # the reason of the next recorded run ('' for a success), or 'reset' for the owner's.
+    It '<Case> → numbered <Numbers>, then count <Count>' -ForEach @(
+        @{ Case = 'the extra run succeeds';                            Steps = @('');                     Numbers = @(1);       Count = 1 }
+        @{ Case = 'a restart after it succeeded';                      Steps = @('', '');                 Numbers = @(1, 1);    Count = 1 }
+        @{ Case = 'the extra run fails';                               Steps = @('Tests failed');         Numbers = @(1);       Count = 1 }
+        @{ Case = 'a run after that failure';                          Steps = @('Tests failed', '');     Numbers = @(1, 2);    Count = 2 }
+        @{ Case = 'a run after the owner reset the count';             Steps = @('', 'reset', '');        Numbers = @(1, 1);    Count = 1 }
+        @{ Case = 'two runs after a reset, the first one failed';      Steps = @('reset', 'CI red', '');  Numbers = @(1, 2);    Count = 2 }
+        @{ Case = 'a pull request taken over without a build, count 0'; Start = 0; Steps = @('');         Numbers = @(1);       Count = 0 }
+    ) {
+        $ended = InModuleScope Orchestrator -Parameters @{ Row = $____Pester.CurrentTest.Data } {
+            param($Row)
+            $count = if ($Row.ContainsKey('Start')) { $Row.Start } else { 1 }
+            $state = [pscustomobject]@{ attempt_count = $count; attempts = @(if ($count) { [pscustomobject]@{ attempt = 1; reason = '' } }) }
+            $state = New-ExtraRoundState -State $state -PRNumber 60 -Now ([datetime]::UtcNow) | ConvertTo-Json -Depth 5 | ConvertFrom-Json
+            $numbers = foreach ($step in $Row.Steps) {
+                if ($step -eq 'reset') { $state = Get-AttemptReset -State $state; continue }
+                $kept   = Get-ExtraRoundAttemptCount -State $state
+                $number = Get-NextAttempt -State $state -KeptCount $kept
+                $state  = Update-AttemptHistory -State $state -Attempt $number -KeptCount $kept -Entry ([pscustomobject]@{ attempt = $number; reason = $step })
+                $number
+            }
+            @{ Numbers = @($numbers); Count = $state.attempt_count }
+        }
+        $ended.Numbers | Should -Be $Numbers
+        $ended.Count   | Should -Be $Count
+    }
+
+    It 'without an extra round every run counts on' {
+        InModuleScope Orchestrator {
+            $state = [pscustomobject]@{ attempt_count = 1; attempts = @() }
+            Get-NextAttempt -State $state -KeptCount (Get-ExtraRoundAttemptCount -State $state)
+        } | Should -Be 2
     }
 }
 

@@ -40,8 +40,10 @@ Any of:
 
 ### WARN — fix, or waive with a one-line reason
 
-- **Missing test:** risky new logic (a branch, a parser, money, security, a data write, a bug
-  fix) with no test that fails when it breaks. Ask for one good test, not coverage
+- **Missing test:** in a pull request, only what SKILL § Step 2 calls a missing test. In
+  `architect`'s repo audit, which has no criteria: risky logic (a branch, a parser, money,
+  security, a data write) with no test that fails when it breaks. Ask for one good test, not
+  coverage
 - **Speed:** a real slowdown on the expected load
 - **Lean:** code that breaks `implement`'s rules — it should not exist or should be smaller —
   - *delete:* dead code, unused options, flags and config, speculative features — never the fix
@@ -66,17 +68,21 @@ Any of:
 
 ### INFO — no gate
 
-- A small speed-up (work repeated in a hot loop) or a shorter form
-- A naming improvement when the current name is not wrong
-- `@pytest.mark.parametrize` without `ids`; a `conftest.py` fixture used by one module
-- Documentation missing where tests cover the behaviour
-- A `### Docs read` practice the code does not follow (or a departure from one declared under
-  `Left undone:`) — reported, but it never changes the verdict
+A small fault with a concrete case. It never changes the verdict; it goes on `fix_now` or
+`follow_ups` (SKILL § Step 4):
+
+- A small slowdown (work repeated in a hot loop)
+- A name, comment or document that says something untrue
+- A `### Docs read` practice the code does not follow, with what goes wrong because of it
 
 ### What is not a finding
 
 - Style and formatting — the `ruff` gate owns them
 - "Consider…", "might…", "could be cleaner" — no concrete case, no finding
+- Taste: a shorter form, a better name when the current one is not wrong, `parametrize` without
+  `ids`, a fixture used by one module, missing documentation where tests cover the behaviour
+- One more test where each criterion and `fixed` item has one (SKILL § Step 2, missing test):
+  "someone may break this later" is not a wrong result
 - Something the implementation declared under `Left undone:` that no acceptance criterion
   requires
 - Code simpler than the reviewer would have written, when it meets the acceptance criteria and
@@ -95,20 +101,26 @@ initial severity. Constraints established in `refine` are not negotiable.
 |---|---|---|
 | Any BLOCK, a `fixed` item without its fix and a real fault listed as `note` included | `rejected` | `Fix <numbers>.` |
 | A WARN that is not waived | `rejected` | `Fix <numbers>.` |
-| Only waived WARN and INFO | `approved` | `What this change does:` |
-| Only findings on what the issue did not ask for (SKILL § Step 4) | `approved` | `What this change does:`; they stay unnamed findings or proposed follow-ups |
+| Only waived WARN and INFO | `approved` | `What this change does:`; each finding is on `fix_now` or `follow_ups` |
+| Only real faults the issue did not ask about (SKILL § Step 4) | `approved` | `What this change does:`; each is on `fix_now` or `follow_ups` |
 | None | `approved` | `What this change does:`, then `Looks good.` |
 
-The five fields are defined once, in [answer.schema.json](answer.schema.json); the review
+The seven fields are defined once, in [answer.schema.json](answer.schema.json); the review
 stage and the review eval both pass it to the engine, which checks the answer.
 
 What an `approved` verdict leads to is decided from the lists (`stages/Review.ps1`):
 
-| `criteria`, `accounted` | `needs_owner` | Ending |
-|---|---|---|
-| A criterion `not_proven`, left out, or proven only by a test that also passes on the old code; or a listed item left out | any | back to `implement`, a failed attempt |
-| All proven and accounted for | an entry | held at `human:approval`, the entry named |
-| All proven and accounted for | empty | merged, unless `ship` holds it for another reason |
+| `criteria`, `accounted` | `fix_now` | `needs_owner` | Ending |
+|---|---|---|---|
+| A criterion `not_proven`, left out, or proven only by a test that also passes on the old code; or a listed item left out | any | any | back to `implement`, a failed attempt |
+| All proven and accounted for | an entry, the extra round not spent | any | back to `implement` for the one extra round of the pull request; no failed attempt, no approval recorded |
+| All proven and accounted for | empty, or the extra round spent | an entry | held at `human:approval`, the entry named |
+| All proven and accounted for | empty, or the extra round spent | empty | merged, unless `ship` holds it for another reason |
+
+After the merge, the orchestrator opens the last approval's `follow_ups` with `implement`'s; a
+title on both lists opens one issue. A `fix_now` entry given after the extra round is spent is
+opened as a follow-up too. A rejection or an approval that is not proven acts on neither list: the
+next review gives its lists again.
 
 A waiver is one line inside the finding — `Waived: the fix is a new module for a two-line
 gain` — never a silent drop.
@@ -122,6 +134,8 @@ The loop is the orchestrator's implement ↔ review bounce; there is no separate
 1. `rejected` posts the report to the issue as a signal comment and sets `agent:implementing`;
    so does an approval that is not proven, with a comment that names each gap.
    A run that ends without a valid answer is a failed attempt, not a rejection.
+   A proven approval with a `fix_now` entry goes back once too, with a `🤖 One extra round`
+   comment that names each entry; that round is not a failed attempt.
 2. `implement` reads the signal history, fixes the root cause once (`implement` § Before you
    write), runs the suite, pushes.
 3. Review runs again against the **current** diff. Resolved findings are not repeated; new
@@ -183,7 +197,7 @@ Apply this checklist against every PR diff before generating findings:
 | Deep module | Public interface is minimal; no leaking implementation details | WARN |
 | Duplicate logic | No logic duplicated across two or more modules | WARN |
 | Duplicate test | No new test repeats a class an existing test covers; no new test file where a row in an existing table would do (`.agents/skills/implement/REFERENCE.md` § Test Strategy) | WARN |
-| Naming clarity | Identifiers name domain concepts, not mechanisms | INFO |
+| Naming clarity | No identifier says something untrue about what it names | INFO |
 
 ---
 

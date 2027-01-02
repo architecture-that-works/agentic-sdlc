@@ -901,9 +901,12 @@ function Get-RoundStart {
     return 'build'
 }
 
-# Decision: the number of this attempt — one past the carrier's attempt_count, else 1.
+# Decision: the number of this attempt — one past the carrier's attempt_count, else 1. In the
+# review's extra round it is the count to keep (-KeptCount, Get-ExtraRoundAttemptCount; at
+# least 1): the build before it already used that number.
 function Get-NextAttempt {
-    param($State)
+    param($State, $KeptCount = $null)
+    if ($null -ne $KeptCount) { return [Math]::Max(1, [int]$KeptCount) }
     if ($State -and $State.PSObject.Properties['attempt_count']) { return [int]$State.attempt_count + 1 }
     return 1
 }
@@ -1032,7 +1035,9 @@ function Invoke-Implement {
     try {
         $devResult = Invoke-Develop -Number $IssueNumber -Branch $branch -BaseCommit $headBefore -Conflicts $conflicts
 
-        $runAttempt = Get-NextAttempt -State (Get-IssueState -IssueNumber $IssueNumber)
+        $carrier    = Get-IssueState -IssueNumber $IssueNumber
+        $keptCount  = Get-ExtraRoundAttemptCount -State $carrier
+        $runAttempt = Get-NextAttempt -State $carrier -KeptCount $keptCount
         $maxR       = $OrchestratorConfig.MaxRetries
 
         $ending = Get-RoundEnding -DevResult $devResult
@@ -1138,7 +1143,7 @@ function Invoke-Implement {
         }
 
         Add-ImplementAttempt -IssueNumber $IssueNumber -Stage 'implement' -Reason '' `
-            -Attempt $runAttempt -Max $maxR `
+            -Attempt $runAttempt -KeptCount $keptCount -Max $maxR `
             -Implemented $devResult.Implemented -LeftUndone $devResult.LeftUndone `
             -IssuesDiscovered $devResult.IssuesDiscovered -FollowUps $devResult.FollowUps -Commands $record.Commands -Procedure $record.Procedure
 
