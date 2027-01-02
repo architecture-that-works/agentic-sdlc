@@ -159,7 +159,6 @@ Describe 'Decision: the merge mode' {
 
 Describe 'Decision: a changed project manifest' {
     BeforeAll {
-        # $null is a file that does not exist.
         $script:Manifest = @'
 [project]
 name = "sandbox"
@@ -190,6 +189,7 @@ version = "3.1"
 source = { git = "https://example.org/idna?tag=v3.1#aaa" }
 
 '@
+        # A $null -Lock is a lock file that does not exist.
         function Read-Side {
             param([string]$Manifest, $Lock)
             return InModuleScope Orchestrator -Parameters @{ Manifest = $Manifest; Lock = $Lock } {

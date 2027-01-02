@@ -13,7 +13,6 @@ BeforeAll {
         return ([datetimeoffset]::Parse($Matches[1], [cultureinfo]::InvariantCulture)).UtcDateTime
     }
 
-    # Without -Until the carrier holds no time.
     function New-PausedBody {
         param([int]$Number, $Until = $null, [switch]$OpenQuestion)
         $body = New-PlannedIssueBody -Number $Number
