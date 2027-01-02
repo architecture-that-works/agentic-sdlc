@@ -209,6 +209,8 @@ several keys at once, so the old one keeps working until it is deleted.
 - **Why not the workflow's own token:** label changes made with the built-in `GITHUB_TOKEN` do
   not trigger workflows, and the `implement` job is triggered by the `agent:backlog` label. An
   App's token does trigger them.
+- **Its checkout:** a job that never pushes checks out with `persist-credentials: false`, so git
+  stores no credential there (#349).
 - **Merging:** the App merges under the same branch protection as a person: `protect.ps1`
   grants no bypass to any user, team or app, and enforces the rules for admins too.
 

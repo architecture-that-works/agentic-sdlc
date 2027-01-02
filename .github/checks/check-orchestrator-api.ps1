@@ -1,16 +1,16 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards the orchestrator's public API: code outside the module calls only the functions
     Orchestrator.psd1 exports, and every export has an outside caller.
 
 .DESCRIPTION
-    Orchestrator.psd1 FunctionsToExport is the module boundary. The module is
-    Orchestrator.psm1 and its lib/, stages/ and engines/ folders. Callers are the
-    workflows, the scripts beside the module in .github/orchestrator/ (orchestrator.ps1,
-    setup.ps1, …) and the skill scripts. A caller that names a private
-    function breaks when the function is renamed; an export nobody calls widens the API for
-    nothing. Exits 0 when both hold, 1 with one line per violation otherwise.
+    The module is Orchestrator.psm1 with its lib/, stages/ and engines/. The workflows, the
+    scripts beside the module and the skill scripts are outside it. A call of a private
+    function breaks when it is renamed; an export nobody calls widens the API for nothing.
+
+    Exits 0 when both hold; exits 1 with one line per violation.
 
 .EXAMPLE
     pwsh .github/checks/check-orchestrator-api.ps1
@@ -20,7 +20,6 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path "$PSScriptRoot/../..").ProviderPath
 
-# 1. Get exports
 $psd1 = Join-Path $RepoRoot ".github/orchestrator/Orchestrator.psd1"
 $manifest = Import-PowerShellDataFile -Path $psd1
 $exports = $manifest.FunctionsToExport
@@ -29,7 +28,6 @@ if (-not $exports) {
     exit 1
 }
 
-# 2. Get all functions in the module: Orchestrator.psm1 and its subfolders
 $moduleDir = Join-Path $RepoRoot ".github/orchestrator"
 $psm1Files = @(
     Get-ChildItem -Path $moduleDir -Filter "*.psm1" -File
@@ -46,8 +44,6 @@ foreach ($f in $psm1Files) {
 $allFunctions = $allFunctions | Select-Object -Unique
 $privateFunctions = $allFunctions | Where-Object { $exports -notcontains $_ }
 
-# 3. Check external callers
-# Includes workflows, the scripts beside the module and skill scripts.
 $callerFiles = @(
     Get-ChildItem -Path (Join-Path $RepoRoot ".github/workflows") -Filter "*.yml" -File
     Get-ChildItem -Path $moduleDir -Filter "*.ps1" -File

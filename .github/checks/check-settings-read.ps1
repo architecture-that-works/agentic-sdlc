@@ -1,4 +1,5 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards the two settings tables: every key of $OrchestratorConfig (.github/orchestrator/
@@ -6,18 +7,12 @@
     read by the orchestrator or a Command.
 
 .DESCRIPTION
-    $OrchestratorConfig and $EngineConfig are the one place every orchestrator setting has
-    its value — $EngineConfig holds the settings that reach a model through
-    Invoke-EngineTask, the shared eval trigger. A key nothing reads is a setting that
-    changes nothing: whoever edits it believes they changed the orchestrator. A read is
-    `$<Table>.<Key>` or `$<Table>['<Key>']` on that table's variable in a .ps1 or .psm1
-    under .github/orchestrator/ (the module and the Commands beside it), found with
-    PowerShell's own parser — so a comment, the `Key = ...` line of the table and a
-    property of another object (`$ctx.Engine`) do not count.
+    A key nothing reads changes nothing, while whoever edits it believes it does. A read is
+    `$<Table>.<Key>` or `$<Table>['<Key>']` in a script under .github/orchestrator/; a comment
+    or a property of another object does not count.
 
-    Exits 0 when every key of both tables is read; exits 1 naming each key nothing reads
-    and the file of its table, or naming a table file that is missing or assigns no
-    hashtable to its variable.
+    Exits 0 when every key is read; exits 1 naming each key nothing reads, or a table that is
+    missing.
 
 .EXAMPLE
     pwsh .github/checks/check-settings-read.ps1
@@ -27,7 +22,6 @@ $ErrorActionPreference = 'Stop'
 
 $RepoRoot = (Resolve-Path "$PSScriptRoot/../..").ProviderPath
 
-# The settings tables: the file that assigns each and the variable it is assigned to.
 $Tables = @(
     @{ File = '.github/orchestrator/lib/Config.ps1';       Variable = 'OrchestratorConfig' }
     @{ File = '.github/orchestrator/lib/EngineConfig.ps1'; Variable = 'EngineConfig' }
@@ -45,7 +39,6 @@ function Test-TableVariable($Ast, [string]$Name) {
         ($Ast.VariablePath.UserPath -replace '^\w+:', '') -eq $Name
 }
 
-# Each table's keys: the hashtable assigned to its variable in its file.
 foreach ($t in $Tables) {
     $path = Join-Path $RepoRoot $t.File
     $var  = '$' + $t.Variable
@@ -67,7 +60,6 @@ foreach ($t in $Tables) {
     $t.Read = [System.Collections.Generic.HashSet[string]]::new()
 }
 
-# Every key of either table read anywhere in the orchestrator and the Commands.
 $sources = @(foreach ($dir in @('.github/orchestrator')) {
     $full = Join-Path $RepoRoot $dir
     if (Test-Path -LiteralPath $full) { Get-ChildItem -LiteralPath $full -Recurse -File -Include '*.ps1', '*.psm1' }

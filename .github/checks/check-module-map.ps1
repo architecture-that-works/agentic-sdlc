@@ -1,17 +1,13 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards the Module Map: every new top-level src/<domain>/ in the pull request has a row in
     the CONTEXT.md Module Map — the project's own map; a row only in TEMPLATE.md does not count.
 
 .DESCRIPTION
-    A new top-level domain needs its Module Map row in the same change. Detects new
-    top-level src/<domain>/ directories added in this PR
-    (present in HEAD, absent in BaseRef) and verifies CONTEXT.md contains a matching
-    Module Map row. CONTEXT.md is the project's own map and the only document read:
-    TEMPLATE.md maps the template-owned paths, and an application domain is project content,
-    so a row placed there does not count. Exits 0 if all rows are present; exits 1 with a
-    precise message naming the missing modules and CONTEXT.md as where their rows go.
+    Exits 0 when every new folder has its row, or when BaseRef cannot be compared with; exits 1
+    naming each missing row.
 
 .PARAMETER BaseRef
     Git ref to diff against. Defaults to 'origin/main'.
@@ -74,8 +70,7 @@ if ($newDomains.Count -eq 0) {
 }
 
 # ── Read CONTEXT.md ────────────────────────────────────────────────────────────
-# The project's own Module Map lives here and only here; TEMPLATE.md is not read, so a row
-# placed there does not count.
+# TEMPLATE.md is not read: an application domain is project content.
 
 $contextPath = Join-Path $repoRoot 'CONTEXT.md'
 if (-not (Test-Path $contextPath)) {

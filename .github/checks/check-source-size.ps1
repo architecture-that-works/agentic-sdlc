@@ -1,18 +1,15 @@
 #Requires -Version 7.0
+
 <#
 .SYNOPSIS
     Guards the size of the application source: no Python module under src/ is longer
     than 300 lines.
 
 .DESCRIPTION
-    Sprawl is the main way agent-written code becomes unreadable. Walks every *.py file
-    under src/, recursively, and counts its lines as Get-Content does. A file with more
-    than 300 lines is a violation; Python files outside src/ are never counted. The
-    function limits (complexity, arguments, statements) live in the Ruff section of
-    pyproject.toml.
+    Long modules are the main way agent-written code becomes unreadable. The limits on a
+    function are in the Ruff section of pyproject.toml.
 
-    Exits 0 when every module is within the limit; exits 1 with one line per file
-    over it, naming its length, and one line that says the fix.
+    Exits 0 when every module is within the limit; exits 1 with one line per file over it.
 
 .EXAMPLE
     pwsh .github/checks/check-source-size.ps1

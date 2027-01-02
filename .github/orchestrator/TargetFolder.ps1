@@ -1,21 +1,10 @@
 #Requires -Version 7.0
 <#
-    TargetFolder.ps1 — which repository's folder a Command acts on, and how a printed command
-    names it.
-
-    Not a Command: a Library beside the Commands, dot-sourced by start, setup, protect and
-    update, which act on the repository they belong to or the one -Root names, whatever
-    folder they are run from. Set-TargetFolder states that folder in the process
-    environment, where the run context reads it on every call (lib/Config.ps1). A Command
-    calls it before it imports the module, whose import resolves the repository already.
-    orchestrator.ps1 does not: its stages work in the current folder.
-
-    No top-level param(): dot-sourcing runs it in the caller's scope.
+    TargetFolder.ps1 — the folder a Command acts on, and its name in a printed command.
+    Dot-sourced by start, setup, protect and update.
 #>
 
-# States the target folder in KANBAN_TARGET_FOLDER and returns its full path: -Root, read
-# against the current folder, or the repository this file is in when it is empty. Stops,
-# naming the full path, when there is no such folder.
+# Call it before the module is imported: the import already resolves the repository from this folder.
 function Set-TargetFolder {
     param([string]$Root = '')
     $folder = if ($Root) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root) }
@@ -25,7 +14,6 @@ function Set-TargetFolder {
     return $folder
 }
 
-# Pure: -Folder as an argument of a printed command, quoted when it holds a space or quote.
 function ConvertTo-FolderArgument {
     param([string]$Folder)
     if ($Folder -match "[\s'`"]") { return "'$($Folder.Replace("'", "''"))'" }
